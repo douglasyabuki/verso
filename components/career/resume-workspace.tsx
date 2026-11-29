@@ -18,6 +18,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import {
@@ -29,6 +30,7 @@ import { StyleSample } from "@/components/career/layout-editor";
 import { resumeQuickActions } from "@/components/career/quick-actions";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { EntrySearch } from "@/components/content/entry-search";
+import { LinkIcon } from "@/components/content/link-icon";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
 import { SortableList, SortableRow } from "@/components/editor/sortable-list";
 import { WordingSourceBadge } from "@/components/shared/semantic-badges/wording-source-badge";
@@ -70,7 +72,12 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { QuickActionsMenu } from "@/components/ui/quick-actions";
 import {
   Select,
@@ -84,6 +91,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ResumeColorPicker } from "@/components/variants/resume-color-picker";
 import { useListEntrance } from "@/hooks/use-list-entrance";
+import { resolveLinkIcon } from "@/lib/career/link-icons";
+import { certificationArchived } from "@/lib/career/model";
 import { outputCapabilities } from "@/lib/career/output";
 import {
   copyResume,
@@ -96,14 +105,23 @@ import {
   type ResumeWordingRow,
 } from "@/lib/career/resumes";
 import {
-  fieldsForNewEntries,
+  detailsForNewEntries,
   prepareStarterResume,
   starterMappings,
 } from "@/lib/career/starters";
+import {
+  CAREER_TERMS,
+  detailRowLabel,
+  EVIDENCE_TERMS,
+  linkRowLabel,
+  sectionFieldLabel,
+} from "@/lib/career/terminology";
 import { type RichText, wordingText } from "@/lib/career/wording";
 import { reorderVisible } from "@/lib/ordering";
+import type { LivePreview } from "@/stores/output/live-preview";
 import type {
   CareerDocument,
+  CareerEntry,
   CareerResume,
 } from "@/types-and-constants/career";
 import { CAREER_FIELD_LABELS } from "@/types-and-constants/career";
@@ -855,9 +873,12 @@ export function ResumeOverview({
 type Choice = {
   id: string;
   label: string;
+  /** Decorative marker shown before the label, such as a link platform icon. */
+  icon?: ReactNode;
   value?: string;
   archived?: boolean;
   children?: ReactNode;
+  issue?: string;
 };
 
 function Choices({
@@ -869,6 +890,7 @@ function Choices({
   revision,
   query = "",
   disabled = false,
+  onDraggingChange,
 }: {
   label: string;
   scope: string;
@@ -878,6 +900,7 @@ function Choices({
   revision: object;
   query?: string;
   disabled?: boolean;
+  onDraggingChange?: (dragging: boolean) => void;
 }) {
   const available = items.filter(
     (item) =>
@@ -900,6 +923,10 @@ function Choices({
           <Checkbox
             className="mt-1.5"
             aria-label={`Include ${item.label}`}
+            data-preview-field={item.id}
+            aria-describedby={
+              item.issue ? `selection-issue-${item.id}` : undefined
+            }
             checked={selected.includes(item.id)}
             disabled={
               disabled || (item.archived && !selected.includes(item.id))
@@ -913,7 +940,20 @@ function Choices({
             }
           />
           <span className="min-w-0 pt-1 text-sm leading-5 wrap-anywhere">
+            {item.icon && (
+              <span className="me-1.5 inline-flex size-3.5 align-[-2px] text-muted-foreground">
+                {item.icon}
+              </span>
+            )}
             {item.label}
+            {item.issue && (
+              <span
+                id={`selection-issue-${item.id}`}
+                className="block text-destructive"
+              >
+                {item.issue}
+              </span>
+            )}
             {item.archived && (
               <Badge variant="secondary" className="ms-2">
                 Archived
@@ -943,6 +983,7 @@ function Choices({
         </Empty>
       ) : (
         <SortableList
+          onDraggingChange={onDraggingChange}
           scope={`resume:${scope}`}
           revision={revision}
           contextKey={query}
@@ -988,17 +1029,74 @@ export function ResumeContentEditor({
   resume,
   values,
   onChange,
+  preview,
+  focusRequest,
 }: {
   document: CareerDocument;
   resume: CareerResume;
   values: ResumeContent;
   onChange: (value: ResumeContent) => void;
+  preview?: LivePreview;
+  focusRequest?: { fieldId: string } | null;
 }) {
+  const outputIssues = useSyncExternalStore(
+    preview?.subscribeIssues ?? noopSubscribe,
+    preview?.getIssues ?? emptyIssues,
+    emptyIssues,
+  );
+  const selectionIssue = (id: string) =>
+    outputIssues.find(
+      (issue) =>
+        issue.target?.destination.startsWith("resume-content/") &&
+        issue.target.fieldId === id,
+    )?.message;
   const [query, setQuery] = useState("");
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const [revealed, setRevealed] = useState(focusRequest);
+  if (revealed !== focusRequest) {
+    setRevealed(focusRequest);
+    if (focusRequest) {
+      setQuery("");
+      setOpened({});
+    }
+  }
+  const target = focusRequest?.fieldId;
+  const entryMatches = (entry: CareerEntry) =>
+    [...entry.fields, ...entry.achievements, ...entry.links].some(
+      (item) => item.id === target,
+    );
   const [showArchived, setShowArchived] = useState(false);
   const effective = effectiveResume(document, { ...resume, ...values });
   const wording = (id: string, shared: Record<string, RichText>) =>
     wordingText(resolveResumeWording(resume, id, shared));
+  /** Attached tests or certificates, described by their shared certification. */
+  const evidenceChoices = (entry: CareerEntry): Choice[] =>
+    (entry.evidence ?? []).map((item, index) => {
+      const record = document.sections
+        .flatMap((section) => section.entries)
+        .find((candidate) => candidate.id === item.entryId);
+      const value = (key: string) => {
+        const field = record?.fields.find((other) => other.key === key);
+        if (!field) return "";
+        return field.type === "text"
+          ? wording(field.id, field.wording)
+          : field.fact;
+      };
+      return {
+        id: item.id,
+        issue: selectionIssue(item.id),
+        label: record
+          ? record.name ||
+            value("title") ||
+            `${EVIDENCE_TERMS.item} ${index + 1}`
+          : "Unavailable certification",
+        value: [value("organization"), value("score")]
+          .filter(Boolean)
+          .join(" · "),
+        archived:
+          item.archived || certificationArchived(document, item.entryId),
+      };
+    });
   const changeSection = (
     id: string,
     update: (
@@ -1034,12 +1132,16 @@ export function ResumeContentEditor({
         value:
           field.type === "text" ? wording(field.id, field.wording) : field.fact,
       })),
-    ...document.profile.links.map((link, index) => ({
-      id: link.id,
-      label: `Profile · Link ${index + 1}`,
-      value: wording(link.id, link.label) || link.url,
-      archived: link.archived,
-    })),
+    ...document.profile.links.map((link, index) => {
+      const row = linkRowLabel(link, index, wording(link.id, link.label));
+      return {
+        id: link.id,
+        label: `Profile link · ${row.title}`,
+        icon: <LinkIcon type={resolveLinkIcon(link)} className="size-3.5" />,
+        value: row.detail,
+        archived: link.archived,
+      };
+    }),
   ];
   return (
     <div className="flex flex-col gap-5">
@@ -1068,6 +1170,7 @@ export function ResumeContentEditor({
             ) || "Empty"}
           </p>
           <Choices
+            onDraggingChange={preview?.setSorting}
             label="Contact details"
             scope={`${resume.id}:contacts`}
             items={contacts.filter(
@@ -1144,6 +1247,7 @@ export function ResumeContentEditor({
         </p>
       )}
       <Choices
+        onDraggingChange={preview?.setSorting}
         label="Sections"
         scope={`${resume.id}:sections`}
         selected={effective.selection.map((item) => item.sectionId)}
@@ -1188,10 +1292,18 @@ export function ResumeContentEditor({
               ) ?? [];
             return {
               id: section.id,
+              issue: selectionIssue(section.id),
               label: section.name || section.kind,
               archived: section.archived,
               children: (
-                <Collapsible>
+                <Collapsible
+                  open={
+                    opened[section.id] ?? section.entries.some(entryMatches)
+                  }
+                  onOpenChange={(open) =>
+                    setOpened({ ...opened, [section.id]: open })
+                  }
+                >
                   <CollapsibleTrigger
                     render={
                       <Button
@@ -1213,6 +1325,7 @@ export function ResumeContentEditor({
                   <CollapsibleContent>
                     <DisclosureGuide>
                       <Choices
+                        onDraggingChange={preview?.setSorting}
                         label="Entries"
                         scope={`${resume.id}:${section.id}:entries`}
                         disabled={!sectionVisible}
@@ -1229,10 +1342,11 @@ export function ResumeContentEditor({
                             ];
                             return {
                               ...current,
-                              fieldIds: fieldsForNewEntries(
+                              ...detailsForNewEntries(
                                 section,
                                 current,
                                 ids,
+                                document.sections,
                               ),
                               entryIds,
                               hiddenEntryIds: entryIds.filter(
@@ -1248,127 +1362,178 @@ export function ResumeContentEditor({
                               showArchived ||
                               configured?.entryIds.includes(entry.id),
                           )
-                          .map((entry) => ({
-                            id: entry.id,
-                            label:
-                              entry.name ||
-                              wordingText(
-                                entry.fields.find((field) =>
-                                  ["title", "degree"].includes(field.key),
-                                )?.wording[resume.language] ?? "",
-                              ) ||
-                              "Untitled entry",
-                            archived: entry.archived || section.archived,
-                            value: entry.fields
-                              .map((field) =>
-                                field.type === "text"
-                                  ? wording(field.id, field.wording)
-                                  : field.fact,
-                              )
-                              .filter(Boolean)
-                              .join(" · "),
-                            children: configured?.entryIds.includes(
-                              entry.id,
-                            ) ? (
-                              <Collapsible>
-                                <CollapsibleTrigger
-                                  render={
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className={disclosureTriggerClassName}
-                                    />
+                          .map((entry) => {
+                            const terms = CAREER_TERMS[section.kind];
+                            const details = (
+                              [
+                                "fieldIds",
+                                ...(section.kind === "languages" ||
+                                entry.evidence?.length
+                                  ? (["evidenceIds"] as const)
+                                  : []),
+                                "achievementIds",
+                                "linkIds",
+                              ] as const
+                            ).map((key) => {
+                              const records: Choice[] =
+                                key === "fieldIds"
+                                  ? entry.fields.map((field) => ({
+                                      id: field.id,
+                                      issue: selectionIssue(field.id),
+                                      label: sectionFieldLabel(
+                                        field.key,
+                                        section.kind,
+                                      ),
+                                      value:
+                                        field.type === "text"
+                                          ? wording(field.id, field.wording)
+                                          : field.fact,
+                                    }))
+                                  : key === "evidenceIds"
+                                    ? evidenceChoices(entry)
+                                    : key === "achievementIds"
+                                      ? entry.achievements.map(
+                                          (item, index) => {
+                                            const text = wording(
+                                              item.id,
+                                              item.wording,
+                                            );
+                                            const row = detailRowLabel(
+                                              section.kind,
+                                              item,
+                                              index,
+                                              text,
+                                            );
+                                            return {
+                                              id: item.id,
+                                              issue: selectionIssue(item.id),
+                                              label: row.title,
+                                              value: row.detail || text,
+                                              archived: item.archived,
+                                            };
+                                          },
+                                        )
+                                      : entry.links.map((item, index) => {
+                                          const row = linkRowLabel(
+                                            item,
+                                            index,
+                                            wording(item.id, item.label),
+                                          );
+                                          return {
+                                            id: item.id,
+                                            issue: selectionIssue(item.id),
+                                            label: row.title,
+                                            value: row.detail,
+                                            archived: item.archived,
+                                          };
+                                        });
+                              const chosen = configured?.[key] ?? [];
+                              return {
+                                key,
+                                ownIds: new Set(records.map((item) => item.id)),
+                                items: records.filter(
+                                  (item) =>
+                                    !item.archived || chosen.includes(item.id),
+                                ),
+                                chosen,
+                              };
+                            });
+                            const shownCount = details.reduce(
+                              (total, detail) => total + detail.items.length,
+                              0,
+                            );
+                            const includedCount = details.reduce(
+                              (total, detail) =>
+                                total +
+                                detail.items.filter((item) =>
+                                  detail.chosen.includes(item.id),
+                                ).length,
+                              0,
+                            );
+                            return {
+                              id: entry.id,
+                              label:
+                                entry.name ||
+                                wordingText(
+                                  entry.fields.find((field) =>
+                                    ["title", "degree"].includes(field.key),
+                                  )?.wording[resume.language] ?? "",
+                                ) ||
+                                "Untitled entry",
+                              archived: entry.archived || section.archived,
+                              value: entry.fields
+                                .map((field) =>
+                                  field.type === "text"
+                                    ? wording(field.id, field.wording)
+                                    : field.fact,
+                                )
+                                .filter(Boolean)
+                                .join(" · "),
+                              children: configured?.entryIds.includes(
+                                entry.id,
+                              ) ? (
+                                <Collapsible
+                                  open={opened[entry.id] ?? entryMatches(entry)}
+                                  onOpenChange={(open) =>
+                                    setOpened({ ...opened, [entry.id]: open })
                                   }
                                 >
-                                  <DisclosureChevron />
-                                  <DisclosureLabel>
-                                    Fields, achievements, and links
-                                  </DisclosureLabel>
-                                </CollapsibleTrigger>
-                                <CollapsibleContent>
-                                  <DisclosureGuide className="flex flex-col gap-4">
-                                    {(
-                                      [
-                                        "fieldIds",
-                                        "achievementIds",
-                                        "linkIds",
-                                      ] as const
-                                    ).map((key) => {
-                                      const records: Choice[] =
-                                        key === "fieldIds"
-                                          ? entry.fields.map((field) => ({
-                                              id: field.id,
-                                              label: field.key,
-                                              value:
-                                                field.type === "text"
-                                                  ? wording(
-                                                      field.id,
-                                                      field.wording,
-                                                    )
-                                                  : field.fact,
-                                            }))
-                                          : key === "achievementIds"
-                                            ? entry.achievements.map(
-                                                (item, index) => ({
-                                                  id: item.id,
-                                                  label: `Achievement ${index + 1}`,
-                                                  value: wording(
-                                                    item.id,
-                                                    item.wording,
-                                                  ),
-                                                  archived: item.archived,
-                                                }),
-                                              )
-                                            : entry.links.map(
-                                                (item, index) => ({
-                                                  id: item.id,
-                                                  label: `Link ${index + 1}`,
-                                                  value:
-                                                    wording(
-                                                      item.id,
-                                                      item.label,
-                                                    ) || item.url,
-                                                  archived: item.archived,
-                                                }),
-                                              );
-                                      const ownIds = new Set(
-                                        records.map((item) => item.id),
-                                      );
-                                      return (
+                                  <CollapsibleTrigger
+                                    render={
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className={disclosureTriggerClassName}
+                                      />
+                                    }
+                                  >
+                                    <DisclosureChevron />
+                                    <DisclosureLabel>
+                                      {section.kind === "languages"
+                                        ? "Proficiency, tests, and certificates"
+                                        : `Fields, ${terms.details.toLowerCase()}, and links`}
+                                    </DisclosureLabel>
+                                    <span className="ms-auto shrink-0 text-xs font-normal text-muted-foreground">
+                                      {includedCount} of {shownCount} included
+                                    </span>
+                                  </CollapsibleTrigger>
+                                  <CollapsibleContent>
+                                    <DisclosureGuide className="flex flex-col gap-4">
+                                      {details.map(({ key, ownIds, items }) => (
                                         <Choices
+                                          onDraggingChange={preview?.setSorting}
                                           key={key}
                                           label={
                                             key === "fieldIds"
                                               ? "Fields"
-                                              : key === "achievementIds"
-                                                ? "Achievements"
-                                                : "Links"
+                                              : key === "evidenceIds"
+                                                ? EVIDENCE_TERMS.group
+                                                : key === "achievementIds"
+                                                  ? terms.details
+                                                  : terms.links
                                           }
                                           scope={`${resume.id}:${entry.id}:${key}`}
                                           revision={document}
                                           disabled={
                                             !selectedIds.includes(entry.id)
                                           }
-                                          items={records.filter(
-                                            (item) =>
-                                              !item.archived ||
-                                              configured[key].includes(item.id),
-                                          )}
-                                          selected={configured[key].filter(
-                                            (id) => ownIds.has(id),
-                                          )}
+                                          items={items}
+                                          selected={(
+                                            configured[key] ?? []
+                                          ).filter((id) => ownIds.has(id))}
                                           onChange={(ids) =>
                                             changeSection(
                                               section.id,
                                               (current) => {
-                                                const slots = current[
-                                                  key
-                                                ].flatMap((id, index) =>
-                                                  ownIds.has(id) ? [index] : [],
+                                                const existing =
+                                                  current[key] ?? [];
+                                                const slots = existing.flatMap(
+                                                  (id, index) =>
+                                                    ownIds.has(id)
+                                                      ? [index]
+                                                      : [],
                                                 );
-                                                const next = current[
-                                                  key
-                                                ].filter(
+                                                const next = existing.filter(
                                                   (id) => !ownIds.has(id),
                                                 );
                                                 next.splice(
@@ -1384,13 +1549,13 @@ export function ResumeContentEditor({
                                             )
                                           }
                                         />
-                                      );
-                                    })}
-                                  </DisclosureGuide>
-                                </CollapsibleContent>
-                              </Collapsible>
-                            ) : undefined,
-                          }))}
+                                      ))}
+                                    </DisclosureGuide>
+                                  </CollapsibleContent>
+                                </Collapsible>
+                              ) : undefined,
+                            };
+                          })}
                       />
                     </DisclosureGuide>
                   </CollapsibleContent>
@@ -1457,6 +1622,10 @@ function WordingList({
   );
 }
 
+const noPreviewIssues: ReturnType<LivePreview["getIssues"]> = [];
+const emptyIssues = () => noPreviewIssues;
+const noopSubscribe = () => () => {};
+
 function WordingRow({
   row,
   resumeId,
@@ -1464,6 +1633,7 @@ function WordingRow({
   values,
   onChange,
   surface,
+  error,
 }: {
   row: ResumeWordingRow;
   resumeId: string;
@@ -1471,9 +1641,11 @@ function WordingRow({
   values: CareerResume["overrides"];
   onChange: (value: CareerResume["overrides"]) => void;
   surface: "standard" | "nested";
+  error?: string;
 }) {
   const custom = Object.hasOwn(values, row.id);
   const shared = wordingText(row.shared);
+  const errorId = `resume-wording-error-${row.id}`;
   return (
     <AnimatedListItem
       itemId={row.id}
@@ -1508,6 +1680,8 @@ function WordingRow({
           variant="ghost"
           size="xs"
           className="ms-auto"
+          data-wording-customize={!custom || undefined}
+          aria-describedby={error && !custom ? errorId : undefined}
           onClick={() => {
             if (custom) {
               const next = { ...values };
@@ -1530,6 +1704,7 @@ function WordingRow({
           {row.rich ? (
             <CareerRichField
               hideLabel
+              error={error}
               language={language}
               label={row.label}
               value={values[row.id]}
@@ -1538,6 +1713,7 @@ function WordingRow({
           ) : (
             <CareerTextField
               hideLabel
+              error={error}
               label={row.label}
               value={wordingText(values[row.id])}
               onChange={(value) => onChange({ ...values, [row.id]: value })}
@@ -1556,6 +1732,7 @@ function WordingRow({
           )}
         </p>
       )}
+      {!custom && error && <FieldError id={errorId}>{error}</FieldError>}
     </AnimatedListItem>
   );
 }
@@ -1572,6 +1749,7 @@ export function ResumeWordingEditor({
   onChange,
   navigate,
   focusRequest = null,
+  preview,
 }: {
   document: CareerDocument;
   resume: CareerResume;
@@ -1579,7 +1757,15 @@ export function ResumeWordingEditor({
   onChange: (value: CareerResume["overrides"]) => void;
   navigate: (destination: string) => void;
   focusRequest?: { fieldId: string } | null;
+  preview?: LivePreview;
 }) {
+  const issues = useSyncExternalStore(
+    preview?.subscribeIssues ?? noopSubscribe,
+    preview?.getIssues ?? emptyIssues,
+    emptyIssues,
+  );
+  const issueFor = (id: string) =>
+    issues.find((issue) => issue.recordId === id)?.message;
   const groups = useMemo(
     () => resumeWordingGroups(document, resume),
     [document, resume],
@@ -1677,6 +1863,7 @@ export function ResumeWordingEditor({
                     language={resume.language}
                     values={values}
                     onChange={onChange}
+                    error={issueFor(row.id)}
                     surface="standard"
                   />
                 ))}
@@ -1759,6 +1946,7 @@ export function ResumeWordingEditor({
                                     language={resume.language}
                                     values={values}
                                     onChange={onChange}
+                                    error={issueFor(row.id)}
                                     surface="nested"
                                   />
                                 ))}

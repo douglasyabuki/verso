@@ -73,7 +73,8 @@ limitations. Keep it current when shipped behavior changes.
 
 ## Data integrity and security
 
-- Keep drafts/recovery separate from committed content, history, and preview inputs.
+- Keep drafts and recovery separate from committed content, history, and saved PDF
+  inputs. Draft preview uses the active form version and is labeled unsaved.
   Explicit Save validates and commits one scope atomically; failures retain drafts.
   Incomplete valid content may be saved independently of PDF readiness.
 - Recheck generation and scope baselines at commit; unrelated edits must not conflict.
@@ -89,14 +90,17 @@ limitations. Keep it current when shipped behavior changes.
   stale Saves/previews. Do not implement whole-document replacement as an edit scope.
 - Only workspace schema 2, recovery format 1, and the current complete template/layout
   model are supported. Reject unsupported imports without writes; do not add schema-1
-  conversion, silent reseeding, resets, or automatic storage clearing.
+  conversion, silent reseeding, resets, or automatic storage clearing. The only
+  clearing is the confirmed Delete workspace data operation and its scoped cleanup
+  of that deleted workspace; keep it a dedicated operation, never a replacement.
 - Keep guest/account data isolated. Derive private ownership from the verified
   server session on every request. Account Save success requires server acknowledgment;
   typing remains local recovery. Preserve session/origin checks and atomic receipts.
-- Render committed effective content only; use safe text encoding and verified
-  language capabilities. Saving, recovery, compilation, backup, and release status
-  are distinct. Public PDFs require reviewed publication or explicit automatic-release
-  opt-in; preserve immutable releases, quotas, and uncached revocation behavior.
+- Render effective content with safe text encoding and verified language
+  capabilities. Download and publish use saved PDF artifacts. Saving, recovery,
+  compilation, backup, and release status are distinct. Public PDFs require
+  reviewed publication or explicit automatic-release opt-in. Preserve immutable
+  releases, quotas, and uncached revocation behavior.
 
 ## Validation and maintenance
 

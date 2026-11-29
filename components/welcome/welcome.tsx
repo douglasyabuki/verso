@@ -16,12 +16,8 @@ import { ThemeMenu } from "@/components/theme-selector";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { workspaceBasePath } from "@/lib/career/navigation";
 
-import {
-  CareerRecord,
-  frontendResume,
-  languageExamples,
-  ResumeSheet,
-} from "./resume-example";
+import { LanguageFolder } from "./language-folder";
+import { CareerRecord, frontendResume, ResumeSheet } from "./resume-example";
 import { TailoringIllustration } from "./tailoring-illustration";
 
 const actionSize =
@@ -238,23 +234,7 @@ function Languages() {
             resume uses one language, with wording you write and maintain.
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-[clamp(8px,2vw,24px)]">
-          {languageExamples.map(({ label, resume }) => (
-            <figure
-              className="grid min-w-0 grid-rows-[auto_1fr] gap-2"
-              key={resume.language}
-              lang={resume.language}
-            >
-              <figcaption className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-t border-input pt-2 text-sm font-[550] welcome-compact:flex-col">
-                <span>{label}</span>
-                <span className="welcome-kicker text-primary">
-                  {resume.language}
-                </span>
-              </figcaption>
-              <ResumeSheet resume={resume} variant="language" />
-            </figure>
-          ))}
-        </div>
+        <LanguageFolder />
       </div>
     </section>
   );

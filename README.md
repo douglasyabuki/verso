@@ -7,9 +7,29 @@ resumes, customize each resume, and generate PDFs in the browser.
 ## Features
 
 - Career profile, summaries, built-in and custom sections, entries, achievements,
-  and links, with archive/restore for shared content.
+  and links, with archive/restore for shared content. Each section names its own
+  actions (**Add role**, **Add project**, **Add project detail**, **Add
+  verification link**, …). Groups a section rarely needs sit behind **Add more**
+  until they have content.
+- Optional **Internal name** for achievements, details, and links, shown only in
+  the editor. PDFs print the wording or display label. Profile links appear with
+  the contact details in the PDF header and can show a platform icon. The icon is
+  detected automatically for Behance, Dribbble, GitHub, GitLab, Google Scholar,
+  Instagram, LinkedIn, Medium, TikTok, X (Twitter), and YouTube, or you can choose
+  one. Entry links print as clickable labels beneath their entry. When an entry's
+  saved **Website** and a selected entry link lead to the same address, the
+  labeled link prints once.
+- An optional **Languages** section (Career details › Add section) for spoken
+  languages with optional proficiency. **Add test or certificate** attaches a
+  certification or creates one, such as a TOEFL result. Certifications have an
+  optional **Score or result**. Each resume chooses separately whether to show a
+  result beneath its language, under Certifications, or both. Settings › Content
+  languages remains the separate list of languages you write resumes in.
 - Independent resumes with their own content selection, order, wording overrides,
-  and layout. Compare saved resumes from the Resumes collection or any resume's
+  and layout. Selecting an entry includes its fields (or a starter's default
+  fields) and its non-archived achievements and links. Each one can then be
+  excluded, and re-selecting an entry keeps those choices. Compare saved resumes
+  from the Resumes collection or any resume's
   action menu. Compare highlights wording, inclusion, and order differences,
   grouped by career section with section and change-type filters and an All rows
   view. Appearance presets, empty-structure starters, duplication, and a
@@ -21,28 +41,45 @@ resumes, customize each resume, and generate PDFs in the browser.
 - Extensible content languages, one language per resume, and verified PDF output
   capabilities for English and Brazilian Portuguese. The interface is English.
 - Explicit Save/Cancel, workspace Undo/Redo, separate unsaved-draft recovery,
-  and JSON backups. Settings › Data lets you review a workspace replacement
-  and restore the one previous workspace.
-- Browser-based LaTeX compilation and PDF preview/download. Refresh is manual by
-  default. Enable **Refresh preview automatically after Save** in Settings ›
-  Editing & preview.
+  and JSON backups. Reopening an editor with stored edits offers **Show changes**,
+  **Continue editing**, **Discard changes**, and **Decide later**. Draft files and
+  the list of stored edits are under Settings › Data › **Draft recovery**.
+  **Import unsaved drafts** shows the filename in the result and puts the drafts
+  in recovery. In Settings › Data › Workspace, **Import workspace backup**
+  shows the selected filename for review before you confirm replacement.
+  After replacement, **Undo replacement** opens a review of the previous saved
+  workspace. The action stays available in Settings › Data › Workspace after a
+  reload while Verso has that copy. **Delete workspace data** starts fresh after
+  you type `DELETE` and removes unsaved drafts, recovery, history, and the previous
+  workspace. Use **Import workspace backup** to recover saved content from a file
+  after deletion. Guests clear only the workspace in this browser. Signed-in users
+  stay signed in, and their public PDF links, including pinned versions, stop working.
+- Browser-based LaTeX compilation and live PDF preview in Layout, Wording, and
+  Content & order. Finish an interaction or leave the text fields to preview the
+  open draft. Use **Update preview** to refresh immediately. On mobile, select
+  **PDF preview** to see the draft. Enable **Refresh preview automatically after
+  Save** in Settings › Editing & preview to refresh saved output in other views.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
   a navbar Appearance control.
   An interactive fictional example shows which parts of one career record two
-  independently tailored resumes use, with a static view for reduced motion and
-  separately authored English and Brazilian Portuguese examples. The workspace
-  lives at `/app` for guests and account owners. Deep links such as
-  `/app/settings/account` survive reload and sign-in.
+  independently tailored resumes use. The PDF languages folder opens to show
+  draggable papers labeled EN-US and PT-BR. The section text lists both
+  languages while the folder loads and if JavaScript is unavailable. The
+  welcome page respects reduced-motion preferences. The workspace lives at
+  `/app` for guests and account owners.
+  Deep links such as `/app/settings/account` survive reload and sign-in.
 - Guest workspaces stored in this browser. Optional GitHub/Google sign-in adds
   account storage and cross-device freshness checks. Sign-up is explicit; Settings ›
   Account shows which providers are connected, connects or disconnects them (keeping
   at least one), and permanently deletes the account. Configured accounts can
-  use **Publish PDF** in the preview to update a public latest link or publish a
+  use **Publish saved PDF** to review and update a public latest link or publish a
   pinned version. Settings › Public PDFs manages versions and automatic publishing.
 
 Saving, draft recovery, PDF generation, backups, and publication are separate
-operations. Unsaved text does not enter a generated PDF. Incomplete content can be
-saved; the preview's Issues list explains missing wording that blocks generation.
+operations. The preview labels unsaved PDFs and keeps the last readable version
+visible while updating. **Download saved PDF** and **Publish saved PDF** prepare
+the committed PDF on demand. Incomplete content can be saved. The preview’s
+**Issues** list links to fields that need attention for Save or PDF generation.
 
 ## Technology
 
@@ -182,12 +219,18 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   Guest content is imported into an account only through explicit reviewed replacement.
 - Workspace schema 2 and recovery format 1 are supported. Earlier development data,
   incomplete layout models, and old template identities are rejected without conversion,
-  silent resets, or reseeding. Workspace/backup files are capped at 4 MiB; recovery
+  silent resets, or reseeding. Backups that use internal names, link icon choices,
+  Languages, or test results cannot be opened by builds released before those
+  features. Workspace/backup files are capped at 4 MiB; recovery
   files at 32 MiB, with an 8-MiB draft limit and separate raw-salvage export for oversized drafts.
 - Layout uses the supported single-column template and bundled fonts. A style sample
   approximates appearance; the compiled PDF determines pagination. Unsupported
   content languages cannot generate PDFs. No PDF/UA, universal ATS, or Safari
   compatibility is claimed.
+- Deleting workspace data is permanent and is not undone by Undo or the previous
+  workspace. Backups and PDFs already downloaded remain with whoever has them.
+  Another signed-in device stops saving to the deleted workspace and clears its
+  local recovery for it when it next reconnects. Offline devices keep it until then.
 - Deleting an account is permanent: its workspace, previous workspace, connected
   sign-in methods, sessions, and public PDF links are removed. Download a backup first.
 - Public PDF links allow anyone holding the URL to download the published PDF.

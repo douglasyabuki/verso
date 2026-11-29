@@ -26,21 +26,38 @@ draft version/values, prepared request context, and the time each version was
 written (`updatedAt`). It schedules after 500 ms of inactivity with a 2-second
 maximum wait. Close-time flushing is best effort. Leaving a dirty form offers
 Cancel / Discard / Save; recovery exists for reloads, crashes, and closed tabs.
-Restoration opens an uncommitted draft, not a Save/history step, and is never
-automatic: opening a form with a stored draft for the same scope only offers
-Restore or Discard. Offer compare (Show changes or Preview), reconcile (Update to
-current, only when a Save outcome is unknown), discard (from the form or directly
-from Settings › Data, after confirmation), and export (Settings › Data, or inline
-when recovery could not be stored). Missing source records require explicit
-restore-as-new with valid references, or reconciliation/export, never attachment
-to an unrelated record. Retain original recovery separately until resolution.
+Opening an editor with stored edits brings up a recovery dialog before editing.
+**Continue editing** restores the reviewed version as unsaved work. **Decide
+later**, Escape, and close return to the parent view and leave recovery available
+on the next visit. **Discard changes** returns to the saved editor after
+confirmation, or to the relevant list when the item was never saved. Section
+entry order has its own recovery step when entering order editing or trying to
+move an entry. An entry form and entry order may each have pending edits.
 
-Unresolved drafts never expire automatically; export does not remove them. After
-confirmed Save or explicit Discard, remove the resolved draft version and any older
-stored version of the same draft ID (the resolved in-memory version is always the
-newest); never remove a newer stored version. Durable cleanup intents use the
-IndexedDB preferences store; retry failures on next load without deleting newer
-edits. Protect pending, uncertain,
+**Show changes** in the dialog and **Preview** in Settings compare the stored
+values with the draft's recorded starting values. They omit unchanged fields,
+edits reverted to their starting values, and newer saved changes from elsewhere.
+Lists match items by identity and summarize meaningful moves. The latest
+reverted values supersede any older stored edit. An empty comparison shows
+**No changes to restore**.
+
+Open **Draft recovery** in Settings › Data to manage stored drafts and import or
+export draft files. Export is also available from an editor when Verso could
+not store its edits. An unknown Save outcome still uses the existing **Update to
+current** or conflict reconciliation flow. Missing source records require an
+explicit restore-as-new with valid references, reconciliation, or export.
+Original recovery remains available until resolution.
+
+Unresolved drafts never expire automatically. Export keeps recovery available.
+When recovery storage is involved, Cancel confirms once IndexedDB records an
+intent for the exact draft ID and version. A discard from the recovery dialog
+checks the reviewed version in the same transaction as that intent. A newer
+stored version goes back to review. If storage fails to confirm, the dialog stays
+open and offers retry. Confirmed intents exclude resolved versions from
+discovery while physical removal is pending. **Recovery cleanup pending** offers a retry,
+and the next load also attempts cleanup. Removal after confirmed Save or Discard
+is limited to the resolved version and older versions of the same draft ID.
+Protect pending, uncertain,
 unacknowledged, and recovery-referenced receipts regardless of retention limits.
 Eligible completed receipts are kept for up to 30 days or 1,000 per workspace,
 whichever limit is reached first. If the device preference read fails, skip
@@ -88,9 +105,13 @@ starting its download or explicitly continuing without it. A failed download
 leaves confirmation gated until either choice succeeds. First replacement and
 restore each require confirmation without an export decision.
 
-Settings › Data offers **Restore previous workspace** when a retained workspace
-exists. After confirmed replacement, **Undo workspace replacement** opens that
-same review for the generation just created.
+After confirmed replacement, **Workspace replaced** offers **Undo replacement**.
+This opens the restore review for the generation just created. Settings › Data ›
+Workspace also offers **Undo replacement** while a retained copy exists, including
+after a reload. If the reviewed copy disappears or is superseded, Verso explains
+that it is unavailable and checks which actions are now available. Successful
+rollback shows **Previous workspace restored** and retains the workspace you just
+left as the new previous copy.
 
 This is **one previous workspace**, not version history. It does not expire
 automatically but remains subject to browser clearing/eviction. Recovery is separate
@@ -98,6 +119,47 @@ and survives replacement. Successful replacement/rollback increments generation,
 invalidates pending Saves/stale previews, and begins a new history generation.
 Device preferences survive. Recovery with missing source identities requires
 explicit restore-as-new/reconciliation rather than silent dropping.
+
+### Workspace data deletion
+
+Settings › Data › **Delete workspace data** is a dedicated operation, never a
+replacement: it keeps no previous workspace. After confirmation (typing `DELETE`),
+it permanently removes the active workspace's committed content, archived records,
+workspace settings, the one previous workspace, Undo/Redo history, open and stored
+drafts, recovery, prepared requests, receipts, and cleanup intents, and adopts a
+fresh `createCareerDocument()` workspace. Open drafts need no separate Save or
+Discard. Deleting unsaved work this way is the only exception to the
+unresolved-draft and protected-receipt retention rules. Device preferences, other
+owners' data, and files already downloaded remain. Use **Import workspace backup**
+in Settings › Data › Workspace to recover saved content from a file. Unsaved
+draft files can still be imported through **Draft recovery**.
+
+The fresh workspace gets a **new workspace ID** with revision and generation one
+higher than the deleted head. Only deletion changes a workspace ID: replacement and
+rollback keep it. A changed ID therefore proves the reviewed workspace is gone, and
+generation-ordered readers adopt the fresh head. The transaction rechecks the
+reviewed ID, revision, and generation; any change rejects it as `conflict` without
+writes. The confirmation then shows the updated workspace and requires `DELETE`
+again.
+
+Guests delete in one IndexedDB transaction over every `verso-local` store. It
+clears `previous`, `drafts`, `operations`, and `resolved-draft/*` keys, keeps
+`device-settings-v1`, and installs the fresh head. Accounts follow the
+[account deletion contract](accounts-and-public-pdfs.md#workspace-data-deletion).
+
+Stale work is fenced in four ways:
+
+- Recovery writes and prepared requests carry the workspace the writer observed.
+  Storage rejects them as `replaced` when the stored head names another workspace.
+- Queued writes from before a reset are dropped.
+- Saves, releases, and repeated deletions against the old ID fail their identity
+  checks.
+- Tabs learn of the reset from a `reset` notice, a rejected write, or a refresh.
+  They then drop their open drafts and history and open the fresh Overview.
+
+Deletion discards nothing before storage confirms it. Before sending, the
+controller stores the latest typing. If the deletion fails, conflicts, or stays
+unresolved, open drafts remain and recovery resumes.
 
 ### Validation boundaries
 
@@ -121,7 +183,7 @@ discards a draft. Keep the downloaded files until restoration and an explicit
 Save have succeeded.
 
 Normal `verso.recovery` format-1 files are independently importable through
-Settings › Data. Files are limited to 32 MiB, with each draft limited to 8 MiB
+Settings › Data › **Draft recovery**. Files are limited to 32 MiB, with each draft limited to 8 MiB
 including its baseline and metadata. Larger collections are split into normal
 files. Versioned manifest pages list filenames and draft IDs/versions; a filename
 can appear on multiple manifest pages with disjoint draft lists. Manifests are
@@ -244,6 +306,27 @@ written before it existed still import; such drafts display "time unknown". Exac
 separate; malformed field values are preserved for editing. Layout/library drafts
 use the existing scheduling, immutable operation IDs, resolved-version cleanup,
 comparison/reconciliation, and non-expiring unresolved retention contracts.
+
+Schema 2 also accepts these optional members, with no envelope or template
+version change:
+
+- link `name` and `icon`;
+- achievement `name`;
+- language-entry `evidence`;
+- selection `evidenceIds`;
+- the `languages` section kind;
+- a certification `score` field. Older certifications without it remain valid.
+
+Opening or importing never adds them. Older builds reject files that contain them,
+and no conversion is provided.
+
+`language-evidence/<certificationId>` holds one prepared composite request: the
+language entry ID, target certifications section, preallocated attachment ID, and
+the new certification entry. Commit requires a saved language and an active
+certifications section, then creates both records together. Retries keep the same
+IDs. Undo archives the certification and its attachment. Redo restores them only
+if the certification is unchanged. Recovery keeps the request uncommitted, like
+other drafts.
 
 `starter-create/<resumeId>` holds one prepared composite request: the new resume,
 missing empty sections with preallocated IDs, and reviewed metadata for reused

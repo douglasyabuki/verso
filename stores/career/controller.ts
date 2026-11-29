@@ -24,7 +24,11 @@ import {
   AccountSync,
   type AccountSyncReason,
 } from "@/stores/career/account-sync";
-import type { CareerBackend } from "@/stores/career/backend";
+import type {
+  CareerBackend,
+  WorkspaceIdentity,
+  WorkspaceResetOutcome,
+} from "@/stores/career/backend";
 import {
   type CareerHead,
   CareerStorageError,
@@ -68,7 +72,31 @@ type TabMessage =
       revision: number;
       generation: number;
     }
-  | { type: "replaced" };
+  | { type: "replaced" | "reset" | "recovery" };
+
+/** Account deletion work this tab still has to resolve or finish. */
+export type WorkspaceDeletionStatus =
+  /** The reviewed workspace still exists and the attempt could still commit, or the server did not answer. */
+  | {
+      kind: "pending";
+      reason: "unconfirmed" | "offline";
+      operationId: string;
+    }
+  /** The server deleted the workspace; this browser's local copy still needs clearing. */
+  | { kind: "cleanup-pending"; operationId: string };
+
+/** Outcome of a workspace data deletion command, for the confirmation dialog. */
+export type WorkspaceDeletionResult =
+  | {
+      ok: true;
+      by: "this-request" | "another-request" | "unknown";
+      cleanup: "complete" | "pending";
+    }
+  | {
+      ok: false;
+      reason: SaveFailureReason | "pending" | "cancelled";
+      message: string;
+    };
 
 /** Where a refresh reads committed state: this browser (cached account head or
  * guest IndexedDB, no network) or a conditional server check (accounts). */
@@ -88,6 +116,13 @@ async function sha256(text: string): Promise<string> {
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 }
+export type DiscardResult =
+  | { kind: "discarded"; draftId: string; draftVersion: number }
+  | { kind: "refused" }
+  | { kind: "unconfirmed"; message: string };
+
+export type RecoveryDiscardResult = "discarded" | "changed" | "unconfirmed";
+
 export type CareerState = {
   preferences: DevicePreferences;
   preferenceStatus: string;
@@ -98,6 +133,7 @@ export type CareerState = {
   orderError: string;
   orderRecoveryStatus: string;
   recovery: CareerDraft[];
+  recoveryCleanupPending: boolean;
   error: string;
   /** Toolbar text derived from saveStatus; kept for display only. */
   status: string;
@@ -113,6 +149,14 @@ export type CareerState = {
   undoCount: number;
   redoCount: number;
   historyBoundary: boolean;
+  /** Unresolved account deletion or pending local cleanup; null when none. */
+  workspaceDeletion: WorkspaceDeletionStatus | null;
+  /** Set when this tab adopted a fresh workspace after deletion here or elsewhere. */
+  workspaceReset: {
+    source: "here" | "elsewhere";
+    at: number;
+    workspaceId: string;
+  } | null;
 };
 
 /** Own one tab's committed content, independent form/order drafts, recovery scheduling, and bounded workspace history.
@@ -129,6 +173,7 @@ export class CareerController {
     orderError: "",
     orderRecoveryStatus: "",
     recovery: [],
+    recoveryCleanupPending: false,
     error: "",
     status: describeSaveStatus({ kind: "opening" }),
     saveStatus: { kind: "opening" },
@@ -140,8 +185,14 @@ export class CareerController {
     undoCount: 0,
     redoCount: 0,
     historyBoundary: false,
+    workspaceDeletion: null,
+    workspaceReset: null,
   };
   private listeners = new Set<() => void>();
+  /** Incremented when this tab adopts a fresh workspace; queued recovery writes from before are dropped. */
+  private workspaceEpoch = 0;
+  /** True while a deletion is sent or resolved; recovery writes wait and resume on failure. */
+  private deletionInFlight = false;
   private storage: CareerBackend | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private maxTimer: ReturnType<typeof setTimeout> | undefined;
@@ -150,12 +201,16 @@ export class CareerController {
   private redo: Step[] = [];
   private committedIds = new Set<string>();
   private pristineDraftIds = new Set<string>();
+  private pendingRecovery: Partial<Record<CareerDraftTarget, CareerDraft>> = {};
+  private recoveryRead = 0;
   private disposed = false;
+  private closing: Promise<void> | null = null;
   private lifecycle = 0;
   private session = false;
   private refreshPending = false;
   private accountSync: AccountSync | null = null;
   private writeChain: Promise<void> = Promise.resolve();
+  private recoveryRemovals = new Set<Promise<boolean>>();
   private pendingHistory: {
     direction: "undo" | "redo";
     step: Step;
@@ -216,14 +271,42 @@ export class CareerController {
    * @example await this.maintain()
    */
   private async maintain(): Promise<void> {
+    if (!(await this.retryRecoveryCleanup())) return;
     try {
-      await this.storage?.retryDraftCleanup();
       if (this.preferencesLoaded) await this.storage?.pruneCompleted();
     } catch (error) {
       this.publish({
         error: `Storage maintenance needs retry. ${String(error)}`,
       });
     }
+  }
+
+  /** Retry only previously confirmed, version-specific recovery removals.
+   * @returns True when all pending intents are cleaned up.
+   * @example await controller.retryRecoveryCleanup()
+   */
+  async retryRecoveryCleanup(): Promise<boolean> {
+    try {
+      await this.storage?.retryDraftCleanup();
+      this.publish({ recoveryCleanupPending: false });
+      return true;
+    } catch {
+      this.publish({ recoveryCleanupPending: true });
+      return false;
+    }
+  }
+
+  /** Observe a confirmed discard's physical cleanup through disposal.
+   * @param finished True after removal, false when the durable intent needs retry.
+   * @returns No value.
+   * @example this.watchRecoveryCleanup(removal.finished)
+   */
+  private watchRecoveryCleanup(finished: Promise<boolean>): void {
+    this.recoveryRemovals.add(finished);
+    void finished.then((removed) => {
+      this.recoveryRemovals.delete(finished);
+      if (!removed) this.publish({ recoveryCleanupPending: true });
+    });
   }
 
   /** Merge durable drafts with interrupted receipt requests without hiding newer edits.
@@ -245,6 +328,14 @@ export class CareerController {
    * @example controller.getSnapshot()
    */
   getSnapshot = (): CareerState => this.state;
+
+  /** Report whether a form has stored or edited values without comparing its payload.
+   * @param draft Open form version.
+   * @returns True once the form has been edited or restored.
+   * @example controller.hasPreviewDraft(state.draft)
+   */
+  hasPreviewDraft = (draft: CareerDraft | null) =>
+    Boolean(draft && !this.pristineDraftIds.has(draft.draftId));
 
   /** Subscribe to controller state changes.
    * @param listener Callback invoked after publication.
@@ -374,6 +465,11 @@ export class CareerController {
     this.disposed = false;
     const lifecycle = ++this.lifecycle;
     try {
+      if (this.closing) {
+        await this.closing;
+        if (this.disposed || lifecycle !== this.lifecycle) return;
+        this.closing = null;
+      }
       const storage: CareerBackend = await (
         this.options.openBackend ?? openCareerStorage
       )();
@@ -445,7 +541,10 @@ export class CareerController {
           : { kind: "saved", revision: head.revision },
       });
       this.accountSync?.start(offlineStart ? undefined : Date.now());
-      if (!offlineStart) await this.reconcilePending();
+      if (!offlineStart) {
+        await this.resolvePendingDeletions();
+        await this.reconcilePending();
+      }
     } catch (error) {
       if (this.disposed || lifecycle !== this.lifecycle) return;
       if (!this.state.head) {
@@ -487,6 +586,10 @@ export class CareerController {
    */
   private receive(data: unknown): void {
     const message = data as Partial<TabMessage> | null;
+    if (message?.type === "recovery") {
+      void this.reloadRecovery();
+      return;
+    }
     if (
       message &&
       (message.type === "saved" || message.type === "checked") &&
@@ -512,9 +615,11 @@ export class CareerController {
   private announce(type: TabMessage["type"], at = Date.now()): void {
     const head = this.state.head;
     const message: TabMessage =
-      type === "replaced" || !head
-        ? { type: "replaced" }
-        : { type, at, revision: head.revision, generation: head.generation };
+      type === "recovery"
+        ? { type }
+        : type === "replaced" || type === "reset" || !head
+          ? { type: type === "reset" ? "reset" : "replaced" }
+          : { type, at, revision: head.revision, generation: head.generation };
     try {
       this.channel?.postMessage(message);
     } catch {}
@@ -532,6 +637,7 @@ export class CareerController {
       if (reason === "focus" || reason === "visible") await this.refresh();
       return;
     }
+    if (reason === "focus" || reason === "visible") await this.reloadRecovery();
     await this.accountSync.request(reason);
     if (reason === "online") await this.reconcilePending();
   }
@@ -554,6 +660,13 @@ export class CareerController {
     if (!storage.check || !known) return storage.load();
     if (source === "local") {
       const cached = await storage.cachedHead?.();
+      // A server-confirmed fresh workspace cached by another tab after deletion.
+      if (
+        cached &&
+        cached.workspaceId !== known.workspaceId &&
+        cached.generation > known.generation
+      )
+        return cached;
       if (cached && cached.workspaceId === known.workspaceId) {
         if (
           cached.generation === known.generation &&
@@ -589,11 +702,23 @@ export class CareerController {
     try {
       const head = await this.readHead(source);
       if (this.disposed) return false;
+      await this.reloadRecovery();
+      if (this.disposed) return false;
       if (!head) {
         if (this.state.saveStatus.kind === "offline-cached" && this.state.head)
           this.publish({
             saveStatus: { kind: "saved", revision: this.state.head.revision },
           });
+        return true;
+      }
+      // Only deletion changes the workspace ID: this tab's drafts, history, and
+      // pending work belong to deleted data and must not reach the fresh workspace.
+      if (
+        this.state.head &&
+        head.workspaceId !== this.state.head.workspaceId &&
+        head.generation > this.state.head.generation
+      ) {
+        await this.adoptFreshWorkspace(head, "elsewhere");
         return true;
       }
       if (
@@ -615,7 +740,6 @@ export class CareerController {
       }
       this.publish({
         head,
-        recovery: await this.readRecovery(),
         ...(advanced
           ? {
               saveStatus: { kind: "remote-update", revision: head.revision },
@@ -722,12 +846,25 @@ export class CareerController {
   /** Start a clean editing scope; callers must resolve an existing dirty scope first.
    * @param scope Existing scope path.
    * @param target Independent form or section entry-order lane (default form).
+   * @param refreshPristine Reread the saved values after a stored draft was discarded.
    * @returns {void} Opens an uncommitted draft without history or committed writes.
    * @example controller.open("profile")
    */
-  open(scope: string, target: CareerDraftTarget = "form"): void {
+  open(
+    scope: string,
+    target: CareerDraftTarget = "form",
+    refreshPristine = false,
+  ): void {
     const head = this.state.head;
-    if (!head || this.draftFor(target)) return;
+    const current = this.draftFor(target);
+    if (
+      !head ||
+      (current &&
+        (!refreshPristine ||
+          current.scope !== scope ||
+          !this.pristineDraftIds.has(current.draftId)))
+    )
+      return;
     if (target === "order" && !scope.startsWith("entries/")) {
       this.publishFor(target, {
         error: "Entry-order drafts require an entries scope.",
@@ -741,6 +878,7 @@ export class CareerController {
       });
       return;
     }
+    if (current) this.pristineDraftIds.delete(current.draftId);
     const draftId = crypto.randomUUID();
     this.pristineDraftIds.add(draftId);
     this.publishFor(target, {
@@ -777,14 +915,16 @@ export class CareerController {
     )
       values = { ...values, defaults: layoutDefaults(draft.baseline) };
     this.pristineDraftIds.delete(draft.draftId);
+    const changed = {
+      ...draft,
+      draftVersion: draft.draftVersion + 1,
+      values: structuredClone(values),
+      operationId: undefined,
+      fingerprint: undefined,
+    };
+    this.pendingRecovery[target] = changed;
     this.publishFor(target, {
-      draft: {
-        ...draft,
-        draftVersion: draft.draftVersion + 1,
-        values: structuredClone(values),
-        operationId: undefined,
-        fingerprint: undefined,
-      },
+      draft: changed,
       recoveryStatus: "Recovery pending · workspace not saved",
       error: "",
     });
@@ -818,23 +958,40 @@ export class CareerController {
     clearTimeout(this.maxTimer);
     this.timer = undefined;
     this.maxTimer = undefined;
+    // A deletion in flight resumes recovery when it fails; edits stay in memory meanwhile.
+    if (this.deletionInFlight) return;
     const captured = (["form", "order"] as const).flatMap((target) => {
       const draft = this.draftFor(target);
-      return draft && this.isDirty(target) ? [{ target, draft }] : [];
+      const pending = this.pendingRecovery[target];
+      return draft &&
+        pending?.draftId === draft.draftId &&
+        pending.draftVersion === draft.draftVersion
+        ? [{ target, draft, pending }]
+        : [];
     });
+    // The writer's observed workspace fences writes from before a deletion.
+    const workspaceId = this.state.head?.workspaceId;
+    const epoch = this.workspaceEpoch;
     const write = async () => {
-      for (const { target, draft } of captured) {
+      for (const { target, draft, pending } of captured) {
         // A queued flush must not resurrect a draft resolved before its turn.
-        if (this.draftFor(target)?.draftId !== draft.draftId) continue;
+        if (
+          epoch !== this.workspaceEpoch ||
+          this.draftFor(target)?.draftId !== draft.draftId
+        )
+          continue;
         try {
-          if (!this.storage)
+          if (!this.storage || !workspaceId)
             throw new Error(
               "Browser storage unavailable. Newer edits have no durable recovery; export recovery and keep this tab open.",
             );
-          await this.storage.writeDraft({
-            ...draft,
-            updatedAt: new Date().toISOString(),
-          });
+          await this.storage.writeDraft(
+            { ...draft, updatedAt: new Date().toISOString() },
+            workspaceId,
+          );
+          if (this.pendingRecovery[target] === pending)
+            delete this.pendingRecovery[target];
+          this.announce("recovery");
           const current = this.draftFor(target);
           if (
             current?.draftVersion === draft.draftVersion &&
@@ -844,6 +1001,11 @@ export class CareerController {
               recoveryStatus: `Recovery stored \u00b7 draft ${draft.draftVersion} \u00b7 workspace not saved`,
             });
         } catch (error) {
+          // Another tab deleted this workspace's data: adopt the fresh workspace.
+          if (saveFailureReason(error) === "replaced") {
+            void this.refresh("local");
+            continue;
+          }
           this.publishFor(target, {
             error: String(error),
             recoveryStatus:
@@ -856,68 +1018,79 @@ export class CareerController {
     await this.writeChain;
   }
 
-  /** Cancel/Discard one form and conditionally remove its exact recovery version.
+  /** Resolve the exact open draft, then clean up its recovery independently.
    * @param target Only this lane is discarded (default form).
-   * @returns {Promise<void>} Completed discard, or rejection retaining the draft when cleanup fails.
-   * @example await controller.cancel()
+   * @returns Confirmation for the resolved version, or a retained/refused outcome.
+   * @example const result = await controller.cancel()
    */
-  async cancel(target: CareerDraftTarget = "form"): Promise<void> {
+  async cancel(target: CareerDraftTarget = "form"): Promise<DiscardResult> {
     const draft = this.draftFor(target);
-    if (!draft || this.state.saving) return;
-    // A locally opened, never-edited form has no recovery write to resolve.
-    // Avoid toggling the entire list's saving state and writing cleanup intents
-    // while navigating between pristine entry forms.
-    if (this.pristineDraftIds.delete(draft.draftId)) {
-      this.publishFor(target, { draft: null, error: "", recoveryStatus: "" });
-      return;
+    if (!draft || this.state.saving) return { kind: "refused" };
+    const { draftId, draftVersion } = draft;
+    const resolved = { kind: "discarded", draftId, draftVersion } as const;
+    const close = () => {
+      const current = this.draftFor(target);
+      if (current?.draftId !== draftId || current.draftVersion !== draftVersion)
+        return false;
+      delete this.pendingRecovery[target];
+      this.recoveryRead++;
+      this.publishFor(target, {
+        draft: null,
+        error: "",
+        recoveryStatus: "",
+        recovery: this.state.recovery.filter(
+          (item) =>
+            item.draftId !== draftId || item.draftVersion > draftVersion,
+        ),
+      });
+      return true;
+    };
+    if (this.pristineDraftIds.delete(draftId)) {
+      close();
+      return resolved;
     }
     clearTimeout(this.timer);
     clearTimeout(this.maxTimer);
     this.timer = undefined;
     this.maxTimer = undefined;
     this.publish({ saving: true });
-    const cleanup = this.writeChain.then(async () => {
-      try {
-        if (this.storage)
-          await this.storage.discardDraft(
-            draft.draftId,
-            draft.draftVersion,
-            draft.operationId,
-          );
-        const current = this.draftFor(target);
-        if (
-          current?.draftId !== draft.draftId ||
-          current.draftVersion !== draft.draftVersion
-        )
-          throw new Error(
-            "Newer edits were retained. Review them before discarding again.",
-          );
-        this.publishFor(target, {
-          draft: null,
-          error: "",
-          recoveryStatus: "",
-          recovery: this.state.recovery.filter(
-            (item) => item.draftId !== draft.draftId,
-          ),
-        });
-      } catch (error) {
-        this.publishFor(target, {
-          error: `Discard cleanup failed; draft retained. ${String(error)}`,
-        });
-        throw error;
-      } finally {
-        this.publish({ saving: false });
-        clearTimeout(this.timer);
-        this.timer = undefined;
-        if (this.hasUnsavedChanges() && !this.disposed)
-          this.timer = setTimeout(() => {
-            void this.flushRecovery();
-          }, 500);
-      }
-    });
-    // Future recovery writes must run after cleanup, including when cleanup fails.
-    this.writeChain = cleanup.catch(() => {});
-    await cleanup;
+    const confirmation = this.writeChain.then(
+      async (): Promise<DiscardResult> => {
+        try {
+          const cleanup = this.storage
+            ? await this.storage.confirmDraftDiscard(
+                draftId,
+                draftVersion,
+                draft.operationId,
+              )
+            : null;
+          if (cleanup) {
+            this.watchRecoveryCleanup(cleanup.finished);
+            this.announce("recovery");
+          }
+          if (close()) return resolved;
+          this.publishFor(target, {
+            error:
+              "Newer edits were retained. Review them before discarding again.",
+          });
+          return { kind: "refused" };
+        } catch (error) {
+          const message = `Discard unconfirmed; draft retained. ${String(error)}`;
+          this.publishFor(target, { error: message });
+          return { kind: "unconfirmed", message };
+        } finally {
+          this.publish({ saving: false });
+          clearTimeout(this.timer);
+          this.timer = undefined;
+          if (this.hasUnsavedChanges() && !this.disposed)
+            this.timer = setTimeout(() => {
+              void this.flushRecovery();
+            }, 500);
+        }
+      },
+    );
+    this.writeChain = confirmation.then(() => {});
+    return confirmation;
   }
 
   /** Save one scope as one atomic history step, retrying the same immutable operation after an uncertain response.
@@ -934,8 +1107,7 @@ export class CareerController {
     const head = this.state.head;
     if (!draft || !head || this.state.saving) return false;
     if (!this.isDirty(target)) {
-      await this.cancel(target);
-      return true;
+      return (await this.cancel(target)).kind === "discarded";
     }
     this.publishFor(target, {
       saving: true,
@@ -980,11 +1152,15 @@ export class CareerController {
             "Durable Save unavailable. Export recovery or explicitly choose Save in this tab only.",
           );
         await this.flushRecovery();
-        await this.storage.writeDraft({
-          ...captured,
-          updatedAt: new Date().toISOString(),
-        });
-        await this.storage.prepare(request, !draft.operationId);
+        await this.storage.writeDraft(
+          { ...captured, updatedAt: new Date().toISOString() },
+          head.workspaceId,
+        );
+        await this.storage.prepare(
+          request,
+          !draft.operationId,
+          head.workspaceId,
+        );
         next = await this.storage.commit(operationId);
         try {
           await this.storage.acknowledge(operationId);
@@ -1001,6 +1177,7 @@ export class CareerController {
           before = { ...(before as object), defaults: layoutDefaults(before) };
         const after = structuredClone(
           draft.scope.startsWith("starter-create/") ||
+            draft.scope.startsWith("language-evidence/") ||
             draft.scope.startsWith("resume-layout/")
             ? readScope(next.document, draft.scope)
             : draft.values,
@@ -1034,9 +1211,12 @@ export class CareerController {
           typeof before === "object" &&
           typeof after === "object"
         ) {
-          for (const key of ["links", "achievements"] as const) {
-            const oldItems = (before as Record<string, unknown>)[key];
+          for (const key of ["links", "achievements", "evidence"] as const) {
             const newItems = (after as Record<string, unknown>)[key];
+            // Evidence is optional; an absent baseline list means no attachments.
+            const oldItems =
+              (before as Record<string, unknown>)[key] ??
+              (key === "evidence" && Array.isArray(newItems) ? [] : undefined);
             if (Array.isArray(oldItems) && Array.isArray(newItems))
               (before as Record<string, unknown>)[key] = [
                 ...oldItems,
@@ -1228,19 +1408,22 @@ export class CareerController {
       else {
         if (!this.storage) throw new Error("Storage unavailable.");
         this.pendingHistory = { direction, step, request };
-        await this.storage.writeDraft({
-          draftId: request.draftId!,
-          draftVersion: 1,
-          workspaceId: request.workspaceId,
-          generation: request.generation,
-          baselineRevision: request.baselineRevision ?? head.revision,
-          scope: request.scope,
-          baseline: request.baseline,
-          values: request.values,
-          operationId: request.id,
-          fingerprint: request.fingerprint,
-        });
-        await this.storage.prepare(request, !retry);
+        await this.storage.writeDraft(
+          {
+            draftId: request.draftId!,
+            draftVersion: 1,
+            workspaceId: request.workspaceId,
+            generation: request.generation,
+            baselineRevision: request.baselineRevision ?? head.revision,
+            scope: request.scope,
+            baseline: request.baseline,
+            values: request.values,
+            operationId: request.id,
+            fingerprint: request.fingerprint,
+          },
+          head.workspaceId,
+        );
+        await this.storage.prepare(request, !retry, head.workspaceId);
         next = await this.storage.commit(request.id);
         try {
           await this.storage.acknowledge(request.id);
@@ -1280,53 +1463,82 @@ export class CareerController {
 
   /** Restore an explicit recovery record as an uncommitted draft, retaining both versions on conflict.
    * @param draft Selected durable/imported draft.
-   * @returns {void} Opens recovery without a history step or committed mutation.
+   * @param replacePristine Allow a recovery dialog to replace the untouched editor for this scope.
+   * @returns True when recovery opens without a history step or committed mutation.
    * @example controller.restore(draft)
    */
-  restore(draft: CareerDraft): void {
+  restore(draft: CareerDraft, replacePristine = false): boolean {
     const target = draft.scope.startsWith("entries/") ? "order" : "form";
-    if (this.draftFor(target)) return;
+    const current = this.draftFor(target);
+    if (this.state.saving) return false;
+    if (
+      current &&
+      (!replacePristine ||
+        (current.scope !== draft.scope &&
+          !(
+            current.scope.startsWith("resume-content/") &&
+            draft.scope ===
+              current.scope.replace(/^resume-content\//, "selection/")
+          )) ||
+        !this.pristineDraftIds.delete(current.draftId))
+    )
+      return false;
     this.publishFor(target, {
       draft: structuredClone(draft),
-      // Forms explain a restored draft with their own notice; entry order has none.
-      error:
-        target === "order"
-          ? "Recovered entry order. Review the pending order before Save."
-          : "",
+      error: "",
       recoveryStatus: "Recovered uncommitted draft",
     });
+    return true;
   }
 
   /** Explicitly discard one listed recovery record without opening it.
-   * @param draft Unresolved recovery entry chosen from the recovery list; open form/order drafts use Cancel/Discard instead.
-   * @returns {Promise<boolean>} True after its version (and older stored versions) were removed; false when refused or cleanup failed, retaining the record.
+   * @param draft Unresolved recovery entry chosen from the recovery list.
+   * @returns Durable confirmation, a changed version to review again, or an unconfirmed intent.
    * @example await controller.discardRecovery(state.recovery[0])
    */
-  async discardRecovery(draft: CareerDraft): Promise<boolean> {
+  async discardRecovery(draft: CareerDraft): Promise<RecoveryDiscardResult> {
+    const storage = this.storage;
     if (
-      !this.storage ||
+      !storage ||
       this.state.saving ||
       this.state.draft?.draftId === draft.draftId ||
       this.state.orderDraft?.draftId === draft.draftId
     )
-      return false;
-    const cleanup = this.writeChain.then(async () => {
-      await this.storage!.discardDraft(
-        draft.draftId,
-        draft.draftVersion,
-        draft.operationId,
-      );
-      this.publish({ recovery: await this.readRecovery() });
-    });
-    this.writeChain = cleanup.catch(() => {});
+      return "unconfirmed";
+    this.publish({ saving: true });
+    const confirmation = this.writeChain.then(
+      async (): Promise<RecoveryDiscardResult> => {
+        try {
+          const cleanup = await storage.confirmDraftDiscard(
+            draft.draftId,
+            draft.draftVersion,
+            draft.operationId,
+            draft,
+          );
+          this.watchRecoveryCleanup(cleanup.finished);
+        } catch (error) {
+          if (saveFailureReason(error) === "conflict")
+            return (await this.reloadRecovery()) ? "changed" : "unconfirmed";
+          return "unconfirmed";
+        }
+        this.recoveryRead++;
+        this.publish({
+          recovery: this.state.recovery.filter(
+            (item) =>
+              item.draftId !== draft.draftId ||
+              item.draftVersion > draft.draftVersion,
+          ),
+        });
+        this.announce("recovery");
+        return "discarded";
+      },
+    );
+    this.writeChain = confirmation.then(() => {});
     try {
-      await cleanup;
-      return true;
-    } catch (error) {
-      this.publish({
-        error: `Discard cleanup failed; recovery retained. ${String(error)}`,
-      });
-      return false;
+      return await confirmation;
+    } finally {
+      this.publish({ saving: false });
+      if (this.refreshPending) void this.refresh();
     }
   }
 
@@ -1356,17 +1568,19 @@ export class CareerController {
       });
       return false;
     }
+    const changed = {
+      ...draft,
+      workspaceId: head.workspaceId,
+      baseline: structuredClone(baseline),
+      baselineRevision: head.revision,
+      generation: head.generation,
+      operationId: undefined,
+      fingerprint: undefined,
+      draftVersion: draft.draftVersion + 1,
+    };
+    this.pendingRecovery[target] = changed;
     this.publishFor(target, {
-      draft: {
-        ...draft,
-        workspaceId: head.workspaceId,
-        baseline: structuredClone(baseline),
-        baselineRevision: head.revision,
-        generation: head.generation,
-        operationId: undefined,
-        fingerprint: undefined,
-        draftVersion: draft.draftVersion + 1,
-      },
+      draft: changed,
       error: "Reconciled draft · review and Save to commit.",
     });
     void this.flushRecovery();
@@ -1392,19 +1606,21 @@ export class CareerController {
     const scope = `new-entry/${sectionId}/${entry.id}`;
     const baseline = readScope(head.document, scope);
     if (baseline !== null) return;
+    const changed = {
+      ...draft,
+      scope,
+      workspaceId: head.workspaceId,
+      baseline,
+      values: entry,
+      baselineRevision: head.revision,
+      generation: head.generation,
+      operationId: undefined,
+      fingerprint: undefined,
+      draftVersion: draft.draftVersion + 1,
+    };
+    this.pendingRecovery.form = changed;
     this.publish({
-      draft: {
-        ...draft,
-        scope,
-        workspaceId: head.workspaceId,
-        baseline,
-        values: entry,
-        baselineRevision: head.revision,
-        generation: head.generation,
-        operationId: undefined,
-        fingerprint: undefined,
-        draftVersion: draft.draftVersion + 1,
-      },
+      draft: changed,
       error: "Restored as new · review and Save to commit.",
     });
     void this.flushRecovery();
@@ -1460,25 +1676,27 @@ export class CareerController {
       applyScope(head.document, `resume/${created.id}`, resume);
       await this.flushRecovery();
       if (this.state.draft !== draft) return false;
+      const changed: CareerDraft = {
+        ...draft,
+        draftId: crypto.randomUUID(),
+        draftVersion: 1,
+        workspaceId: head.workspaceId,
+        generation: head.generation,
+        baselineRevision: head.revision,
+        scope: `resume/${created.id}`,
+        baseline: null,
+        values: resume,
+        operationId: undefined,
+        fingerprint: undefined,
+      };
+      this.pendingRecovery.form = changed;
       this.publish({
         recovery: this.state.recovery.some(
           (item) => item.draftId === draft.draftId,
         )
           ? this.state.recovery
           : [...this.state.recovery, structuredClone(draft)],
-        draft: {
-          ...draft,
-          draftId: crypto.randomUUID(),
-          draftVersion: 1,
-          workspaceId: head.workspaceId,
-          generation: head.generation,
-          baselineRevision: head.revision,
-          scope: `resume/${created.id}`,
-          baseline: null,
-          values: resume,
-          operationId: undefined,
-          fingerprint: undefined,
-        },
+        draft: changed,
         error:
           "Restored as a new resume draft. Review and Save; original recovery is retained separately.",
       });
@@ -1549,6 +1767,230 @@ export class CareerController {
     }
   }
 
+  /** Permanently delete the reviewed workspace's data and adopt a fresh workspace.
+   * Deletes committed content, the previous workspace, history, open and stored drafts,
+   * recovery, and receipts (and, for accounts, public PDFs). Open drafts are allowed: they
+   * are part of what the user confirmed deleting. Nothing is discarded until storage
+   * confirms the deletion; on failure the drafts stay open and recovery resumes.
+   * @param reviewed Workspace identity and revision shown in the confirmation.
+   * @returns Deleted outcome, or a failure the dialog shows: `conflict` (the workspace changed since review; state is refreshed), `pending` (account outcome unresolved), or another Save failure reason.
+   * @example await controller.deleteWorkspaceData(state.head)
+   */
+  async deleteWorkspaceData(
+    reviewed: WorkspaceIdentity,
+  ): Promise<WorkspaceDeletionResult> {
+    const storage = this.storage;
+    if (
+      !storage ||
+      this.session ||
+      !this.state.durable ||
+      this.state.workspaceDeletion?.kind === "pending"
+    )
+      return {
+        ok: false,
+        reason: "invalid",
+        message: this.state.workspaceDeletion
+          ? "Resolve the earlier deletion attempt first."
+          : "Durable saving must be available before deleting workspace data.",
+      };
+    return this.runDeletion(() => storage.resetWorkspace(reviewed));
+  }
+
+  /** Re-read stored recovery, including drafts other tabs stored, without restoring any.
+   * @returns The stored drafts, or null when a read fails and the current list is kept.
+   * @example await controller.reloadRecovery()
+   */
+  async reloadRecovery(): Promise<CareerDraft[] | null> {
+    const read = ++this.recoveryRead;
+    const recovery = await this.readRecovery().catch(() => undefined);
+    if (recovery && read === this.recoveryRead && !this.disposed)
+      this.publish({ recovery });
+    return recovery ?? null;
+  }
+
+  /** Account only: resolve an unconfirmed deletion attempt from server state and its receipt.
+   * Also retries this browser's cleanup after a confirmed deletion. Never resends the attempt.
+   * @param operationId Attempt from `workspaceDeletion`.
+   * @returns Outcome as for `deleteWorkspaceData`.
+   * @example await controller.resolveWorkspaceDeletion(id)
+   */
+  async resolveWorkspaceDeletion(
+    operationId: string,
+  ): Promise<WorkspaceDeletionResult> {
+    const storage = this.storage;
+    if (!storage?.resolveReset)
+      return { ok: false, reason: "invalid", message: "Nothing to resolve." };
+    return this.runDeletion(() => storage.resolveReset!(operationId));
+  }
+
+  /** Account only: resend the same deletion attempt (same operation ID and reviewed identity).
+   * @param operationId Attempt from `workspaceDeletion`.
+   * @returns Outcome as for `deleteWorkspaceData`; a changed workspace rejects without deleting.
+   * @example await controller.retryWorkspaceDeletion(id)
+   */
+  async retryWorkspaceDeletion(
+    operationId: string,
+  ): Promise<WorkspaceDeletionResult> {
+    const storage = this.storage;
+    if (!storage?.retryReset)
+      return { ok: false, reason: "invalid", message: "Nothing to retry." };
+    return this.runDeletion(() => storage.retryReset!(operationId));
+  }
+
+  /** Account only: keep the workspace by cancelling the attempt on the server.
+   * Serialized with the attempt under the owner lock; if the attempt already committed,
+   * the deletion is reported and adopted instead.
+   * @param operationId Attempt from `workspaceDeletion`.
+   * @returns `cancelled`, a deleted outcome, or `pending` when the server did not answer.
+   * @example await controller.cancelWorkspaceDeletion(id)
+   */
+  async cancelWorkspaceDeletion(
+    operationId: string,
+  ): Promise<WorkspaceDeletionResult> {
+    const storage = this.storage;
+    if (!storage?.cancelReset)
+      return { ok: false, reason: "invalid", message: "Nothing to cancel." };
+    return this.runDeletion(() => storage.cancelReset!(operationId));
+  }
+
+  /** Run one deletion step with Saves blocked, then apply its outcome.
+   * @param work Storage call producing the outcome.
+   * @returns Dialog result; drafts and recovery resume whenever nothing was deleted.
+   * @example await this.runDeletion(() => storage.resetWorkspace(reviewed))
+   */
+  private async runDeletion(
+    work: () => Promise<WorkspaceResetOutcome>,
+  ): Promise<WorkspaceDeletionResult> {
+    if (this.state.saving || this.deletionInFlight)
+      return {
+        ok: false,
+        reason: "invalid",
+        message: "Wait for the current Save to finish, then try again.",
+      };
+    this.publish({ saving: true });
+    try {
+      // Store the latest typing first, so a failed deletion keeps it after reload.
+      await this.flushRecovery();
+      this.deletionInFlight = true;
+      const outcome = await work();
+      if (outcome.status === "deleted") {
+        await this.adoptFreshWorkspace(outcome.head, "here");
+        this.publish({
+          workspaceDeletion:
+            outcome.cleanup === "pending" && outcome.operationId
+              ? { kind: "cleanup-pending", operationId: outcome.operationId }
+              : null,
+        });
+        this.announce("reset");
+        return { ok: true, by: outcome.by, cleanup: outcome.cleanup };
+      }
+      if (outcome.status === "pending") {
+        this.publish({
+          workspaceDeletion: {
+            kind: "pending",
+            reason: outcome.reason,
+            operationId: outcome.operationId,
+          },
+        });
+        return {
+          ok: false,
+          reason: "pending",
+          message:
+            outcome.reason === "offline"
+              ? "Verso could not reach your account, so it cannot tell yet whether your workspace was deleted."
+              : "Your account has not confirmed the deletion. Your workspace and public PDF links are unchanged for now, but the request could still complete.",
+        };
+      }
+      this.publish({ workspaceDeletion: null });
+      if (outcome.reason === "changed") this.refreshPending = true;
+      return outcome.reason === "cancelled"
+        ? {
+            ok: false,
+            reason: "cancelled",
+            message:
+              "Deletion cancelled. Your workspace and public PDF links are unchanged.",
+          }
+        : {
+            ok: false,
+            reason: "conflict",
+            message:
+              "Your workspace changed since you reviewed it. Nothing was deleted.",
+          };
+    } catch (error) {
+      const reason = saveFailureReason(error);
+      if (reason === "conflict" || reason === "replaced")
+        this.refreshPending = true;
+      if (reason === "session") this.accountSync?.pause();
+      return {
+        ok: false,
+        reason,
+        message: error instanceof Error ? error.message : String(error),
+      };
+    } finally {
+      this.deletionInFlight = false;
+      this.publish({ saving: false });
+      // Nothing was deleted: drafts still belong to the active workspace.
+      if (this.hasUnsavedChanges() && !this.disposed) void this.flushRecovery();
+      if (this.refreshPending) void this.refresh();
+    }
+  }
+
+  /** Adopt a fresh workspace after this workspace's data was deleted here or elsewhere.
+   * Open drafts, queued recovery writes, history, and pending refreshes belong to the deleted
+   * data and are dropped without writing discard intents (storage no longer holds them).
+   * @param head Fresh committed head with a new workspace ID.
+   * @param source Whether this tab or another tab/device deleted the data.
+   * @returns Completion after recovery is re-read for the fresh workspace.
+   * @example await this.adoptFreshWorkspace(head, "elsewhere")
+   */
+  private async adoptFreshWorkspace(
+    head: CareerHead,
+    source: "here" | "elsewhere",
+  ): Promise<void> {
+    clearTimeout(this.timer);
+    clearTimeout(this.maxTimer);
+    this.timer = undefined;
+    this.maxTimer = undefined;
+    this.workspaceEpoch++;
+    this.undo = [];
+    this.redo = [];
+    this.pendingHistory = null;
+    this.committedIds.clear();
+    this.pristineDraftIds.clear();
+    this.pendingRecovery = {};
+    this.recoveryRead++;
+    this.refreshPending = false;
+    this.publish({
+      head,
+      draft: null,
+      orderDraft: null,
+      error: "",
+      orderError: "",
+      recoveryStatus: "",
+      orderRecoveryStatus: "",
+      recovery: [],
+      historyBoundary: false,
+      saveStatus: { kind: "saved", revision: head.revision },
+      workspaceReset: { source, at: Date.now(), workspaceId: head.workspaceId },
+      ...(source === "elsewhere" ? { workspaceDeletion: null } : {}),
+    });
+    const recovery = await this.readRecovery().catch(() => undefined);
+    if (recovery && this.state.head?.workspaceId === head.workspaceId)
+      this.publish({ recovery });
+  }
+
+  /** Account only: resolve deletion attempts left by an interrupted response or another tab.
+   * @returns Completion; unresolved attempts stay pending with their actions.
+   * @example await this.resolvePendingDeletions()
+   */
+  private async resolvePendingDeletions(): Promise<void> {
+    const markers = await this.storage?.pendingResets?.().catch(() => []);
+    for (const marker of markers ?? []) {
+      const result = await this.resolveWorkspaceDeletion(marker.operationId);
+      if (!result.ok && result.reason === "pending") return;
+    }
+  }
+
   /** Read one previous workspace for review/export before adoption.
    * @returns Previous committed head, or undefined when unavailable.
    * @example await controller.previous()
@@ -1563,7 +2005,8 @@ export class CareerController {
    * @example await controller.importRecovery(envelope.drafts)
    */
   async importRecovery(drafts: CareerDraft[]): Promise<void> {
-    if (!this.storage)
+    const workspaceId = this.state.head?.workspaceId;
+    if (!this.storage || !workspaceId)
       throw new Error(
         "Recovery storage unavailable. Keep the source file available.",
       );
@@ -1576,7 +2019,7 @@ export class CareerController {
     let completed = 0;
     try {
       for (const draft of imported) {
-        await this.storage.writeDraft(draft);
+        await this.storage.writeDraft(draft, workspaceId);
         completed++;
       }
       this.publish({
@@ -1587,17 +2030,22 @@ export class CareerController {
         `Imported ${completed} of ${imported.length} recovery drafts. Keep the source file; no workspace changes were committed. ${String(error)}`,
       );
     } finally {
-      this.publish({ recovery: await this.readRecovery() });
+      await this.reloadRecovery();
+      if (completed) this.announce("recovery");
     }
   }
 
   /** Preserve latest recovery best-effort and release this tab's timers/channel/database/listeners.
-   * @returns {void} No value; page-close recovery cannot be guaranteed.
+   * @returns Completion of best-effort recovery and closing the connection.
    * @example controller.dispose()
    */
-  dispose(): void {
+  dispose(): Promise<void> {
+    if (this.disposed && this.closing) return this.closing;
     const storage = this.storage;
-    void this.flushRecovery().finally(() => storage?.close());
+    const closing = this.flushRecovery()
+      .then(() => Promise.all(this.recoveryRemovals))
+      .finally(() => storage?.close())
+      .then(() => {});
     this.disposed = true;
     this.lifecycle++;
     clearTimeout(this.timer);
@@ -1609,6 +2057,8 @@ export class CareerController {
     this.accountSync?.stop();
     this.accountSync = null;
     this.listeners.clear();
+    this.closing = closing;
+    return closing;
   }
 
   /** Read the durable workspace for review before leaving session mode.
@@ -1662,6 +2112,7 @@ export class CareerController {
           "conflict",
           "Workspace changed since review. Review the current workspace again.",
         );
+      const recovery = await this.readRecovery().catch(() => undefined);
       this.session = false;
       this.undo = [];
       this.redo = [];
@@ -1669,12 +2120,14 @@ export class CareerController {
       this.committedIds.clear();
       this.publish({
         head: next,
-        error: "",
+        error: recovery
+          ? ""
+          : "Durable saving resumed. Unsaved drafts could not be refreshed. Reload to check them.",
         historyBoundary: false,
         storageMode: this.storage.kind === "account" ? "account" : "durable",
         sessionCommits: 0,
         saveStatus: { kind: "saved", revision: next.revision },
-        recovery: await this.readRecovery(),
+        ...(recovery ? { recovery } : {}),
       });
       if (choice === "replace-durable") this.announce("replaced");
       return true;

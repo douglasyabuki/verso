@@ -104,55 +104,6 @@ export const systemsResume: ResumeExample = {
   ],
 };
 
-export const languageExamples: { label: string; resume: ResumeExample }[] = [
-  {
-    label: "English",
-    resume: {
-      language: "en-US",
-      role: "Frontend Engineer",
-      sections: [
-        {
-          heading: "Experience",
-          entries: [
-            {
-              source: "experience",
-              title: "Northstar Studio",
-              text: "Mar 2023 – present",
-            },
-            {
-              source: "achievement",
-              text: "Led an accessible component library adopted by three product teams.",
-            },
-          ],
-        },
-      ],
-    },
-  },
-  {
-    label: "Português do Brasil",
-    resume: {
-      language: "pt-BR",
-      role: "Engenheiro de Frontend",
-      sections: [
-        {
-          heading: "Experiência",
-          entries: [
-            {
-              source: "experience",
-              title: "Northstar Studio",
-              text: "Março de 2023 – atual",
-            },
-            {
-              source: "achievement",
-              text: "Liderei a criação de uma biblioteca de componentes acessíveis adotada por três equipes de produto.",
-            },
-          ],
-        },
-      ],
-    },
-  },
-];
-
 export const resumeSources = {
   frontend: new Set(
     frontendResume.sections.flatMap(({ entries }) =>
@@ -234,31 +185,24 @@ export function ResumeSheet({
   variant,
 }: {
   resume: ResumeExample;
-  variant: "demo" | "language" | "preview";
+  variant: "demo" | "preview";
 }) {
   const isDemo = variant === "demo";
-  const isLanguage = variant === "language";
 
   return (
     <div
       className={cn(
-        "min-w-0 border border-[color:var(--document-edge,var(--paper-rule))] bg-[var(--document-surface,var(--paper))] text-[color:var(--paper-ink)] shadow-(--welcome-shadow)",
-        isLanguage
-          ? "min-h-[178px] text-[length:clamp(0.75rem,1.1vw,0.875rem)]/[1.36]"
-          : "text-[0.6875rem]/[1.36]",
+        "min-w-0 border border-[color:var(--document-edge,var(--paper-rule))] bg-[var(--document-surface,var(--paper))] text-[0.6875rem]/[1.36] text-[color:var(--paper-ink)] shadow-(--welcome-shadow)",
         variant === "preview" && "mx-auto mt-4 w-[min(76%,244px)]",
         // The shared grid cell lets wrapped text exceed the A4 minimum height.
         isDemo &&
-          "grid origin-top grid-cols-1 before:col-start-1 before:row-start-1 before:aspect-[210/297] before:w-full motion-safe:animate-welcome-paper motion-safe:transition-colors motion-safe:delay-[var(--document-delay,0ms)] motion-safe:duration-230 motion-safe:ease-welcome max-[361px]:text-[0.65625rem]/[1.3]",
+          "grid origin-top grid-cols-1 opacity-[var(--document-opacity,0.65)] before:col-start-1 before:row-start-1 before:aspect-[210/297] before:w-full motion-safe:animate-welcome-paper motion-safe:transition-[color,background-color,border-color,opacity] motion-safe:delay-[var(--document-delay,0ms)] motion-safe:duration-230 motion-safe:ease-welcome max-[361px]:text-[0.65625rem]/[1.3]",
       )}
       lang={resume.language}
     >
       <div
         className={cn(
-          "min-w-0",
-          isLanguage
-            ? "p-[clamp(10px,2vw,24px)]"
-            : "px-[clamp(9px,1.05vw,16px)] pt-[13px] pb-[18px]",
+          "min-w-0 px-[clamp(9px,1.05vw,16px)] pt-[13px] pb-[18px]",
           isDemo &&
             "col-start-1 row-start-1 wrap-anywhere max-[361px]:px-[7px] max-[361px]:pt-[9px] max-[361px]:pb-3",
         )}
@@ -271,14 +215,7 @@ export function ResumeSheet({
           )}
           data-paper-heading={isDemo || undefined}
         >
-          <p
-            className={cn(
-              "mb-[3px] font-semibold tracking-[-0.05em] text-(--paper-ink)",
-              isLanguage
-                ? "text-[length:clamp(1.125rem,2.4vw,1.8rem)]/[1.05]"
-                : "text-[length:clamp(0.975rem,1.4vw,1.35rem)]/[1.05]",
-            )}
-          >
+          <p className="mb-[3px] text-[length:clamp(0.975rem,1.4vw,1.35rem)]/[1.05] font-semibold tracking-[-0.05em] text-(--paper-ink)">
             Alex Morgan
           </p>
           <p>{resume.role}</p>

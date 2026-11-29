@@ -17,10 +17,12 @@ const initialUrl = window.location.href;
 const initialState = window.history.state;
 
 afterEach(async () => {
+  for (const controller of controllers)
+    await expect.poll(() => controller.getSnapshot().saving).toBe(false);
   await cleanup();
   for (const controller of controllers) {
     await controller.flushRecovery();
-    controller.dispose();
+    await controller.dispose();
   }
   controllers.length = 0;
   vi.restoreAllMocks();
@@ -265,7 +267,7 @@ describe("Quick actions", () => {
     const summary = page.getByRole("textbox", { name: "Summary" });
     await summary.fill("Unsaved summary");
     const name = section.name || section.kind;
-    const createEntry = page.getByRole("menuitem", { name: "Create entry" });
+    const createEntry = page.getByRole("menuitem", { name: "Add role" });
     const guard = page.getByRole("dialog", { name: "Unsaved form" });
     await page
       .getByRole("navigation", { name: "Workspace navigation" })
