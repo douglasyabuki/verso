@@ -199,6 +199,41 @@ test("navbar Appearance works by keyboard at a narrow viewport", async ({
   await expect(dark).toHaveAttribute("aria-checked", "true");
 });
 
+test("the welcome language folder waits for client initialization", async ({
+  page,
+}) => {
+  const scripts = Promise.withResolvers<void>();
+  await page.route(/\/_next\/static\/.*\.js(?:\?|$)/, async (route) => {
+    await scripts.promise;
+    await route.continue();
+  });
+
+  const languages = page.locator("#languages");
+  try {
+    await page.goto("/#languages", { waitUntil: "commit" });
+    await expect(
+      languages.getByText(
+        /PDF output is verified for English and Brazilian Portuguese/,
+      ),
+    ).toBeVisible();
+    await expect(
+      languages.locator('button[aria-label="PDF languages"]'),
+    ).toBeHidden();
+    await expect(languages.getByText("PT-BR", { exact: true })).toBeHidden();
+  } finally {
+    scripts.resolve();
+  }
+
+  const trigger = languages.getByRole("button", { name: "PDF languages" });
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(languages.getByText("EN-US", { exact: true })).toBeVisible();
+  await expect(languages.getByText("PT-BR", { exact: true })).toBeVisible();
+  await trigger.press("Enter");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
 test.describe("welcome page without motion or JavaScript", () => {
   test.use({ javaScriptEnabled: false, reducedMotion: "reduce" });
 
@@ -229,14 +264,14 @@ test.describe("welcome page without motion or JavaScript", () => {
       await expect(page.getByRole("heading", { name: step })).toBeVisible();
     }
     const languages = page.locator("#languages");
-    await expect(languages.getByText("English", { exact: true })).toBeVisible();
-    await expect(languages.getByText("Português do Brasil")).toBeVisible();
     await expect(
-      languages
-        .locator("[lang=pt-BR]")
-        .filter({ hasText: "biblioteca de componentes acessíveis" })
-        .first(),
+      languages.getByText(
+        /PDF output is verified for English and Brazilian Portuguese/,
+      ),
     ).toBeVisible();
+    await expect(
+      languages.getByRole("button", { name: "PDF languages" }),
+    ).toHaveCount(0);
   });
 });
 

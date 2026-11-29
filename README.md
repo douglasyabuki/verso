@@ -62,10 +62,12 @@ resumes, customize each resume, and generate PDFs in the browser.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
   a navbar Appearance control.
   An interactive fictional example shows which parts of one career record two
-  independently tailored resumes use, with a static view for reduced motion and
-  separately authored English and Brazilian Portuguese examples. The workspace
-  lives at `/app` for guests and account owners. Deep links such as
-  `/app/settings/account` survive reload and sign-in.
+  independently tailored resumes use. The PDF languages folder opens to show
+  draggable papers labeled EN-US and PT-BR. The section text lists both
+  languages while the folder loads and if JavaScript is unavailable. The
+  welcome page respects reduced-motion preferences. The workspace lives at
+  `/app` for guests and account owners.
+  Deep links such as `/app/settings/account` survive reload and sign-in.
 - Guest workspaces stored in this browser. Optional GitHub/Google sign-in adds
   account storage and cross-device freshness checks. Sign-up is explicit; Settings ›
   Account shows which providers are connected, connects or disconnects them (keeping

@@ -626,6 +626,14 @@ html[data-theme-switching] *::after {
   @apply font-mono text-[0.6875rem]/[1.4] font-medium tracking-[0.11em] uppercase;
 }
 
+@layer base {
+  @media not (scripting: enabled) {
+    .welcome-language-folder {
+      display: none;
+    }
+  }
+}
+
 @utility welcome-motion {
   --welcome-easing: cubic-bezier(0.22, 0.68, 0.26, 1);
   --welcome-flow-start: 80ms;
