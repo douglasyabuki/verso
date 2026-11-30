@@ -21,6 +21,13 @@ import type { PdfOutline, PdfSource } from "@/types-and-constants/pdf-preview";
 
 export type PdfViewPosition = { page: number; scale: string; offset?: number };
 
+export type PdfViewportPosition = { page: number; x?: number; y?: number };
+
+type TrackedViewport = {
+  position: RefObject<PdfViewportPosition>;
+  presentation: RefObject<{ active: boolean; scale: string | null }>;
+};
+
 type PdfDocumentOptions = {
   source: PdfSource;
   container: RefObject<HTMLDivElement | null>;
@@ -29,10 +36,11 @@ type PdfDocumentOptions = {
   restorePosition: boolean;
   initialPositionRef?: RefObject<PdfViewPosition>;
   activePositionRef?: RefObject<RefObject<PdfViewPosition> | undefined>;
+  viewport?: TrackedViewport;
 };
 
 /** Load one PDF and coordinate its viewer, links, search events, and fit-on-resize lifecycle.
- * @param options Source, page-container refs, and the mounted viewer's position and restore policy.
+ * @param options Source, page-container refs, and the mounted viewer's position and restore policy. Comparison uses viewport to restore both axes from its first visible page and stages without loading bookmarks.
  * @returns Loaded PDF (null while loading), whether a page has rendered, viewer services, page/scale/search status, outline, and any load/render failure.
  * @example const pdf = usePdfDocument({ source, container, pages, positionRef, restorePosition: true });
  */
@@ -44,14 +52,17 @@ export function usePdfDocument({
   restorePosition,
   initialPositionRef,
   activePositionRef,
+  viewport,
 }: PdfDocumentOptions) {
   const instance = useRef<{
     viewer: PDFViewer;
     bus: EventBus;
     links: PDFLinkService;
+    prepareViewport: (restoreActive?: boolean) => boolean;
   } | null>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [rendered, setRendered] = useState(false);
+  const [viewportPaint, setViewportPaint] = useState(0);
   const [page, setPage] = useState(1);
   const [scale, setScaleState] = useState({
     value: "page-width",
@@ -104,6 +115,30 @@ export function usePdfDocument({
       });
       setPage(page);
     };
+    const prepareViewport = (restoreActive = false) => {
+      if (!viewport || !viewer || !container.current) return false;
+      const { active, scale } = viewport.presentation.current;
+      const position = viewport.position.current;
+      const page = Math.min(position.page, viewer.pagesCount);
+      const view = viewer.getPageView(page - 1);
+      if ((active && !restoreActive) || !scale || !view) return false;
+
+      viewer.currentScaleValue = scale;
+      viewer.scrollPageIntoView({ pageNumber: page });
+      const scroller = container.current;
+      if (page === position.page) {
+        const pageRect = view.div.getBoundingClientRect();
+        const viewportRect = scroller.getBoundingClientRect();
+        if (position.x !== undefined)
+          scroller.scrollLeft +=
+            pageRect.left - viewportRect.left + pageRect.width * position.x;
+        if (position.y !== undefined)
+          scroller.scrollTop +=
+            pageRect.top - viewportRect.top + pageRect.height * position.y;
+      }
+      viewer.update();
+      return view.renderingState === controls.RenderingStates.FINISHED;
+    };
     const load = async () => {
       if (cancelled || !container.current || !pages.current) return;
       port = new Worker("/compiler/pdf.worker.mjs", { type: "module" });
@@ -143,7 +178,7 @@ export function usePdfDocument({
       viewer = new controls.PDFViewer(viewerOptions);
       links.setViewer(viewer);
       releaseLinks = () => links.setDocument(null);
-      instance.current = { viewer, bus, links };
+      instance.current = { viewer, bus, links, prepareViewport };
       bus.on(
         "pagerendered",
         (event: {
@@ -152,6 +187,15 @@ export function usePdfDocument({
           cssTransform?: boolean;
         }) => {
           if (cancelled || !viewer) return;
+          if (viewport) {
+            if (event.error)
+              setError(
+                "A PDF page could not be displayed. Try refreshing the preview.",
+              );
+            else if (!event.cssTransform && prepareViewport())
+              setViewportPaint((version) => version + 1);
+            return;
+          }
           if (!restored && viewer.currentPageNumber !== intendedPage()) {
             restore();
             viewer.update();
@@ -184,13 +228,32 @@ export function usePdfDocument({
       bus.on(
         "pagesinit",
         () => {
-          if (!cancelled) restore();
+          if (cancelled) return;
+          if (viewport) {
+            if (prepareViewport()) setViewportPaint((version) => version + 1);
+          } else restore();
         },
         { signal: abort.signal },
       );
       bus.on(
         "updateviewarea",
-        () => {
+        (event: { location: { pageNumber: number } }) => {
+          if (viewport) {
+            if (!viewport.presentation.current.active || cancelled) return;
+            const scroller = container.current;
+            const page = event.location.pageNumber;
+            const rect = viewer
+              ?.getPageView(page - 1)
+              ?.div.getBoundingClientRect();
+            if (!scroller || !rect?.width || !rect.height) return;
+            const bounds = scroller.getBoundingClientRect();
+            viewport.position.current = {
+              page,
+              x: (bounds.left - rect.left) / rect.width,
+              y: (bounds.top - rect.top) / rect.height,
+            };
+            return;
+          }
           if (!restored || cancelled || !viewer || !container.current) return;
           const element = viewer.getPageView(viewer.currentPageNumber - 1)?.div;
           if (!element?.offsetHeight) return;
@@ -279,6 +342,7 @@ export function usePdfDocument({
         });
       });
       observer.observe(container.current);
+      if (viewport) return;
       try {
         const result = await document.getOutline();
         if (!cancelled) setOutline(result ?? []);
@@ -333,18 +397,36 @@ export function usePdfDocument({
     restorePosition,
     initialPositionRef,
     activePositionRef,
+    viewport,
   ]);
+  const prepareViewport = useCallback(
+    (restoreActive?: boolean) =>
+      instance.current?.prepareViewport(restoreActive) ?? false,
+    [],
+  );
+  const updateViewport = useCallback(
+    () => instance.current?.viewer.update(),
+    [],
+  );
   const setScale = useCallback((value: string) => {
-    if (instance.current) instance.current.viewer.currentScaleValue = value;
+    if (
+      instance.current?.viewer.getPageView(
+        instance.current.viewer.currentPageNumber - 1,
+      )
+    )
+      instance.current.viewer.currentScaleValue = value;
   }, []);
   const go = useCallback(
     (number: number) => {
       const next = Math.max(1, Math.min(pdf?.numPages ?? 1, number));
-      if (instance.current && pdf)
-        instance.current.viewer.currentPageNumber = next;
+      const viewer = instance.current?.viewer;
+      if (pdf && viewer?.getPageView(next - 1)) {
+        viewer.scrollPageIntoView({ pageNumber: next });
+        if (viewport) viewer.update();
+      }
       return next;
     },
-    [pdf],
+    [pdf, viewport],
   );
   const find = useCallback(
     (query: string, again = false, previous = false) =>
@@ -371,6 +453,9 @@ export function usePdfDocument({
     () => ({
       pdf,
       rendered,
+      viewportPaint,
+      prepareViewport,
+      updateViewport,
       page,
       scale,
       outline,
@@ -386,6 +471,9 @@ export function usePdfDocument({
     [
       pdf,
       rendered,
+      viewportPaint,
+      prepareViewport,
+      updateViewport,
       page,
       scale,
       outline,

@@ -213,7 +213,13 @@ section and entry. All rows includes unchanged and excluded values and
 wording-source-only differences. Section and change-type filters work together.
 Opening a group uses the shared list entrance. Order differences compare the
 relative sequence of shared IDs. Choosing the opposite resume swaps the pair.
-Filters and disclosure state are local to the visit. Navigation actions use
+The **PDFs** tab keeps the same pair with continuous, independent scrolling and
+page navigation. Wide layouts show both viewers at a common scale. Narrow layouts
+show one selected viewer. Fit width uses the visible PDFs' first-page widths.
+Each reading position follows its resume through swaps, resizing, and visits to
+Content. The shared zoom, mobile selection, filters, and disclosures stay local
+to the visit.
+Navigation actions use
 guarded navigation. Commands such as Archive section resolve open drafts first
 and commit through the controller. Negative actions sit last, after a divider.
 
@@ -278,6 +284,16 @@ workspace generation, committed head, and exact draft version guard preparation,
 compilation, and viewer handoff. Rendered fingerprints allow equivalent PDFs to be
 reused, including layout changes that only affect the page warning. Draft PDF
 metadata says unsaved. Saved output retains its actual compiled revision.
+
+PDF comparison requests committed artifacts from that same worker. Requests are
+keyed to the selected resume and the observed committed head. Each side can
+render, report readiness issues, or retry independently. The coordinator retains
+one saved result for each selected resume during the visit and releases unused
+URLs after viewers detach. Each pane keeps its previous readable PDF while the
+replacement renders at its latest reading position. A removed page lands at the
+top of the new last page. Hiding a pane releases its PDF.js viewer. Leaving the
+PDFs tab withdraws its requests and releases the remaining viewers. Returning
+rechecks the retained saved artifacts.
 
 The pane keeps the last readable document while an inert PDF.js candidate renders
 the intended page. Promotion preserves page, zoom or fit mode, and relative

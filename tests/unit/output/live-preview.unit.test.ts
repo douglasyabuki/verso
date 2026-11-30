@@ -190,3 +190,132 @@ it("preempts an automatic draft for a saved action and rejects staging after a n
     preview.dispose();
   }
 });
+
+it("prepares both committed resumes on one worker and joins a matching download", async () => {
+  const { preview, state, resume } = setup();
+  const right = { ...resume, id: "right" };
+  const head = {
+    ...state.head,
+    document: { ...state.head.document, resumes: [resume, right] },
+  };
+  const pair = [resume.id, right.id];
+  const download = vi.fn();
+  try {
+    preview.observe({ ...state, head }, false);
+    preview.compare(pair, pair);
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    const [leftJob] = worker.jobs;
+    expect(leftJob).toMatchObject({
+      resumeId: resume.id,
+      draft: null,
+      inspect: false,
+    });
+    preview.requestSaved("download", download);
+    finish(worker, leftJob, "left-pdf");
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    expect(download).toHaveBeenCalledExactlyOnceWith(
+      preview.getComparison().get(resume.id)?.output,
+    );
+    expect(preview.getComparison().get(resume.id)?.phase).toBe("ready");
+    expect(preview.getSnapshot().automaticRelease).toBeNull();
+    expect(worker.jobs[1]).toMatchObject({
+      resumeId: right.id,
+      draft: null,
+      inspect: false,
+    });
+    finish(worker, worker.jobs[1], "right-pdf");
+    await vi.waitFor(() =>
+      expect(preview.getComparison().get(right.id)?.phase).toBe("ready"),
+    );
+
+    preview.compare(pair, []);
+    preview.compare(pair.toReversed(), pair.toReversed());
+    await vi.advanceTimersByTimeAsync(301);
+    expect(worker.jobs).toHaveLength(2);
+    expect(preview.getComparison().get(right.id)?.output?.tag.fingerprint).toBe(
+      "right-pdf",
+    );
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("keeps swap work, rejects a superseded side, and revalidates retained bytes after a Save", async () => {
+  const { preview, state, resume } = setup();
+  const right = { ...resume, id: "right" };
+  const third = { ...resume, id: "third" };
+  const head = {
+    ...state.head,
+    document: { ...state.head.document, resumes: [resume, right, third] },
+  };
+  try {
+    preview.observe({ ...state, head }, false);
+    preview.compare([right.id, resume.id], [right.id, resume.id]);
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    const [obsolete] = worker.jobs;
+    preview.compare([resume.id, right.id], [resume.id, right.id]);
+    expect(worker.stopped).toEqual([]);
+    preview.compare([resume.id, third.id], [resume.id, third.id]);
+    expect(worker.stopped).toEqual([obsolete.id]);
+    expect(worker.jobs).toHaveLength(1);
+    finish(worker, obsolete, "obsolete");
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    expect(preview.getComparison().has(right.id)).toBe(false);
+    finish(worker, worker.jobs[1], "left-pdf");
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(3));
+    const left = preview.getComparison().get(resume.id)?.output;
+    worker.reply({
+      kind: "failed",
+      id: worker.jobs[2].id,
+      message: "Failed",
+      log: "",
+    });
+    await vi.waitFor(() =>
+      expect(preview.getComparison().get(third.id)?.phase).toBe("failed"),
+    );
+    expect(preview.getComparison().get(resume.id)?.output).toBe(left);
+    preview.retryComparison(third.id);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(4));
+    preview.compare([resume.id, third.id], []);
+    finish(worker, worker.jobs[3], "hidden-tab");
+    await vi.waitFor(() =>
+      expect(preview.getComparison().get(third.id)?.phase).toBe("pending"),
+    );
+    expect(preview.getComparison().get(third.id)?.output).toBeNull();
+
+    const next = { ...head, revision: head.revision + 1 };
+    preview.observe({ ...state, head: next }, false);
+    preview.compare([resume.id, third.id], [resume.id, third.id]);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(5));
+    const reuse = worker.jobs[4];
+    expect(reuse.reuse.saved).toBe("left-pdf");
+    worker.reply({
+      kind: "ready",
+      result: {
+        id: reuse.id,
+        fingerprint: "left-pdf",
+        targetPages: 1,
+        template: resume.template,
+        reuse: "saved",
+      },
+    });
+    await vi.waitFor(() =>
+      expect(preview.getComparison().get(resume.id)?.phase).toBe("ready"),
+    );
+    expect(preview.getComparison().get(resume.id)?.output).toMatchObject({
+      url: left?.url,
+      revision: head.revision,
+      targetPages: 1,
+    });
+
+    preview.observe(
+      { ...state, head: { ...next, generation: next.generation + 1 } },
+      false,
+    );
+    expect(preview.getComparison().size).toBe(0);
+  } finally {
+    preview.dispose();
+  }
+});
