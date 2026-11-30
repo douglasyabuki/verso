@@ -3459,11 +3459,20 @@ export function CareerWorkspace({
                   resume={activeResume}
                 />
               ) : comparingResumes ? (
-                <ResumeComparison
-                  key={`${destination}:${comparisonVisit}`}
-                  document={documentValue}
-                  initialLeftId={destination.split("/")[1]}
-                />
+                state.head && (
+                  <ResumeComparison
+                    key={JSON.stringify([
+                      destination,
+                      comparisonVisit,
+                      state.head.workspaceId,
+                      state.head.generation,
+                    ])}
+                    head={state.head}
+                    initialLeftId={destination.split("/")[1]}
+                    coordinator={preview.coordinator}
+                    onIssue={openOutputIssue}
+                  />
+                )
               ) : missingDestination ? (
                 <Card>
                   <CardHeader>

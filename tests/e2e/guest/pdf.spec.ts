@@ -51,7 +51,7 @@ async function seed(
       name: "Career details · Overview",
       exact: true,
     }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 20_000 });
   await installHarness(page);
   await page.evaluate(async (document) => {
     const storage = await window.careerHarness.openCareerStorage();
@@ -64,12 +64,13 @@ async function seed(
   await page.goto(`/app/${destination}`);
 }
 
-async function downloadSaved(page: Page) {
+async function downloadSaved(page: Page, specimenPath?: string) {
   const downloaded = page.waitForEvent("download", { timeout: 150_000 });
   await page
     .getByRole("button", { name: "Download saved PDF", exact: true })
     .click();
   const file = await downloaded;
+  if (specimenPath) await file.saveAs(specimenPath);
   const bytes = await readFile((await file.path())!);
   await installPdfInspector(page);
   return page.evaluate(
@@ -77,6 +78,328 @@ async function downloadSaved(page: Page) {
     bytes.toString("base64"),
   );
 }
+
+test("compares saved layouts with independent reading positions and shared zoom", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document } = fixture();
+  const section = document.sections[0];
+  section.entries = Array.from({ length: 10 }, (_, index) => {
+    const entry = createEntry("experience");
+    entry.fields[0].wording["en-US"] = `Engineering role ${index + 1}`;
+    entry.achievements = [
+      {
+        id: `engineering-detail-${index}`,
+        archived: false,
+        wording: {
+          "en-US":
+            "Designed accessible systems for teams across the organization. Worked with design and support to improve workflows, resolve problems, and document the decisions behind each release.",
+        },
+      },
+    ];
+    return entry;
+  });
+  const compact = createResume(document, "en-US");
+  compact.name = "Compact A4";
+  compact.selection = [
+    {
+      sectionId: section.id,
+      entryIds: section.entries.map((entry) => entry.id),
+      fieldIds: section.entries.map((entry) => entry.fields[0].id),
+      achievementIds: section.entries.map((entry) => entry.achievements[0].id),
+      linkIds: [],
+    },
+  ];
+  Object.assign(compact.layout, {
+    paper: "a4",
+    fontSize: 9,
+    marginTop: 10,
+    marginBottom: 10,
+    marginLeft: 10,
+    marginRight: 10,
+    sectionGap: 0,
+    entryGap: 0,
+    bulletGap: 0,
+    listAbove: 0,
+    listBelow: 0,
+  });
+  const spacious = {
+    ...structuredClone(compact),
+    id: crypto.randomUUID(),
+    name: "Spacious Letter",
+  };
+  Object.assign(spacious.layout, {
+    paper: "letter",
+    fontSize: 12,
+    lineHeight: 1.4,
+    marginTop: 35,
+    marginBottom: 35,
+    marginLeft: 35,
+    marginRight: 35,
+    entryGap: 24,
+    beforeDetailsGap: 12,
+    listAbove: 24,
+    listBelow: 24,
+  });
+  document.languages.push({ tag: "es", active: true });
+  document.profile.fields[0].wording.es = "Ana Silva";
+  const unsupported = {
+    ...createResume(document, "es"),
+    name: "Spanish resume",
+  };
+  document.resumes = [compact, spacious, unsupported];
+  await seed(page, document, `resume-compare/${compact.id}`);
+
+  const main = page.getByRole("main");
+  const content = main.getByRole("tab", { name: "Content", exact: true });
+  const pdfs = main.getByRole("tab", { name: "PDFs", exact: true });
+  await expect(content).toHaveAttribute("aria-selected", "true");
+  await expect(
+    main.getByText("No content differences", { exact: true }),
+  ).toBeVisible();
+  await main.getByRole("button", { name: "Compare PDFs", exact: true }).click();
+  await expect(pdfs).toBeFocused();
+
+  const left = main.getByRole("region", {
+    name: "Left · Compact A4",
+    exact: true,
+  });
+  const right = main.getByRole("region", {
+    name: "Right · Spacious Letter",
+    exact: true,
+  });
+  const leftPdf = left.getByRole("region", { name: /Left PDF pages/ });
+  const rightPdf = right.getByRole("region", { name: /Right PDF pages/ });
+  await expect(leftPdf.getByText("Ana Silva", { exact: true })).toBeVisible({
+    timeout: 150_000,
+  });
+  await expect(rightPdf.getByText("Ana Silva", { exact: true })).toBeVisible({
+    timeout: 40_000,
+  });
+  const leftPage = left.getByRole("textbox", { name: "Left PDF page number" });
+  const rightPage = right.getByRole("textbox", {
+    name: "Right PDF page number",
+  });
+  await expect(leftPage).toHaveAccessibleDescription("of 1");
+  await expect(rightPage).toHaveAccessibleDescription(/^of [2-9]$/);
+
+  const widthRatio = async () => {
+    const widths = await Promise.all(
+      [leftPdf, rightPdf].map((pdf) =>
+        pdf
+          .locator(".pdfViewer > .page")
+          .first()
+          .evaluate((sheet) => sheet.clientWidth),
+      ),
+    );
+    return widths[0] / widths[1];
+  };
+  await expect.poll(widthRatio).toBeCloseTo(595.28 / 612, 2);
+  await page.setViewportSize({ width: 1375, height: 1000 });
+  await expect.poll(widthRatio).toBeCloseTo(595.28 / 612, 2);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+
+  const zoom = main.getByRole("textbox", { name: "Comparison PDF zoom" });
+  const longerCount = Number(
+    (await right.getByText(/^of [2-9]$/, { exact: true }).textContent())?.split(
+      " ",
+    )[1],
+  );
+  await zoom.fill("125%");
+  await zoom.press("Enter");
+  await expect.poll(widthRatio).toBeCloseTo(595.28 / 612, 2);
+
+  const scrollTop = (pdf: ReturnType<Page["getByRole"]>) =>
+    pdf.evaluate((scroller) => scroller.scrollTop);
+  const jump = async (input: ReturnType<Page["getByRole"]>, number: number) => {
+    await input.fill(String(number));
+    await input.press("Enter");
+    await expect(input).toHaveValue(String(number));
+  };
+  const pageHeight = await rightPdf
+    .locator(".page")
+    .first()
+    .evaluate((sheet) => sheet.clientHeight);
+  const leftStart = await scrollTop(leftPdf);
+  await rightPdf.hover({ position: { x: 140, y: 120 } });
+  await page.mouse.wheel(0, pageHeight + 100);
+  await expect(rightPage).toHaveValue("2");
+  expect(await scrollTop(leftPdf)).toBe(leftStart);
+  await jump(rightPage, longerCount);
+  await expect(
+    rightPdf.locator(
+      `.page[data-page-number="${longerCount}"] canvas[role="presentation"]`,
+    ),
+  ).toBeVisible();
+  await rightPage.fill(String(longerCount + 1));
+  await rightPage.press("Enter");
+  await expect(rightPage).toHaveValue(String(longerCount));
+  await rightPage.fill("1");
+  await rightPage.press("Escape");
+  await expect(rightPage).toHaveValue(String(longerCount));
+  const rightBefore = await scrollTop(rightPdf);
+  await leftPdf.focus();
+  await leftPdf.press("PageDown");
+  await expect.poll(() => scrollTop(leftPdf)).toBeGreaterThan(leftStart + 200);
+  expect(await scrollTop(rightPdf)).toBe(rightBefore);
+  await expect(leftPage).toHaveValue("1");
+
+  const savedViewport = (pdf: ReturnType<Page["getByRole"]>) =>
+    pdf.evaluate((scroller) => ({
+      x: scroller.scrollLeft,
+      y: scroller.scrollTop,
+    }));
+  const leftDesktop = await savedViewport(leftPdf);
+
+  await page.setViewportSize({ width: 430, height: 950 });
+  const switcher = main.getByRole("group", { name: "Resume PDF to show" });
+  const selectShort = switcher.getByRole("button", { name: /Compact A4/ });
+  const selectLong = switcher.getByRole("button", { name: /Spacious Letter/ });
+  await expect(selectShort).toHaveAttribute("aria-pressed", "true");
+  await expect(leftPdf).toBeFocused();
+  await expect(leftPage).toHaveValue("1");
+  await expect(rightPdf).toHaveCount(0);
+  await expect.poll(() => scrollTop(leftPdf)).toBeCloseTo(leftDesktop.y, -1);
+  await selectShort.focus();
+  await selectShort.press("ArrowRight");
+  await expect(selectLong).toBeFocused();
+  await selectLong.press("Enter");
+  await expect(
+    rightPdf.locator(
+      `.page[data-page-number="${longerCount}"] canvas[role="presentation"]`,
+    ),
+  ).toBeVisible();
+  await expect(rightPage).toHaveValue(String(longerCount));
+  await rightPdf.hover({ position: { x: 100, y: 140 } });
+  await page.mouse.wheel(90, 100);
+  await expect
+    .poll(async () => (await savedViewport(rightPdf)).x)
+    .toBeGreaterThan(40);
+  const rightMobile = await savedViewport(rightPdf);
+  await selectShort.click();
+  await expect(leftPage).toHaveValue("1");
+  await expect.poll(() => scrollTop(leftPdf)).toBeCloseTo(leftDesktop.y, -1);
+  await content.click();
+  await main
+    .getByRole("button", { name: "Show all rows", exact: true })
+    .click();
+  const experience = main.getByRole("button", { name: /^Experience \(/ });
+  if ((await experience.getAttribute("aria-expanded")) !== "true")
+    await experience.click();
+  await expect
+    .poll(
+      () =>
+        page
+          .workers()
+          .filter((worker) => worker.url().endsWith("/compiler/pdf.worker.mjs"))
+          .length,
+    )
+    .toBe(0);
+  await content.press("ArrowRight");
+  await expect(pdfs).toBeFocused();
+  await expect(content).toHaveAttribute("aria-selected", "true");
+  await pdfs.press("Enter");
+  await expect(selectShort).toHaveAttribute("aria-pressed", "true");
+  await expect(leftPage).toHaveValue("1");
+  await expect.poll(() => scrollTop(leftPdf)).toBeCloseTo(leftDesktop.y, -1);
+  await expect(zoom).toHaveValue("125%");
+  await selectLong.click();
+  await expect(rightPage).toHaveValue(String(longerCount));
+  await expect
+    .poll(async () => (await savedViewport(rightPdf)).x)
+    .toBeCloseTo(rightMobile.x, -1);
+  await expect.poll(() => scrollTop(rightPdf)).toBeCloseTo(rightMobile.y, -1);
+  await selectShort.click();
+  await expect(leftPage).toHaveValue("1");
+  await selectLong.click();
+  await expect(rightPage).toHaveValue(String(longerCount));
+  await jump(rightPage, 1);
+  await expect(rightPdf.getByText("Ana Silva", { exact: true })).toBeVisible();
+  await content.click();
+  await expect(
+    main
+      .getByRole("combobox", { name: "Show", exact: true })
+      .locator('[data-slot="select-value"]'),
+  ).toHaveText("All rows");
+  await expect(experience).toHaveAttribute("aria-expanded", "true");
+  await pdfs.click();
+  await expect(selectLong).toHaveAttribute("aria-pressed", "true");
+  await expect(rightPdf.getByText("Ana Silva", { exact: true })).toBeVisible();
+
+  const review = process.env.VERSO_REVIEW_PDF_COMPARISON === "1";
+  const fit = main.getByRole("button", { name: "Fit width", exact: true });
+  await fit.click();
+  if (review)
+    await page.screenshot({
+      path: testInfo.outputPath("pdf-comparison-mobile.png"),
+      fullPage: true,
+    });
+
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await expect.poll(widthRatio).toBeCloseTo(595.28 / 612, 2);
+  await jump(rightPage, longerCount);
+  const endOffset = await scrollTop(rightPdf);
+  expect(endOffset).toBeGreaterThan(0);
+  await main
+    .getByRole("combobox", { name: "Left resume", exact: true })
+    .click();
+  await page.getByRole("option", { name: /Spacious Letter/ }).click();
+  await expect(
+    main.getByRole("textbox", { name: "Left PDF page number" }),
+  ).toHaveValue(String(longerCount));
+  await expect(
+    main.getByRole("textbox", { name: "Right PDF page number" }),
+  ).toHaveValue("1");
+  const movedPdf = main.getByRole("region", {
+    name: "Left PDF pages for Spacious Letter",
+    exact: true,
+  });
+  await expect.poll(() => scrollTop(movedPdf)).toBeCloseTo(endOffset, -1);
+  await main
+    .getByRole("combobox", { name: "Left resume", exact: true })
+    .click();
+  await page.getByRole("option", { name: /Compact A4/ }).click();
+  await expect.poll(() => scrollTop(rightPdf)).toBeCloseTo(endOffset, -1);
+  if (review)
+    await page.screenshot({
+      path: testInfo.outputPath("pdf-comparison-desktop.png"),
+      fullPage: true,
+    });
+
+  await main
+    .getByRole("combobox", { name: "Right resume", exact: true })
+    .click();
+  await page.getByRole("option", { name: /Spanish resume/ }).click();
+  const blocked = main.getByRole("region", {
+    name: "Right · Spanish resume",
+    exact: true,
+  });
+  await blocked.getByRole("button", { name: "Issues (1)" }).click();
+  await expect(
+    blocked.getByText(/language rendering has not been verified/),
+  ).toBeVisible();
+  await expect(leftPdf.getByText("Ana Silva", { exact: true })).toBeVisible();
+
+  for (const [resume, count, width] of [
+    [compact, 1, 595.28],
+    [spacious, longerCount, 612],
+  ] as const) {
+    await page
+      .getByRole("navigation", { name: "Workspace navigation" })
+      .getByRole("button", { name: `${resume.name} (en-US)`, exact: true })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/resume-overview/${resume.id}$`));
+    const saved = await downloadSaved(
+      page,
+      review ? testInfo.outputPath(`${resume.layout.paper}.pdf`) : undefined,
+    );
+    expect(saved.pageCount).toBe(count);
+    expect(saved.pages[0].width).toBeCloseTo(width, 0);
+    expect(saved.pages[0].text).toContain("Engineering role 1");
+  }
+});
 
 test("defers typing, previews an unsaved override and keeps one-click downloads saved", async ({
   page,

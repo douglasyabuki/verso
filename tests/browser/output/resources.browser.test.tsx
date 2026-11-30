@@ -9,11 +9,19 @@ import {
   CommittedOutput,
   CommittedOutputView,
 } from "@/components/career/committed-output";
+import { ResumeComparison } from "@/components/career/resume-comparison";
 import PdfPreview, { type StagedPdf } from "@/components/output/pdf-preview";
 import { useCommittedPreview } from "@/hooks/output/use-committed-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
 import { createCareerDocument } from "@/lib/career/model";
+import type {
+  PreviewRequest,
+  PreviewWorkerInput,
+  PreviewWorkerOutput,
+} from "@/lib/career/preview-protocol";
+import { CareerController } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
+import { LivePreview } from "@/stores/output/live-preview";
 import { previewPdf } from "@/tests/fixtures/pdf";
 
 const runtime = vi.hoisted(() => ({
@@ -106,6 +114,145 @@ function head(revision = 1, name = "Application"): CareerHead {
 const liveWorkers = () => workers.size;
 const liveUrls = () =>
   urls.created.filter((url) => !urls.revoked.includes(url)).length;
+
+it("keeps each comparison position through a failed refresh and clamps only the shorter replacement", async () => {
+  await page.viewport(1440, 950);
+  const jobs: PreviewRequest[] = [];
+  const preparation = {
+    onmessage: null as ((event: { data: PreviewWorkerOutput }) => void) | null,
+    postMessage(message: PreviewWorkerInput) {
+      if (message.kind === "run") jobs.push(message.request);
+      else if (message.kind === "begin" || message.kind === "pieces")
+        queueMicrotask(() => preparation.send({ kind: "ack", id: message.id }));
+    },
+    send(data: PreviewWorkerOutput) {
+      this.onmessage?.({ data });
+    },
+    terminate() {},
+  };
+  const TrackedWorker = globalThis.Worker;
+  globalThis.Worker = class extends TrackedWorker {
+    constructor(...args: ConstructorParameters<typeof Worker>) {
+      if (String(args[0]).includes("preview.worker"))
+        return preparation as unknown as Worker;
+      super(...args);
+    }
+  };
+  const current = head(1, "Left application");
+  const right = {
+    ...current.document.resumes[0],
+    id: "right",
+    name: "Right application",
+  };
+  current.document.resumes.push(right);
+  const coordinator = new LivePreview();
+  const state = new CareerController().getSnapshot();
+  const view = (value: CareerHead) => (
+    <div style={{ width: 1000 }}>
+      <ResumeComparison
+        head={value}
+        coordinator={coordinator}
+        onIssue={() => {}}
+      />
+    </div>
+  );
+  const complete = (job: PreviewRequest, artifact: string, count: 1 | 3) =>
+    preparation.send({
+      kind: "ready",
+      result: {
+        id: job.id,
+        fingerprint: artifact,
+        bytes: previewPdf(artifact, count),
+        targetPages: 2,
+        template: right.template,
+      },
+    });
+  coordinator.observe({ ...state, head: current }, false);
+  const screen = await render(view(current));
+  try {
+    await screen.getByRole("tab", { name: "PDFs", exact: true }).click();
+    await expect.poll(() => jobs.length).toBe(1);
+    complete(jobs[0], "left-original", 3);
+    const left = screen.getByRole("region", {
+      name: "Left · Left application",
+      exact: true,
+    });
+    const rightSide = screen.getByRole("region", {
+      name: "Right · Right application",
+      exact: true,
+    });
+    await expect
+      .element(left.getByText("First page search needle", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(rightSide.getByRole("status"))
+      .toHaveTextContent("Preparing saved PDF");
+    await expect.poll(() => jobs.length).toBe(2);
+    complete(jobs[1], "right-original", 3);
+    const leftPage = left.getByRole("textbox", {
+      name: "Left PDF page number",
+    });
+    const rightPage = rightSide.getByRole("textbox", {
+      name: "Right PDF page number",
+    });
+    await expect.element(rightPage).toHaveValue("1");
+    await rightSide.getByRole("button", { name: "Next page" }).click();
+    await expect.element(rightPage).toHaveValue("2");
+    await leftPage.fill("3");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(leftPage).toHaveValue("3");
+    await expect.element(rightPage).toHaveValue("2");
+
+    const next = { ...current, revision: 2 };
+    coordinator.observe({ ...state, head: next }, false);
+    await screen.rerender(view(next));
+    await expect
+      .element(left.getByRole("status"))
+      .toHaveTextContent("Previous saved PDF · Revision 1");
+    await expect.poll(() => jobs.length).toBe(3);
+    preparation.send({
+      kind: "failed",
+      id: jobs[2].id,
+      message: "Compiler failure",
+      log: "",
+    });
+    await expect.poll(() => jobs.length).toBe(4);
+    preparation.send({
+      kind: "ready",
+      result: {
+        id: jobs[3].id,
+        fingerprint: "right-original",
+        targetPages: 2,
+        template: right.template,
+        reuse: "saved",
+      },
+    });
+    await expect.element(left.getByRole("alert")).toBeVisible();
+    await expect.element(leftPage).toHaveValue("3");
+    await expect.element(rightPage).toHaveValue("2");
+    await left.getByRole("button", { name: /Retry PDF/ }).click();
+    await expect.poll(() => jobs.length).toBe(5);
+    complete(jobs[4], "left-updated", 1);
+    await expect.element(leftPage).toHaveValue("1");
+    await expect.element(leftPage).toBeDisabled();
+    await expect.element(rightPage).toHaveValue("2");
+    const leftScroller = left
+      .getByRole("region", { name: /Left PDF pages/ })
+      .element();
+    expect(leftScroller.scrollTop).toBeLessThan(24);
+    await expect
+      .element(left.getByRole("status"))
+      .not.toHaveTextContent("Previous saved PDF");
+    await expect.poll(liveUrls).toBe(2);
+    await screen.unmount();
+    await expect.poll(liveWorkers).toBe(0);
+    await expect.poll(liveUrls).toBe(0);
+  } finally {
+    await cleanup();
+    coordinator.dispose();
+    globalThis.Worker = TrackedWorker;
+  }
+});
 
 function frame(children: React.ReactNode) {
   return <div style={{ height: 700, display: "flex" }}>{children}</div>;

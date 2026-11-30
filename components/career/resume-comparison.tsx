@@ -2,8 +2,12 @@
 
 import { cn } from "cn";
 import { FileText } from "lucide-react";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import {
+  type ComparisonReading,
+  ResumePdfComparison,
+} from "@/components/career/resume-pdf-comparison";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { AnimatedListItem } from "@/components/ui/animated-list";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +40,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useListEntrance } from "@/hooks/use-list-entrance";
 import {
   buildResumeComparison,
@@ -46,9 +51,11 @@ import {
   type ComparisonRow,
   filterResumeComparison,
 } from "@/lib/career/resume-comparison";
+import type { CareerHead } from "@/stores/career/persistence";
+import type { LivePreview } from "@/stores/output/live-preview";
 import type {
-  CareerDocument,
   CareerResume,
+  ResumeOutputTarget,
 } from "@/types-and-constants/career";
 
 const sides = ["Left", "Right"] as const;
@@ -57,6 +64,18 @@ const initialFilters: ComparisonFilters = {
   section: "all",
   change: "all",
 };
+
+function comparisonPositions(
+  ids: readonly (string | undefined)[],
+  previous?: ComparisonReading["positions"],
+): ComparisonReading["positions"] {
+  return new Map(
+    ids.flatMap((id) =>
+      id ? [[id, previous?.get(id) ?? { current: { page: 1 } }]] : [],
+    ),
+  );
+}
+
 const showOptions: { value: ComparisonFilters["show"]; label: string }[] = [
   { value: "content", label: "Content differences" },
   { value: "all", label: "All rows" },
@@ -302,13 +321,22 @@ function ComparisonGroupContent({
 }
 
 export function ResumeComparison({
-  document,
+  head,
   initialLeftId,
+  coordinator,
+  onIssue,
 }: {
-  document: CareerDocument;
+  head: CareerHead;
   initialLeftId?: string;
+  coordinator: LivePreview;
+  onIssue: (target: ResumeOutputTarget) => void;
 }) {
+  const { document } = head;
   const id = useId();
+  const container = useRef<HTMLDivElement>(null);
+  const pdfTab = useRef<HTMLButtonElement>(null);
+  const [tab, setTab] = useState<"content" | "pdfs">("content");
+  const [wide, setWide] = useState(false);
   const [pair, setPair] = useState<[string?, string?]>([
     initialLeftId,
     undefined,
@@ -322,6 +350,49 @@ export function ResumeComparison({
     document.resumes.find(
       (resume) => resume.id === pair[1] && resume.id !== left?.id,
     ) ?? document.resumes.find((resume) => resume.id !== left?.id);
+  const leftId = left?.id;
+  const rightId = right?.id;
+  const [readingPair, setReadingPair] = useState([leftId, rightId] as const);
+  const [reading, setReading] = useState<ComparisonReading>(() => ({
+    zoom: "fit-width",
+    mobileId: leftId ?? "",
+    positions: comparisonPositions([leftId, rightId]),
+  }));
+  if (readingPair[0] !== leftId || readingPair[1] !== rightId) {
+    const replacement = reading.mobileId === readingPair[1] ? rightId : leftId;
+    setReadingPair([leftId, rightId]);
+    setReading({
+      ...reading,
+      positions: comparisonPositions([leftId, rightId], reading.positions),
+      mobileId: [leftId, rightId].includes(reading.mobileId)
+        ? reading.mobileId
+        : (replacement ?? leftId ?? ""),
+    });
+  }
+
+  useLayoutEffect(() => {
+    const root = container.current;
+    if (!root) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const rem = Number.parseFloat(
+        getComputedStyle(root.ownerDocument.documentElement).fontSize,
+      );
+      setWide(entry.contentRect.width >= 56 * rem);
+    });
+    const rem = Number.parseFloat(
+      getComputedStyle(root.ownerDocument.documentElement).fontSize,
+    );
+    setWide(root.clientWidth >= 56 * rem);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [leftId, rightId]);
+  useLayoutEffect(() => () => coordinator.compare([], []), [coordinator]);
+  const rightFirst = !wide && reading.mobileId === rightId;
+  useLayoutEffect(() => {
+    const ids = leftId && rightId ? [leftId, rightId] : [];
+    const order = rightFirst ? [...ids].reverse() : ids;
+    coordinator.compare(ids, tab === "pdfs" ? order : []);
+  }, [coordinator, leftId, rightFirst, rightId, tab]);
   const groups = useMemo(
     () => (left && right ? buildResumeComparison(document, [left, right]) : []),
     [document, left, right],
@@ -353,8 +424,14 @@ export function ResumeComparison({
   const noDifferences =
     filters.show === "content" && results.contentDifferences === 0;
   return (
-    <div className="@container/comparison flex min-w-0 flex-col gap-4">
-      <p className="text-sm text-muted-foreground">Comparing saved content.</p>
+    <Tabs
+      ref={container}
+      value={tab}
+      onValueChange={(value) => {
+        if (value === "content" || value === "pdfs") setTab(value);
+      }}
+      className="@container/comparison min-w-0 gap-4"
+    >
       <FieldGroup className="grid grid-cols-1 gap-4 @lg/comparison:grid-cols-2">
         {resumes.map((resume, side) => (
           <Field key={side} className="min-w-0">
@@ -391,106 +468,142 @@ export function ResumeComparison({
           </Field>
         ))}
       </FieldGroup>
-      <FieldGroup className="grid grid-cols-1 gap-4 @md/comparison:grid-cols-2 @xl/comparison:grid-cols-3">
-        <FilterSelect
-          label="Show"
-          value={filters.show}
-          items={showOptions}
-          onChange={(show) => setFilters((current) => ({ ...current, show }))}
-        />
-        <FilterSelect
-          label="Section"
-          value={section}
-          items={[
-            { value: "all", label: "All sections" },
-            ...groups.map(({ id, label }) => ({ value: id, label })),
-          ]}
-          onChange={(section) => {
-            setFilters((current) => ({ ...current, section }));
-            if (section !== "all")
-              setExpanded((current) => ({ ...current, [section]: true }));
-          }}
-        />
-        <FilterSelect
-          label="Change type"
-          value={filters.change}
-          items={changeOptions}
-          onChange={(change) =>
-            setFilters((current) => ({ ...current, change }))
-          }
-        />
-      </FieldGroup>
-      <p role="status" className="text-sm text-muted-foreground">
-        {results.matching} of {results.total} rows
-      </p>
-      {results.groups.length === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyTitle>
-              {noDifferences
-                ? "No content differences"
-                : "No rows match these filters"}
-            </EmptyTitle>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setFilters(
-                  noDifferences
-                    ? { ...initialFilters, show: "all" }
-                    : { ...initialFilters, show: filters.show },
-                )
-              }
-            >
-              {noDifferences ? "Show all rows" : "Clear filters"}
-            </Button>
-          </EmptyContent>
-        </Empty>
-      ) : (
-        results.groups.map((group, index) => {
-          const open = expanded[group.id] ?? index === 0;
-          return (
-            <Collapsible
-              key={group.id}
-              open={open}
-              onOpenChange={(value) =>
-                setExpanded((current) => ({ ...current, [group.id]: value }))
-              }
-            >
-              <h2 className="min-w-0">
-                <CollapsibleTrigger
-                  render={<Button variant="ghost" />}
-                  className={cn(disclosureTriggerClassName, "min-h-8")}
+      <TabsList variant="line" aria-label="Resume comparison view">
+        <TabsTrigger value="content">Content</TabsTrigger>
+        <TabsTrigger ref={pdfTab} value="pdfs">
+          PDFs
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="content" className="flex min-w-0 flex-col gap-4">
+        <p className="text-sm text-muted-foreground">
+          Comparing saved content.
+        </p>
+        <FieldGroup className="grid grid-cols-1 gap-4 @md/comparison:grid-cols-2 @xl/comparison:grid-cols-3">
+          <FilterSelect
+            label="Show"
+            value={filters.show}
+            items={showOptions}
+            onChange={(show) => setFilters((current) => ({ ...current, show }))}
+          />
+          <FilterSelect
+            label="Section"
+            value={section}
+            items={[
+              { value: "all", label: "All sections" },
+              ...groups.map(({ id, label }) => ({ value: id, label })),
+            ]}
+            onChange={(section) => {
+              setFilters((current) => ({ ...current, section }));
+              if (section !== "all")
+                setExpanded((current) => ({ ...current, [section]: true }));
+            }}
+          />
+          <FilterSelect
+            label="Change type"
+            value={filters.change}
+            items={changeOptions}
+            onChange={(change) =>
+              setFilters((current) => ({ ...current, change }))
+            }
+          />
+        </FieldGroup>
+        <p role="status" className="text-sm text-muted-foreground">
+          {results.matching} of {results.total} rows
+        </p>
+        {results.groups.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyTitle>
+                {noDifferences
+                  ? "No content differences"
+                  : "No rows match these filters"}
+              </EmptyTitle>
+            </EmptyHeader>
+            <EmptyContent className="flex-row flex-wrap justify-center">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setFilters(
+                    noDifferences
+                      ? { ...initialFilters, show: "all" }
+                      : { ...initialFilters, show: filters.show },
+                  )
+                }
+              >
+                {noDifferences ? "Show all rows" : "Clear filters"}
+              </Button>
+              {noDifferences && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setTab("pdfs");
+                    pdfTab.current?.focus();
+                  }}
                 >
-                  <DisclosureChevron />
-                  {group.owner === "resume" ? (
-                    <FileText aria-hidden="true" data-icon="inline-start" />
-                  ) : (
-                    <CareerSectionIcon
-                      kind={group.owner}
-                      icon={group.icon}
-                      data-icon="inline-start"
-                    />
+                  Compare PDFs
+                </Button>
+              )}
+            </EmptyContent>
+          </Empty>
+        ) : (
+          results.groups.map((group, index) => {
+            const open = expanded[group.id] ?? index === 0;
+            return (
+              <Collapsible
+                key={group.id}
+                open={open}
+                onOpenChange={(value) =>
+                  setExpanded((current) => ({ ...current, [group.id]: value }))
+                }
+              >
+                <h2 className="min-w-0">
+                  <CollapsibleTrigger
+                    render={<Button variant="ghost" />}
+                    className={cn(disclosureTriggerClassName, "min-h-8")}
+                  >
+                    <DisclosureChevron />
+                    {group.owner === "resume" ? (
+                      <FileText aria-hidden="true" data-icon="inline-start" />
+                    ) : (
+                      <CareerSectionIcon
+                        kind={group.owner}
+                        icon={group.icon}
+                        data-icon="inline-start"
+                      />
+                    )}
+                    <DisclosureLabel>
+                      {group.label}{" "}
+                      <span className="text-muted-foreground">
+                        ({group.count})
+                      </span>
+                    </DisclosureLabel>
+                  </CollapsibleTrigger>
+                </h2>
+                <CollapsibleContent>
+                  {open && (
+                    <ComparisonGroupContent group={group} resumes={resumes} />
                   )}
-                  <DisclosureLabel>
-                    {group.label}{" "}
-                    <span className="text-muted-foreground">
-                      ({group.count})
-                    </span>
-                  </DisclosureLabel>
-                </CollapsibleTrigger>
-              </h2>
-              <CollapsibleContent>
-                {open && (
-                  <ComparisonGroupContent group={group} resumes={resumes} />
-                )}
-              </CollapsibleContent>
-            </Collapsible>
-          );
-        })
-      )}
-    </div>
+                </CollapsibleContent>
+              </Collapsible>
+            );
+          })
+        )}
+      </TabsContent>
+      <TabsContent value="pdfs" className="min-w-0">
+        {tab === "pdfs" && (
+          <ResumePdfComparison
+            coordinator={coordinator}
+            head={head}
+            resumes={resumes}
+            wide={wide}
+            reading={reading}
+            setReading={setReading}
+            onIssue={onIssue}
+          />
+        )}
+      </TabsContent>
+    </Tabs>
   );
 }

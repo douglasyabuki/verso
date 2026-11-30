@@ -280,7 +280,10 @@ function Properties({
   );
 }
 
-type ViewerState = ReturnType<typeof usePdfDocument>;
+type ViewerState = Omit<
+  ReturnType<typeof usePdfDocument>,
+  "viewportPaint" | "prepareViewport" | "updateViewport"
+>;
 
 const emptyViewer: ViewerState = {
   pdf: null,

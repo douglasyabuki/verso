@@ -32,8 +32,11 @@ resumes, customize each resume, and generate PDFs in the browser.
   from the Resumes collection or any resume's
   action menu. Compare highlights wording, inclusion, and order differences,
   grouped by career section with section and change-type filters and an All rows
-  view. Appearance presets, empty-structure starters, duplication, and a
-  fictional sample workspace help reuse existing setups.
+  view. The **PDFs** tab lets you scroll and jump to pages independently at a
+  shared zoom. View the pair side by side on wide screens or switch between
+  resumes on narrow screens. Each PDF keeps its reading position while you check
+  **Content**. Appearance presets, empty-structure
+  starters, duplication, and a fictional sample workspace help reuse existing setups.
 - **Create resume** shows a blank form until you save a starter in Library ›
   Resume starters. In a resume’s Layout, **Use this layout for new blank resumes…**
   opens Settings › Resume defaults for review and Save. New Library presets and

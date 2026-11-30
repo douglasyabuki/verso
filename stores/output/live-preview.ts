@@ -42,7 +42,18 @@ type Job = {
   manual: boolean;
   obsolete: boolean;
   inspect: boolean;
+  comparison: boolean;
+  cached: SavedPreview | null;
 };
+export type ComparisonPreview = {
+  head: CareerHead;
+  phase: "pending" | "updating" | "ready" | "blocked" | "failed";
+  output: SavedPreview | null;
+  issues?: ResumeOutputIssue[];
+  failure?: Failure;
+};
+const emptyComparison: ReadonlyMap<string, ComparisonPreview> = new Map();
+
 type Snapshot = {
   candidate: ResumePreview | null;
   displayed: ResumePreview | null;
@@ -75,7 +86,7 @@ const empty: Snapshot = {
   downloadUrl: null,
 };
 
-/** Track one active resume's two PDF lanes and guard every asynchronous handoff.
+/** Share the worker between the preview pane and saved resume comparison.
  * @example const preview = new LivePreview(); preview.observe(controller.getSnapshot())
  */
 export class LivePreview {
@@ -104,6 +115,12 @@ export class LivePreview {
   private readySaved: SavedPreview | null = null;
   private readyDraft: DraftPreview | null = null;
   private urls = new Set<string>();
+  private retainedUrls = new Map<string, number>();
+  private head: CareerHead | null = null;
+  private comparison = emptyComparison;
+  private comparisonIds: readonly string[] = [];
+  private comparisonOrder: readonly string[] = [];
+  private comparisonListeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private savedIntent = false;
   private inspectSaved = false;
@@ -131,6 +148,56 @@ export class LivePreview {
 
   /** Read issues for the current preview target. @example preview.getIssues() */
   getIssues = () => this.state.issues;
+
+  /** Subscribe to saved comparison results independently of the preview pane.
+   * @example preview.subscribeComparison(render)
+   */
+  subscribeComparison = (listener: () => void) => {
+    this.comparisonListeners.add(listener);
+    return () => {
+      this.comparisonListeners.delete(listener);
+    };
+  };
+
+  /** Read the selected resumes' versioned preparation state. @example preview.getComparison().get(id) */
+  getComparison = () => this.comparison;
+
+  /** Retain results for this pair and request only the listed IDs, in priority order.
+   * @example preview.compare([left, right], [right, left])
+   */
+  compare(ids: readonly string[], order: readonly string[]) {
+    this.comparisonIds = ids;
+    this.comparisonOrder = order;
+    this.syncComparison();
+    if (this.active?.comparison && !this.isCurrent(this.active))
+      this.supersede();
+    this.schedule();
+  }
+
+  /** Retry a failed compile for a resume still requested by comparison.
+   * @example preview.retryComparison(resume.id)
+   */
+  retryComparison(id: string) {
+    const result = this.comparison.get(id);
+    if (result?.phase !== "failed" || !this.comparisonOrder.includes(id))
+      return;
+    this.setComparison(id, { ...result, phase: "pending", failure: undefined });
+    this.schedule();
+  }
+
+  /** Hold a comparison viewer's URL through staging and promotion.
+   * @example const release = preview.retainOutput(saved); release()
+   */
+  retainOutput(output: SavedPreview) {
+    const { url } = output;
+    this.retainedUrls.set(url, (this.retainedUrls.get(url) ?? 0) + 1);
+    return () => {
+      const count = this.retainedUrls.get(url) ?? 0;
+      if (count > 1) this.retainedUrls.set(url, count - 1);
+      else this.retainedUrls.delete(url);
+      this.collectUrls();
+    };
+  }
 
   /** Connect synchronously to the authoritative controller. @example preview.connect(controller) */
   connect(controller: CareerController) {
@@ -172,6 +239,17 @@ export class LivePreview {
   /** Invalidate immediately using committed and form identity. @example preview.observe(state, true) */
   observe(state: CareerState, hasDraft: boolean) {
     const head = state.head;
+    const workspaceChanged =
+      this.head &&
+      (head?.workspaceId !== this.head.workspaceId ||
+        head.generation !== this.head.generation);
+    this.head = head;
+    if (workspaceChanged) {
+      this.stopWorker();
+      this.comparisonIds = [];
+      this.comparisonOrder = [];
+      this.publishComparison(emptyComparison);
+    }
     const resume =
       head?.document.resumes.find((item) => item.id === this.selected) ??
       head?.document.resumes[0];
@@ -196,9 +274,10 @@ export class LivePreview {
       previous?.draft?.baseline !== draft?.baseline;
     const savingChanged = this.saving !== state.saving;
     if (!headChanged && !draftChanged && !savingChanged && sameIdentity) return;
-    if (!sameIdentity && previous) this.resetIdentity();
+    if (!sameIdentity && previous) this.resetPane();
     this.target = head && resume ? { head, resume, draft, scope } : null;
     this.saving = state.saving;
+    this.syncComparison();
     if (
       draft &&
       head &&
@@ -230,6 +309,14 @@ export class LivePreview {
           (sameIdentity && this.automaticSaved)),
       );
       this.inspectSaved = Boolean(this.target && !this.savedIntent);
+      const cached = this.currentSaved();
+      if (cached && this.savedIntent && (this.visible || this.editor)) {
+        this.readySaved = cached;
+        this.savedHead = head;
+        this.savedIntent = false;
+        this.publish({ saved: cached });
+        if (!draft) this.offer(cached, null);
+      }
     }
     if (draftChanged || headChanged) {
       this.draftVersion = null;
@@ -268,7 +355,7 @@ export class LivePreview {
     if (this.target) {
       const phase = this.conflict
         ? "paused"
-        : this.active && !this.active.obsolete
+        : this.active && this.isPaneJob(this.active) && !this.active.obsolete
           ? "updating"
           : this.draftIntent || this.savedIntent
             ? "pending"
@@ -287,6 +374,7 @@ export class LivePreview {
     if (
       !visible &&
       this.active &&
+      !this.active.comparison &&
       !this.active.manual &&
       !this.active.obsolete &&
       !this.actions.size
@@ -351,16 +439,20 @@ export class LivePreview {
         return;
       this.draftIntent = "manual";
     } else {
-      if (this.savedHead === this.target.head && this.readySaved) {
-        this.offer(this.readySaved, null);
+      const saved = this.currentSaved();
+      if (saved) {
+        this.offer(saved, null);
         return;
       }
       if (
         this.active?.lane === "saved" &&
         !this.active.inspect &&
+        this.isPaneJob(this.active) &&
         this.isCurrent(this.active)
-      )
+      ) {
+        if (this.active.comparison) this.savedIntent = true;
         return;
+      }
       this.savedIntent = true;
     }
     this.schedule(true);
@@ -380,12 +472,20 @@ export class LivePreview {
     if (
       this.active?.lane === "saved" &&
       !this.active.inspect &&
+      this.isPaneJob(this.active) &&
       this.isCurrent(this.active)
-    )
+    ) {
+      if (this.active.comparison) this.savedIntent = true;
       return;
+    }
     this.savedIntent = true;
     if (this.active?.lane === "draft" && !this.active.obsolete) {
       this.draftIntent = this.active.manual ? "manual" : "automatic";
+      this.supersede();
+    } else if (this.active?.comparison && !this.active.obsolete) {
+      const id = this.active.target.resume.id;
+      const entry = this.comparison.get(id);
+      if (entry) this.setComparison(id, { ...entry, phase: "pending" });
       this.supersede();
     }
     this.schedule(true);
@@ -402,10 +502,14 @@ export class LivePreview {
   };
 
   /** Return only the saved PDF verified for the currently observed head. @example preview.currentSaved() */
-  currentSaved = () =>
-    !this.saving && this.target?.head === this.savedHead
-      ? this.readySaved
+  currentSaved = () => {
+    if (this.saving || !this.target) return null;
+    if (this.target.head === this.savedHead) return this.readySaved;
+    const cached = this.comparison.get(this.target.resume.id);
+    return cached?.head === this.target.head && cached.phase === "ready"
+      ? cached.output
       : null;
+  };
 
   /** Verify a rendered candidate before replacing the readable version.
    * @example preview.promote(candidate)
@@ -435,7 +539,12 @@ export class LivePreview {
 
   /** Release this workspace's resources. @example preview.dispose() */
   dispose() {
-    this.resetIdentity();
+    this.stopWorker();
+    this.comparisonIds = [];
+    this.comparisonOrder = [];
+    this.publishComparison(emptyComparison);
+    this.resetPane();
+    this.head = null;
     this.target = null;
     this.visible = false;
   }
@@ -459,22 +568,70 @@ export class LivePreview {
       this.state.displayed,
       this.state.candidate,
       this.state.review?.output,
+      ...Array.from(this.comparison.values(), ({ output }) => output),
     ];
     for (const url of this.urls)
-      if (!retained.some((item) => item?.url === url)) {
+      if (
+        !this.retainedUrls.has(url) &&
+        !retained.some((item) => item?.url === url)
+      ) {
         URL.revokeObjectURL(url);
         this.urls.delete(url);
       }
   }
 
-  private resetIdentity() {
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = null;
+  private publishComparison(next: ReadonlyMap<string, ComparisonPreview>) {
+    this.comparison = next;
+    for (const listener of this.comparisonListeners) listener();
+    this.collectUrls();
+  }
+
+  private setComparison(id: string, result: ComparisonPreview) {
+    this.publishComparison(new Map(this.comparison).set(id, result));
+  }
+
+  private syncComparison() {
+    if (!this.comparisonIds.length && !this.comparison.size) return;
+    const head = this.head;
+    const next = new Map<string, ComparisonPreview>();
+    if (head)
+      for (const id of this.comparisonIds) {
+        if (!head.document.resumes.some((resume) => resume.id === id)) continue;
+        const previous = this.comparison.get(id);
+        const cached =
+          this.readySaved?.tag.resumeId === id ? this.readySaved : null;
+        if (
+          previous?.head === head &&
+          (previous.phase !== "updating" || this.comparisonOrder.includes(id))
+        )
+          next.set(id, previous);
+        else if (cached && this.savedHead === head)
+          next.set(id, { head, phase: "ready", output: cached });
+        else
+          next.set(id, {
+            head,
+            phase: "pending",
+            output: previous?.output ?? cached,
+          });
+      }
+    if (
+      next.size !== this.comparison.size ||
+      Array.from(next).some(([id, value]) => this.comparison.get(id) !== value)
+    )
+      this.publishComparison(next);
+  }
+
+  private stopWorker() {
     this.active = null;
     this.worker?.terminate();
     this.worker = null;
     this.workerError?.(new Error("Preview closed"));
     this.pieces.clear();
+  }
+
+  private resetPane() {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
     this.readySaved = null;
     this.readyDraft = null;
     this.savedHead = null;
@@ -499,16 +656,16 @@ export class LivePreview {
   }
 
   private isCurrent(job: Job) {
-    const target = this.target;
-    if (
-      !target ||
-      job.obsolete ||
-      target.head !== job.target.head ||
-      target.resume.id !== job.target.resume.id
-    )
-      return false;
+    if (job.obsolete || this.head !== job.target.head) return false;
+    if (job.comparison)
+      return (
+        this.comparisonOrder.includes(job.target.resume.id) ||
+        (this.isPaneJob(job) &&
+          (this.actions.size > 0 || (this.visible && this.savedIntent)))
+      );
+    if (!this.isPaneJob(job)) return false;
     if (job.lane === "saved") return true;
-    const draft = target.draft;
+    const draft = this.target?.draft;
     return (
       !this.saving &&
       !this.conflict &&
@@ -518,11 +675,36 @@ export class LivePreview {
     );
   }
 
+  private isPaneJob(job: Job) {
+    return (
+      this.target?.head === job.target.head &&
+      this.target.resume.id === job.target.resume.id
+    );
+  }
+
   private schedule(immediate = false) {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
-    if (!this.target || this.active || this.saving) return;
+    if (this.active || this.saving) return;
     const priority = this.actions.size > 0;
+    const comparisonId = this.comparisonOrder.find(
+      (id) => this.comparison.get(id)?.phase === "pending",
+    );
+    if (!priority && comparisonId && this.head) {
+      const resume = this.head.document.resumes.find(
+        ({ id }) => id === comparisonId,
+      );
+      if (resume) {
+        void this.run("saved", true, {
+          head: this.head,
+          resume,
+          draft: null,
+          scope: null,
+        });
+        return;
+      }
+    }
+    if (!this.target) return;
     const draft = this.draftIntent;
     const manual = draft === "manual";
     const draftEligible =
@@ -559,9 +741,12 @@ export class LivePreview {
     const actions = [...this.actions.entries()];
     if (actions.length) {
       this.actions.clear();
+      this.readySaved = saved;
+      this.savedHead = this.target?.head ?? null;
       this.publish({
         actions: [],
         savedFailure: null,
+        saved,
         ...(actions.some(([kind]) => kind === "download")
           ? { downloadUrl: saved.url }
           : {}),
@@ -591,10 +776,17 @@ export class LivePreview {
     this.publish({ candidate: null });
   }
 
-  private async run(lane: Lane, manual: boolean) {
-    const target = this.target;
+  private async run(lane: Lane, manual: boolean, comparisonTarget?: Target) {
+    const target = comparisonTarget ?? this.target;
     if (!target || this.active || this.saving) return;
-    const inspect = lane === "saved" && !this.savedIntent;
+    const id = target.resume.id;
+    const comparison = Boolean(comparisonTarget);
+    const inspect = lane === "saved" && !comparison && !this.savedIntent;
+    const retained = this.comparison.get(id);
+    const cached =
+      this.readySaved?.tag.resumeId === id
+        ? this.readySaved
+        : (retained?.output ?? null);
     const job = {
       id: ++this.nextId,
       target,
@@ -602,14 +794,27 @@ export class LivePreview {
       manual,
       inspect,
       obsolete: false,
+      comparison,
+      cached,
     };
     this.active = job;
-    if (lane === "draft") this.draftIntent = null;
+    if (comparison) {
+      this.setComparison(id, {
+        head: target.head,
+        phase: "updating",
+        output: cached,
+      });
+    } else if (lane === "draft") this.draftIntent = null;
     else {
       this.savedIntent = false;
       this.inspectSaved = false;
     }
-    const forPane = () => lane === "draft" || !this.target?.draft;
+    const forPane = () =>
+      this.isPaneJob(job) &&
+      !comparison &&
+      (lane === "draft" || !this.target?.draft);
+    const forComparison = () =>
+      lane === "saved" && !inspect && this.comparisonOrder.includes(id);
     if (forPane() && !inspect)
       this.publish({ phase: "updating", failure: null, issues: empty.issues });
     try {
@@ -636,7 +841,7 @@ export class LivePreview {
               ? { id: draft.draftId, version: draft.draftVersion, scope }
               : null,
           reuse: {
-            saved: this.readySaved?.tag.fingerprint,
+            saved: cached?.tag.fingerprint,
             draft: this.readyDraft?.tag.fingerprint,
           },
         },
@@ -649,11 +854,24 @@ export class LivePreview {
       else if (message.kind === "blocked") {
         if (forPane())
           this.publish({ phase: "blocked", issues: message.issues });
-        if (lane === "saved")
+        if (forComparison())
+          this.setComparison(id, {
+            head: target.head,
+            phase: "blocked",
+            output: cached,
+            issues: message.issues,
+          });
+        if (lane === "saved" && this.isPaneJob(job)) {
+          if (comparison && this.savedIntent) {
+            this.savedIntent = false;
+            if (!this.target?.draft)
+              this.publish({ phase: "blocked", issues: message.issues });
+          }
           this.failSaved({
             message: message.issues.map((issue) => issue.message).join(" "),
             log: "",
           });
+        }
       } else if (message.kind === "failed") throw message;
     } catch (error) {
       if (this.isCurrent(job)) {
@@ -662,7 +880,20 @@ export class LivePreview {
           log: (error as Failure).log ?? "",
         };
         if (forPane()) this.publish({ phase: "failed", failure });
-        if (lane === "saved") this.failSaved(failure);
+        if (forComparison())
+          this.setComparison(id, {
+            head: target.head,
+            phase: "failed",
+            output: cached,
+            failure,
+          });
+        if (lane === "saved" && this.isPaneJob(job)) {
+          if (comparison && this.savedIntent) {
+            this.savedIntent = false;
+            if (!this.target?.draft) this.publish({ phase: "failed", failure });
+          }
+          this.failSaved(failure);
+        }
       }
     } finally {
       if (this.active === job) {
@@ -683,7 +914,7 @@ export class LivePreview {
     const { head, resume, draft } = job.target;
     const prior =
       result.reuse === "saved"
-        ? this.readySaved
+        ? job.cached
         : result.reuse === "draft"
           ? this.readyDraft
           : null;
@@ -721,20 +952,34 @@ export class LivePreview {
         this.offer(this.readyDraft, job);
       }
     } else {
-      const authorized = this.acknowledgedHead === head && this.automaticSaved;
-      this.readySaved = {
+      const authorized =
+        !job.comparison &&
+        this.acknowledgedHead === head &&
+        this.automaticSaved;
+      const saved: SavedPreview = {
         ...base,
         kind: "saved",
         revision: prior?.kind === "saved" ? prior.revision : head.revision,
         trigger: authorized ? "committed-change" : "editor-open",
       };
-      this.savedHead = head;
-      this.publish({
-        saved: this.readySaved,
-        automaticRelease: authorized ? this.readySaved : null,
-      });
-      this.deliver();
-      if (!this.target?.draft) this.offer(this.readySaved, job);
+      const forPane =
+        this.isPaneJob(job) &&
+        (!job.comparison ||
+          this.actions.size > 0 ||
+          (this.visible && this.savedIntent));
+      if (forPane) {
+        this.readySaved = saved;
+        this.savedHead = head;
+      }
+      if (this.comparisonIds.includes(resume.id))
+        this.setComparison(resume.id, { head, phase: "ready", output: saved });
+      if (forPane) {
+        this.savedIntent = false;
+        this.inspectSaved = false;
+        this.publish({ saved, automaticRelease: authorized ? saved : null });
+        this.deliver();
+        if (!this.target?.draft) this.offer(saved, job.comparison ? null : job);
+      }
     }
   }
 
