@@ -47,6 +47,7 @@ export function useLivePreview(
   useLayoutEffect(() => {
     const id =
       selected || controller.getSnapshot().head?.document.resumes[0]?.id;
+    controller.setAutomaticReleaseResume(id && automaticResumeIds.includes(id) ? id : undefined);
     coordinator.configure(
       selected,
       editor,

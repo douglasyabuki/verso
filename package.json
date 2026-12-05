@@ -4,12 +4,13 @@
   "private": true,
   "scripts": {
     "dev": "npm run dev:local --",
-    "build": "npm run compiler:build && prisma generate && next build",
-    "vercel-build": "npm run compiler:build && prisma generate && prisma migrate deploy && next build",
+    "build": "npm run compiler:build && npm run renderer:build && prisma generate && next build",
+    "vercel-build": "npm run compiler:build && npm run renderer:build && prisma generate && prisma migrate deploy && next build",
     "start": "next start",
     "compiler:prepare": "node tools/compiler-proof/prepare.mjs",
     "compiler:build": "node tools/compiler-proof/prepare.mjs --assets-only --if-needed",
     "compiler:proof": "node tools/compiler-proof/serve.mjs",
+    "renderer:build": "node tools/compiler-proof/multiscript/packs.mjs publish",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write . --ignore-unknown",
@@ -27,12 +28,12 @@
     "test:db": "prisma generate && vitest run --project db",
     "db:generate": "prisma generate",
     "db:migrate:deploy": "prisma migrate deploy",
-    "dev:local": "node tools/database.mjs local dev",
-    "dev:prisma": "node tools/database.mjs prisma dev",
+    "dev:local": "node tools/database/dev.mjs local dev",
+    "dev:prisma": "node tools/database/dev.mjs prisma dev",
     "db:local:up": "docker compose up -d --wait postgres",
     "db:local:down": "docker compose down",
-    "db:local:migrate": "node tools/database.mjs local migrate",
-    "db:prisma:migrate": "node tools/database.mjs prisma migrate"
+    "db:local:migrate": "node tools/database/dev.mjs local migrate",
+    "db:prisma:migrate": "node tools/database/dev.mjs prisma migrate"
   },
   "engines": {
     "node": ">=24.22.1 <25"

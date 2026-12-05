@@ -12,13 +12,13 @@ import {
   parsePortable,
   validateDocument,
 } from "@/lib/career/model";
-import { renderCareerResume } from "@/lib/career/output";
 import { oversizedRecovery, recoveryFiles } from "@/lib/career/recovery-export";
 import {
   renderWording,
   richTextSchema,
   wordingText,
 } from "@/lib/career/wording";
+import { renderedInput } from "@/tests/support/output";
 import {
   type CareerDraft,
   DRAFT_BYTES,
@@ -59,6 +59,7 @@ describe("career wording and recovery files", () => {
     document.sections[0].entries.push(entry);
     const source = JSON.stringify({
       format: "verso.workspace",
+      template: "yabuki-reference@2.0.0",
       schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       workspaceId: "workspace",
@@ -80,7 +81,7 @@ describe("career wording and recovery files", () => {
       id: "resume",
       name: "",
       language: "en-US",
-      template: "yabuki-reference@1.0.3",
+      template: "yabuki-reference@2.0.0",
       selection: [],
       overrides: { [document.profile.fields[0].id]: spans },
       layout: document.defaults,
@@ -199,6 +200,7 @@ it("accepts exact UTF-8 file ceilings including envelope overhead and rejects on
       kind === "workspace"
         ? {
             format: "verso.workspace",
+            template: "yabuki-reference@2.0.0",
             schemaVersion: 2,
             exportedAt: "2026-11-03T12:00:00.000Z",
             workspaceId: "boundary",
@@ -206,6 +208,7 @@ it("accepts exact UTF-8 file ceilings including envelope overhead and rejects on
           }
         : {
             format: "verso.recovery",
+            template: "yabuki-reference@2.0.0",
             schemaVersion: 1,
             exportedAt: "2026-11-03T12:00:00.000Z",
             sourceWorkspaceId: "boundary",
@@ -244,6 +247,7 @@ it("preserves an exact 8-MiB recovery draft and exports the next byte only as ex
   expect(JSON.parse(raw.content).format).toBe("verso.recovery.raw");
   const oversized = JSON.stringify({
     format: "verso.recovery",
+    template: "yabuki-reference@2.0.0",
     schemaVersion: 1,
     exportedAt: "2026-11-03T12:00:00.000Z",
     sourceWorkspaceId: "workspace",
@@ -256,7 +260,7 @@ it("preserves an exact 8-MiB recovery draft and exports the next byte only as ex
 
 it("reassembles Unicode raw chunks in any order and rejects incomplete or duplicate chunks without overwriting", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "verso-recovery-"));
-  const script = path.resolve("tools/reassemble-recovery.mjs");
+  const script = path.resolve("tools/recovery/reassemble.mjs");
   const destination = path.join(directory, "draft.json");
   const draft = { draftId: "draft", draftVersion: 1, values: "A\ud83d\ude42B" };
   const source = JSON.stringify(draft);
@@ -341,7 +345,7 @@ it("accepts 120 independent resumes, 2,000 entries, and maximum nested shapes wi
     id: `resume-${index}`,
     name: "",
     language: "en-US",
-    template: "yabuki-reference@1.0.3",
+    template: "yabuki-reference@2.0.0",
     selection: [],
     overrides: {},
     layout: { ...document.defaults },
@@ -399,34 +403,39 @@ it("imports the downloadable schema-2 sample and renders both complete language 
   ).toEqual(["combined", "combined"]);
   expect(source).not.toContain("?");
   for (const resume of document.resumes) {
-    const output = renderCareerResume(document, resume.id, 1);
-    expect(output).toContain("Alex Morgan");
-    // The pinned fontawesome5 package exposes alternate icons with a star,
-    // rather than an Alt-suffixed control sequence.
-    expect(output).toContain("\\faMapMarker*");
-    expect(output).not.toContain("\\faMapMarkerAlt");
-    expect(output).toContain(
-      resume.language === "en-US" ? "Curitiba, Brazil" : "Curitiba, Brasil",
-    );
+    const input = renderedInput(document, resume.id);
+    const output = JSON.stringify(input);
+    expect(input.name).toBe("Alex Morgan");
+    // City and country render as one place contact with the location icon.
+    expect(input.contacts).toContainEqual({
+      kind: "place",
+      text:
+        resume.language === "en-US" ? "Curitiba, Brazil" : "Curitiba, Brasil",
+    });
     expect(output).toContain("DEMO-2024-001");
     // The project Website and its selected link share a destination, so the
     // labeled link renders once.
     expect(
-      output.match(/\\href\{https:\/\/example\.com\/project\}/g),
+      output.match(/"url":"https:[/][/]example[.]com[/]project"/g),
     ).toHaveLength(1);
     expect(output).toContain(
       resume.language === "en-US"
-        ? "\\href{https://example.com/project}{Live demo}"
-        : "\\href{https://example.com/project}{Demonstração}",
+        ? '{"url":"https://example.com/project","label":"Live demo"}'
+        : '{"url":"https://example.com/project","label":"Demonstração"}',
     );
-    expect(output).toContain(
+    expect(
+      input.sections.flatMap((section) =>
+        section.entries.filter((entry) => entry.lead),
+      )[0],
+    ).toMatchObject(
       resume.language === "en-US"
-        ? "\\textbf{English} · Advanced"
-        : "\\textbf{Inglês} · Avançado",
+        ? { lead: "English", details: [{ text: "Advanced" }] }
+        : { lead: "Inglês", details: [{ text: "Avançado" }] },
     );
     expect(output).toContain("110/120");
-    expect(output).toContain("\\VersoBrand{F09B}");
-    expect(output).toContain("\\VersoBrand{F0E1}");
+    const icons = input.contacts.map((contact) => contact.icon?.[1]);
+    expect(icons).toContain(0xf09b);
+    expect(icons).toContain(0xf0e1);
     expect(output).not.toContain("Demo link for product roles");
     expect(output).toContain(
       resume.language === "en-US" ? "Frontend Engineer" : "Engenheiro Frontend",
@@ -434,7 +443,7 @@ it("imports the downloadable schema-2 sample and renders both complete language 
     expect(output).toContain(
       resume.language === "en-US" ? "Volunteer mentor" : "Mentoria voluntária",
     );
-    expect(output).toContain("\\textit{");
+    expect(output).toContain('"emphasis":true');
     for (const section of document.sections) {
       const selected = resume.selection.find(
         (item) => item.sectionId === section.id,

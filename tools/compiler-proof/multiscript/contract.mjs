@@ -1,0 +1,861 @@
+/** Full renderer contract: typed resumes through the application template.
+ *
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|oversized|numericFooters] [chromium|firefox|webkit] [language tag]
+ *
+ * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
+ * VERSO_PROOF_PYTHON with PyMuPDF.
+ * Writes PDFs and results.json to .cache/compiler-proof/multiscript/contract-<engine>-<random>/. */
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+
+import { chromium, firefox, webkit } from "playwright";
+
+import { proofAssets, readerAssets } from "./assets.mjs";
+import { textDifference } from "./checks.mjs";
+import { rejectedLinks } from "./fixtures.mjs";
+import {
+  baseSettings,
+  broadestResume,
+  hanSpecimenBlocks,
+  resume,
+  resumeLanguages,
+  resumeLinks,
+  resumeText,
+} from "./resumes.mjs";
+import { startProofServer } from "./server.mjs";
+
+const [part = "all", engine = "chromium", only] = process.argv.slice(2);
+const browserType = { chromium, firefox, webkit }[engine];
+const directory = ".cache/compiler-proof/multiscript";
+const python = process.env.VERSO_PROOF_PYTHON ?? "python";
+await mkdir(directory, { recursive: true });
+const assets = await proofAssets(directory, "verso", python);
+await readerAssets(directory, assets);
+assets.set(
+  "/multiscript-browser.mjs",
+  await readFile("tools/compiler-proof/multiscript/browser.mjs"),
+);
+const output = await mkdtemp(`${directory}/contract-${engine}-`);
+const server = await startProofServer(assets);
+const browser = await browserType.launch();
+const context = await browser.newContext({
+  viewport: { width: 1000, height: 1300 },
+});
+const compiler = await context.newPage();
+await compiler.goto(server.origin);
+const readers = {};
+for (const name of ["shipped", "fixed"]) {
+  readers[name] = await context.newPage();
+  await readers[name].goto(`${server.origin}/reader-${name}`);
+}
+const failures = [];
+const results = {};
+const report = (name, passed, detail = "") => {
+  results[name] = passed ? "passed" : detail || "failed";
+  if (!passed) failures.push(`${name}: ${detail}`);
+  console.log(
+    `${passed ? "pass" : "FAIL"} · ${name}${passed ? "" : ` · ${detail}`}`,
+  );
+};
+
+async function render(value, withLayout = true) {
+  const result = await compiler.evaluate(
+    async ([request, keep]) => {
+      const { Renderer, requiredPacks } = await import("/renderer/client.mjs");
+      try {
+        if (!globalThis.proofRenderer) {
+          globalThis.proofRenderer = new Renderer();
+          await globalThis.proofRenderer.initialize();
+        }
+        const { bytes, pageCount, layout, timings } =
+          await globalThis.proofRenderer.render(
+            { resume: request, passes: 2, diagnostics: keep },
+            { packs: requiredPacks(request, JSON.stringify(request)) },
+          );
+        let binary = "";
+        for (let at = 0; at < bytes.length; at += 32_768)
+          binary += String.fromCharCode(...bytes.subarray(at, at + 32_768));
+        return {
+          bytes: btoa(binary),
+          layout: keep ? layout : Array.from({ length: pageCount }),
+          timings,
+        };
+      } catch (error) {
+        globalThis.proofRenderer?.close();
+        globalThis.proofRenderer = undefined;
+        return { error: error.message, log: error.log?.slice(-2000) };
+      }
+    },
+    [value, withLayout],
+  );
+  if (result.error) throw new Error(`${result.error}\n${result.log ?? ""}`);
+  return { ...result, bytes: Buffer.from(result.bytes, "base64") };
+}
+
+async function inspect(name, bytes) {
+  return readers[name].evaluate(
+    async (data) => {
+      const { inspect: read } = await import("/multiscript-browser.mjs");
+      return read(data, false);
+    },
+    [...bytes],
+  );
+}
+
+function extract(file) {
+  const result = spawnSync(
+    python,
+    ["tools/compiler-proof/multiscript/extract.py", file],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (result.status !== 0) throw new Error(result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+const mm = 72 / 25.4;
+const pt = 72 / 72.27;
+const flat = (layout) =>
+  layout.flatMap((page, index) =>
+    page.lines.map((line) => ({ ...line, page: index })),
+  );
+
+/** Geometry invariants that hold for every resume. */
+function layoutProblems(value, layout) {
+  const { settings } = value;
+  const [width, height] =
+    settings.pageSize === "a4"
+      ? [210 * mm, 297 * mm]
+      : [215.9 * mm, 279.4 * mm];
+  const left = settings.marginLeft * mm;
+  const right = width - settings.marginRight * mm;
+  const problems = [];
+  const headings = new Set(
+    [
+      value.summary.heading,
+      ...value.sections.flatMap(({ heading, entries }) => [
+        heading,
+        ...entries.flatMap(({ title, subtitle }) => [title, subtitle]),
+      ]),
+    ]
+      .filter(Boolean)
+      .flatMap((text) => [text, text.toLocaleUpperCase(value.language)]),
+  );
+  const atoms = layout.flatMap(({ lines }) =>
+    lines
+      .filter(({ text }) => !headings.has(text.trim()))
+      .flatMap((line) => line.atoms),
+  );
+  const linkColors = new Set(
+    atoms.filter(({ link }) => link !== undefined).map(({ color }) => color),
+  );
+  if (linkColors.size > 1) problems.push(`link colors ${[...linkColors]}`);
+  if (
+    settings.linkColor !== settings.bodyColor &&
+    atoms.some(({ link, color }) => link === undefined && linkColors.has(color))
+  )
+    problems.push("link color reached other text");
+  for (const [index, { lines }] of layout.entries()) {
+    const body = lines.filter(({ y }) => y >= settings.marginBottom * mm - 1);
+    if (!body.length) problems.push(`page ${index + 1} is blank`);
+    for (const line of lines) {
+      if (line.left < left - 0.6 || line.right > right + 0.6)
+        problems.push(`page ${index + 1} crosses a side margin: ${line.text}`);
+      if (line.top > height - 8 || line.bottom < 8)
+        problems.push(`page ${index + 1} clips: ${line.text}`);
+    }
+    for (const line of body)
+      if (line.bottom < settings.marginBottom * mm - line.size * 0.5)
+        problems.push(
+          `page ${index + 1} crosses the bottom margin: ${line.text}`,
+        );
+    const ordered = body.toSorted((a, b) => b.y - a.y);
+    for (const [at, line] of ordered.entries()) {
+      for (const other of ordered.slice(at + 1, at + 3))
+        if (
+          line.ink.some(([x0, y0, x1, y1]) =>
+            other.ink.some(
+              (box) =>
+                box[0] < x1 - 0.1 &&
+                box[2] > x0 + 0.1 &&
+                box[3] > y0 + 0.1 &&
+                box[1] < y1 - 0.1,
+            ),
+          )
+        )
+          problems.push(
+            `page ${index + 1} overlaps: ${line.text} / ${other.text}`,
+          );
+    }
+    if (index < layout.length - 1 && headings.has(ordered.at(-1)?.text.trim()))
+      problems.push(
+        `page ${index + 1} ends with a detached heading: ${ordered.at(-1).text}`,
+      );
+  }
+  return problems;
+}
+
+async function verify(name, value, { textBlocks = resumeText(value) } = {}) {
+  const { bytes, layout } = await render(value);
+  const file = `${output}/${name}.pdf`;
+  await writeFile(file, bytes);
+  const independent = extract(file);
+  const fixture = { blocks: textBlocks.map((text) => ({ text })) };
+  const problems = layoutProblems(value, layout);
+  const difference = (label, text) => {
+    const found = textDifference(fixture, text);
+    if (found) problems.push(`${label} text ${JSON.stringify(found)}`);
+  };
+  difference("PyMuPDF", independent.pages.join("\n"));
+  for (const reader of Object.keys(readers)) {
+    const { pages, info } = await inspect(reader, bytes);
+    difference(`${reader}`, pages.map(({ text }) => text).join("\n"));
+    difference(`${reader} copy`, pages.map(({ copy }) => copy).join("\n"));
+    const links = [...new Set(pages.flatMap((page) => page.links))].sort();
+    if (JSON.stringify(links) !== JSON.stringify(resumeLinks(value)))
+      problems.push(`${reader} links ${links}`);
+    if (
+      info.Language !== value.language ||
+      info.Title !== value.name ||
+      info.Author !== value.name ||
+      info.Subject !==
+        (value.revision === null
+          ? "Verso unsaved draft"
+          : `Verso revision ${value.revision}`)
+    )
+      problems.push(`${reader} metadata`);
+  }
+  const [pageLeft, pageRight] = [
+    value.settings.marginLeft * mm,
+    value.settings.marginRight * mm,
+  ];
+  for (const [index, extent] of independent.extents.entries())
+    if (
+      extent.left < pageLeft - 1.5 ||
+      extent.right > extent.width - pageRight + 1.5
+    )
+      problems.push(`PyMuPDF measured page ${index + 1} outside a side margin`);
+  if (independent.language !== value.language) problems.push("/Lang");
+  if (bytes.length > 4 * 1024 * 1024) problems.push(`${bytes.length} bytes`);
+  report(name, !problems.length, problems.slice(0, 4).join("; "));
+  return { layout, bytes };
+}
+
+async function contents() {
+  for (const language of resumeLanguages.filter((tag) => !only || tag === only))
+    for (const entries of [1, 5, 13]) {
+      const { layout } = await verify(
+        `${language}-${entries}-entries`,
+        resume(language, { entries }),
+      );
+      results[`${language}-${entries}-entries pages`] = layout.length;
+    }
+  await verify("broadest-mixed", broadestResume());
+  for (const url of rejectedLinks) {
+    const value = resume("en-US");
+    value.contacts[3].url = url;
+    let message = "";
+    try {
+      await render(value);
+    } catch (error) {
+      message = error.message;
+    }
+    report(
+      `rejects ${url}`,
+      message.startsWith("Invalid link"),
+      message || "rendered",
+    );
+  }
+}
+
+/** Sweep content one line at a time across page boundaries. */
+async function boundaries() {
+  for (const language of ["en-US", "ar-SA", "ja-JP", "ko-KR"].filter(
+    (tag) => !only || tag === only,
+  )) {
+    const counts = new Set();
+    const problems = [];
+    for (let top = 10; top <= 34; top += 1.5) {
+      const value = resume(language, {
+        entries: 5,
+        settings: {
+          marginTop: top,
+          pageNumbering: "shown",
+          pageNumberFormat: "page-x-of-y",
+        },
+      });
+      const { layout } = await render(value);
+      counts.add(layout.length);
+      problems.push(
+        ...layoutProblems(value, layout).map((text) => `top ${top}: ${text}`),
+      );
+    }
+    for (let bottom = 12; bottom <= 34; bottom += 2) {
+      const value = resume(language, {
+        entries: 12,
+        settings: { marginBottom: bottom },
+      });
+      const { layout } = await render(value);
+      counts.add(layout.length);
+      problems.push(
+        ...layoutProblems(value, layout).map(
+          (text) => `bottom ${bottom}: ${text}`,
+        ),
+      );
+    }
+    report(
+      `${language} boundaries (${[...counts].sort().join(", ")} pages)`,
+      !problems.length,
+      problems.slice(0, 4).join("; "),
+    );
+  }
+}
+
+const finder = (value, layout) => {
+  const lines = flat(layout);
+  const find = (text, from = 0) => {
+    const at = lines.findIndex(
+      (line, index) => index >= from && line.text.trim() === text.trim(),
+    );
+    if (at < 0) throw new Error(`Line not found: ${text}`);
+    return { ...lines[at], at };
+  };
+  const section = value.sections[0];
+  const entry = section.entries[0];
+  const bullets = lines
+    .map((line, at) => ({ ...line, at }))
+    .filter(({ text }) => /^[•–]/.test(text));
+  return {
+    lines,
+    name: find(value.name),
+    contacts: lines[1],
+    heading: find(section.heading),
+    title: find(entry.title),
+    subtitle: find(entry.subtitle),
+    details: find(entry.details.join(" · ")),
+    bullets,
+    after: (line) => lines[line.at + 1],
+    before: (line) => lines[line.at - 1],
+  };
+};
+
+/** Each control: two values and an independent measurement of their effect. */
+function controls(rtl, cjk) {
+  const start = (line) => (rtl ? -line.right : line.left);
+  const size = (pick) => (view) => pick(view).size / pt;
+  const gap = (from, to) => (view) => from(view).y - to(view).y;
+  const bulletText = (view) => view.bullets[0].atoms[1];
+  return [
+    ["marginTop", 14, 24, (v) => -v.name.y, mm],
+    [
+      "marginBottom",
+      11,
+      34,
+      (v) => -v.lines.filter(({ page }) => page === 0).length,
+      null,
+    ],
+    [
+      "marginLeft",
+      18,
+      28,
+      (v, l) =>
+        Math.min(
+          ...v.lines.map(({ left }) => left),
+          ...l[0].rules.map(({ left }) => left),
+        ),
+      mm,
+    ],
+    [
+      "marginRight",
+      18,
+      28,
+      (v, l) =>
+        -Math.max(
+          ...v.lines.map(({ right }) => right),
+          ...l[0].rules.map(({ right }) => right),
+        ),
+      mm,
+    ],
+    ["fontSize", 10, 12, size((v) => v.details), 1],
+    // Title struts set a 1.24 floor under CJK titles.
+    [
+      "lineHeight",
+      cjk ? 1.25 : 1.1,
+      1.4,
+      gap(
+        (v) => v.subtitle,
+        (v) => v.details,
+      ),
+      11 * pt,
+    ],
+    [
+      "sectionGap",
+      2,
+      7,
+      gap(
+        (v) => v.before(v.heading),
+        (v) => v.heading,
+      ),
+      mm,
+    ],
+    ["nameSize", 16, 32, size((v) => v.name), 1],
+    [
+      "nameContactGap",
+      4,
+      20,
+      gap(
+        (v) => v.name,
+        (v) => v.contacts,
+      ),
+      pt,
+    ],
+    [
+      "headerGap",
+      4,
+      30,
+      gap(
+        (v) => v.contacts,
+        (v) => v.lines[2],
+      ),
+      pt,
+    ],
+    ["sectionSize", 10, 18, size((v) => v.heading), 1],
+    [
+      "sectionBelow",
+      1,
+      7,
+      gap(
+        (v) => v.heading,
+        (v) => v.title,
+      ),
+      mm,
+    ],
+    ["entryTitleSize", 10, 15, size((v) => v.title), 1],
+    ["entrySubtitleSize", 10, 15, size((v) => v.subtitle), 1],
+    [
+      "headingSubtitleGap",
+      2,
+      11,
+      gap(
+        (v) => v.title,
+        (v) => v.subtitle,
+      ),
+      pt,
+    ],
+    [
+      "beforeDetailsGap",
+      2,
+      11,
+      gap(
+        (v) => v.details,
+        (v) => v.bullets[0],
+      ),
+      pt,
+    ],
+    [
+      "entryGap",
+      4,
+      22,
+      (v) =>
+        v.title.y -
+        v.lines.filter(({ text }) => text.trim() === v.title.text.trim())[1].y,
+      pt,
+    ],
+    [
+      "paragraphGap",
+      1,
+      15,
+      gap(
+        (v) => v.subtitle,
+        (v) => v.details,
+      ),
+      pt,
+    ],
+    ["bulletIndent", 2, 11, (v) => start(v.bullets[0]), mm],
+    [
+      "bulletTextGap",
+      1,
+      4,
+      (v) =>
+        rtl
+          ? v.bullets[0].atoms[0].left - bulletText(v).right
+          : bulletText(v).left - v.bullets[0].atoms[0].right,
+      mm,
+    ],
+    [
+      "bulletGap",
+      1,
+      11,
+      gap(
+        (v) => v.bullets[0],
+        (v) => v.bullets[1],
+      ),
+      pt,
+    ],
+    [
+      "listAbove",
+      3,
+      21,
+      gap(
+        (v) => v.details,
+        (v) => v.bullets[0],
+      ),
+      pt,
+    ],
+    ["listBelow", 3, 21, (v) => v.bullets[2].y - v.after(v.bullets[2]).y, pt],
+    [
+      "dividerThickness",
+      0.5,
+      2,
+      (v, l) => Math.max(...l[0].rules.map(({ height }) => height)),
+      pt,
+    ],
+  ];
+}
+
+const hex = {
+  black: "0 0 0",
+  "dark-navy": "0.11765 0.22745 0.37255",
+  "dark-teal": "0.06667 0.36863 0.34902",
+  "dark-burgundy": "0.43922 0.10196 0.19608",
+  "dark-gray": "0.25098 0.25098 0.25098",
+};
+const hasColor = (color, preset) => {
+  const values = color.split(" ");
+  const wanted = hex[preset].split(" ").map(Number);
+  return (
+    values.at(-1) === "rg" &&
+    wanted.every(
+      (channel, at) => Math.abs(channel - Number(values[at])) < 0.004,
+    )
+  );
+};
+
+function choices() {
+  const area = (value) => {
+    const width = 210 * mm;
+    return [
+      value.settings.marginLeft * mm,
+      width - value.settings.marginRight * mm,
+    ];
+  };
+  const footer = (layout) =>
+    layout[0].lines.find(({ y }) => y < baseSettings.marginBottom * mm - 5);
+  const near = (a, b, tolerance = 1.2) => Math.abs(a - b) < tolerance;
+  const weights = {
+    regular: /Regular|-400$/,
+    bold: /Bold$|-700$/,
+    black: /Black$|-900$/,
+  };
+  const weight = (pick) => (choice) => (value, layout, view) =>
+    weights[choice].test(pick(view).face);
+  const color = (pick) => (choice) => (value, layout, view) =>
+    hasColor(pick(view, layout, value), choice);
+  const pair = (key, values, test, extra = {}) =>
+    values.map((choice) => [key, choice, test(choice), extra]);
+  const page = { pageNumbering: "shown" };
+  const aligned = {
+    left: (line, [l]) => near(line.left, l),
+    right: (line, [, r]) => near(line.right, r),
+    center: (line, [l, r]) => near((line.left + line.right) / 2, (l + r) / 2),
+  };
+  return [
+    ...pair(
+      "nameWeight",
+      ["regular", "bold"],
+      weight((v) => v.name),
+    ),
+    ...pair(
+      "sectionWeight",
+      ["regular", "black"],
+      weight((v) => v.heading),
+    ),
+    ...pair(
+      "entryTitleWeight",
+      ["regular", "black"],
+      weight((v) => v.title),
+    ),
+    ...pair(
+      "entrySubtitleWeight",
+      ["regular", "bold"],
+      weight((v) => v.subtitle),
+    ),
+    ...pair(
+      "headerAlignment",
+      ["left", "center"],
+      (choice) => (value, layout, view) =>
+        aligned[choice](view.name, area(value)),
+    ),
+    ...pair(
+      "sectionCasing",
+      ["original", "uppercase"],
+      (choice) => (value, layout) =>
+        flat(layout).some(
+          ({ text }) =>
+            text.trim() ===
+            (choice === "uppercase"
+              ? value.sections[0].heading.toLocaleUpperCase(value.language)
+              : value.sections[0].heading),
+        ),
+      { skipView: true },
+    ),
+    ...pair(
+      "sectionDivider",
+      ["on", "off"],
+      (choice) => (value, layout) =>
+        layout[0].rules.length > 0 === (choice === "on"),
+    ),
+    ...pair(
+      "contactIcons",
+      ["on", "off"],
+      (choice) => (value, layout) => layout[0].icons > 0 === (choice === "on"),
+    ),
+    ...pair(
+      "bulletMarker",
+      ["disc", "dash", "hollow-circle"],
+      (choice) => (value, layout) =>
+        choice === "hollow-circle"
+          ? layout[0].icons > 4
+          : flat(layout).some(({ text }) =>
+              text.startsWith(choice === "disc" ? "•" : "–"),
+            ),
+    ),
+    ...pair(
+      "fontFamily",
+      ["source-sans-3", "source-serif-4"],
+      (choice) => (value, layout) =>
+        flat(layout).some(({ atoms }) =>
+          atoms.some(({ face }) =>
+            face.startsWith(
+              choice === "source-sans-3" ? "SourceSans3" : "SourceSerif4",
+            ),
+          ),
+        ),
+    ),
+    ...pair(
+      "headingColor",
+      ["dark-navy", "dark-teal"],
+      color((v) => v.heading.color),
+    ),
+    ...pair(
+      "bodyColor",
+      ["black", "dark-gray"],
+      color((v) => v.details.color),
+    ),
+    ...pair(
+      "secondaryColor",
+      ["dark-navy", "dark-burgundy"],
+      color((v) => v.subtitle.color),
+    ),
+    ...pair(
+      "linkColor",
+      ["dark-navy", "dark-teal"],
+      color((v) => v.contacts.atoms.at(-1).color),
+    ),
+    ...pair(
+      "dividerColor",
+      ["dark-navy", "dark-teal"],
+      (choice) => (value, layout) =>
+        layout[0].rules.some((rule) => hasColor(rule.color, choice)),
+    ),
+    ...pair(
+      "iconColor",
+      ["dark-navy", "dark-teal"],
+      () => (value, layout) => layout[0].icons > 0,
+    ),
+    ...pair(
+      "pageNumbering",
+      ["hidden", "shown"],
+      (choice) => (value, layout) =>
+        Boolean(footer(layout)) === (choice === "shown"),
+    ),
+    ...pair(
+      "pageNumberAlignment",
+      ["left", "center", "right"],
+      (choice) => (value, layout) =>
+        aligned[choice](footer(layout), area(value)),
+      page,
+    ),
+    ...pair(
+      "pageNumberFormat",
+      ["page-x", "page-x-of-y"],
+      (choice) => (value, layout) =>
+        footer(layout).text.includes(value.labels.of) ===
+        (choice === "page-x-of-y"),
+      page,
+    ),
+    ...pair(
+      "pageSize",
+      ["letter", "a4"],
+      (choice) => (value, layout, view) =>
+        near(
+          view.name.y,
+          (choice === "a4" ? 297 : 279.4) * mm - 18 * mm - 18,
+          14,
+        ),
+    ),
+    ...pair(
+      "targetPages",
+      [1, 3],
+      (choice) => (value, layout) =>
+        layout.length > value.settings.targetPages === (choice === 1),
+    ),
+  ];
+}
+
+async function layouts() {
+  for (const language of ["en-US", "ar-SA", "ja-JP"].filter(
+    (tag) => !only || tag === only,
+  )) {
+    const rtl = language === "ar-SA";
+    for (const [key, low, high, measure, factor] of controls(
+      rtl,
+      language === "ja-JP",
+    )) {
+      const measured = [];
+      const problems = [];
+      for (const value of [low, high]) {
+        // Short content keeps page glue at its natural size while gaps change.
+        const source = resume(language, {
+          entries: key === "marginBottom" ? 5 : 2,
+          settings: { [key]: value },
+        });
+        const { layout } = await render(source);
+        problems.push(...layoutProblems(source, layout));
+        measured.push(measure(finder(source, layout), layout));
+      }
+      const delta = measured[1] - measured[0];
+      const wanted = factor === null ? null : (high - low) * factor;
+      const passed =
+        wanted === null
+          ? delta > 0
+          : Math.abs(delta - wanted) < Math.max(0.35, Math.abs(wanted) * 0.03);
+      report(
+        `${language} ${key} ${low}→${high}`,
+        passed && !problems.length,
+        `measured ${delta.toFixed(3)}, expected ${wanted?.toFixed(3) ?? "increase"}; ${problems.slice(0, 2).join("; ")}`,
+      );
+    }
+    for (const [key, choice, test, { skipView, ...extra }] of choices()) {
+      const source = resume(language, {
+        entries: 5,
+        settings: { ...extra, [key]: choice },
+      });
+      const { layout } = await render(source);
+      const problems = layoutProblems(source, layout);
+      const passed = test(
+        source,
+        layout,
+        skipView || source.settings.bulletMarker === "hollow-circle"
+          ? null
+          : finder(source, layout),
+      );
+      report(
+        `${language} ${key}=${choice}`,
+        passed && !problems.length,
+        problems.slice(0, 2).join("; "),
+      );
+    }
+    for (const layout of [
+      { contactRows: 2, contactRowGap: 2, contactSeparator: "dot" },
+      { contactRows: 2, contactRowGap: 14, contactSeparator: "bar" },
+    ]) {
+      const source = resume(language, { entries: 2, layout });
+      const result = await render(source);
+      const lines = flat(result.layout);
+      const mark = layout.contactSeparator === "dot" ? "·" : "|";
+      report(
+        `${language} contact rows ${layout.contactSeparator} ${layout.contactRowGap}`,
+        lines[1].text.includes(mark) &&
+          lines[2].text.includes(mark) &&
+          !layoutProblems(source, result.layout).length,
+        lines
+          .slice(1, 3)
+          .map(({ text }) => text)
+          .join(" / "),
+      );
+      results[`${language} contact gap ${layout.contactRowGap}`] =
+        lines[1].y - lines[2].y;
+    }
+    const delta =
+      results[`${language} contact gap 14`] -
+      results[`${language} contact gap 2`];
+    report(
+      `${language} contactRowGap 2→14`,
+      Math.abs(delta - 12 * pt) < 0.4,
+      `measured ${delta}`,
+    );
+  }
+}
+
+/** A valid PDF above the publication limit for the follow-up's application tests. */
+async function oversized() {
+  const value = resume("zh-Hans-CN", { entries: 1 });
+  const chunks = hanSpecimenBlocks();
+  value.sections[0].entries[0].achievements = chunks;
+  value.sections[1].entries[0].achievements = chunks.map((text) => [
+    { text, emphasis: true, href: "" },
+  ]);
+  const { bytes, layout, timings } = await render(value, false);
+  results["oversized timings"] = timings;
+  await writeFile(`${output}/oversized.pdf`, bytes);
+  const { pages } = extract(`${output}/oversized.pdf`);
+  report(
+    `oversized fixture ${bytes.length} bytes, ${layout.length} pages`,
+    bytes.length > 4 * 1024 * 1024 && pages.length === layout.length,
+    `${bytes.length} bytes`,
+  );
+}
+
+/** Verify numeric footer direction and extraction on a mirrored long document. */
+async function numericFooters() {
+  const value = resume("en-US", {
+    entries: 210,
+    settings: { pageNumbering: "shown", pageNumberFormat: "page-x-of-y" },
+  });
+  // Repeated Latin metrics allow this specimen to exercise pagination without
+  // exhausting TeX's fixed table with thousands of contextual Arabic atoms.
+  value.language = "ar-SA";
+  value.direction = "rtl";
+  value.labels = { page: "", of: "/" };
+  delete value.numbering;
+  const { bytes, layout } = await render(value);
+  const source = `${output}/ar-numeric-footers.pdf`;
+  await writeFile(source, bytes);
+  const published = extract(source);
+  const center =
+    ((210 + value.settings.marginLeft - value.settings.marginRight) * mm) / 2;
+  const expected = (index) => `${index + 1} / ${layout.length}`;
+  const problems = layout.flatMap(({ lines }, index) => {
+    const footer = lines.at(-1);
+    const text = published.pages[index].trim().replace(/\s+/g, " ");
+    return footer?.text === expected(index) &&
+      text.endsWith(expected(index)) &&
+      Math.abs((footer.left + footer.right) / 2 - center) < 1.2
+      ? []
+      : [`page ${index + 1}: ${footer?.text}`];
+  });
+  report(
+    "RTL physical alignment and LTR numeric labels past page 30",
+    layout.length > 30 && !problems.length,
+    problems.slice(0, 5).join(", ") || `${layout.length} pages`,
+  );
+}
+
+try {
+  const parts = { contents, boundaries, layouts, oversized, numericFooters };
+  for (const [name, run] of Object.entries(parts))
+    if (part === "all" || part === name) await run();
+} finally {
+  await writeFile(
+    `${output}/results.json`,
+    JSON.stringify(
+      { engine, browser: browser.version(), results, failures },
+      null,
+      2,
+    ) + "\n",
+  );
+  await browser.close();
+  server.close();
+}
+console.log(`${failures.length} failures. Results: ${output}`);
+if (failures.length) process.exitCode = 1;

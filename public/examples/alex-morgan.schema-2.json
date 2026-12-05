@@ -1,9 +1,11 @@
 {
   "format": "verso.workspace",
   "schemaVersion": 2,
+  "template": "yabuki-reference@2.0.0",
   "workspaceId": "example-alex-morgan",
   "exportedAt": "2026-11-05T12:00:00.000Z",
   "document": {
+    "template": "yabuki-reference@2.0.0",
     "languages": [
       {
         "tag": "en-US",
@@ -94,6 +96,10 @@
     },
     "summary": {
       "id": "example-summary",
+      "heading": {
+        "en-US": "About me",
+        "pt-BR": "Sobre mim"
+      },
       "wording": {
         "en-US": [
           {
@@ -1251,7 +1257,10 @@
         "kind": "languages",
         "icon": "languages",
         "name": "Languages",
-        "heading": {},
+        "heading": {
+          "en-US": "Languages",
+          "pt-BR": "Idiomas"
+        },
         "archived": false,
         "entries": [
           {
@@ -1409,7 +1418,7 @@
         "id": "example-resume-en-US",
         "name": "Alex Morgan · English",
         "language": "en-US",
-        "template": "yabuki-reference@1.0.3",
+        "template": "yabuki-reference@2.0.0",
         "selection": [
           {
             "sectionId": "example-section-experience",
@@ -1674,7 +1683,7 @@
         "id": "example-resume-pt-BR",
         "name": "Alex Morgan · Português",
         "language": "pt-BR",
-        "template": "yabuki-reference@1.0.3",
+        "template": "yabuki-reference@2.0.0",
         "selection": [
           {
             "sectionId": "example-section-experience",
@@ -1945,7 +1954,7 @@
       {
         "id": "example-starter-complete",
         "name": "Complete career",
-        "template": "yabuki-reference@1.0.3",
+        "template": "yabuki-reference@2.0.0",
         "layout": {
           "headingColor": "template-default",
           "bodyColor": "template-default",
@@ -2078,7 +2087,7 @@
       {
         "id": "example-starter-projects",
         "name": "Project focused",
-        "template": "yabuki-reference@1.0.3",
+        "template": "yabuki-reference@2.0.0",
         "layout": {
           "headingColor": "dark-navy",
           "bodyColor": "template-default",
@@ -2191,7 +2200,7 @@
       {
         "id": "example-preset-classic",
         "name": "Classic",
-        "template": "yabuki-reference@1.0.3",
+        "template": "yabuki-reference@2.0.0",
         "layout": {
           "headingColor": "template-default",
           "bodyColor": "template-default",
@@ -2247,7 +2256,7 @@
       {
         "id": "example-preset-compact-navy",
         "name": "Compact navy",
-        "template": "yabuki-reference@1.0.3",
+        "template": "yabuki-reference@2.0.0",
         "layout": {
           "headingColor": "dark-navy",
           "bodyColor": "template-default",

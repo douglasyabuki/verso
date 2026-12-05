@@ -37,6 +37,9 @@ function fixture() {
     },
   ];
   document.sections[0].entries = [entry];
+  // New workspaces seed headings in their first language only.
+  document.sections[0].heading["pt-BR"] = "Experiência";
+  (document.summary.heading ??= {})["pt-BR"] = "Sobre mim";
   return { document, entry };
 }
 
@@ -143,13 +146,13 @@ test("compares saved layouts with independent reading positions and shared zoom"
     listAbove: 24,
     listBelow: 24,
   });
+  // Every tag renders; this one lacks full name wording, so its pane is blocked.
   document.languages.push({ tag: "es", active: true });
-  document.profile.fields[0].wording.es = "Ana Silva";
-  const unsupported = {
+  const unworded = {
     ...createResume(document, "es"),
     name: "Spanish resume",
   };
-  document.resumes = [compact, spacious, unsupported];
+  document.resumes = [compact, spacious, unworded];
   await seed(page, document, `resume-compare/${compact.id}`);
 
   const main = page.getByRole("main");
@@ -172,12 +175,8 @@ test("compares saved layouts with independent reading positions and shared zoom"
   });
   const leftPdf = left.getByRole("region", { name: /Left PDF pages/ });
   const rightPdf = right.getByRole("region", { name: /Right PDF pages/ });
-  await expect(leftPdf.getByText("Ana Silva", { exact: true })).toBeVisible({
-    timeout: 150_000,
-  });
-  await expect(rightPdf.getByText("Ana Silva", { exact: true })).toBeVisible({
-    timeout: 40_000,
-  });
+  await expect(leftPdf).toContainText("Ana Silva", { timeout: 150_000 });
+  await expect(rightPdf).toContainText("Ana Silva", { timeout: 40_000 });
   const leftPage = left.getByRole("textbox", { name: "Left PDF page number" });
   const rightPage = right.getByRole("textbox", {
     name: "Right PDF page number",
@@ -316,7 +315,7 @@ test("compares saved layouts with independent reading positions and shared zoom"
   await selectLong.click();
   await expect(rightPage).toHaveValue(String(longerCount));
   await jump(rightPage, 1);
-  await expect(rightPdf.getByText("Ana Silva", { exact: true })).toBeVisible();
+  await expect(rightPdf).toContainText("Ana Silva");
   await content.click();
   await expect(
     main
@@ -326,7 +325,7 @@ test("compares saved layouts with independent reading positions and shared zoom"
   await expect(experience).toHaveAttribute("aria-expanded", "true");
   await pdfs.click();
   await expect(selectLong).toHaveAttribute("aria-pressed", "true");
-  await expect(rightPdf.getByText("Ana Silva", { exact: true })).toBeVisible();
+  await expect(rightPdf).toContainText("Ana Silva");
 
   const review = process.env.VERSO_REVIEW_PDF_COMPARISON === "1";
   const fit = main.getByRole("button", { name: "Fit width", exact: true });
@@ -377,10 +376,8 @@ test("compares saved layouts with independent reading positions and shared zoom"
     exact: true,
   });
   await blocked.getByRole("button", { name: "Issues (1)" }).click();
-  await expect(
-    blocked.getByText(/language rendering has not been verified/),
-  ).toBeVisible();
-  await expect(leftPdf.getByText("Ana Silva", { exact: true })).toBeVisible();
+  await expect(blocked.getByText(/Add full name wording in es/)).toBeVisible();
+  await expect(leftPdf).toContainText("Ana Silva");
 
   for (const [resume, count, width] of [
     [compact, 1, 595.28],
@@ -617,10 +614,8 @@ for (const language of ["en-US", "pt-BR"]) {
       exact: true,
     });
     await expect(
-      viewer
-        .getByRole("region", { name: "PDF document pages" })
-        .getByText(customTitle, { exact: true }),
-    ).toBeVisible();
+      viewer.getByRole("region", { name: "PDF document pages" }),
+    ).toContainText(customTitle);
     await viewer
       .getByRole("button", { name: "Search PDF", exact: true })
       .click();
@@ -658,11 +653,16 @@ for (const language of ["en-US", "pt-BR"]) {
     await page
       .getByRole("menuitem", { name: "Document properties", exact: true })
       .click();
+    const properties = page.getByRole("dialog", {
+      name: "Document properties",
+      exact: true,
+    });
     await expect(
-      page
-        .getByRole("dialog", { name: "Document properties", exact: true })
-        .getByText("Ana Silva", { exact: true }),
-    ).toBeVisible();
+      properties.getByText("Ana Silva", { exact: true }),
+    ).toHaveCount(2);
+    await expect(
+      properties.getByText("Selected output", { exact: true }),
+    ).toHaveCount(0);
     await page.keyboard.press("Escape");
     expect(
       inspection.pages.every((page) =>

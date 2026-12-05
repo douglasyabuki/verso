@@ -1,0 +1,11 @@
+{
+  "run": "app-chromium-rUToOZ",
+  "pdfSha256": {
+    "en-US": "cb6886c77351cee7213e424c09543a3a0522ea121e2363c0efec9e2ce0674dc2",
+    "ar-SA": "c38a7ea80251ceac86d3b31dfe3fd3f1635e475ec80361a07b495c16cfab5d06",
+    "ja-JP": "d0f5b0d04c8c4e282ca597eeacfa9a67b2e30c6959122b3be68ebf166849dbcb",
+    "zh-Hant-TW": "02826e3ef155ea8d1544561725dd8006b9b8ce07f845805bd6ab7e0c1cbb0769",
+    "ko-KR": "2b84e109b826bf89953ca3d8fec4824a67256fbffa75a32c9bf6bc0c7337b851",
+    "ru-RU": "ef05e030dd9ddde2dcc72450914c54b5d0bb1f19f9a137e46983eba0890c8452"
+  }
+}

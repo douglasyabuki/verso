@@ -1,0 +1,30 @@
+{
+  "description": "PDF.js 5.5.207 worker with the text-content changes of mozilla/pdf.js 4dfe24fc43232a9b808d301f60764688c5631eeb: an anchored nonspacing-mark test and glyph-aware bidi reordering.",
+  "package": "pdfjs-dist@5.5.207",
+  "file": "build/pdf.worker.mjs",
+  "upstream": "https://github.com/mozilla/pdf.js/commit/4dfe24fc43232a9b808d301f60764688c5631eeb",
+  "inputSha256": "682770dbc7ac4d94017b79628aa8c231934415f80a76ed99be09ed743912a0ab",
+  "outputSha256": "c8cae90d4f48f5b307fb11148cf54bb0886ee079991fb740b8883559f8fe43d8",
+  "replacements": [
+    {
+      "find": "const SpecialCharRegExp = new RegExp(\"^(\\\\s)|(\\\\p{Mn})|(\\\\p{Cf})$\", \"u\");",
+      "replace": "const SpecialCharRegExp = /^(?:(\\s+)|(\\p{Mn}+)|(\\p{Cf}+))$/u;"
+    },
+    {
+      "find": "function findUnequal(arr, start, value) {\n  let j, jj;\n  for (j = start, jj = arr.length; j < jj; ++j) {\n    if (arr[j] !== value) {\n      return j;\n    }\n  }\n  return j;\n}",
+      "replace": "function findUnequal(arr, start, value, end = arr.length) {\n  for (let j = start; j < end; ++j) {\n    if (arr[j] !== value) {\n      return j;\n    }\n  }\n  return end;\n}"
+    },
+    {
+      "find": "function bidi(str, startLevel = -1, vertical = false) {\n  let isLTR = true;\n  const strLength = str.length;",
+      "replace": "function bidi(text, startLevel = -1, vertical = false) {\n  let isLTR = true;\n  const glyphs = Array.isArray(text) ? text : null;\n  const str = glyphs ? glyphs.join(\"\") : text;\n  const strLength = str.length;"
+    },
+    {
+      "find": "  for (level = highestLevel; level >= lowestOddLevel; --level) {\n    let start = -1;",
+      "replace": "  if (glyphs) {\n    let pos = 0;\n    for (const glyph of glyphs) {\n      const end = pos + glyph.length;\n      if (glyph.length > 1 && findUnequal(levels, pos + 1, levels[pos], end) === end) {\n        chars[pos] = glyph;\n        chars.fill(\"\", pos + 1, end);\n      }\n      pos = end;\n    }\n  }\n  for (level = highestLevel; level >= lowestOddLevel; --level) {\n    let start = -1;"
+    },
+    {
+      "find": "      let text = textChunk.str.join(\"\");\n      if (!disableNormalization) {\n        text = normalizeUnicode(text);\n      }\n      const bidiResult = bidi(text, -1, textChunk.vertical);",
+      "replace": "      const glyphs = disableNormalization ? textChunk.str : textChunk.str.map(normalizeUnicode);\n      const bidiResult = bidi(glyphs, -1, textChunk.vertical);"
+    }
+  ]
+}

@@ -67,7 +67,7 @@ function finish(
       id: request.id,
       fingerprint,
       targetPages: 2,
-      template: "yabuki-reference@1.0.3",
+      template: "yabuki-reference@2.0.0",
       bytes: new Uint8Array([37, 80, 68, 70]),
     },
   });

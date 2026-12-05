@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { LANGUAGE_TAG_MAX, parseLanguageTag } from "@/lib/career/language-tag";
 import { richTextSchema } from "@/lib/career/wording";
 import { settingsSchema } from "@/lib/output/schema";
 import type {
@@ -11,14 +12,17 @@ import type {
 import {
   BUILTIN_FIELDS,
   CAREER_ENTRY_LIMIT,
+  CAREER_TEMPLATE,
   DRAFT_BYTES,
   EVIDENCE_LIMIT,
   FIELD_TYPES,
+  HAN_FORM_SETTINGS,
   LATER_FIELDS,
   mib,
   RECOVERY_BYTES,
   RESUME_COLORS,
   SECTION_KINDS,
+  SUMMARY_HEADING,
   WORKSPACE_BYTES,
 } from "@/types-and-constants/career";
 import { appLayoutDefaults } from "@/types-and-constants/layout";
@@ -36,15 +40,13 @@ const id = z
 const text = z.string().max(20_000);
 const language = z
   .string()
-  .max(100)
-  .refine((value) => {
-    try {
-      return Intl.getCanonicalLocales(value)[0] === value;
-    } catch {
-      return false;
-    }
-  }, "Use a canonical language tag, such as en-US or pt-BR.");
+  .max(LANGUAGE_TAG_MAX)
+  .refine(
+    (value) => parseLanguageTag(value) !== null,
+    "Use a BCP 47 language tag, such as en-US, zh-Hant-TW, or x-internal.",
+  );
 const wording = z.record(language, text);
+const wordingOverrideKey = z.union([id, z.literal(SUMMARY_HEADING)]);
 const date = z
   .string()
   .refine(
@@ -219,12 +221,14 @@ const resumeSchema = z.strictObject({
   name: z.string().max(500),
   color: z.enum(RESUME_COLORS).optional(),
   language,
-  template: z.literal("yabuki-reference@1.0.3"),
+  template: z.literal(CAREER_TEMPLATE),
   selection: z.array(selectionSchema).max(100),
   profileSelection: z.array(id).max(60).optional(),
   summaryIncluded: z.boolean().optional(),
-  overrides: z.record(id, richTextSchema),
+  overrides: z.record(wordingOverrideKey, richTextSchema),
   layout: resumeLayoutSchema,
+  /** Han glyph forms; omitted means automatic from the language tag. */
+  hanForms: z.enum(HAN_FORM_SETTINGS).optional(),
   createdSectionIds: z.array(id).max(100).optional(),
 });
 
@@ -235,7 +239,7 @@ export const presetSchema = z.strictObject({
     .min(1)
     .max(500)
     .refine((value) => !!value.trim(), "Enter a name."),
-  template: z.literal("yabuki-reference@1.0.3"),
+  template: z.literal(CAREER_TEMPLATE),
   layout: layoutSchema,
 });
 export const starterSectionSchema = sectionIdentitySchema
@@ -294,6 +298,7 @@ export const starterCreationSchema = z.strictObject({
 
 export const careerDocumentSchema = z
   .strictObject({
+    template: z.literal(CAREER_TEMPLATE),
     languages: z
       .array(z.strictObject({ tag: language, active: z.boolean() }))
       .min(1),
@@ -304,6 +309,7 @@ export const careerDocumentSchema = z
     }),
     summary: z.strictObject({
       id,
+      heading: wording.optional(),
       wording: z.record(language, richTextSchema),
     }),
     sections: z.array(sectionSchema).max(100),
@@ -328,9 +334,12 @@ export const careerDocumentSchema = z
         });
       ids.add(value);
     };
+    const folded = new Set<string>();
     for (const item of document.languages) {
-      if (languages.has(item.tag))
+      // BCP 47 tags are case-insensitive; the stored spelling is kept for lookup.
+      if (folded.has(item.tag.toLowerCase()))
         ctx.addIssue({ code: "custom", message: "Duplicate language." });
+      folded.add(item.tag.toLowerCase());
       languages.add(item.tag);
     }
     const profileTypes: Record<string, string> = {
@@ -355,6 +364,8 @@ export const careerDocumentSchema = z
     addId(document.profile.id);
     addId(document.summary.id);
     wordingIds.add(document.summary.id);
+    wordingIds.add(SUMMARY_HEADING);
+    if (document.summary.heading) wordings.push(document.summary.heading);
     let count = 0;
     const certificationIds = new Set(
       document.sections
@@ -767,6 +778,8 @@ export function previewResumeScope(
 export const workspaceEnvelopeSchema = z.strictObject({
   format: z.literal("verso.workspace"),
   schemaVersion: z.literal(2),
+  /** Portable artifacts name the one supported content format. */
+  template: z.literal(CAREER_TEMPLATE),
   exportedAt: z.iso.datetime(),
   workspaceId: id,
   document: careerDocumentSchema,
@@ -788,16 +801,60 @@ export const draftSchema = z.strictObject({
   values: z.unknown(),
   operationId: id.optional(),
   fingerprint: z.string().max(DRAFT_BYTES).optional(),
+  automaticResumeId: id.optional(),
+  wordingLanguage: language.optional(),
   /** Time this version was last written to recovery; absent in older format-1 files. */
   updatedAt: z.iso.datetime().optional(),
 });
 export const recoveryEnvelopeSchema = z.strictObject({
   format: z.literal("verso.recovery"),
   schemaVersion: z.literal(1),
+  template: z.literal(CAREER_TEMPLATE),
   exportedAt: z.iso.datetime(),
   sourceWorkspaceId: id,
   drafts: z.array(draftSchema),
 });
+
+/** A stored workspace in a format this release does not support. Nothing was
+ * written; the identity, when known, lets the owner delete it after review. */
+export class UnsupportedWorkspaceError extends Error {
+  /** Template version the stored resumes or starters name, when present. */
+  readonly template: string | undefined;
+  /** Stored identity, attached by the storage layer that read the workspace. */
+  identity?: { workspaceId: string; revision: number; generation: number };
+  /** The stored document as read, for an optional raw download. */
+  document?: unknown;
+
+  constructor(template: string | undefined) {
+    super(
+      `This workspace uses an unsupported format${template ? ` (${template})` : ""}. This release supports ${CAREER_TEMPLATE} only, with no conversion. Your stored data was not changed.`,
+    );
+    this.name = "UnsupportedWorkspaceError";
+    this.template = template;
+  }
+}
+
+/** Find a template version that differs from the supported one, if any.
+ * @param value Untrusted document.
+ * @returns {string | undefined} The first unsupported template identity, "unknown" for an unmarked document, or undefined when the identities are current.
+ * @example olderFormat({ resumes: [{ template: "yabuki-reference@1.0.3" }] })
+ */
+function olderFormat(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  for (const key of ["resumes", "starters", "presets"])
+    for (const item of Array.isArray(record[key]) ? record[key] : [])
+      if (
+        item &&
+        typeof item === "object" &&
+        "template" in item &&
+        item.template !== CAREER_TEMPLATE
+      )
+        return String(item.template);
+  if (record.template !== CAREER_TEMPLATE)
+    return typeof record.template === "string" ? record.template : "unknown";
+  return undefined;
+}
 
 /** Validate a schema-2 document including its serialized byte ceiling.
  * @param value Untrusted document.
@@ -811,24 +868,15 @@ export function validateDocument(value: unknown): CareerDocument {
     throw new Error(`Workspace exceeds ${mib(WORKSPACE_BYTES)}.`);
   const result = careerDocumentSchema.safeParse(value);
   if (!result.success) {
+    const older = olderFormat(value);
+    if (older) throw new UnsupportedWorkspaceError(older);
     if (
       value &&
       typeof value === "object" &&
-      (("defaults" in value &&
-        !layoutSchema.safeParse(value.defaults).success) ||
-        ("resumes" in value &&
-          Array.isArray(value.resumes) &&
-          value.resumes.some(
-            (resume) =>
-              resume &&
-              typeof resume === "object" &&
-              "template" in resume &&
-              resume.template !== "yabuki-reference@1.0.3",
-          )))
+      "defaults" in value &&
+      !layoutSchema.safeParse(value.defaults).success
     )
-      throw new Error(
-        "This development workspace uses an unsupported layout format. Start with a fresh workspace on an explicitly cleared or disposable origin. Existing storage was not changed; no migration is provided.",
-      );
+      throw new UnsupportedWorkspaceError(undefined);
     throw result.error;
   }
   return result.data;
@@ -845,6 +893,14 @@ export function parsePortable(source: string, kind: "workspace" | "recovery") {
   if (bytes > (kind === "workspace" ? WORKSPACE_BYTES : RECOVERY_BYTES))
     throw new Error("Import exceeds its byte limit.");
   const value: unknown = JSON.parse(source);
+  const template =
+    value && typeof value === "object" && "template" in value
+      ? String(value.template)
+      : undefined;
+  if (template !== CAREER_TEMPLATE)
+    throw new Error(
+      `This file uses an unsupported format${template ? ` (${template})` : ""}. This release imports ${CAREER_TEMPLATE} files only. Nothing was imported.`,
+    );
   if (kind === "workspace") {
     const result = workspaceEnvelopeSchema
       .omit({ document: true })
@@ -867,6 +923,27 @@ export function parsePortable(source: string, kind: "workspace" | "recovery") {
   return result;
 }
 
+/** Editable starting headings for a new workspace's first language, when known.
+ * Other languages start empty; Wording lists them under Required headings. */
+const SEEDED_HEADINGS: Record<string, Record<string, string>> = {
+  "en-US": {
+    summary: "About me",
+    experience: "Experience",
+    projects: "Projects",
+    education: "Education",
+    skills: "Skills",
+    certifications: "Certifications",
+  },
+  "pt-BR": {
+    summary: "Sobre mim",
+    experience: "Experiência",
+    projects: "Projetos",
+    education: "Formação",
+    skills: "Competências",
+    certifications: "Certificações",
+  },
+};
+
 /** Create a clean language-agnostic schema-2 workspace with no mandatory counterpart.
  * @param tag Initial canonical content language, defaulting to en-US.
  * @returns {CareerDocument} Empty career data and independent portable configuration.
@@ -874,6 +951,7 @@ export function parsePortable(source: string, kind: "workspace" | "recovery") {
  */
 export function createCareerDocument(tag = "en-US"): CareerDocument {
   return validateDocument({
+    template: CAREER_TEMPLATE,
     languages: [{ tag, active: true }],
     profile: {
       id: crypto.randomUUID(),
@@ -886,7 +964,13 @@ export function createCareerDocument(tag = "en-US"): CareerDocument {
       })),
       links: [],
     },
-    summary: { id: crypto.randomUUID(), wording: {} },
+    summary: {
+      id: crypto.randomUUID(),
+      heading: SEEDED_HEADINGS[tag]
+        ? { [tag]: SEEDED_HEADINGS[tag].summary }
+        : {},
+      wording: {},
+    },
     sections: (
       [
         "experience",
@@ -900,7 +984,9 @@ export function createCareerDocument(tag = "en-US"): CareerDocument {
       kind,
       icon: defaultSectionIcons[kind],
       name: kind[0].toUpperCase() + kind.slice(1),
-      heading: {},
+      heading: SEEDED_HEADINGS[tag]
+        ? { [tag]: SEEDED_HEADINGS[tag][kind] }
+        : {},
       archived: false,
       entries: [],
     })),
@@ -998,7 +1084,11 @@ export function readScope(document: CareerDocument, scope: string): unknown {
     if (kind === "resume") return resume ?? null;
     if (!resume) return undefined;
     if (kind === "resume-details")
-      return { name: resume.name, color: resume.color ?? "indigo" };
+      return {
+        name: resume.name,
+        color: resume.color ?? "indigo",
+        hanForms: resume.hanForms ?? "automatic",
+      };
     if (kind === "resume-wording") return resume.overrides;
     if (kind === "resume-layout") return resume.layout;
     if (kind === "resume-content")
@@ -1144,7 +1234,7 @@ export function applyScope(
     }
   } else if (kind === "resume-details") {
     const details = resumeSchema
-      .pick({ name: true, color: true })
+      .pick({ name: true, color: true, hanForms: true })
       .parse(values);
     Object.assign(
       next.resumes.find((item) => item.id === target)!,

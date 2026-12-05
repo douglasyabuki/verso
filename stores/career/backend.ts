@@ -1,5 +1,8 @@
 import type { CareerHead, SaveRequest } from "@/stores/career/persistence";
-import type { AccountOperationStatus } from "@/types-and-constants/account";
+import type {
+  AccountOperationStatus,
+  AutomaticReleaseAuthorization,
+} from "@/types-and-constants/account";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
 
 /** Workspace identity and revision a whole-workspace operation was reviewed against. */
@@ -70,7 +73,9 @@ export interface CareerBackend {
     fresh: boolean,
     workspaceId: string,
   ): Promise<void>;
-  commit(operationId: string): Promise<CareerHead>;
+  commit(
+    operationId: string,
+  ): Promise<CareerHead & { automaticRelease?: AutomaticReleaseAuthorization }>;
   acknowledge(operationId: string): Promise<void>;
   /** Replace (or roll back when `incoming` is undefined) the reviewed revision.
    * `kind` labels account receipts; guest storage ignores it. */

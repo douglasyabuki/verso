@@ -199,39 +199,21 @@ test("navbar Appearance works by keyboard at a narrow viewport", async ({
   await expect(dark).toHaveAttribute("aria-checked", "true");
 });
 
-test("the welcome language folder waits for client initialization", async ({
+test("the welcome language examples are static PDF images", async ({
   page,
 }) => {
-  const scripts = Promise.withResolvers<void>();
-  await page.route(/\/_next\/static\/.*\.js(?:\?|$)/, async (route) => {
-    await scripts.promise;
-    await route.continue();
-  });
-
-  const languages = page.locator("#languages");
-  try {
-    await page.goto("/#languages", { waitUntil: "commit" });
-    await expect(
-      languages.getByText(
-        /PDF output is verified for English and Brazilian Portuguese/,
+  await page.goto("/#languages");
+  const examples = page
+    .locator("#languages")
+    .getByRole("list", { name: "Example resume PDFs in six languages" });
+  await expect(examples.getByRole("img")).toHaveCount(6);
+  for (const image of await examples.getByRole("img").all())
+    expect(
+      await image.evaluate(
+        (node: HTMLImageElement) => node.complete && node.naturalWidth > 0,
       ),
-    ).toBeVisible();
-    await expect(
-      languages.locator('button[aria-label="PDF languages"]'),
-    ).toBeHidden();
-    await expect(languages.getByText("PT-BR", { exact: true })).toBeHidden();
-  } finally {
-    scripts.resolve();
-  }
-
-  const trigger = languages.getByRole("button", { name: "PDF languages" });
-  await expect(trigger).toHaveAttribute("aria-expanded", "false");
-  await trigger.click();
-  await expect(trigger).toHaveAttribute("aria-expanded", "true");
-  await expect(languages.getByText("EN-US", { exact: true })).toBeVisible();
-  await expect(languages.getByText("PT-BR", { exact: true })).toBeVisible();
-  await trigger.press("Enter");
-  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    ).toBe(true);
+  await expect(examples.getByText("ar-SA", { exact: true })).toBeVisible();
 });
 
 test.describe("welcome page without motion or JavaScript", () => {
@@ -265,13 +247,14 @@ test.describe("welcome page without motion or JavaScript", () => {
     }
     const languages = page.locator("#languages");
     await expect(
-      languages.getByText(
-        /PDF output is verified for English and Brazilian Portuguese/,
-      ),
+      languages.getByText(/PDFs are tested in English, Portuguese/),
     ).toBeVisible();
-    await expect(
-      languages.getByRole("button", { name: "PDF languages" }),
-    ).toHaveCount(0);
+    const examples = languages.getByRole("list", {
+      name: "Example resume PDFs in six languages",
+    });
+    await expect(examples.getByRole("img")).toHaveCount(6);
+    await examples.getByRole("img").first().scrollIntoViewIfNeeded();
+    await expect(examples.getByRole("img").first()).toBeVisible();
   });
 });
 

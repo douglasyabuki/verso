@@ -19,8 +19,8 @@ const runtime = vi.hoisted(() => ({
   close: vi.fn(),
   onState: vi.fn<(state: string) => void>(),
 }));
-vi.mock("@/tools/compiler-proof/compiler.mjs", () => ({
-  BrowserCompiler: class {
+vi.mock("@/stores/output/renderer-compiler", () => ({
+  RendererCompiler: class {
     constructor(options: {
       onState?: (state: string) => void;
       initializationTimeoutMs: number;
@@ -61,7 +61,7 @@ function head(): CareerHead {
     id: `resume-${index}`,
     name: `Application ${index}`,
     language,
-    template: "yabuki-reference@1.0.3",
+    template: "yabuki-reference@2.0.0",
     selection: [],
     overrides: {},
     layout: { ...document.defaults },
@@ -324,7 +324,9 @@ it("forces automatic refresh for a resume that releases automatically, even when
       .toBeVisible();
     const changed = structuredClone(committed);
     changed.revision += 1;
-    changed.document.resumes[0].name = "Released application";
+    changed.document.profile.fields.find(
+      ({ key }) => key === "fullName",
+    )!.wording["en-US"] = "Ana Released";
     await screen.rerender(view(changed, [id]));
     await expect.poll(() => runtime.compile.mock.calls.length).toBe(1);
     const manual = structuredClone(changed);

@@ -12,6 +12,14 @@ import {
   updateRelease,
 } from "@/lib/account/release-repository";
 import {
+  accountOperationStatus,
+  commitAccountSave,
+  loadAccountWorkspace,
+  pruneAccountOperations,
+} from "@/lib/account/workspace-repository";
+import { type CommittedHead, scopeFingerprint } from "@/lib/career/commit";
+import { readScope } from "@/lib/career/model";
+import {
   createUser,
   startTestDatabase,
   type TestDatabase,
@@ -50,12 +58,12 @@ it("stores an immutable release, creates one link, and serves latest and pinned 
   expect(link.releases[0]).toMatchObject({
     number: 1,
     locale: "en-US",
-    templateId: "yabuki-reference@1.0.3",
+    templateId: "yabuki-reference@2.0.0",
     fileName: "ana-souza-en-us-v1.pdf",
     bytes: bytes.byteLength,
     revokedAt: null,
   });
-  expect(link.releases[0].runtimeId).toContain("XeTeX");
+  expect(link.releases[0].runtimeId).toContain("verso-dvi-proof@1; core ");
   expect(link.releases[0].settingsSha256).toMatch(/^[0-9a-f]{64}$/);
   expect(result.list.usage).toEqual({ links: 1, bytes: bytes.byteLength });
   expect((await readPublicPdf(link.token))?.pdf).toEqual(bytes);
@@ -184,19 +192,292 @@ it("accepts a later revision whose output is unchanged and keeps pinned URLs whi
   expect((await readPublicPdf(token, 3))?.pdf).toEqual(pdf("three"));
 });
 
-it("skips an automatic release whose output already matches latest", async () => {
-  const { user, head } = await owner();
-  const first = await createRelease(user, releaseMetadata(head), pdf("one"));
-  const automatic = await createRelease(
-    user,
-    releaseMetadata(head, { automatic: true }),
-    pdf("recompiled"),
-  );
-  expect(automatic).toMatchObject({
-    unchanged: true,
-    releaseId: first.releaseId,
+async function saveForRelease(
+  user: string,
+  head: CommittedHead,
+  { name, resumeId }: { name?: string; resumeId?: string } = {},
+) {
+  const scope = name === undefined ? "sections" : "profile";
+  const baseline = readScope(head.document, scope);
+  const values =
+    name === undefined
+      ? (baseline as string[]).toReversed()
+      : {
+          ...head.document.profile,
+          fields: head.document.profile.fields.map((field) =>
+            field.key === "fullName"
+              ? { ...field, wording: { ...field.wording, "en-US": name } }
+              : field,
+          ),
+        };
+  const content = {
+    workspaceId: head.workspaceId,
+    generation: head.generation,
+    scope,
+    baseline,
+    values,
+    automaticResumeId: resumeId,
+  };
+  const request = {
+    id: randomUUID(),
+    ...content,
+    fingerprint: scopeFingerprint(content),
+    knownRevision: head.revision,
+  };
+  const response = await commitAccountSave(user, request);
+  return { request, response, head: await loadAccountWorkspace(user) };
+}
+
+async function optedIn(user: string, head: CommittedHead) {
+  const first = await createRelease(user, releaseMetadata(head), pdf("prior"));
+  await updateLink(user, first.linkId, {
+    action: "auto-release",
+    enabled: true,
   });
-  expect(automatic.list.links[0].releases).toHaveLength(1);
+  return first;
+}
+
+it("uses the original Save authorization after an unrelated Save advances the head, then replays after rolling back latest", async () => {
+  const { user, head } = await owner();
+  const prior = await optedIn(user, head);
+  const saved = await saveForRelease(user, head, {
+    name: "Changed Name",
+    resumeId: "resume",
+  });
+  const later = await saveForRelease(user, saved.head);
+  expect(later.response.automaticRelease).toBeUndefined();
+  const metadata = releaseMetadata(later.head, {
+    automatic: true,
+    saveOperationId: saved.request.id,
+  });
+  expect(saved.response.automaticRelease).toMatchObject({
+    workspaceId: head.workspaceId,
+    resumeId: metadata.resumeId,
+    revision: saved.head.revision,
+    generation: head.generation,
+    fingerprint: metadata.fingerprint,
+    saveOperationId: saved.request.id,
+  });
+  const replayedSave = await commitAccountSave(user, saved.request);
+  expect(replayedSave.automaticRelease).toEqual(
+    saved.response.automaticRelease,
+  );
+  expect(await accountOperationStatus(user, saved.request.id)).toMatchObject({
+    automaticRelease: saved.response.automaticRelease,
+  });
+  const bytes = pdf("from unchanged later head");
+  const published = await createRelease(user, metadata, bytes);
+  expect(published).toMatchObject({
+    unchanged: false,
+    replayed: false,
+    linkId: prior.linkId,
+  });
+  expect(published.list.links[0].releases[0].revision).toBe(
+    later.head.revision,
+  );
+  await updateLink(user, prior.linkId, {
+    action: "set-latest",
+    releaseId: prior.releaseId,
+  });
+  await pruneAccountOperations(user, 0, 0);
+  await expect(
+    createRelease(user, { ...metadata, operationId: randomUUID() }, bytes),
+  ).rejects.toMatchObject({ code: "operation_mismatch" });
+  await expect(
+    createRelease(user, metadata, pdf("different bytes")),
+  ).rejects.toMatchObject({ code: "operation_mismatch" });
+  const check = await createRelease(user, metadata, bytes);
+  expect(check).toMatchObject({
+    replayed: true,
+    unchanged: false,
+    releaseId: published.releaseId,
+  });
+  expect(check.list.links[0]).toMatchObject({
+    latestReleaseId: prior.releaseId,
+  });
+  expect(check.list.links[0].releases).toHaveLength(2);
+  await revokeLink(user, prior.linkId);
+  expect(await createRelease(user, metadata, bytes)).toMatchObject({
+    replayed: true,
+    releaseId: published.releaseId,
+    list: { links: [] },
+  });
+});
+
+it("consumes unchanged once and replays its recorded release after latest is rolled back", async () => {
+  const { user, head } = await owner();
+  const prior = await optedIn(user, head);
+  const changed = await saveForRelease(user, head, { name: "New name" });
+  const latest = await createRelease(
+    user,
+    releaseMetadata(changed.head),
+    pdf("reviewed"),
+  );
+  const saved = await saveForRelease(user, changed.head, {
+    resumeId: "resume",
+  });
+  const metadata = releaseMetadata(saved.head, {
+    automatic: true,
+    saveOperationId: saved.request.id,
+  });
+  const bytes = pdf("same output");
+  const unchanged = await createRelease(user, metadata, bytes);
+  expect(unchanged).toMatchObject({
+    releaseId: latest.releaseId,
+    unchanged: true,
+    replayed: false,
+  });
+  await updateLink(user, prior.linkId, {
+    action: "set-latest",
+    releaseId: prior.releaseId,
+  });
+  await pruneAccountOperations(user, 0, 0);
+  await expect(
+    createRelease(user, { ...metadata, operationId: randomUUID() }, bytes),
+  ).rejects.toMatchObject({ code: "operation_mismatch" });
+  const replay = await createRelease(user, metadata, bytes);
+  expect(replay).toMatchObject({
+    releaseId: latest.releaseId,
+    unchanged: true,
+    replayed: true,
+  });
+  expect(replay.list.links[0].latestReleaseId).toBe(prior.releaseId);
+  expect(replay.list.links[0].releases).toHaveLength(2);
+  await deleteRelease(user, latest.releaseId);
+  expect(await createRelease(user, metadata, bytes)).toMatchObject({
+    releaseId: latest.releaseId,
+    unchanged: true,
+    replayed: true,
+  });
+});
+
+it("rejects current but unauthorized output, other resumes, opt-out, invalid fingerprints and oversized uploads", async () => {
+  const document = readyDocument();
+  document.resumes.push({ ...document.resumes[0], id: "other" });
+  const user = await createUser(database.prisma, randomUUID());
+  const head = await seedWorkspace(database, user, document);
+  const prior = await optedIn(user, head);
+  const saved = await saveForRelease(user, head, { resumeId: "resume" });
+  const newer = await saveForRelease(user, saved.head, {
+    name: "New current output",
+  });
+  const automatic = { automatic: true, saveOperationId: saved.request.id };
+  await expect(
+    createRelease(user, releaseMetadata(newer.head, automatic), pdf()),
+  ).rejects.toMatchObject({ code: "conflict" });
+  await expect(
+    createRelease(
+      user,
+      releaseMetadata(saved.head, { ...automatic, resumeId: "other" }),
+      pdf(),
+    ),
+  ).rejects.toMatchObject({ code: "conflict" });
+  const eligible = await saveForRelease(user, newer.head, {
+    resumeId: "resume",
+  });
+  const metadata = releaseMetadata(eligible.head, {
+    ...automatic,
+    saveOperationId: eligible.request.id,
+  });
+  await expect(
+    createRelease(
+      user,
+      { ...metadata, fingerprint: `sha256:${"0".repeat(64)}` },
+      pdf(),
+    ),
+  ).rejects.toMatchObject({ code: "conflict" });
+  const oversized = new Uint8Array(RELEASE_LIMITS.pdfBytes + 1);
+  await expect(createRelease(user, metadata, oversized)).rejects.toMatchObject({
+    code: "payload_too_large",
+  });
+  await expect(
+    createRelease(
+      user,
+      releaseMetadata(eligible.head, { advance: false }),
+      oversized,
+    ),
+  ).rejects.toMatchObject({ code: "payload_too_large" });
+  await updateLink(user, prior.linkId, {
+    action: "auto-release",
+    enabled: false,
+  });
+  await expect(createRelease(user, metadata, pdf())).rejects.toMatchObject({
+    code: "conflict",
+  });
+  const ungranted = await saveForRelease(user, eligible.head, {
+    resumeId: "resume",
+  });
+  expect(ungranted.response.automaticRelease).toBeUndefined();
+  expect((await listReleases(user)).links[0].releases).toHaveLength(1);
+  await updateLink(user, prior.linkId, {
+    action: "auto-release",
+    enabled: true,
+  });
+  expect(await createRelease(user, metadata, pdf())).toMatchObject({
+    replayed: false,
+    unchanged: false,
+  });
+});
+
+it("allows only one concurrent upload to consume the authorization", async () => {
+  const { user, head } = await owner();
+  await optedIn(user, head);
+  const saved = await saveForRelease(user, head, {
+    name: "Concurrent release",
+    resumeId: "resume",
+  });
+  const control = database.control;
+  if (control) {
+    await control.query("BEGIN");
+    await control.query('SELECT id FROM "user" WHERE id = $1 FOR UPDATE', [
+      user,
+    ]);
+  }
+  const uploads = Array.from({ length: 2 }, () =>
+    releaseMetadata(saved.head, {
+      automatic: true,
+      saveOperationId: saved.request.id,
+    }),
+  );
+  const pending = Promise.allSettled(
+    uploads.map((metadata) => createRelease(user, metadata, pdf())),
+  );
+  if (control) {
+    try {
+      await expect
+        .poll(
+          async () => {
+            await control.query("SELECT pg_stat_clear_snapshot()");
+            const result = await control.query(
+              "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            );
+            return result.rows[0].n;
+          },
+          { timeout: 8000 },
+        )
+        .toBe(2);
+    } finally {
+      await control.query("ROLLBACK");
+    }
+  }
+  const result = await pending;
+  expect(result.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+  expect(result.find(({ status }) => status === "rejected")).toMatchObject({
+    reason: { code: "operation_mismatch" },
+  });
+  expect((await listReleases(user)).links[0].releases).toHaveLength(2);
+});
+
+it("rejects an upload made with other renderer assets or older content", async () => {
+  const { user, head } = await owner();
+  await expect(
+    createRelease(
+      user,
+      releaseMetadata(head, { fingerprint: `sha256:${"0".repeat(64)}` }),
+      pdf("stale"),
+    ),
+  ).rejects.toMatchObject({ code: "conflict" });
+  expect((await listReleases(user)).links).toEqual([]);
 });
 
 it("rolls back latest, guards revoking or deleting latest, restores, deletes, and revokes links", async () => {
@@ -293,7 +574,7 @@ it("refuses releases beyond each quota without pruning", async () => {
         fingerprint: "seed",
         sourceSha256: "seed",
         locale: "en-US",
-        templateId: "yabuki-reference@1.0.3",
+        templateId: "yabuki-reference@2.0.0",
         runtimeId: "seed",
         settingsSha256: "seed",
         pdfSha256: "seed",
@@ -369,4 +650,40 @@ it("keeps the old latest and stores nothing when the release insert fails", asyn
   expect((await readPublicPdf(list.links[0].token))?.pdf).toEqual(pdf("kept"));
   const next = await createRelease(user, releaseMetadata(head), pdf("next"));
   expect(next.list.links[0].releases[0].number).toBe(2);
+});
+
+it("rolls back publication and leaves the Save usable when recording consumption fails", async () => {
+  const { user, head } = await owner();
+  const prior = await optedIn(user, head);
+  const saved = await saveForRelease(user, head, {
+    name: "Retry after failure",
+    resumeId: "resume",
+  });
+  const metadata = releaseMetadata(saved.head, {
+    automatic: true,
+    saveOperationId: saved.request.id,
+  });
+  const bytes = pdf("retry after failure");
+  await database.db.exec(`
+    CREATE FUNCTION fail_consumption() RETURNS trigger AS $$
+    BEGIN
+      RAISE EXCEPTION 'injected consumption failure';
+    END $$ LANGUAGE plpgsql;
+    CREATE TRIGGER fail_consumption BEFORE UPDATE OF "automaticOutcome" ON account_operation
+      FOR EACH ROW WHEN (NEW."automaticOutcome" IS NOT NULL) EXECUTE FUNCTION fail_consumption();
+  `);
+  try {
+    await expect(createRelease(user, metadata, bytes)).rejects.toThrow();
+  } finally {
+    await database.db.exec(
+      "DROP TRIGGER fail_consumption ON account_operation; DROP FUNCTION fail_consumption();",
+    );
+  }
+  const [link] = (await listReleases(user)).links;
+  expect(link.latestReleaseId).toBe(prior.releaseId);
+  expect(link.releases).toHaveLength(1);
+  expect(await createRelease(user, metadata, bytes)).toMatchObject({
+    replayed: false,
+    unchanged: false,
+  });
 });

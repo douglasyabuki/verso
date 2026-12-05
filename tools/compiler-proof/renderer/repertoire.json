@@ -1,0 +1,245 @@
+{
+  "version": "verso-repertoire@1",
+  "unicode": "17.0",
+  "normalization": "NFC-equivalent input; source code points are preserved in the PDF",
+  "scripts": {
+    "latin": {
+      "codePoints": [
+        "0021-007E",
+        "00A1-00AC",
+        "00AE-00B4",
+        "00B6-012B",
+        "012E-0131",
+        "0134-0148",
+        "014A-0165",
+        "0168-017F",
+        "0218-021B",
+        "0300-0304",
+        "0306-0308",
+        "030A",
+        "030C",
+        "0323",
+        "0327-0328",
+        "0400-045F",
+        "0490-0491",
+        "1E80-1E85",
+        "1E9E",
+        "1EA0-1EF9",
+        "2010-2015",
+        "2018-201A",
+        "201C-201E",
+        "2020-2022",
+        "2026",
+        "2030",
+        "2039-203A",
+        "20AC",
+        "2116",
+        "2122",
+        "2212"
+      ],
+      "count": 543,
+      "combining": [
+        "0300-0304",
+        "0306-0308",
+        "030A",
+        "030C",
+        "0323",
+        "0327-0328"
+      ],
+      "marksPerBase": 2,
+      "weights": [
+        "regular",
+        "bold",
+        "heavy"
+      ],
+      "italics": true,
+      "emphasis": "italic",
+      "pack": "core"
+    },
+    "arabic": {
+      "codePoints": [
+        "00AB",
+        "00BB",
+        "060C",
+        "061B",
+        "061F",
+        "0621-063A",
+        "0641-0652",
+        "0660-066C"
+      ],
+      "count": 62,
+      "combining": [
+        "064B-0652"
+      ],
+      "marksPerBase": 2,
+      "weights": [
+        "regular",
+        "bold",
+        "heavy"
+      ],
+      "italics": false,
+      "emphasis": "upright, one weight heavier",
+      "pack": "arabic"
+    },
+    "sc": {
+      "codePoints": [
+        "3000-301F",
+        "3041-3096",
+        "3099-30FF",
+        "31F0-31FF",
+        "3400-4DB5",
+        "4E00-9FEF",
+        "FF01-FF64",
+        "FFE0-FFE6"
+      ],
+      "count": 27902,
+      "han": 27558,
+      "combining": [
+        "3099-309A"
+      ],
+      "marksPerBase": 1,
+      "weights": [
+        "regular",
+        "bold",
+        "heavy"
+      ],
+      "italics": false,
+      "emphasis": "upright, one weight heavier",
+      "pack": "sc"
+    },
+    "tc": {
+      "codePoints": [
+        "3000-301F",
+        "3041-3096",
+        "3099-30FF",
+        "31F0-31FF",
+        "3400-4DB5",
+        "4E00-9FEF",
+        "FF01-FF64",
+        "FFE0-FFE6"
+      ],
+      "count": 27902,
+      "han": 27558,
+      "combining": [
+        "3099-309A"
+      ],
+      "marksPerBase": 1,
+      "weights": [
+        "regular",
+        "bold",
+        "heavy"
+      ],
+      "italics": false,
+      "emphasis": "upright, one weight heavier",
+      "pack": "tc"
+    },
+    "jp": {
+      "codePoints": [
+        "3000-301F",
+        "3041-3096",
+        "3099-30FF",
+        "31F0-31FF",
+        "3400-4DB5",
+        "4E00-9FEF",
+        "FF01-FF64",
+        "FFE0-FFE6"
+      ],
+      "count": 27902,
+      "han": 27558,
+      "combining": [
+        "3099-309A"
+      ],
+      "marksPerBase": 1,
+      "weights": [
+        "regular",
+        "bold",
+        "heavy"
+      ],
+      "italics": false,
+      "emphasis": "upright, one weight heavier",
+      "pack": "jp"
+    },
+    "kr": {
+      "codePoints": [
+        "3000-301F",
+        "3041-3096",
+        "3099-30FF",
+        "31F0-31FF",
+        "3400-4DB5",
+        "4E00-9FEF",
+        "AC00-D7A3",
+        "FF01-FF64",
+        "FFE0-FFE6"
+      ],
+      "count": 39074,
+      "han": 27558,
+      "combining": [
+        "3099-309A"
+      ],
+      "marksPerBase": 1,
+      "weights": [
+        "regular",
+        "bold",
+        "heavy"
+      ],
+      "italics": false,
+      "emphasis": "upright, one weight heavier",
+      "pack": "kr"
+    }
+  },
+  "excluded": {
+    "reader-normalized": [
+      "00B5"
+    ],
+    "vertical-text": [
+      "FE10-FE1F",
+      "FE30-FE4F",
+      "3031-3035"
+    ],
+    "emoji": [
+      "203C",
+      "2049",
+      "231A-23FF",
+      "2600-27BF",
+      "2B00-2BFF",
+      "1F000-1FAFF",
+      "E0020-E007F"
+    ],
+    "supplementary-han": [
+      "20000-323AF",
+      "F900-FAFF",
+      "2E80-2FDF"
+    ],
+    "variation-selectors": [
+      "FE00-FE0F",
+      "E0100-E01EF",
+      "180B-180F"
+    ],
+    "direction-and-joiner-controls": [
+      "200B-200F",
+      "202A-202E",
+      "2060-206F",
+      "061C",
+      "FEFF"
+    ],
+    "presentation-forms": [
+      "FB00-FDFF",
+      "FE70-FEFC"
+    ],
+    "unverified-arabic-extensions": [
+      "0600-060B",
+      "060E-061A",
+      "0653-065F",
+      "066D-066F",
+      "0670-06FF",
+      "0750-077F",
+      "08A0-08FF"
+    ],
+    "halfwidth-and-fillers": [
+      "3164",
+      "FF65-FFDF",
+      "FFE8-FFEF",
+      "115F-1160"
+    ]
+  }
+}

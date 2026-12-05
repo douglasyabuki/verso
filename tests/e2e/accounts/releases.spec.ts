@@ -8,11 +8,15 @@ import { accountsTestEnv } from "@/playwright.accounts.config";
 import {
   database,
   editFullName,
+  latestUrl,
+  releaseCount,
   saveButton,
   setupAccountTests,
   signIn,
   status,
 } from "@/tests/support/e2e/accounts";
+import { ACCOUNT_SESSION_HEADER } from "@/types-and-constants/account";
+import type { ReleaseRequestMetadata } from "@/types-and-constants/releases";
 setupAccountTests();
 
 test.describe("public PDF releases", () => {
@@ -40,22 +44,6 @@ test.describe("public PDF releases", () => {
     return pdf;
   }
 
-  async function latestUrl(userId: string) {
-    const result = await database.query<{ token: string }>(
-      `SELECT token FROM public_link WHERE "userId" = $1`,
-      [userId],
-    );
-    return `/pdf/${result.rows[0].token}`;
-  }
-
-  async function releaseCount(userId: string) {
-    const result = await database.query<{ count: string }>(
-      `SELECT count(*) FROM public_release WHERE "userId" = $1`,
-      [userId],
-    );
-    return Number(result.rows[0].count);
-  }
-
   async function copyPublishedLink(page: Page, label: string, path: string) {
     const published = page.getByRole("dialog", { name: "PDF published" });
     await expect(published.getByRole("link")).toHaveAttribute("href", path);
@@ -73,7 +61,7 @@ test.describe("public PDF releases", () => {
     page,
     request: anonymous,
   }) => {
-    test.setTimeout(420_000);
+    test.setTimeout(300_000);
     await page.addInitScript(() => {
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -83,7 +71,7 @@ test.describe("public PDF releases", () => {
         },
       });
     });
-    const { userId } = await signIn(page.context());
+    const { userId, sessionId } = await signIn(page.context());
     const resumeId = await seedReadyWorkspace(userId);
     await page.goto(`/app/resume-overview/${resumeId}`);
     // First open on a freshly started server can exceed the default timeout.
@@ -268,6 +256,59 @@ test.describe("public PDF releases", () => {
           (await anonymous.get(latest)).headers()["content-disposition"],
       )
       .toContain("ana-automatic-en-us-v5.pdf");
+
+    const authorization = await database.query<{ operationId: string }>(
+      `SELECT "operationId" FROM account_operation
+       WHERE "userId" = $1 AND "automaticOutcome" = 'published'`,
+      [userId],
+    );
+    const captured =
+      Promise.withResolvers<Awaited<ReturnType<Route["request"]>>>();
+    const holdAutomatic = async (route: Route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const request = route.request();
+      await route.abort("failed");
+      captured.resolve(request);
+    };
+    await page.route(releasesRoute, holdAutomatic);
+    await nameCard
+      .getByRole("textbox", { name: "Profile · Full name", exact: true })
+      .fill("Ana Changed Again");
+    await saveButton(page).click();
+    const upload = await captured.promise;
+    const form = await new Response(new Uint8Array(upload.postDataBuffer()!), {
+      headers: { "content-type": upload.headers()["content-type"] },
+    }).formData();
+    await page.unroute(releasesRoute, holdAutomatic);
+    const metadata = JSON.parse(
+      String(form.get("metadata")),
+    ) as ReleaseRequestMetadata;
+    expect(metadata.saveOperationId).toBeTruthy();
+    expect(metadata.saveOperationId).not.toBe(
+      authorization.rows[0].operationId,
+    );
+    const file = form.get("pdf") as File;
+    const buffer = Buffer.from(await file.arrayBuffer());
+    const send = (value: ReleaseRequestMetadata) =>
+      page.request.post("/api/account/releases", {
+        headers: {
+          origin: accountsTestEnv.BETTER_AUTH_URL,
+          [ACCOUNT_SESSION_HEADER]: sessionId,
+        },
+        multipart: {
+          metadata: JSON.stringify(value),
+          pdf: { name: "compiled.pdf", mimeType: "application/pdf", buffer },
+        },
+      });
+    const rejected = await send({
+      ...metadata,
+      saveOperationId: authorization.rows[0].operationId,
+    });
+    expect(rejected.status()).toBe(409);
+    expect((await rejected.json()).code).toBe("conflict");
+    expect(await releaseCount(userId)).toBe(5);
+    expect((await send(metadata)).ok()).toBe(true);
+    expect(await releaseCount(userId)).toBe(6);
 
     // Revoking the link stops every URL immediately.
     await page.goto("/app/settings/releases");

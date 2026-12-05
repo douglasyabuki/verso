@@ -1,5 +1,10 @@
-// Rebuild identity assets from the same geometry used by BrandMark.
-// Uses the existing Next.js toolchain; no additional dependencies.
+/** Rebuild identity assets from the same geometry used by BrandMark.
+ * Uses the existing Next.js toolchain; no additional dependencies.
+ *
+ * Usage: node tools/brand/generate.mjs
+ *
+ * Reads components/brand/geometry.json and writes public/brand/*.svg,
+ * app/icon.svg, app/favicon.ico, and app/apple-icon.png. */
 import { readFile, writeFile } from "node:fs/promises";
 
 import sharp from "sharp";

@@ -172,6 +172,9 @@ describe("Save and recovery", () => {
       await started;
       controller.change(newer);
       await controller.flushRecovery();
+      expect(await owner.drafts()).toEqual([
+        storedDraft(controller.getSnapshot().draft),
+      ]);
       release();
       expect(await saving).toBe(true);
     } finally {
@@ -620,7 +623,7 @@ describe("career editing boundaries", () => {
     });
     await settings.getByRole("button", { name: "Data", exact: true }).click();
     const drafts = screen.getByRole("region", { name: "Unsaved drafts" });
-    await expect.element(drafts).not.toBeVisible();
+    await expect.element(drafts).not.toBeInTheDocument();
     await settings.getByRole("button", { name: "Draft recovery" }).click();
     await expect.element(drafts.getByText("Summary")).toBeVisible();
     await expect
@@ -669,7 +672,7 @@ describe("career editing boundaries", () => {
       .element(review.getByRole("cell", { name: "From last session" }))
       .toBeVisible();
     await review.getByRole("button", { name: "Decide later" }).click();
-    await expect.element(review).not.toBeVisible();
+    await expect.element(review).not.toBeInTheDocument();
     await expect.poll(() => window.location.pathname).toBe("/app");
     expect(await owner.drafts()).toEqual([draft]);
     await screen.getByRole("button", { name: "Summary", exact: true }).click();
@@ -707,7 +710,7 @@ describe("career editing boundaries", () => {
         .toHaveTextContent(/Your edits are still available/);
       expect(await owner.drafts()).toEqual([draft]);
       await discard.click();
-      await expect.element(review).not.toBeVisible();
+      await expect.element(review).not.toBeInTheDocument();
       await expect
         .element(screen.getByRole("textbox", { name: "Summary" }))
         .toHaveTextContent(/^$/);
@@ -726,7 +729,7 @@ describe("career editing boundaries", () => {
       .element(
         reopened.getByRole("dialog", { name: "Continue editing Summary?" }),
       )
-      .not.toBeVisible();
+      .not.toBeInTheDocument();
     expect(await owner.load()).toEqual(head);
   });
 
@@ -786,7 +789,7 @@ describe("career editing boundaries", () => {
         expect.arrayContaining([newer, order]),
       );
       await discard.click();
-      await expect.element(review).not.toBeVisible();
+      await expect.element(review).not.toBeInTheDocument();
       expect(await owner.drafts()).toEqual([order]);
       expect(await owner.load()).toEqual(head);
     } finally {
@@ -818,7 +821,7 @@ describe("career editing boundaries", () => {
     await expect
       .poll(() => window.location.pathname)
       .toBe(`/app/list/${section.id}`);
-    await expect.element(review).not.toBeVisible();
+    await expect.element(review).not.toBeInTheDocument();
     expect(await owner.drafts()).toEqual([]);
     expect(await owner.load()).toEqual(head);
   });
@@ -866,7 +869,7 @@ describe("career editing boundaries", () => {
           /Organization|Original company|Company from the other tab/,
         ),
       )
-      .not.toBeVisible();
+      .not.toBeInTheDocument();
     await review.getByRole("button", { name: "Discard changes" }).click();
     await expect
       .element(screen.getByRole("textbox", { name: "Organization" }))
@@ -909,7 +912,7 @@ describe("career editing boundaries", () => {
       name: `Continue editing ${section.name} entry order?`,
     });
     await review.getByRole("button", { name: "Decide later" }).click();
-    await expect.element(review).not.toBeVisible();
+    await expect.element(review).not.toBeInTheDocument();
     expect(controller.getSnapshot().draft?.draftId).toBe(entryDraft?.draftId);
     expect(controller.getSnapshot().orderDraft).toBeNull();
     await move.click();

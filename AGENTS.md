@@ -63,6 +63,8 @@ limitations. Keep it current when shipped behavior changes.
   interaction hooks in `hooks/`, presentation in `components/`, and React workflow
   coordination in `contexts/`. Shared contracts/defaults belong in
   `types-and-constants/`; external-library declarations belong in `types/`.
+  Repository scripts, the browser compiler, and the hash-locked renderer sources
+  live in `tools/`, grouped by domain.
   Follow nested instructions for local conventions and documentation requirements.
 - Active schema-2 rules live in `lib/career/`; `stores/career/controller.ts` owns
   committed state, independent form/order drafts, recovery, and bounded history.

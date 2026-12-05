@@ -41,6 +41,7 @@ async function openData(controller: CareerController) {
 async function importWorkspace(incoming: CareerDocument) {
   const contents = JSON.stringify({
     format: "verso.workspace",
+    template: "yabuki-reference@2.0.0",
     schemaVersion: 2,
     workspaceId: "external-test-workspace",
     exportedAt: "2026-11-23T10:00:00.000Z",

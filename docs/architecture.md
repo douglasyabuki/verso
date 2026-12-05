@@ -41,12 +41,15 @@ detail choices. Shared edits do not overwrite overrides; Use career wording
 removes an override. Summaries and achievements/details use rich prose; headings,
 names, facts, short values, and link labels use plain controls.
 
-Each resume has one canonical content-language tag. The UI is English; language
-activation, wording availability, and verified PDF support are independent.
-Deactivation hides creation choices while preserving wording and existing resumes.
-Copying into another language uses destination career wording and copied selection,
-order, and compatible appearance, with rendering warnings; it does not silently
-fall back to another language or promise identical pagination.
+Each resume has one content-language tag. Tags are BCP 47, parsed by
+`lib/career/language-tag.ts` in Settings, validation, and output alike: private-use
+(`x-…`) and grandfathered tags are accepted up to 100 characters, duplicates that
+differ only in letter case are rejected, and the stored spelling is kept exactly for
+wording lookup and the PDF's `/Lang`. The UI is English. Every tag has the same
+activation controls; deactivation hides creation choices while preserving wording
+and existing resumes. Copying into another language uses destination career wording
+and copied selection, order, and compatible appearance; it does not silently fall
+back to another language or promise identical pagination.
 
 Shared content supports archive/restore rather than permanent deletion. Archived
 records disappear from new-selection lists, remain usable in existing selections
@@ -170,8 +173,11 @@ after a preference read fails until a preference write succeeds.
 
 ## Layout and library interactions
 
-The supported single-column template is `yabuki-reference@1.0.3` with the complete
-current layout model. No older layout/template conversion, automatic reset, or
+The supported single-column template is `yabuki-reference@2.0.0`
+(`CAREER_TEMPLATE`) with the complete current layout model. Workspaces, previous
+workspaces, cached account heads, and portable workspace and recovery files must
+name it; anything else is rejected without writes (see
+[unsupported formats](recovery-files.md#unsupported-formats)). No older layout/template conversion, automatic reset, or
 storage clearing is supported. Appearance is independent of retired editor state.
 The [portable-data reference](recovery-files.md#layout-presets-starters-and-atomic-creation)
 owns frozen defaults, exact layout/library scopes, and atomic starter creation.
@@ -240,13 +246,40 @@ switch to blank before creating the resume.
 
 ## Readiness and output
 
-`lib/career/readiness.ts` and the renderer share effective-selection
-assessment. Blockers are an unverified PDF language, missing full name, a rendered
-custom heading, selected title/degree, selected achievement wording, or the name of
-a selected attached test or certificate. Other empty
-values remain optional. Preserve built-in headings, URL-label fallback, and explicit
-empty overrides without cross-language fallback. Hidden/excluded content and
-archive/deactivation status alone do not block output. Save validation is separate.
+`lib/career/render-input.ts` (`resolveResumeOutput`) resolves everything a resume
+shows exactly once: visible wording (resume override first, then career wording with
+the resume's exact tag, never another language or built-in text), contacts and
+icons, links, dates, casing, directions, Han forms, and the field each value came
+from. Readiness (`lib/career/readiness.ts`), draft and saved previews, comparison,
+download, and the server's publication check all use it. Blockers are a missing full
+name, a missing heading for a visible section or for visible summary prose, selected
+title/degree, selected achievement wording, the name of a selected attached test or
+certificate, a visible character outside the versioned repertoire
+(`tools/compiler-proof/renderer/repertoire.json`), and an invalid visible link.
+Each issue names the field to fix. Hidden or excluded content never blocks output,
+even when it holds unsupported characters, and archive or deactivation status alone
+does not block it. Save validation is separate: Save stays available while output
+is blocked.
+
+Output text is pinned so the browser and server agree:
+`types-and-constants/output-locales.ts` holds the relevant CLDR 48 likely scripts
+and script directions and Unicode 17 full uppercase mappings. Dates keep their
+stored Gregorian precision as `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`. Page labels read
+`X` or `X / Y`. Turkish, Azerbaijani, and Lithuanian casing rules apply. The page
+direction follows the stored tag's explicit or likely script and falls back to
+LTR. Paragraph direction uses the first strong character across style spans.
+Phones, email addresses, raw URLs, and dates are isolated LTR runs. Physical
+margins and explicit alignment are preserved on right-to-left pages. The nearest
+kana or Hangul supplies each Han run's form, with preceding script preferred on
+a tie. Without a neighbor, the form follows the resume's **Han forms** preference,
+the tag's regional form, or Simplified Chinese, in that order.
+
+Wording lists **Required headings** first: the heading of every visible section and,
+when the summary prose shows, the summary heading (Career details › Summary has a
+optional plain heading per language). The rows show their wording source. Typing
+creates a resume override, and **Use career wording** removes it. The summary
+heading reserves `@summary-heading`, and section headings use their existing
+section IDs. Blank required headings block that PDF version and leave Save available.
 
 Issues appear only in the PDF preview footer, initially collapsed with a persistent
 count/status row, and an independently scrolling body capped at 40dvh. Preserve its
@@ -258,10 +291,14 @@ Wording groups rows by Career details owner, initially lists included content, a
 omits shared facts. Keep shared checkbox and URL-validation helpers independent of
 retired review/state modules.
 
-`lib/career/output.ts` resolves selected facts and wording with explicit output
-capabilities. `lib/output/template.ts` assembles the pinned template independently
-of content schemas; `lib/output/encoding.ts` safely escapes text. Selected archived
-content remains rendered. Rendered output, not revision alone, determines staleness.
+`lib/career/output.ts` derives the revision-independent output fingerprint:
+SHA-256 of canonical JSON describing the resolved input (without its revision), the
+template, the renderer's version and core asset hashes, and the selected font
+packs' hashes. The browser worker computes it from the assets it actually loaded;
+the server computes it from `tools/compiler-proof/renderer/assets.lock.json`. Equal
+fingerprints mean equal output. It keys preview reuse, upload verification,
+automatic attempts, and latest-release deduplication; the PDF bytes have their own
+hash. Selected archived content remains rendered.
 
 The workspace preview coordinator tracks committed and draft versions synchronously
 and exposes PDF status to the pane separately from the editor. Layout, Wording, and
@@ -278,12 +315,17 @@ deletions. The projection includes language-specific wording, selected records
 allowance. Preview applies the Save scope rules and the shared renderer. Save still
 validates and commits the complete workspace at its authoritative storage boundary.
 
-One worker owns the warm XeTeX and XDV-to-PDF pair and runs one job at a time.
+One worker owns the warm renderer (`tools/compiler-proof/renderer/client.mjs`: a
+HarfBuzz text worker and a pdfTeX layout worker, assets hash-checked from
+same-origin `/renderer/`) and runs one job at a time.
 Saved actions take priority after the active job reaches a safe boundary. Resume,
 workspace generation, committed head, and exact draft version guard preparation,
 compilation, and viewer handoff. Rendered fingerprints allow equivalent PDFs to be
 reused, including layout changes that only affect the page warning. Draft PDF
-metadata says unsaved. Saved output retains its actual compiled revision.
+metadata says unsaved and the pane labels it Draft PDF · Unsaved. Saved output
+retains its actual compiled revision. When a refresh fails or is blocked, the pane
+keeps the last readable PDF labeled Out of date with its version, shows the failure,
+and offers Retry.
 
 PDF comparison requests committed artifacts from that same worker. Requests are
 keyed to the selected resume and the observed committed head. Each side can
@@ -300,8 +342,8 @@ the intended page. Promotion preserves page, zoom or fit mode, and relative
 vertical scroll. A removed page lands at the top of the new last page. Closing
 the pane releases PDF.js resources and keeps reading position for reopening on
 the same resume. A resume, owner, or workspace generation change clears that
-position and retained output. Compiler defaults are 120 seconds for initialization,
-30 seconds for compilation, and a 1,000,000-byte source limit.
+position and retained output. Renderer defaults are 120 seconds for initialization
+and 30 seconds for rendering.
 
 ## Capacity and measurement
 
@@ -331,7 +373,8 @@ Recovery acknowledgment targets 3 seconds during continuous input; storage failu
 should surface within 1 second of detection. Capacity import preview targets
 5 seconds with progress after 500 ms and no recurring parsing/transfer tasks above
 50 ms on the main thread. Worker use alone does not establish those results.
-Compiler targets are 5 seconds warm (10 runs) and 20 seconds cached-cold initialization
-plus compilation (5 runs) for representative 1–3-page resumes; measure proven
-uncached downloads separately. Verify deterministic settled resource bounds rather
+Renderer targets are 5 seconds warm (10 runs) and 20 seconds cached-cold
+initialization plus rendering (5 runs) for representative 1–3-page resumes, and
+384 MiB of renderer and worker private memory above idle; measure proven uncached
+downloads separately. Verify deterministic settled resource bounds rather
 than claiming sustained heap-growth or soak acceptance without evidence.

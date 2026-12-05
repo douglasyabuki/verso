@@ -1,11 +1,16 @@
+/** Reassemble raw recovery chunks into one draft JSON file for offline salvage.
+ *
+ * Usage: node tools/recovery/reassemble.mjs <output.json> <chunk-1.json> [chunk-2.json ...]
+ *
+ * Explicit offline salvage only. The output is a raw draft, not an importable
+ * recovery file; oversized/malformed values still require manual reconciliation.
+ * The chunks are read only, and an existing output file is never overwritten. */
 import { readFile, writeFile } from "node:fs/promises";
 
-// Explicit offline salvage only. The output is a raw draft, not an importable
-// recovery file; oversized/malformed values still require manual reconciliation.
 const [destination, ...sources] = process.argv.slice(2);
 if (!destination || !sources.length)
   throw new Error(
-    "Usage: node tools/reassemble-recovery.mjs output.json chunk-1.json chunk-2.json ...",
+    "Usage: node tools/recovery/reassemble.mjs output.json chunk-1.json chunk-2.json ...",
   );
 const chunks = await Promise.all(
   sources.map(async (source) => JSON.parse(await readFile(source, "utf8"))),

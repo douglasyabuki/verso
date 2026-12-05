@@ -20,6 +20,13 @@ export type CareerDraft = z.infer<typeof draftSchema>;
 export type CareerResume = CareerDocument["resumes"][number];
 export type StarterCreationRequest = z.infer<typeof starterCreationSchema>;
 
+/** The one supported template and workspace content format. */
+export const CAREER_TEMPLATE = "yabuki-reference@2.0.0";
+export const SUMMARY_HEADING = "@summary-heading";
+
+/** A resume's Han glyph forms: automatic from its tag, or one shipped form. */
+export const HAN_FORM_SETTINGS = ["automatic", "sc", "tc", "jp", "kr"] as const;
+
 export type ResumeOutputTarget = { destination: string; fieldId: string };
 
 export type ResumeOutputIssue = {
@@ -28,6 +35,9 @@ export type ResumeOutputIssue = {
     | "missing-resume"
     | "unverified-language"
     | "missing-wording"
+    | "missing-heading"
+    | "unsupported-text"
+    | "invalid-link"
     | "invalid-draft";
   message: string;
   recordId: string;

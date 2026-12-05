@@ -14,6 +14,7 @@ import type {
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
 import type { PreviewOutput } from "@/stores/output/preview-coordinator";
+import type { AutomaticReleaseAuthorization } from "@/types-and-constants/account";
 import type {
   CareerDraft,
   CareerResume,
@@ -58,7 +59,7 @@ type Snapshot = {
   candidate: ResumePreview | null;
   displayed: ResumePreview | null;
   saved: SavedPreview | null;
-  automaticRelease: SavedPreview | null;
+  automaticRelease: { output: SavedPreview; authorization: AutomaticReleaseAuthorization } | null;
   draft: boolean;
   matchesSaved: boolean;
   phase: Phase;
@@ -111,7 +112,7 @@ export class LivePreview {
   private savedHead: CareerHead | null = null;
   private draftVersion: CareerDraft | null = null;
   private candidateJob: Job | null = null;
-  private acknowledgedHead: CareerHead | null = null;
+  private authorization: AutomaticReleaseAuthorization | null = null;
   private readySaved: SavedPreview | null = null;
   private readyDraft: DraftPreview | null = null;
   private urls = new Set<string>();
@@ -273,7 +274,12 @@ export class LivePreview {
       previous?.draft?.draftVersion !== draft?.draftVersion ||
       previous?.draft?.baseline !== draft?.baseline;
     const savingChanged = this.saving !== state.saving;
-    if (!headChanged && !draftChanged && !savingChanged && sameIdentity) return;
+    const authorization = state.storageMode === "account" && head && resume &&
+      state.automaticRelease?.workspaceId === head.workspaceId &&
+      state.automaticRelease.generation === head.generation &&
+      state.automaticRelease.resumeId === resume.id ? state.automaticRelease : null;
+    const authorizationChanged = authorization !== this.authorization;
+    if (!headChanged && !draftChanged && !savingChanged && !authorizationChanged && sameIdentity) return;
     if (!sameIdentity && previous) this.resetPane();
     this.target = head && resume ? { head, resume, draft, scope } : null;
     this.saving = state.saving;
@@ -288,24 +294,14 @@ export class LivePreview {
     )
       this.conflict = Boolean(draftConflict(head, draft));
     else if (!draft) this.conflict = false;
-    if (
-      sameIdentity &&
-      headChanged &&
-      head &&
-      state.storageMode === "account" &&
-      (state.saveStatus.kind === "saved" ||
-        state.saveStatus.kind === "cleanup-retry") &&
-      state.saveStatus.revision === head.revision
-    ) {
-      this.acknowledgedHead = head;
-    }
+    this.authorization = authorization;
     if (headChanged || !sameIdentity) {
       this.savedHead = null;
       this.publish({ saved: null, automaticRelease: null, savedFailure: null });
       this.savedIntent = Boolean(
         this.target &&
         (this.actions.size ||
-          this.editor ||
+          this.editor || authorization ||
           (sameIdentity && this.automaticSaved)),
       );
       this.inspectSaved = Boolean(this.target && !this.savedIntent);
@@ -314,9 +310,14 @@ export class LivePreview {
         this.readySaved = cached;
         this.savedHead = head;
         this.savedIntent = false;
-        this.publish({ saved: cached });
+        this.publish({ saved: cached, automaticRelease: this.releaseFor(cached) });
         if (!draft) this.offer(cached, null);
       }
+    }
+    if (authorizationChanged && !headChanged && sameIdentity) {
+      const output = this.currentSaved();
+      if (output) this.publish({ automaticRelease: this.releaseFor(output) });
+      else if (authorization) this.savedIntent = true;
     }
     if (draftChanged || headChanged) {
       this.draftVersion = null;
@@ -635,7 +636,7 @@ export class LivePreview {
     this.readySaved = null;
     this.readyDraft = null;
     this.savedHead = null;
-    this.acknowledgedHead = null;
+    this.authorization = null;
     this.candidateJob = null;
     this.draftVersion = null;
     this.savedIntent = false;
@@ -686,7 +687,7 @@ export class LivePreview {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     if (this.active || this.saving) return;
-    const priority = this.actions.size > 0;
+    const priority = this.actions.size > 0 || Boolean(this.authorization && this.savedIntent);
     const comparisonId = this.comparisonOrder.find(
       (id) => this.comparison.get(id)?.phase === "pending",
     );
@@ -774,6 +775,12 @@ export class LivePreview {
   private dropCandidate() {
     this.candidateJob = null;
     this.publish({ candidate: null });
+  }
+
+  private releaseFor(output: SavedPreview): Snapshot["automaticRelease"] {
+    return this.authorization?.fingerprint === output.tag.fingerprint
+      ? { output, authorization: this.authorization }
+      : null;
   }
 
   private async run(lane: Lane, manual: boolean, comparisonTarget?: Target) {
@@ -952,15 +959,11 @@ export class LivePreview {
         this.offer(this.readyDraft, job);
       }
     } else {
-      const authorized =
-        !job.comparison &&
-        this.acknowledgedHead === head &&
-        this.automaticSaved;
       const saved: SavedPreview = {
         ...base,
         kind: "saved",
         revision: prior?.kind === "saved" ? prior.revision : head.revision,
-        trigger: authorized ? "committed-change" : "editor-open",
+        trigger: this.authorization ? "committed-change" : "editor-open",
       };
       const forPane =
         this.isPaneJob(job) &&
@@ -976,7 +979,7 @@ export class LivePreview {
       if (forPane) {
         this.savedIntent = false;
         this.inspectSaved = false;
-        this.publish({ saved, automaticRelease: authorized ? saved : null });
+        this.publish({ saved, automaticRelease: this.releaseFor(saved) });
         this.deliver();
         if (!this.target?.draft) this.offer(saved, job.comparison ? null : job);
       }

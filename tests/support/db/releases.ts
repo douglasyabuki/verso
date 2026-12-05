@@ -1,9 +1,11 @@
-﻿import { randomUUID } from "node:crypto";
+﻿import { createHash, randomUUID } from "node:crypto";
 
 import { createCareerDocument, validateDocument } from "@/lib/career/model";
-import { renderCareerOutput } from "@/lib/career/output";
+import { fingerprintDescription } from "@/lib/career/output";
+import { resolveResumeOutput } from "@/lib/career/render-input";
 import { previewPdf } from "@/tests/fixtures/pdf";
 import type { TestDatabase } from "@/tests/support/db/database";
+import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
 import type { CareerDocument } from "@/types-and-constants/career";
 import type { ReleaseRequestMetadata } from "@/types-and-constants/releases";
 
@@ -22,7 +24,7 @@ export function readyDocument(fullName = "Ana Souza"): CareerDocument {
     id: "resume",
     name: "Application",
     language: "en-US",
-    template: "yabuki-reference@1.0.3",
+    template: "yabuki-reference@2.0.0",
     selection: [],
     overrides: {},
     layout: { ...document.defaults },
@@ -39,7 +41,7 @@ export function readyDocument(fullName = "Ana Souza"): CareerDocument {
  * @example const head = await seedWorkspace(database, user, readyDocument())
  */
 export async function seedWorkspace(
-  database: TestDatabase,
+  database: Pick<TestDatabase, "prisma">,
   userId: string,
   document: CareerDocument = readyDocument(),
   revision = 1,
@@ -51,6 +53,20 @@ export async function seedWorkspace(
     update: { workspaceId, revision, generation: 0, document },
   });
   return { workspaceId, revision, generation: 0, document };
+}
+
+/** The fingerprint the server computes for resume `resume`, synchronously.
+ * @param document Committed document whose resume is ready.
+ * @returns {string} "sha256:" and the digest, as `outputFingerprint` returns.
+ */
+export function serverFingerprint(document: CareerDocument): string {
+  const resolved = resolveResumeOutput(document, "resume", 1);
+  if (!resolved.input) throw new Error("The resume is not ready.");
+  return `sha256:${createHash("sha256")
+    .update(
+      fingerprintDescription(resolved.input, resolved.packs, rendererLock),
+    )
+    .digest("hex")}`;
 }
 
 /** Build release metadata matching a committed head's rendered output.
@@ -74,9 +90,8 @@ export function releaseMetadata(
     workspaceId: head.workspaceId,
     revision: head.revision,
     generation: head.generation,
-    fingerprint: renderCareerOutput(head.document, "resume", head.revision)
-      .fingerprint,
-    templateId: "yabuki-reference@1.0.3",
+    fingerprint: serverFingerprint(head.document),
+    templateId: "yabuki-reference@2.0.0",
     advance: true,
     automatic: false,
     ...overrides,

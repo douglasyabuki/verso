@@ -21,6 +21,7 @@ export type ScopeRequest = {
   draftVersion?: number;
   fingerprint: string;
   baselineRevision?: number;
+  automaticResumeId?: string;
 };
 
 /** Outcome of a pure scope commit or reviewed replacement decision. */
@@ -70,6 +71,7 @@ export function scopeFingerprint(
     | "values"
     | "draftId"
     | "draftVersion"
+    | "automaticResumeId"
   >,
 ): string {
   return JSON.stringify([
@@ -80,6 +82,7 @@ export function scopeFingerprint(
     request.values,
     request.draftId,
     request.draftVersion,
+    ...(request.automaticResumeId ? [request.automaticResumeId] : []),
   ]);
 }
 

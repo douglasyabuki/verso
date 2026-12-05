@@ -1,0 +1,89 @@
+"""Extract logical reading text independently and rasterize every proof page.
+
+Pass --targets with a colored geometry twin to print the painted extent of each
+selection target. The twin's text encoding is never used as evidence.
+
+Usage: python tools/compiler-proof/multiscript/extract.py PDF
+       python tools/compiler-proof/multiscript/extract.py --targets PDF
+
+Spawned by the proof runners. Needs PyMuPDF. Prints JSON and writes
+PDF.page-N.png renders beside the PDF.
+"""
+
+import json
+from pathlib import Path
+import sys
+
+import pymupdf
+
+
+def describe(path):
+    with pymupdf.open(path) as pdf:
+        pages = []
+        lines = []
+        for page in pdf:
+            page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5)).save(
+                path.with_suffix(f".page-{page.number + 1}.png")
+            )
+            pages.append(page.get_text())
+            ink = [
+                char[3]
+                for span in page.get_texttrace()
+                for char in span["chars"]
+                if char[3][2] - char[3][0] > 0.01
+            ]
+            lines.append(
+                {
+                    "width": page.rect.width,
+                    "height": page.rect.height,
+                    "left": min((box[0] for box in ink), default=None),
+                    "right": max((box[2] for box in ink), default=None),
+                    "top": min((box[1] for box in ink), default=None),
+                    "bottom": max((box[3] for box in ink), default=None),
+                }
+            )
+        language_type, language_value = pdf.xref_get_key(pdf.pdf_catalog(), "Lang")
+        fonts = sorted({font[3] for page in pdf for font in page.get_fonts()})
+        return {
+            "extractor": f"PyMuPDF {pymupdf.__version__} / MuPDF {pymupdf.mupdf_version}",
+            "language": language_value if language_type == "string" else None,
+            "producer": pdf.metadata.get("producer"),
+            "pages": pages,
+            "extents": lines,
+            "fonts": fonts,
+        }
+
+
+def targets(path):
+    found = {}
+    with pymupdf.open(path) as pdf:
+        for page in pdf:
+            for span in page.get_texttrace():
+                color = span["color"]
+                if len(color) != 3:
+                    continue
+                key = "".join(f"{round(value * 255):02X}" for value in color)
+                for char in span["chars"]:
+                    box = char[3]
+                    if box[2] - box[0] < 0.01:
+                        continue
+                    entry = found.setdefault(
+                        key,
+                        {
+                            "page": page.number + 1,
+                            "left": box[0],
+                            "right": box[2],
+                            "baseline": char[2][1],
+                        },
+                    )
+                    entry["left"] = min(entry["left"], box[0])
+                    entry["right"] = max(entry["right"], box[2])
+    return found
+
+
+if __name__ == "__main__":
+    # The Windows console encoding can omit code points present in a failed PDF.
+    if sys.argv[1] == "--targets":
+        print(json.dumps(targets(Path(sys.argv[2]))))
+    else:
+        print(json.dumps(describe(Path(sys.argv[1]))))

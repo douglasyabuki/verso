@@ -87,6 +87,10 @@ export function ResumeReadiness({
             {resume.name || "Untitled resume"} ({resume.language}) ·{" "}
             {draft ? "Unsaved draft" : "Saved content"}
           </p>
+          <p className="mb-3 text-xs text-muted-foreground">
+            Active languages can be used for new resumes. Existing resumes stay
+            editable after deactivation. These issues apply to this PDF version.
+          </p>
           {!assessment.ready && (
             <ul className="flex flex-col gap-3">
               {assessment.issues.map((issue) => (

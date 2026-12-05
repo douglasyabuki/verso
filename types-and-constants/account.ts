@@ -60,11 +60,19 @@ export type AccountHeadIdentity = Pick<
   "workspaceId" | "revision" | "generation"
 >;
 
+/** The one output authorized for automatic upload by a confirmed account Save. */
+export type AutomaticReleaseAuthorization = AccountHeadIdentity & {
+  saveOperationId: string;
+  resumeId: string;
+  fingerprint: string;
+};
+
 /** Save outcome. `document` is present only when the client's known revision was
  * stale, so it must adopt the server document instead of applying the patch locally. */
 export type AccountSaveResponse = AccountHeadIdentity & {
   replayed: boolean;
   document?: CommittedHead["document"];
+  automaticRelease?: AutomaticReleaseAuthorization;
 };
 
 /** Conditional workspace load result when the client's known head is still current.
@@ -80,6 +88,7 @@ export type AccountOperationStatus =
       kind: AccountOperationKind;
       requestHash: string;
       result: Omit<AccountHeadIdentity, "workspaceId">;
+      automaticRelease?: AutomaticReleaseAuthorization;
     }
   | { status: "unknown" };
 

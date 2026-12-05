@@ -3,16 +3,18 @@ import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import { getPrisma } from "@/lib/account/prisma";
+import { savedOutputFingerprint } from "@/lib/account/saved-output";
 import {
   AccountStoreError,
   lockOwner,
   requestHash,
   TRANSACTION,
 } from "@/lib/account/workspace-repository";
-import { renderCareerOutput, resumeFullName } from "@/lib/career/output";
+import { validateDocument } from "@/lib/career/model";
+import { canonicalJson, resumeFullName } from "@/lib/career/output";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import { releaseFileName } from "@/lib/releases/file-name";
-import compilerLock from "@/tools/compiler-proof/resources.lock.json";
+import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
 import type { CareerDocument } from "@/types-and-constants/career";
 import type {
   CreateReleaseResponse,
@@ -26,26 +28,11 @@ import { RELEASE_LIMITS } from "@/types-and-constants/releases";
 
 type Transaction = Prisma.TransactionClient;
 
-/** Compiler runtime this deployment ships, from the locked engine and format inputs. */
-export const RELEASE_RUNTIME_ID = `${compilerLock.engine.version}; format ${compilerLock.format.sha256.slice(0, 16)}`;
+/** Renderer runtime this deployment ships, from its locked core assets. */
+export const RELEASE_RUNTIME_ID = `${rendererLock.version}; core ${rendererLock.core["core.bundle"].sha256.slice(0, 16)}; engine ${rendererLock.core["engine.mjs"].sha256.slice(0, 16)}`;
 
 const sha256 = (value: string | Uint8Array) =>
   createHash("sha256").update(value).digest("hex");
-
-/** Serialize JSON with sorted object keys so equal settings hash equally. */
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.keys(value)
-      .sort()
-      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
-      .map(
-        (key) =>
-          `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`,
-      )
-      .join(",")}}`;
-  return JSON.stringify(value);
-}
 
 const latin1 = (bytes: Uint8Array) =>
   Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
@@ -153,28 +140,48 @@ export async function createRelease(
   pdf: Uint8Array,
 ): Promise<CreateReleaseResponse> {
   assertPdf(pdf);
+  if (
+    metadata.automatic !== Boolean(metadata.saveOperationId) ||
+    (metadata.automatic && !metadata.advance)
+  )
+    throw new AccountStoreError(
+      "invalid",
+      "Automatic release requires an authorizing Save and must advance latest.",
+    );
   const pdfSha256 = sha256(pdf);
   const hash = requestHash(canonicalJson({ ...metadata, pdfSha256 }));
   return getPrisma().$transaction(async (tx) => {
     await lockOwner(tx, userId);
-    const existing = await tx.publicRelease.findUnique({
-      where: {
-        userId_operationId: { userId, operationId: metadata.operationId },
-      },
-      select: { id: true, linkId: true, requestHash: true },
-    });
-    if (existing) {
-      if (existing.requestHash !== hash)
+    // Both paths share an upload ID namespace. A consumed Save keeps its outcome
+    // after release history is deleted, so consult it before stored releases.
+    const [recorded] = await tx.$queryRaw<
+      {
+        linkId: string;
+        releaseId: string;
+        requestHash: string;
+        unchanged: boolean;
+      }[]
+    >`
+      SELECT "automaticLinkId" AS "linkId", "automaticReleaseId" AS "releaseId",
+             "automaticRequestHash" AS "requestHash", "automaticOutcome" = 'unchanged' AS unchanged
+      FROM account_operation
+      WHERE "userId" = ${userId} AND "automaticUploadId" = ${metadata.operationId}
+      UNION ALL
+      SELECT "linkId", id, "requestHash", false FROM public_release
+      WHERE "userId" = ${userId} AND "operationId" = ${metadata.operationId}
+      LIMIT 1`;
+    if (recorded) {
+      if (recorded.requestHash !== hash)
         throw new AccountStoreError(
           "operation_mismatch",
           "This release ID was already used for a different release.",
         );
       return {
         list: await readList(tx, userId),
-        linkId: existing.linkId,
-        releaseId: existing.id,
+        linkId: recorded.linkId,
+        releaseId: recorded.releaseId,
         replayed: true,
-        unchanged: false,
+        unchanged: recorded.unchanged,
       };
     }
     const workspace = await tx.accountWorkspace.findUnique({
@@ -194,50 +201,106 @@ export async function createRelease(
         "invalid",
         "This PDF claims a revision that was never saved.",
       );
-    const document = workspace.document as CareerDocument;
+    const receipt = metadata.saveOperationId
+      ? await tx.accountOperation.findUnique({
+          where: {
+            userId_operationId: {
+              userId,
+              operationId: metadata.saveOperationId,
+            },
+          },
+        })
+      : null;
+    if (metadata.automatic) {
+      if (
+        !receipt ||
+        receipt.kind !== "save" ||
+        receipt.authorizedWorkspaceId !== workspace.workspaceId ||
+        receipt.resultGeneration !== workspace.generation ||
+        receipt.authorizedResumeId !== metadata.resumeId ||
+        receipt.authorizedFingerprint !== metadata.fingerprint
+      )
+        throw new AccountStoreError(
+          "conflict",
+          "This Save did not authorize automatic release of this PDF.",
+        );
+      if (receipt.automaticOutcome)
+        throw new AccountStoreError(
+          "operation_mismatch",
+          "This Save's automatic release authorization was already used.",
+        );
+    }
+    let document: CareerDocument;
+    try {
+      document = validateDocument(workspace.document);
+    } catch {
+      throw new AccountStoreError(
+        "conflict",
+        "Your saved workspace is in an unsupported format. Nothing was published.",
+      );
+    }
     const resume = document.resumes.find(
       (item) => item.id === metadata.resumeId,
     );
     if (!resume)
       throw new AccountStoreError("not_found", "This resume no longer exists.");
-    let rendered: { source: string; fingerprint: string };
-    try {
-      rendered = renderCareerOutput(
-        document,
-        metadata.resumeId,
-        metadata.revision,
-      );
-    } catch {
+    const fingerprint = await savedOutputFingerprint(
+      document,
+      metadata.resumeId,
+    );
+    if (!fingerprint)
       throw new AccountStoreError(
         "conflict",
         "This resume is not ready for output in your saved account workspace.",
       );
-    }
-    if (rendered.fingerprint !== metadata.fingerprint)
+    if (fingerprint !== metadata.fingerprint)
       throw new AccountStoreError(
         "conflict",
-        "Your saved resume changed since this PDF was compiled. Refresh the preview and review again.",
+        "Your saved resume or the PDF tools changed since this PDF was made. Refresh the preview and review again.",
       );
     if (metadata.templateId !== resume.template)
       throw new AccountStoreError(
         "invalid",
         "This PDF was compiled with a different template.",
       );
-    const sourceSha256 = sha256(
-      rendered.source.replace(
-        `pdfsubject={Verso revision ${metadata.revision};`,
-        "pdfsubject={Verso revision;",
-      ),
-    );
+    // The canonical renderer input's digest; the PDF bytes are hashed separately.
+    const sourceSha256 = fingerprint.slice("sha256:".length);
     let link = await tx.publicLink.findUnique({
       where: { userId_resumeId: { userId, resumeId: metadata.resumeId } },
     });
+    if (metadata.automatic && !link?.autoRelease)
+      throw new AccountStoreError(
+        "conflict",
+        "This link is no longer opted in to automatic release.",
+      );
+    const consume = (
+      outcome: "published" | "unchanged",
+      linkId: string,
+      releaseId: string,
+    ) =>
+      receipt &&
+      tx.accountOperation.update({
+        where: {
+          userId_operationId: { userId, operationId: receipt.operationId },
+        },
+        data: {
+          automaticOutcome: outcome,
+          automaticUploadId: metadata.operationId,
+          automaticRequestHash: hash,
+          automaticLinkId: linkId,
+          automaticReleaseId: releaseId,
+        },
+      });
+    // An automatic release whose output only differs by revision, or a
+    // concurrent duplicate that committed first under the owner lock, adds
+    // nothing. Reviewed publication always creates the release it confirmed.
     if (metadata.automatic && link?.latestReleaseId) {
       const latest = await tx.publicRelease.findUnique({
         where: { id: link.latestReleaseId },
-        select: { sourceSha256: true },
+        select: { fingerprint: true },
       });
-      if (latest?.sourceSha256 === sourceSha256)
+      if (latest?.fingerprint === fingerprint) {
+        await consume("unchanged", link.id, link.latestReleaseId);
         return {
           list: await readList(tx, userId),
           linkId: link.id,
@@ -245,6 +308,7 @@ export async function createRelease(
           replayed: false,
           unchanged: true,
         };
+      }
     }
     const usage = await tx.publicRelease.aggregate({
       where: { userId },
@@ -318,6 +382,7 @@ export async function createRelease(
         ...(metadata.advance ? { latestReleaseId: releaseId } : {}),
       },
     });
+    await consume("published", link.id, releaseId);
     return {
       list: await readList(tx, userId),
       linkId: link.id,

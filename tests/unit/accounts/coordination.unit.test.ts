@@ -234,7 +234,7 @@ function link(patch: Partial<PublicLinkSummary> = {}): PublicLinkSummary {
         generation: 2,
         fingerprint: "f1",
         locale: "en-US",
-        templateId: "yabuki-reference@1.0.3",
+        templateId: "yabuki-reference@2.0.0",
         runtimeId: "x",
         settingsSha256: "s",
         sourceSha256: "s",
@@ -249,18 +249,26 @@ function link(patch: Partial<PublicLinkSummary> = {}): PublicLinkSummary {
   };
 }
 
-it("releases automatically only for opted-in account links with new committed output, once per output", () => {
+it("attempts only matching Save authorizations for opted-in links, even when latest has the same digest", () => {
+  const authorization = {
+    ...output,
+    saveOperationId: "save",
+    workspaceId: "workspace",
+    revision: 2,
+  };
   const base = {
-    accountMode: true,
-    link: link(),
+    authorization,
+    link: link({
+      releases: [{ ...link().releases[0], fingerprint: output.fingerprint }],
+    }),
     output,
-    generation: 2,
+    workspaceId: authorization.workspaceId,
     attempted: new Set<string>(),
   };
   expect(shouldReleaseAutomatically(base)).toBe(true);
-  expect(shouldReleaseAutomatically({ ...base, accountMode: false })).toBe(
-    false,
-  );
+  expect(
+    shouldReleaseAutomatically({ ...base, authorization: undefined }),
+  ).toBe(false);
   expect(
     shouldReleaseAutomatically({ ...base, link: link({ autoRelease: false }) }),
   ).toBe(false);
@@ -274,7 +282,12 @@ it("releases automatically only for opted-in account links with new committed ou
       output: { ...output, resumeId: "other" },
     }),
   ).toBe(false);
-  expect(shouldReleaseAutomatically({ ...base, generation: 3 })).toBe(false);
+  expect(
+    shouldReleaseAutomatically({
+      ...base,
+      output: { ...output, generation: 3 },
+    }),
+  ).toBe(false);
   expect(
     shouldReleaseAutomatically({
       ...base,
@@ -284,7 +297,7 @@ it("releases automatically only for opted-in account links with new committed ou
   expect(
     shouldReleaseAutomatically({
       ...base,
-      attempted: new Set([automaticReleaseKey("link", output)]),
+      attempted: new Set([automaticReleaseKey(authorization)]),
     }),
   ).toBe(false);
 });
@@ -302,7 +315,7 @@ function previewOutput(): PreviewOutput {
     key: "k",
     bytes: new TextEncoder().encode("%PDF-1.7 %%EOF"),
     trigger: "manual",
-    template: "yabuki-reference@1.0.3",
+    template: "yabuki-reference@2.0.0",
   };
 }
 

@@ -2,7 +2,7 @@ import { escapeLatex } from "@/lib/output/encoding";
 import type { TemplateSettings } from "@/types-and-constants/output";
 import { pdfColorPresets } from "@/types-and-constants/output";
 
-const templateIdentity = { id: "yabuki-reference", version: "1.0.3" };
+const templateIdentity = { id: "yabuki-reference", version: "2.0.0" };
 
 /** Generate the pinned template independently of career/storage schemas.
  * @param options Escaped content blocks, contact markup, metadata, verified language capability, and resolved appearance.

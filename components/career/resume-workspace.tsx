@@ -15,6 +15,7 @@ import {
 import {
   type ReactElement,
   type ReactNode,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -74,10 +75,15 @@ import {
 } from "@/components/ui/empty";
 import {
   Field,
+  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { QuickActionsMenu } from "@/components/ui/quick-actions";
 import {
   Select,
@@ -93,7 +99,8 @@ import { ResumeColorPicker } from "@/components/variants/resume-color-picker";
 import { useListEntrance } from "@/hooks/use-list-entrance";
 import { resolveLinkIcon } from "@/lib/career/link-icons";
 import { certificationArchived } from "@/lib/career/model";
-import { outputCapabilities } from "@/lib/career/output";
+import { HAN_FORM_LABELS } from "@/lib/career/output-text";
+import { automaticHanForms } from "@/lib/career/render-input";
 import {
   copyResume,
   createResume,
@@ -124,16 +131,30 @@ import type {
   CareerEntry,
   CareerResume,
 } from "@/types-and-constants/career";
-import { CAREER_FIELD_LABELS } from "@/types-and-constants/career";
+import {
+  CAREER_FIELD_LABELS,
+  HAN_FORM_SETTINGS,
+} from "@/types-and-constants/career";
 import type { SectionIconId } from "@/types-and-constants/section-icons";
+
+type ResumeIdentity = {
+  name: string;
+  color?: CareerResume["color"];
+  hanForms?: CareerResume["hanForms"];
+};
 
 export function ResumeIdentityFields({
   values,
   onChange,
+  language,
 }: {
-  values: { name: string; color?: CareerResume["color"] };
-  onChange: (values: { name: string; color?: CareerResume["color"] }) => void;
+  values: ResumeIdentity;
+  onChange: (values: ResumeIdentity) => void;
+  /** The resume's tag, which decides what automatic Han forms mean. Omitted
+   * while creating a resume, where Han forms keep their automatic default. */
+  language?: string;
 }) {
+  const hanFormsId = useId();
   return (
     <FieldGroup>
       <CareerTextField
@@ -146,6 +167,34 @@ export function ResumeIdentityFields({
         value={values.color ?? "indigo"}
         onChange={(color) => onChange({ ...values, color })}
       />
+      {language !== undefined && (
+        <Field>
+          <FieldLabel htmlFor={hanFormsId}>Han forms</FieldLabel>
+          <NativeSelect
+            id={hanFormsId}
+            data-issue-field="hanForms"
+            value={values.hanForms ?? "automatic"}
+            onChange={(event) =>
+              onChange({
+                ...values,
+                hanForms: event.target.value as CareerResume["hanForms"],
+              })
+            }
+          >
+            {HAN_FORM_SETTINGS.map((form) => (
+              <NativeSelectOption key={form} value={form}>
+                {form === "automatic"
+                  ? `Automatic (${automaticHanForms(language)})`
+                  : HAN_FORM_LABELS[form]}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <FieldDescription>
+            Which regional glyphs Chinese characters use in this resume&apos;s
+            PDF. Automatic follows the language tag {language}.
+          </FieldDescription>
+        </Field>
+      )}
     </FieldGroup>
   );
 }
@@ -535,9 +584,9 @@ export function ResumeManager({
             {source && (
               <p className="text-xs text-muted-foreground">
                 Compatible layout is copied. Font metrics and line wrapping can
-                differ by language; identical appearance is not guaranteed.{" "}
-                {!outputCapabilities[selectedLanguage] &&
-                  "PDF output is unavailable until this language’s rendering is verified."}
+                differ by language; identical appearance is not guaranteed. The
+                copy uses career wording in the new language; add any missing
+                headings in its Wording before creating a PDF.
               </p>
             )}
             {error && <p role="alert">{error}</p>}
@@ -1240,12 +1289,6 @@ export function ResumeContentEditor({
           />
         </CardContent>
       </Card>
-      {!outputCapabilities[resume.language] && (
-        <p role="status">
-          PDF unavailable · this language’s output is unverified. You can still
-          select, edit, and save content.
-        </p>
-      )}
       <Choices
         onDraggingChange={preview?.setSorting}
         label="Sections"
@@ -1634,7 +1677,9 @@ function WordingRow({
   onChange,
   surface,
   error,
+  required = false,
 }: {
+  required?: boolean;
   row: ResumeWordingRow;
   resumeId: string;
   language: string;
@@ -1667,9 +1712,13 @@ function WordingRow({
           {row.shortLabel}
         </span>
         {row.archived && <Badge variant="secondary">Archived</Badge>}
-        {custom && (
+        {required &&
+          !wordingText(custom ? values[row.id] : row.shared).trim() && (
+            <Badge variant="destructive">Required for PDF</Badge>
+          )}
+        {(custom || required) && (
           <WordingSourceBadge
-            source="custom"
+            source={custom ? "custom" : "inherited"}
             className="h-auto min-h-5 max-w-full whitespace-normal"
           />
         )}
@@ -1680,7 +1729,7 @@ function WordingRow({
           variant="ghost"
           size="xs"
           className="ms-auto"
-          data-wording-customize={!custom || undefined}
+          data-wording-customize={(!custom && !required) || undefined}
           aria-describedby={error && !custom ? errorId : undefined}
           onClick={() => {
             if (custom) {
@@ -1723,6 +1772,13 @@ function WordingRow({
             Career wording: {shared || "Empty"}
           </p>
         </>
+      ) : required ? (
+        <CareerTextField
+          hideLabel
+          label={row.label}
+          value={shared}
+          onChange={(value) => onChange({ ...values, [row.id]: value })}
+        />
       ) : (
         <p className="text-sm wrap-anywhere whitespace-pre-wrap">
           {shared || (
@@ -1806,6 +1862,11 @@ export function ResumeWordingEditor({
         {resume.language}). Custom wording replaces career wording in this
         resume only.
       </p>
+      <p className="text-sm text-muted-foreground">
+        Activate a language in Settings to create a resume in it. Existing
+        resumes stay editable after deactivation. Issues shows what this resume
+        needs for a PDF.
+      </p>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <Field orientation="horizontal" className="w-auto">
           <FieldLabel>
@@ -1834,22 +1895,27 @@ export function ResumeWordingEditor({
                 {group.archived && <Badge variant="secondary">Archived</Badge>}
               </CardTitle>
               <CardDescription>
-                {!group.included && "Excluded · "}
-                {groupCustom
-                  ? `${groupCustom} custom for this resume`
-                  : "Uses career wording"}
+                {group.id === "headings"
+                  ? `Every heading this PDF shows needs wording in ${resume.language}. Customize it here or add it in Career details.`
+                  : `${!group.included ? "Excluded · " : ""}${
+                      groupCustom
+                        ? `${groupCustom} custom for this resume`
+                        : "Uses career wording"
+                    }`}
               </CardDescription>
-              <CardAction>
-                <Button
-                  variant="link"
-                  size="xs"
-                  aria-label={`Edit ${group.label} in Career details`}
-                  onClick={() => navigate(group.destination)}
-                >
-                  Edit in Career details
-                  <ArrowRight aria-hidden="true" data-icon="inline-end" />
-                </Button>
-              </CardAction>
+              {group.id !== "headings" && (
+                <CardAction>
+                  <Button
+                    variant="link"
+                    size="xs"
+                    aria-label={`Edit ${group.label} in Career details`}
+                    onClick={() => navigate(group.destination)}
+                  >
+                    Edit in Career details
+                    <ArrowRight aria-hidden="true" data-icon="inline-end" />
+                  </Button>
+                </CardAction>
+              )}
             </CardHeader>
             <CardContent>
               <WordingList
@@ -1865,6 +1931,7 @@ export function ResumeWordingEditor({
                     onChange={onChange}
                     error={issueFor(row.id)}
                     surface="standard"
+                    required={group.id === "headings"}
                   />
                 ))}
                 {visible(group.entries).map((entry) => {
