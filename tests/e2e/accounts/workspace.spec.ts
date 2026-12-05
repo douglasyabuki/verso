@@ -122,11 +122,11 @@ test("signs out with unconfirmed work kept on this device for the same user", as
   await page.unroute("**/api/account/workspace/operations");
   await signIn(page.context(), userId);
   await page.goto("/app/settings/data");
+  await settings.getByRole("button", { name: "Draft recovery" }).click();
+  const drafts = settings.getByRole("region", { name: "Unsaved drafts" });
+  await expect(drafts).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "Unsaved drafts" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Restore draft" }).first(),
+    drafts.getByRole("button", { name: "Restore draft" }).first(),
   ).toBeVisible();
 });
 

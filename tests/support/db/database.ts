@@ -5,14 +5,17 @@ import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { Client } from "pg";
 
 import { PrismaClient } from "@/lib/generated/prisma/client";
 
 export type TestDatabase = {
-  db: PGlite;
+  db: { exec: (sql: string) => Promise<unknown> };
   prisma: PrismaClient;
   /** SQL statements issued through Prisma since the last `take()`. */
   queries: { take(): string[] };
+  /** An independent connection when the test runs on real PostgreSQL. */
+  control?: Client;
   close(): Promise<void>;
 };
 
@@ -22,23 +25,78 @@ export type TestDatabase = {
  * @example const database = await startTestDatabase(); afterAll(() => database.close())
  */
 export async function startTestDatabase(): Promise<TestDatabase> {
-  const db = await PGlite.create();
   const root = path.resolve("prisma/migrations");
   const migrations = (await readdir(root, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
-  for (const name of migrations)
-    await db.exec(
-      await readFile(path.join(root, name, "migration.sql"), "utf8"),
-    );
+  const statements = await Promise.all(
+    migrations.map((name) =>
+      readFile(path.join(root, name, "migration.sql"), "utf8"),
+    ),
+  );
+  const isolatedUrl = process.env.VERSO_TEST_POSTGRES_URL;
+  if (isolatedUrl) {
+    const url = new URL(isolatedUrl);
+    if (
+      url.hostname !== "127.0.0.1" ||
+      !url.pathname.startsWith("/verso_test_")
+    )
+      throw new Error("Use a disposable loopback database named verso_test_…");
+    const schema = `verso_test_${randomUUID().replaceAll("-", "")}`;
+    const control = new Client({ connectionString: isolatedUrl });
+    await control.connect();
+    try {
+      await control.query(
+        `CREATE SCHEMA ${schema}; SET search_path TO ${schema}`,
+      );
+      for (const sql of statements) await control.query(sql);
+      return attachTestClient(
+        new PrismaPg(
+          {
+            connectionString: isolatedUrl,
+            max: 6,
+            options: `-c search_path=${schema}`,
+          },
+          { schema },
+        ),
+        { exec: (sql) => control.query(sql) },
+        async () => {
+          await control.query(`DROP SCHEMA ${schema} CASCADE`);
+          await control.end();
+        },
+        control,
+      );
+    } catch (error) {
+      await control.end();
+      throw error;
+    }
+  }
+  const db = await PGlite.create();
+  for (const sql of statements) await db.exec(sql);
   const server = new PGLiteSocketServer({ db, port: 0, host: "127.0.0.1" });
   await server.start();
-  const prisma = new PrismaClient({
-    adapter: new PrismaPg({
+  return attachTestClient(
+    new PrismaPg({
       connectionString: `postgresql://postgres@${server.getServerConn()}/postgres`,
       max: 1,
     }),
+    db,
+    async () => {
+      await server.stop();
+      await db.close();
+    },
+  );
+}
+
+function attachTestClient(
+  adapter: PrismaPg,
+  db: TestDatabase["db"],
+  close: () => Promise<void>,
+  control?: Client,
+): TestDatabase {
+  const prisma = new PrismaClient({
+    adapter,
     log: [{ emit: "event", level: "query" }],
   });
   let log: string[] = [];
@@ -47,6 +105,7 @@ export async function startTestDatabase(): Promise<TestDatabase> {
   global.versoPrisma = prisma;
   return {
     db,
+    control,
     prisma,
     queries: {
       take() {
@@ -57,8 +116,7 @@ export async function startTestDatabase(): Promise<TestDatabase> {
     },
     async close() {
       await prisma.$disconnect();
-      await server.stop();
-      await db.close();
+      await close();
       if (global.versoPrisma === prisma) delete global.versoPrisma;
     },
   };

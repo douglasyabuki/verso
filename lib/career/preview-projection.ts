@@ -7,6 +7,7 @@ import type {
   CareerResume,
   CareerSection,
 } from "@/types-and-constants/career";
+import { SUMMARY_HEADING } from "@/types-and-constants/career";
 
 type WordingKind = "rich" | "plain";
 
@@ -94,7 +95,10 @@ async function indexHead(
     starters: [],
     presets: [],
   });
-  const targets = new Map<string, WordingKind>([[document.summary.id, "rich"]]);
+  const targets = new Map<string, WordingKind>([
+    [document.summary.id, "rich"],
+    [SUMMARY_HEADING, "plain"],
+  ]);
   const sectionIndex = new Map<
     string,
     { section: CareerSection; entries: Map<string, CareerEntry> }
@@ -184,6 +188,7 @@ export async function projectPreview(
     });
     put("summary", {
       id: document.summary.id,
+      heading: wording(document.summary.heading ?? {}),
       wording: wording(document.summary.wording),
     });
     put("outsideBytes", index.bytes - jsonBytes(resume));

@@ -1832,6 +1832,7 @@ export function Folder({
                 }}
                 data-slot="folder-item"
                 data-folder-item={index}
+                data-outside={outside.includes(index) ? "" : undefined}
                 inert={!interactive}
                 aria-hidden={interactive ? undefined : true}
                 role={activatable ? "button" : undefined}
@@ -2744,6 +2745,7 @@ function mountFolderEngine({
       if (!node) return;
       node.style.transform = toCss(matrix);
       node.style.zIndex = String(layer);
+      node.toggleAttribute("data-zoomed", state.focus === index);
       node.style.setProperty(
         "--folder-lift",
         clamp(item.hover.value, 0, 2.4).toFixed(3),

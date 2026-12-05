@@ -9,6 +9,7 @@ import {
 import {
   createCareerDocument,
   draftSchema,
+  UnsupportedWorkspaceError,
   validateDocument,
 } from "@/lib/career/model";
 import { matchesDraftVersion } from "@/lib/career/recovery";
@@ -511,7 +512,20 @@ export class CareerStorage implements CareerBackend {
           store.get("guest"),
         );
         if (current) {
-          validateDocument(current.document);
+          try {
+            validateDocument(current.document);
+          } catch (error) {
+            // Keep the stored record untouched and name it for a reviewed deletion.
+            if (error instanceof UnsupportedWorkspaceError) {
+              error.identity = {
+                workspaceId: current.workspaceId,
+                revision: current.revision,
+                generation: current.generation,
+              };
+              error.document = current.document;
+            }
+            throw error;
+          }
           return current;
         }
         if (!initial) throw new Error("No saved workspace is available.");
@@ -989,6 +1003,7 @@ export class CareerStorage implements CareerBackend {
             values: request.values,
             operationId: request.id,
             fingerprint: request.fingerprint,
+            automaticResumeId: request.automaticResumeId,
           }));
       },
     );

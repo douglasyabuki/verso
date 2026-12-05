@@ -1,5 +1,9 @@
 import type { CareerDraft } from "@/types-and-constants/career";
-import { DRAFT_BYTES, RECOVERY_BYTES } from "@/types-and-constants/career";
+import {
+  CAREER_TEMPLATE,
+  DRAFT_BYTES,
+  RECOVERY_BYTES,
+} from "@/types-and-constants/career";
 
 type RecoveryExportLimits = { fileBytes: number; draftBytes: number };
 const defaults: RecoveryExportLimits = {
@@ -39,6 +43,7 @@ export function* recoveryFiles(
   const envelope = {
     format: "verso.recovery",
     schemaVersion: 1,
+    template: CAREER_TEMPLATE,
     exportedAt,
     sourceWorkspaceId,
   };
@@ -91,6 +96,7 @@ export function* recoveryFiles(
         const content = JSON.stringify({
           format: "verso.recovery.raw",
           schemaVersion: 1,
+          template: CAREER_TEMPLATE,
           sourceWorkspaceId,
           draftId: draft.draftId,
           draftVersion: draft.draftVersion,
@@ -128,6 +134,7 @@ export function* recoveryFiles(
     JSON.stringify({
       format: "verso.recovery.manifest",
       schemaVersion: 1,
+      template: CAREER_TEMPLATE,
       sourceWorkspaceId,
       page: index,
       pages: count,

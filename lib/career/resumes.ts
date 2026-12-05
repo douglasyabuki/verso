@@ -1,5 +1,6 @@
 import { careerFieldLabel } from "@/lib/career/labels";
 import { layoutFromPreset } from "@/lib/career/layout";
+import { destinationKey } from "@/lib/career/link-icons";
 import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import type { RichText } from "@/lib/career/wording";
 import { wordingText } from "@/lib/career/wording";
@@ -9,6 +10,7 @@ import type {
   CareerResume,
   CareerSection,
 } from "@/types-and-constants/career";
+import { CAREER_TEMPLATE, SUMMARY_HEADING } from "@/types-and-constants/career";
 import type { SectionIconId } from "@/types-and-constants/section-icons";
 
 export type ResumeContent = Pick<
@@ -74,7 +76,7 @@ export function createResume(
     name: "",
     color: "indigo",
     language,
-    template: "yabuki-reference@1.0.3",
+    template: CAREER_TEMPLATE,
     selection: [],
     profileSelection: [],
     summaryIncluded: false,
@@ -104,6 +106,7 @@ export function copyResume(
     ),
     overrides:
       language === source.language ? structuredClone(source.overrides) : {},
+    hanForms: language === source.language ? source.hanForms : "automatic",
   };
 }
 
@@ -154,6 +157,31 @@ export function effectiveResume(
         ),
       })),
   };
+}
+
+/** List required headings in PDF order after applying the resume's visibility.
+ * @param document Shared summary data.
+ * @param effective Resume with hidden sections and entries removed.
+ * @returns {string[]} Summary heading when prose shows, followed by headings of sections with visible entries.
+ * @example requiredHeadingIds(document, effectiveResume(document, resume))
+ */
+export function requiredHeadingIds(
+  document: Pick<CareerDocument, "summary">,
+  effective: CareerResume,
+): string[] {
+  const prose = resolveResumeWording(
+    effective,
+    document.summary.id,
+    document.summary.wording,
+  );
+  return [
+    ...(effective.summaryIncluded && wordingText(prose).trim()
+      ? [SUMMARY_HEADING]
+      : []),
+    ...effective.selection
+      .filter(({ entryIds }) => entryIds.length > 0)
+      .map(({ sectionId }) => sectionId),
+  ];
 }
 
 /** Describe every customizable display value without exposing shared facts as editable wording.
@@ -210,6 +238,15 @@ export function resumeWordingFields(
       archived: link.archived,
     }),
   );
+  add({
+    id: SUMMARY_HEADING,
+    prefix: "Summary",
+    shortLabel: "Heading",
+    wording: document.summary.heading ?? {},
+    destination: "summary",
+    owner: "summary",
+    groupId: "summary",
+  });
   add({
     id: document.summary.id,
     prefix: "",
@@ -291,8 +328,8 @@ export function resumeSelectedIds(
     document.profile.fields.find((field) => field.key === "fullName")!.id,
     ...effective.profileSelection!,
     ...(effective.summaryIncluded ? [document.summary.id] : []),
+    ...requiredHeadingIds(document, effective),
     ...effective.selection.flatMap((section) => [
-      section.sectionId,
       ...section.entryIds,
       ...section.entryIds.flatMap((id) => {
         const entry = document.sections
@@ -319,7 +356,7 @@ export function resumeSelectedIds(
 /** Group customizable wording by its Career details owner, in resume output order.
  * @param document Shared career records.
  * @param resume Independent resume whose language and selection apply.
- * @returns {ResumeWordingGroup[]} Profile, Summary, then sections (selected in resume order, then the rest); entries and rows list selected items in output order before excluded ones.
+ * @returns {ResumeWordingGroup[]} Required headings (each visible section's heading and, when the summary prose shows, its heading; these rows leave their own groups), then Profile, Summary, and sections (selected in resume order, then the rest); entries and rows list selected items in output order before excluded ones.
  * @example resumeWordingGroups(document, resume).filter((group) => group.included)
  */
 export function resumeWordingGroups(
@@ -365,9 +402,28 @@ export function resumeWordingGroups(
       included: selected.has(field.id),
     }),
   );
+  const required = requiredHeadingIds(document, effective);
   const groupRows = (groupId: string, entryId?: string) =>
-    rows.filter((row) => row.groupId === groupId && row.entryId === entryId);
+    rows.filter(
+      (row) =>
+        row.groupId === groupId &&
+        row.entryId === entryId &&
+        !required.includes(row.id),
+    );
   const groups: ResumeWordingGroup[] = [
+    {
+      id: "headings",
+      owner: "resume",
+      label: "Required headings",
+      archived: false,
+      included: required.length > 0,
+      destination: "",
+      rows: required.map((id) => {
+        const row = rows.find((item) => item.id === id)!;
+        return { ...row, shortLabel: row.label };
+      }),
+      entries: [],
+    },
     {
       id: "profile",
       owner: "profile",
@@ -436,9 +492,10 @@ export function resumeWordingGroups(
   return groups;
 }
 
-export type ProfileContact =
+export type ProfileContact = { id: string } & (
   | { kind: "email" | "phone" | "location"; text: string }
-  | { kind: "link"; text: string; url: string; icon?: CareerLink["icon"] };
+  | { kind: "link"; text: string; url: string; icon?: CareerLink["icon"] }
+);
 
 /** Resolve nonempty profile contacts in output order, optionally combining city and country.
  * @param document Committed shared career records.
@@ -469,6 +526,7 @@ export function profileContacts(
     ),
   );
   const items: ProfileContact[] = [];
+  const destinations = new Set<string>();
   for (const id of selected) {
     const field = fields.find((item) => item.id === id);
     if (field) {
@@ -479,12 +537,13 @@ export function profileContacts(
           .map(value)
           .filter((part) => !!part.trim())
           .join(", ");
-        if (text) items.push({ kind: "location", text });
+        if (text) items.push({ id, kind: "location", text });
         continue;
       }
       const text = value(id);
       if (!text.trim()) continue;
       items.push({
+        id,
         kind:
           field.key === "email"
             ? "email"
@@ -496,13 +555,18 @@ export function profileContacts(
       continue;
     }
     const link = document.profile.links.find((item) => item.id === id);
-    if (link?.url)
+    if (link?.url) {
+      const destination = destinationKey(link.url);
+      if (destinations.has(destination)) continue;
+      destinations.add(destination);
       items.push({
+        id,
         kind: "link",
         text: wordingText(resolveResumeWording(resume, id, link.label)),
         url: link.url,
         icon: link.icon,
       });
+    }
   }
   return items;
 }

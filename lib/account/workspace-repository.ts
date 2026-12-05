@@ -3,6 +3,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 
 import { getPrisma } from "@/lib/account/prisma";
+import { savedOutputFingerprint } from "@/lib/account/saved-output";
 import {
   commitScopeRequest,
   type CommittedHead,
@@ -23,6 +24,7 @@ import type {
   AccountSaveRequest,
   AccountSaveResponse,
   AccountWorkspaceUnchanged,
+  AutomaticReleaseAuthorization,
 } from "@/types-and-constants/account";
 import { ACCOUNT_SYNC } from "@/types-and-constants/account";
 import type { CareerDocument } from "@/types-and-constants/career";
@@ -199,16 +201,36 @@ export async function commitAccountSave(
         revision: receipt.resultRevision,
         generation: receipt.resultGeneration,
         replayed: true,
+        automaticRelease: releaseAuthorization(receipt),
         ...(head.revision === receipt.resultRevision &&
         request.knownRevision + 1 === receipt.resultRevision
           ? {}
           : { document: head.document }),
       };
     }
+    try {
+      head.document = validateDocument(row.document);
+    } catch {
+      throw new AccountStoreError(
+        "conflict",
+        "Your saved workspace is in an unsupported format.",
+      );
+    }
     const decision = commitScopeRequest(head, request);
     if (!decision.ok)
       throw new AccountStoreError(decision.reason, decision.message);
     const next = decision.head;
+    const resumeId = request.automaticResumeId;
+    const link = resumeId
+      ? await tx.publicLink.findUnique({
+          where: { userId_resumeId: { userId, resumeId } },
+          select: { autoRelease: true },
+        })
+      : null;
+    const fingerprint =
+      resumeId && link?.autoRelease
+        ? await savedOutputFingerprint(next.document, resumeId)
+        : null;
     const now = new Date();
     const prune =
       !row.operationsPrunedAt ||
@@ -222,7 +244,7 @@ export async function commitAccountSave(
         ...(prune ? { operationsPrunedAt: now } : {}),
       },
     });
-    await tx.accountOperation.create({
+    const committed = await tx.accountOperation.create({
       data: {
         userId,
         operationId: request.id,
@@ -230,6 +252,13 @@ export async function commitAccountSave(
         requestHash: hash,
         resultRevision: next.revision,
         resultGeneration: next.generation,
+        ...(fingerprint
+          ? {
+              authorizedWorkspaceId: next.workspaceId,
+              authorizedResumeId: resumeId,
+              authorizedFingerprint: fingerprint,
+            }
+          : {}),
       },
     });
     // Receipt retention runs at most daily inside an existing Save transaction,
@@ -240,6 +269,7 @@ export async function commitAccountSave(
       revision: next.revision,
       generation: next.generation,
       replayed: false,
+      automaticRelease: releaseAuthorization(committed),
       ...(request.knownRevision === head.revision
         ? {}
         : { document: next.document }),
@@ -510,10 +540,38 @@ export async function accountOperationStatus(
     status: "committed",
     kind: receipt.kind as AccountOperationKind,
     requestHash: receipt.requestHash,
+    automaticRelease: releaseAuthorization(receipt),
     result: {
       revision: receipt.resultRevision,
       generation: receipt.resultGeneration,
     },
+  };
+}
+
+/** Restore the authorization issued by a Save from its immutable receipt fields.
+ * @param receipt The owner's committed operation receipt.
+ * @returns {AutomaticReleaseAuthorization | undefined} The original authorization, if issued.
+ * @example releaseAuthorization(receipt)?.fingerprint
+ */
+function releaseAuthorization(
+  receipt: Prisma.AccountOperationGetPayload<object>,
+): AutomaticReleaseAuthorization | undefined {
+  const { authorizedWorkspaceId, authorizedResumeId, authorizedFingerprint } =
+    receipt;
+  if (
+    receipt.kind !== "save" ||
+    !authorizedWorkspaceId ||
+    !authorizedResumeId ||
+    !authorizedFingerprint
+  )
+    return undefined;
+  return {
+    workspaceId: authorizedWorkspaceId,
+    resumeId: authorizedResumeId,
+    fingerprint: authorizedFingerprint,
+    saveOperationId: receipt.operationId,
+    revision: receipt.resultRevision,
+    generation: receipt.resultGeneration,
   };
 }
 
@@ -535,7 +593,7 @@ async function pruneOperations(
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - days * 86_400_000);
   const keep = await tx.accountOperation.findMany({
-    where: { userId, createdAt: { gte: cutoff } },
+    where: { userId, createdAt: { gte: cutoff }, automaticOutcome: null },
     orderBy: { createdAt: "desc" },
     take: count,
     select: { operationId: true },
@@ -546,6 +604,7 @@ async function pruneOperations(
     where: {
       userId,
       kind: { not: "reset-cancelled" },
+      automaticOutcome: null,
       operationId: { notIn: keep.map((item) => item.operationId) },
     },
   });

@@ -208,7 +208,7 @@ export function ConnectedAccounts({
                   <p
                     className={
                       linked
-                        ? "flex items-center gap-1 text-xs text-success"
+                        ? "flex items-center gap-1 text-xs text-success-foreground"
                         : "text-xs text-muted-foreground"
                     }
                   >

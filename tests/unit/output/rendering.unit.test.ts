@@ -5,7 +5,16 @@ import {
   createCareerDocument,
   createEntry,
 } from "@/lib/career/model";
-import { renderCareerOutput, renderCareerResume } from "@/lib/career/output";
+import { outputFingerprint } from "@/lib/career/output";
+import { resolveResumeOutput } from "@/lib/career/render-input";
+import { renderedInput, renderedText } from "@/tests/support/output";
+import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
+import type { CareerDocument } from "@/types-and-constants/career";
+
+const headings: Record<string, string> = {
+  "en-US": "Experience",
+  "pt-BR": "Experiência",
+};
 
 export function outputFixture(language = "en-US") {
   const document = createCareerDocument(language);
@@ -31,7 +40,7 @@ export function outputFixture(language = "en-US") {
     kind: "experience",
     icon: "briefcase-business",
     name: "Work",
-    heading: {},
+    heading: { [language]: headings[language] ?? "Experience" },
     archived: false,
     entries: [entry],
   });
@@ -39,7 +48,7 @@ export function outputFixture(language = "en-US") {
     id: "resume",
     name: "Application",
     language,
-    template: "yabuki-reference@1.0.3",
+    template: "yabuki-reference@2.0.0",
     selection: [
       {
         sectionId: "section",
@@ -55,34 +64,58 @@ export function outputFixture(language = "en-US") {
   return document;
 }
 
+const fingerprint = async (document: CareerDocument, revision: number) => {
+  const resolved = resolveResumeOutput(document, "resume", revision);
+  return outputFingerprint(resolved.input!, resolved.packs, rendererLock);
+};
+
 it("selected archived content and inactive language retain exactly the same output", () => {
   const document = outputFixture();
-  const source = renderCareerResume(document, "resume", 1);
+  const source = renderedText(document, "resume");
   document.sections[0].archived = true;
   document.sections[0].entries[0].archived = true;
   document.sections[0].entries[0].achievements[0].archived = true;
   document.sections[0].entries[0].links[0].archived = true;
   document.languages[0].active = false;
-  expect(renderCareerResume(document, "resume", 1)).toBe(source);
-  expect(source).toContain("Ana São \\& Silva");
-  expect(source).toContain("Engineering lead");
-  expect(source).toContain("\\href{https://example.com/?a=1\\&b=2}");
+  expect(renderedText(document, "resume")).toBe(source);
+  const input = renderedInput(document, "resume");
+  expect(input.name).toBe("Ana São & Silva");
+  expect(input.sections[0].entries[0].title).toBe("Engineering lead");
+  expect(input.sections[0].entries[0].links).toEqual([
+    { url: "https://example.com/?a=1&b=2", label: "Project" },
+  ]);
 });
 
-it("selects explicit Portuguese capability and never falls back across missing or unsupported languages", () => {
+it("resolves Portuguese output from the exact tag and never falls back to another language", () => {
   const document = outputFixture("pt-BR");
-  const source = renderCareerResume(document, "resume", 3);
-  expect(source).toContain("EXPERIÊNCIA");
-  expect(source).toContain("\\language=1");
-  expect(source).toContain("pdflang={pt-BR}");
+  document.resumes[0].layout.sectionCasing = "uppercase";
+  const input = renderedInput(document, "resume", 3);
+  expect(input.language).toBe("pt-BR");
+  expect(input.direction).toBe("ltr");
+  expect(input.sections[0].heading).toBe("EXPERIÊNCIA");
+  expect(input.sections[0].entries[0].details).toContainEqual({
+    text: "2024-02",
+    direction: "ltr",
+  });
   document.sections[0].entries[0].fields[0].wording = {
     "en-US": "English only",
   };
-  expect(() => renderCareerResume(document, "resume", 3)).toThrow(/pt-BR/);
+  const blocked = resolveResumeOutput(document, "resume", 3);
+  expect(blocked.ready).toBe(false);
+  expect(blocked.issues.map((issue) => issue.message).join()).toMatch(/pt-BR/);
+  // Any tag renders once its wording and headings exist in that exact tag.
   document.resumes[0].language = "fr-FR";
-  expect(() => renderCareerResume(document, "resume", 3)).toThrow(
-    /not been verified/,
-  );
+  document.languages.push({ tag: "fr-FR", active: true });
+  expect(
+    resolveResumeOutput(document, "resume", 3).issues.map(
+      (issue) => issue.code,
+    ),
+  ).toEqual([
+    "missing-wording",
+    "missing-heading",
+    "missing-wording",
+    "missing-wording",
+  ]);
 });
 
 it("preserves per-resume wording through shared edits and uses career wording after removing the override", () => {
@@ -105,14 +138,14 @@ it("preserves per-resume wording through shared edits and uses career wording af
       },
     ],
   });
-  const tailored = renderCareerResume(updated, "resume", 2);
+  const tailored = renderedText(updated, "resume", 2);
   expect(tailored).toContain("Tailored specialist");
   expect(tailored).toContain("Tailored achievement");
   expect(tailored).not.toContain("Updated career title");
   expect(tailored).not.toContain("Updated career achievement");
   delete updated.resumes[0].overrides[title.id];
   delete updated.resumes[0].overrides.achievement;
-  const shared = renderCareerResume(updated, "resume", 3);
+  const shared = renderedText(updated, "resume", 3);
   expect(shared).toContain("Updated career title");
   expect(shared).toContain("Updated career achievement");
   expect(document.resumes[0].overrides[title.id]).toBe("Tailored specialist");
@@ -131,11 +164,12 @@ it("renders selected entry order and omits unselected content without changing c
   selection.fieldIds.push(second.fields[0].id);
   selection.achievementIds = [];
   selection.linkIds = [];
-  const source = renderCareerResume(document, "resume", 1);
-  expect(source.indexOf("Second selected role")).toBeGreaterThan(-1);
-  expect(source.indexOf("Engineering lead")).toBeGreaterThan(
-    source.indexOf("Second selected role"),
-  );
+  const input = renderedInput(document, "resume");
+  expect(input.sections[0].entries.map((entry) => entry.title)).toEqual([
+    "Second selected role",
+    "Engineering lead",
+  ]);
+  const source = JSON.stringify(input);
   expect(source).not.toContain("Unselected secret role");
   expect(source).not.toContain("Built secure systems");
   expect(source).not.toContain("https://example.com/");
@@ -146,14 +180,14 @@ it("renders selected entry order and omits unselected content without changing c
   ]);
 });
 
-it("keeps the output fingerprint across revisions and unrelated Saves but changes it for selected output", () => {
+it("keeps the output fingerprint across revisions and unrelated Saves but changes it for selected output", async () => {
   const document = outputFixture();
-  const first = renderCareerOutput(document, "resume", 1);
-  const later = renderCareerOutput(document, "resume", 9);
-  expect(later.source).not.toBe(first.source);
-  expect(later.source).toContain("Verso revision 9;");
-  expect(later.fingerprint).toBe(first.fingerprint);
+  const first = await fingerprint(document, 1);
+  expect(first).toMatch(/^sha256:[0-9a-f]{64}$/);
+  expect(renderedInput(document, "resume", 9).revision).toBe(9);
+  expect(await fingerprint(document, 9)).toBe(first);
   const unrelated = structuredClone(document);
+  unrelated.resumes[0].name = "Internal label 🚀";
   unrelated.sections[0].icon = "rocket";
   const hidden = createEntry("experience");
   hidden.fields[0].wording["en-US"] = "Unselected role";
@@ -166,18 +200,72 @@ it("keeps the output fingerprint across revisions and unrelated Saves but change
   unrelated.resumes[1].overrides[
     unrelated.sections[0].entries[0].fields[0].id
   ] = "Other resume wording";
-  expect(renderCareerOutput(unrelated, "resume", 4).fingerprint).toBe(
-    first.fingerprint,
-  );
+  expect(await fingerprint(unrelated, 4)).toBe(first);
   const wording = structuredClone(document);
   wording.resumes[0].overrides[wording.sections[0].entries[0].fields[0].id] =
     "Tailored title";
-  expect(renderCareerOutput(wording, "resume", 1).fingerprint).not.toBe(
-    first.fingerprint,
-  );
+  expect(await fingerprint(wording, 1)).not.toBe(first);
   const layout = structuredClone(document);
   layout.resumes[0].layout = { ...layout.resumes[0].layout, entryGap: 9 };
-  expect(renderCareerOutput(layout, "resume", 1).fingerprint).not.toBe(
-    first.fingerprint,
+  expect(await fingerprint(layout, 1)).not.toBe(first);
+  // A different renderer build is different output.
+  const resolved = resolveResumeOutput(document, "resume", 1);
+  expect(
+    await outputFingerprint(resolved.input!, resolved.packs, {
+      ...rendererLock,
+      version: "other",
+    }),
+  ).not.toBe(first);
+});
+
+it("binds the digest to selected font bytes and keeps output normalization revision independent", async () => {
+  const document = outputFixture();
+  document.profile.fields[0].wording["en-US"] = "Ana 漢字";
+  document.resumes[0].hanForms = "tc";
+  document.profile.links.push(
+    {
+      id: "first",
+      url: "https://example.com/",
+      label: { "en-US": "Visible" },
+      archived: false,
+    },
+    {
+      id: "duplicate",
+      url: "https://EXAMPLE.com:443/",
+      label: { "en-US": "🚀" },
+      archived: false,
+    },
   );
+  document.resumes[0].profileSelection = ["first", "duplicate"];
+  const resolved = resolveResumeOutput(document, "resume", 1);
+  expect(resolved.packs).toContain("tc");
+  expect(resolved.input?.contacts.map(({ text }) => text)).toEqual(["Visible"]);
+  const original = await outputFingerprint(
+    resolved.input!,
+    resolved.packs,
+    rendererLock,
+  );
+  const unused = structuredClone(rendererLock);
+  unused.packs.sc.fontSha256 = "another unused font";
+  expect(await outputFingerprint(resolved.input!, resolved.packs, unused)).toBe(
+    original,
+  );
+  const recompressed = structuredClone(rendererLock);
+  recompressed.packs.tc.sha256 = "same font, different compression";
+  expect(
+    await outputFingerprint(resolved.input!, resolved.packs, recompressed),
+  ).toBe(original);
+  const used = structuredClone(rendererLock);
+  used.packs.tc.fontSha256 = "different selected font";
+  expect(
+    await outputFingerprint(resolved.input!, resolved.packs, used),
+  ).not.toBe(original);
+
+  document.summary.wording["en-US"] = [
+    { text: "Cafe", emphasis: true, href: "" },
+    { text: "\u0301", emphasis: false, href: "" },
+  ];
+  expect(renderedInput(document, "resume").summary?.text).toEqual([
+    { text: "Café", emphasis: true, href: "" },
+  ]);
 });

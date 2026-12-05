@@ -327,3 +327,87 @@ it.each([
     ]);
   },
 );
+
+it("blocks an older-format guest workspace without writes and deletes it only after a reviewed confirmation", async () => {
+  const writer = await storage();
+  const head = await writer.load(withResume("Older format resume"));
+  // Store the same workspace as an earlier release would have: template 1.0.3.
+  const older = structuredClone(head) as unknown as {
+    revision: number;
+    document: { resumes: { template: string }[] };
+  };
+  older.document.resumes[0].template = "yabuki-reference@1.0.3";
+  const storeOlder = () =>
+    new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("verso-local", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const transaction = open.result.transaction("heads", "readwrite");
+        transaction.objectStore("heads").put(older, "guest");
+        transaction.oncomplete = () => {
+          open.result.close();
+          resolve();
+        };
+        transaction.onerror = () => reject(transaction.error);
+      };
+    });
+  await storeOlder();
+  let before = await rawStores("verso-local");
+  const controller = await controllerOwner();
+  expect(controller.getSnapshot().blocked).toMatchObject({
+    workspaceId: head.workspaceId,
+    revision: head.revision,
+    template: "yabuki-reference@1.0.3",
+  });
+  await render(<CareerWorkspace controller={controller} />);
+  await expect
+    .element(
+      page.getByRole("heading", { name: "This workspace can't be opened" }),
+    )
+    .toBeVisible();
+  // Nothing was written by opening it.
+  expect(await rawStores("verso-local")).toEqual(before);
+
+  await page.getByRole("button", { name: "Delete workspace data" }).click();
+  const dialog = page.getByRole("alertdialog", {
+    name: "Delete workspace data permanently?",
+  });
+  await expect
+    .element(dialog)
+    .toHaveTextContent(/Everything in the unsupported workspace/);
+  await dialog.getByLabelText("Type DELETE to confirm").fill("DELETE");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(await rawStores("verso-local")).toEqual(before);
+
+  // Another tab running the earlier release saves while this review is open. The
+  // transaction-time recheck refuses the stale confirmation and deletes nothing.
+  await page.getByRole("button", { name: "Delete workspace data" }).click();
+  await dialog.getByLabelText("Type DELETE to confirm").fill("DELETE");
+  older.revision = head.revision + 1;
+  await storeOlder();
+  before = await rawStores("verso-local");
+  await dialog.getByRole("button", { name: "Delete workspace data" }).click();
+  await expect
+    .poll(() => controller.getSnapshot().blocked?.revision, { timeout: 20_000 })
+    .toBe(head.revision + 1);
+  await expect.element(dialog).toHaveTextContent(/Your workspace changed/);
+  expect(await rawStores("verso-local")).toEqual(before);
+
+  // A confirmation of the re-read workspace deletes it.
+  await dialog
+    .getByRole("button", { name: "Review updated workspace" })
+    .click();
+  await dialog.getByLabelText("Type DELETE to confirm").fill("DELETE");
+  await dialog.getByRole("button", { name: "Delete workspace data" }).click();
+  // Role queries ignore content behind the open dialog, so wait for storage.
+  await expect
+    .poll(() => controller.getSnapshot().blocked, { timeout: 20_000 })
+    .toBeNull();
+  await expect.poll(() => controller.getSnapshot().durable).toBe(true);
+  await expect.element(dialog).not.toBeInTheDocument();
+  const fresh = controller.getSnapshot();
+  expect(fresh.blocked).toBeNull();
+  expect(fresh.durable).toBe(true);
+  expect(fresh.head!.workspaceId).not.toBe(head.workspaceId);
+  expect(fresh.head!.generation).toBe(head.generation + 1);
+});

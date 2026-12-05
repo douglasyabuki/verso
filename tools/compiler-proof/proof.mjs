@@ -1,3 +1,5 @@
+/** Browser script for the compiler proof page: compiles the reference sources
+ * with the pinned SwiftLaTeX compiler and shows each PDF beside its reference. */
 import { getDocument, GlobalWorkerOptions } from "/pdf.mjs";
 
 import { adaptReferenceSource, BrowserCompiler } from "./compiler.mjs";

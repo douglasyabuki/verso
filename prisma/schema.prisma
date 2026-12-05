@@ -112,16 +112,25 @@ model AccountPreviousWorkspace {
 // Committed-operation receipts. A retry with the same operation ID and request
 // hash returns the recorded outcome; a different hash is rejected.
 model AccountOperation {
-  userId           String
-  operationId      String
-  kind             String
-  requestHash      String
-  resultRevision   Int
-  resultGeneration Int
-  createdAt        DateTime @default(now())
-  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                String
+  operationId           String
+  kind                  String
+  requestHash           String
+  resultRevision        Int
+  resultGeneration      Int
+  authorizedWorkspaceId String?
+  authorizedResumeId    String?
+  authorizedFingerprint String?
+  automaticOutcome      String?
+  automaticUploadId     String?
+  automaticRequestHash  String?
+  automaticLinkId       String?
+  automaticReleaseId    String?
+  createdAt             DateTime @default(now())
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, operationId])
+  @@unique([userId, automaticUploadId])
   @@index([userId, createdAt])
   @@map("account_operation")
 }

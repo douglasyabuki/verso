@@ -42,7 +42,7 @@ async function seedPublishedWorkspace(userId: string) {
          "workspaceId", revision, generation, fingerprint, "sourceSha256", locale, "templateId", "runtimeId",
          "settingsSha256", "pdfSha256", bytes, "fileName", pdf)
        VALUES ($1, $2, $3, $4, $5, 'hash', $6, $7, 1, 0, 'fingerprint', 'source', 'en-US',
-         'yabuki-reference@1.0.3', 'runtime', 'settings', 'pdf', 9, 'release.pdf', $8)`,
+         'yabuki-reference@2.0.0', 'runtime', 'settings', 'pdf', 9, 'release.pdf', $8)`,
       [
         id,
         linkId,
@@ -263,4 +263,66 @@ test("keeps an undelivered deletion pending until Keep workspace cancels it on t
   expect(replay.status()).toBe(409);
   expect((await replay.json()).code).toBe("deletion_cancelled");
   expect(await workspaceRow(userId)).toEqual(original);
+});
+
+test("blocks an older-format account workspace, keeps it on cancel or a stale review, and deletes it with its public PDFs", async ({
+  page,
+}) => {
+  const { userId } = await signIn(page.context());
+  const { workspaceId, token } = await seedPublishedWorkspace(userId);
+  // The stored document names the previous template; nothing may convert it.
+  await database.query(
+    `UPDATE account_workspace
+       SET document = jsonb_set(document::jsonb, '{resumes,0,template}', '"yabuki-reference@1.0.3"')
+     WHERE "userId" = $1`,
+    [userId],
+  );
+  const stored = await database.query<{ document: unknown }>(
+    `SELECT document FROM account_workspace WHERE "userId" = $1`,
+    [userId],
+  );
+  await page.goto("/app");
+  await expect(
+    page.getByRole("heading", { name: "This workspace can't be opened" }),
+  ).toBeVisible({ timeout: 30_000 });
+  await page
+    .getByRole("button", { name: "Delete workspace data", exact: true })
+    .click();
+  const dialog = page.getByRole("alertdialog", {
+    name: "Delete workspace data permanently?",
+  });
+  await expect(dialog).toContainText("including pinned versions");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect((await workspaceRow(userId)).workspaceId).toBe(workspaceId);
+
+  // A change after review makes the confirmation stale; nothing is deleted.
+  await database.query(
+    `UPDATE account_workspace SET revision = revision + 1 WHERE "userId" = $1`,
+    [userId],
+  );
+  await page
+    .getByRole("button", { name: "Delete workspace data", exact: true })
+    .click();
+  await confirmDeletion(page);
+  await expect(page.getByText("Your workspace changed")).toBeVisible();
+  expect((await workspaceRow(userId)).workspaceId).toBe(workspaceId);
+  expect((await page.request.get(`/pdf/${token}`)).status()).toBe(200);
+  const unchanged = await database.query<{ document: unknown }>(
+    `SELECT document FROM account_workspace WHERE "userId" = $1`,
+    [userId],
+  );
+  expect(unchanged.rows[0].document).toEqual(stored.rows[0].document);
+
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "This workspace can't be opened" }),
+  ).toBeVisible({ timeout: 30_000 });
+  await page
+    .getByRole("button", { name: "Delete workspace data", exact: true })
+    .click();
+  await confirmDeletion(page);
+  await expect(page.getByText("Workspace data deleted")).toBeVisible();
+  expect((await workspaceRow(userId)).workspaceId).not.toBe(workspaceId);
+  for (const path of [`/pdf/${token}`, `/pdf/${token}/2`])
+    expect((await page.request.get(path)).status()).toBe(404);
 });

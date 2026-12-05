@@ -1,7 +1,7 @@
 """Prepare the pinned, local-only browser compilation demonstration.
 
-Run from the repository root through the Node launcher:
-node tools/compiler-proof/prepare.mjs [--assets-only] [--if-needed]
+Run from the repository root through the Node launcher.
+Usage: node tools/compiler-proof/prepare.mjs [--assets-only] [--if-needed]
 Only this preparation step downloads third-party resources. Runtime compilation
 does not resolve packages or fonts over the network. `npm run build` runs it with
 --assets-only --if-needed so hosted builds (for example Vercel) generate the
@@ -46,7 +46,7 @@ and the script that reproduces every file here are available at:
 {SOURCE_URL}
 (tools/compiler-proof/prepare.py and tools/compiler-proof/resources.lock.json)
 '''
-TEMPLATE = {'id': 'yabuki-reference', 'version': '1.0.3'}
+TEMPLATE = {'id': 'yabuki-reference', 'version': '2.0.0'}
 
 
 def digest(data):
@@ -76,6 +76,23 @@ def download(asset, attempts=3):
     data = path.read_bytes()
     if digest(data) != asset['sha256']:
         raise ValueError(f"Integrity mismatch for {asset['name']}; remove {path} and retry")
+    return data
+
+
+def pdf_worker():
+    """The shipped PDF.js worker: the pinned package file plus pdfjs-worker.patch.json."""
+    patch = json.loads((HERE / 'pdfjs-worker.patch.json').read_text(encoding='utf8'))
+    data = (ROOT / 'node_modules/pdfjs-dist' / patch['file']).read_bytes()
+    if digest(data) != patch['inputSha256']:
+        raise ValueError('pdf.js worker differs from the pinned input')
+    text = data.decode('utf8')
+    for item in patch['replacements']:
+        if text.count(item['find']) != 1:
+            raise ValueError('pdf.js patch does not match once')
+        text = text.replace(item['find'], item['replace'])
+    data = text.encode('utf8')
+    if digest(data) != patch['outputSha256']:
+        raise ValueError('patched pdf.js worker differs from the pinned output')
     return data
 
 
@@ -138,8 +155,7 @@ def current_public_assets():
     """Report, without writing, whether public/compiler matches the current sources."""
     try:
         verify_directory(PUBLIC)
-        worker = ROOT / 'node_modules/pdfjs-dist/build/pdf.worker.mjs'
-        if (PUBLIC / 'pdf.worker.mjs').read_bytes() != worker.read_bytes():
+        if (PUBLIC / 'pdf.worker.mjs').read_bytes() != pdf_worker():
             raise ValueError('pdf.js worker changed')
         if (PUBLIC / 'SOURCE.txt').read_text(encoding='utf8') != SOURCE_NOTICE:
             raise ValueError('source notice changed')
@@ -231,7 +247,7 @@ def main(assets_only=False):
             (DEST / name).write_bytes(data)
     (DEST / 'compiler.mjs').write_bytes((HERE / 'compiler.mjs').read_bytes())
     (DEST / 'resources.lock.json').write_bytes((HERE / 'resources.lock.json').read_bytes())
-    (DEST / 'pdf.worker.mjs').write_bytes((ROOT / 'node_modules/pdfjs-dist/build/pdf.worker.mjs').read_bytes())
+    (DEST / 'pdf.worker.mjs').write_bytes(pdf_worker())
     for license_file in (HERE / 'licenses').iterdir():
         (DEST / ('license-' + license_file.name)).write_bytes(license_file.read_bytes())
     (DEST / 'SOURCE.txt').write_text(SOURCE_NOTICE, encoding='utf8')

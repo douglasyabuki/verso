@@ -32,6 +32,9 @@ function fixture() {
     },
   ];
   document.sections[0].entries = [entry];
+  // New workspaces seed headings in their first language only.
+  document.sections[0].heading["pt-BR"] = "Experiência";
+  (document.summary.heading ??= {})["pt-BR"] = "Sobre mim";
   return { document, entry };
 }
 

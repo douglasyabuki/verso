@@ -7,7 +7,6 @@ import {
   readScope,
   validateDocument,
 } from "@/lib/career/model";
-import { renderCareerResume } from "@/lib/career/output";
 import {
   buildResumeComparison,
   compareWording,
@@ -20,6 +19,7 @@ import {
   effectiveResume,
   resolveResumeWording,
 } from "@/lib/career/resumes";
+import { renderedText } from "@/tests/support/output";
 
 function comparisonRows(groups: ComparisonGroup[]) {
   return groups.flatMap((group) => [
@@ -51,6 +51,11 @@ function fixture() {
     },
   ];
   document.sections[0].entries = [entry];
+  document.sections[0].heading = {
+    "en-US": "Experience",
+    "pt-BR": "Experiência",
+  };
+  document.summary.heading = { "en-US": "Summary", "pt-BR": "Resumo" };
   const resume = createResume(document, "en-US");
   resume.selection = [
     {
@@ -87,9 +92,13 @@ describe("independent resumes", () => {
   it("duplicates configuration independently while retaining shared identities", () => {
     const { document, resume, entry } = fixture();
     resume.overrides[entry.fields[0].id] = "Custom";
+    resume.overrides["@summary-heading"] = "Custom summary heading";
+    resume.hanForms = "tc";
     const copy = copyResume(resume);
     expect(copy.id).not.toBe(resume.id);
     expect(copy.selection).toEqual(resume.selection);
+    expect(copy.overrides["@summary-heading"]).toBe("Custom summary heading");
+    expect(copy.hanForms).toBe("tc");
     copy.selection[0].entryIds = [];
     copy.overrides[entry.fields[0].id] = "Other";
     expect(resume.selection[0].entryIds).toEqual([entry.id]);
@@ -100,13 +109,16 @@ describe("independent resumes", () => {
   it("copies into destination wording without source overrides or language fallback", () => {
     const { document, resume, entry } = fixture();
     resume.overrides[entry.fields[0].id] = "Customized source";
+    resume.overrides["@summary-heading"] = "Custom summary heading";
+    resume.hanForms = "tc";
     const copy = copyResume(resume, "pt-BR");
     document.resumes.push(copy);
     expect(copy.overrides).toEqual({});
+    expect(copy.hanForms).toBe("automatic");
     expect(copy.selection).toEqual(resume.selection);
-    expect(renderCareerResume(document, copy.id, 1)).toContain("Engenheira");
+    expect(renderedText(document, copy.id)).toContain("Engenheira");
     delete entry.fields[0].wording["pt-BR"];
-    expect(() => renderCareerResume(document, copy.id, 1)).toThrow(/wording/);
+    expect(() => renderedText(document, copy.id)).toThrow(/wording/);
     expect(resume.overrides[entry.fields[0].id]).toBe("Customized source");
   });
 
@@ -166,7 +178,7 @@ describe("independent resumes", () => {
     expect(
       effectiveResume(changed, changed.resumes[0]).selection[0].entryIds,
     ).toEqual([]);
-    expect(renderCareerResume(changed, resume.id, 1)).not.toContain("Engineer");
+    expect(renderedText(changed, resume.id)).not.toContain("Engineer");
     selection[0].hiddenEntryIds = [];
     selection[0].hidden = true;
     const hidden = applyScope(changed, `resume-content/${resume.id}`, {
@@ -184,7 +196,7 @@ describe("independent resumes", () => {
       (field) => field.key === "email",
     )!;
     resume.profileSelection = [city.id, email.id];
-    const source = renderCareerResume(document, resume.id, 1);
+    const source = renderedText(document, resume.id);
     expect(source.indexOf("London")).toBeLessThan(
       source.indexOf("ana@example.com"),
     );
@@ -242,7 +254,7 @@ describe("independent resumes", () => {
   it("preserves archived selections but prevents adding or reenabling archived content", () => {
     const { document, resume, entry } = fixture();
     entry.archived = true;
-    expect(renderCareerResume(document, resume.id, 1)).toContain("Engineer");
+    expect(renderedText(document, resume.id)).toContain("Engineer");
     const hidden = applyScope(document, `resume-content/${resume.id}`, {
       selection: [{ ...resume.selection[0], hiddenEntryIds: [entry.id] }],
     });

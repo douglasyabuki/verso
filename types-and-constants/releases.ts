@@ -42,6 +42,8 @@ export type ReleaseRequestMetadata = {
   advance: boolean;
   /** Automatic releases skip storage when the latest release has identical output. */
   automatic: boolean;
+  /** The authorizing account Save, independent of the PDF's revision. */
+  saveOperationId?: string;
 };
 
 /** Stored release metadata; the PDF bytes are only served through public URLs. */

@@ -26,7 +26,7 @@ export function LivePdfRelease({
     coordinator.getSnapshot,
   );
   const attempted = useRef(new Set<string>());
-  const output = state.automaticRelease;
+  const { output, authorization } = state.automaticRelease ?? {};
   const link = releases?.state.list?.links.find(
     (item) => item.resumeId === output?.tag.resumeId,
   );
@@ -34,23 +34,34 @@ export function LivePdfRelease({
     if (
       !releases ||
       !output ||
-      !link ||
+      !authorization ||
+      releases.state.busy ||
       !shouldReleaseAutomatically({
-        accountMode: true,
         link,
         output: output.tag,
-        generation: output.tag.generation,
+        authorization,
+        workspaceId,
         attempted: attempted.current,
       })
     )
       return;
     const send = () => {
-      if (coordinator.currentSaved() !== output) return;
-      const key = automaticReleaseKey(link.id, output.tag);
+      if (
+        coordinator.currentSaved() !== output ||
+        releases.store.getSnapshot().busy
+      )
+        return;
+      const key = automaticReleaseKey(authorization);
       if (attempted.current.has(key)) return;
       attempted.current.add(key);
       return releases.store
-        .release({ output, workspaceId, advance: true, automatic: true })
+        .release({
+          output,
+          workspaceId,
+          advance: true,
+          automatic: true,
+          saveOperationId: authorization.saveOperationId,
+        })
         .catch(() => {});
     };
     if (navigator.locks)
@@ -59,7 +70,7 @@ export function LivePdfRelease({
         send,
       );
     else void send();
-  }, [coordinator, releases, workspaceId, output, link]);
+  }, [coordinator, releases, workspaceId, output, authorization, link]);
   return (
     <ReleaseControl
       releases={releases}

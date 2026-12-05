@@ -10,6 +10,7 @@ it("transfers validated recovery in bounded batches without losing Unicode or as
     [
       JSON.stringify({
         format: "verso.recovery",
+        template: "yabuki-reference@2.0.0",
         schemaVersion: 1,
         sourceWorkspaceId: "workspace",
         exportedAt: "2026-11-03T12:00:00.000Z",

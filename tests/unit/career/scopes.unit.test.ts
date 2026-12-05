@@ -6,6 +6,7 @@ import {
   replaceHead,
   scopeFingerprint,
 } from "@/lib/career/commit";
+import { draftConflict } from "@/lib/career/conflict";
 import {
   applyScope,
   createCareerDocument,
@@ -14,6 +15,7 @@ import {
   readScope,
   validateDocument,
 } from "@/lib/career/model";
+import { createResume } from "@/lib/career/resumes";
 
 function head(): CommittedHead {
   return {
@@ -91,6 +93,29 @@ it("fingerprints change with any request content", () => {
   expect(scopeFingerprint(request)).not.toBe(
     scopeFingerprint({ ...request, draftVersion: 2 }),
   );
+  expect(scopeFingerprint(request)).not.toBe(
+    scopeFingerprint({ ...request, automaticResumeId: "previewed" }),
+  );
+});
+
+it("requires a new wording review when recovery targets the same resume ID in a different language", () => {
+  const current = head();
+  current.document.languages.push({ tag: "pt-BR", active: true });
+  const resume = createResume(current.document, "pt-BR");
+  current.document.resumes.push(resume);
+  expect(
+    draftConflict(current, {
+      draftId: "wording-recovery",
+      draftVersion: 1,
+      workspaceId: current.workspaceId,
+      generation: current.generation,
+      baselineRevision: current.revision,
+      scope: `resume-wording/${resume.id}`,
+      baseline: {},
+      values: { "@summary-heading": "Summary" },
+      wordingLanguage: "en-US",
+    }),
+  ).toMatchObject({ wordingLanguage: { from: "en-US", to: "pt-BR" } });
 });
 
 function fixture() {
@@ -126,6 +151,7 @@ it("rejects whole-workspace Save and unsupported recovery scope grammar", () => 
       parsePortable(
         JSON.stringify({
           format: "verso.recovery",
+          template: "yabuki-reference@2.0.0",
           schemaVersion: 1,
           exportedAt: "2026-11-02T12:00:00Z",
           sourceWorkspaceId: "workspace",
@@ -206,7 +232,7 @@ it("rejects retyping built-in fields and permits archive without changing select
     id: "resume",
     name: "",
     language: "en-US",
-    template: "yabuki-reference@1.0.3",
+    template: "yabuki-reference@2.0.0",
     selection: [
       {
         sectionId: "section",

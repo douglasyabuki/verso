@@ -41,6 +41,7 @@ export type ReleaseInput = {
   workspaceId: string;
   advance: boolean;
   automatic: boolean;
+  saveOperationId?: string;
 };
 
 export type ReleaseStoreOptions = {
@@ -189,6 +190,7 @@ export class ReleaseStore {
       output.revision,
       input.advance,
       input.automatic,
+      input.saveOperationId,
     ]);
     let operationId = this.prepared.get(preparedKey);
     if (!operationId) {
@@ -205,6 +207,7 @@ export class ReleaseStore {
       templateId: output.template,
       advance: input.advance,
       automatic: input.automatic,
+      saveOperationId: input.saveOperationId,
     };
     const form = new FormData();
     form.set("metadata", JSON.stringify(metadata));

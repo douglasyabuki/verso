@@ -49,16 +49,26 @@ export function ConflictPanel({
   return (
     <Alert role="region" aria-label="Conflicting versions">
       <AlertTitle>
-        {conflict.replaced
-          ? `The workspace was replaced since this ${subject} started`
-          : `Saved content changed since this ${subject} started`}
+        {conflict.wordingLanguage
+          ? "Review the recovered wording for this language"
+          : conflict.replaced
+            ? `The workspace was replaced since this ${subject} started`
+            : `Saved content changed since this ${subject} started`}
       </AlertTitle>
       <AlertDescription className="flex flex-col gap-3">
-        <p>
-          Another device or tab saved revision {conflict.revision}. Both
-          versions are kept until you choose. Keeping your {subject} uses the
-          saved version as its new starting point; Save then commits it.
-        </p>
+        {conflict.wordingLanguage ? (
+          <p>
+            This wording was edited in {conflict.wordingLanguage.from}. Review
+            it before keeping it for {conflict.wordingLanguage.to}. Save commits
+            the reviewed wording.
+          </p>
+        ) : (
+          <p>
+            Another device or tab saved revision {conflict.revision}. Both
+            versions are kept until you choose. Keeping your {subject} uses the
+            saved version as its new starting point; Save then commits it.
+          </p>
+        )}
         {missing ? (
           <p>
             The saved record no longer exists. Export your {subject}, or restore

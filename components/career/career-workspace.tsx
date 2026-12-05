@@ -14,7 +14,6 @@ import {
 import {
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -31,6 +30,7 @@ import {
 } from "@/components/account/account-panel";
 import { ReleasesPanel } from "@/components/account/releases-panel";
 import { BrandLoading } from "@/components/brand/brand-loading";
+import { BlockedWorkspace } from "@/components/career/blocked-workspace";
 import {
   careerEntryLabel,
   CareerEntryList,
@@ -46,6 +46,7 @@ import {
 import { CareerOverview } from "@/components/career/career-overview";
 import { CareerWorkspaceShell } from "@/components/career/career-workspace-shell";
 import { ConflictPanel } from "@/components/career/conflict-panel";
+import { ContentLanguagePicker } from "@/components/career/content-language-picker";
 import { DeleteWorkspaceData } from "@/components/career/delete-workspace-data";
 import { DraftRecoveryDialog } from "@/components/career/draft-recovery-dialog";
 import { LayoutFields } from "@/components/career/layout-editor";
@@ -121,16 +122,9 @@ import {
 import {
   Field,
   FieldDescription,
-  FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group";
 import { QuickActionsMenu } from "@/components/ui/quick-actions";
 import {
   Select,
@@ -174,6 +168,11 @@ import {
   parseDestination,
   settingsPanel,
 } from "@/lib/career/navigation";
+import {
+  HAN_FORM_LABELS,
+  hanForm,
+  pageDirection,
+} from "@/lib/career/output-text";
 import { importPortable } from "@/lib/career/portable-import";
 import { matchesDraftVersion, recoveryForScope } from "@/lib/career/recovery";
 import { oversizedRecovery, recoveryFiles } from "@/lib/career/recovery-export";
@@ -200,10 +199,10 @@ import type {
   ResumeOutputTarget,
 } from "@/types-and-constants/career";
 import {
+  CAREER_TEMPLATE,
   mib,
   RECOVERY_BYTES,
   SECTION_KINDS,
-  VERIFIED_OUTPUT_LANGUAGES,
   WORKSPACE_BYTES,
 } from "@/types-and-constants/career";
 import type { SaveFailureReason } from "@/types-and-constants/career-status";
@@ -344,6 +343,7 @@ function DraftEditor({
       <ResumeIdentityFields
         values={values as { name: string; color?: CareerResume["color"] }}
         onChange={onChange}
+        language={resume.language}
       />
     );
   if (
@@ -655,18 +655,31 @@ function DraftEditor({
   if (scope === "summary") {
     const summary = values as CareerDocument["summary"];
     return (
-      <CareerRichField
-        disabled={disabled}
-        label="Summary"
-        language={language}
-        value={summary.wording[language] ?? ""}
-        onChange={(value) =>
-          onChange({
-            ...summary,
-            wording: { ...summary.wording, [language]: value },
-          })
-        }
-      />
+      <FieldGroup>
+        <TextField
+          label="Heading"
+          description="The summary's heading in this language. Resumes that show the summary need it."
+          value={summary.heading?.[language] ?? ""}
+          onChange={(value) =>
+            onChange({
+              ...summary,
+              heading: { ...summary.heading, [language]: value },
+            })
+          }
+        />
+        <CareerRichField
+          disabled={disabled}
+          label="Summary"
+          language={language}
+          value={summary.wording[language] ?? ""}
+          onChange={(value) =>
+            onChange({
+              ...summary,
+              wording: { ...summary.wording, [language]: value },
+            })
+          }
+        />
+      </FieldGroup>
     );
   }
   if (scope.startsWith("section/") || scope.startsWith("new-section/")) {
@@ -773,28 +786,10 @@ function LanguagesEditor({
   values: CareerDocument["languages"];
   onChange: (value: CareerDocument["languages"]) => void;
 }) {
-  const [tag, setTag] = useState("");
-  const [error, setError] = useState("");
-  const inputId = useId();
-  const add = () => {
-    try {
-      const canonical = Intl.getCanonicalLocales(tag.trim())[0];
-      if (!canonical || values.some((item) => item.tag === canonical))
-        throw new Error("Enter a new valid language tag.");
-      onChange([...values, { tag: canonical, active: true }]);
-      setTag("");
-      setError("");
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
-    }
-  };
   return (
     <div className="flex flex-col gap-5">
       <ul className="flex flex-col divide-y rounded-xl border bg-card">
         {values.map((item) => {
-          const verified = (
-            VERIFIED_OUTPUT_LANGUAGES as readonly string[]
-          ).includes(item.tag);
           return (
             <li
               key={item.tag}
@@ -808,9 +803,11 @@ function LanguagesEditor({
                   </Badge>
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {verified
-                    ? "PDF output available"
-                    : "PDF unavailable · rendering unverified"}
+                  {pageDirection(item.tag) === "rtl"
+                    ? "Right-to-left pages"
+                    : "Left-to-right pages"}
+                  {hanForm(item.tag) &&
+                    ` · ${HAN_FORM_LABELS[hanForm(item.tag)!]} Han forms`}
                 </p>
               </div>
               <Button
@@ -833,39 +830,10 @@ function LanguagesEditor({
           );
         })}
       </ul>
-      <Field data-invalid={Boolean(error)}>
-        <FieldLabel htmlFor={inputId}>Add content language</FieldLabel>
-        <InputGroup className="max-w-xs">
-          <InputGroupInput
-            id={inputId}
-            value={tag}
-            placeholder="pt-BR"
-            aria-invalid={Boolean(error)}
-            aria-describedby={`${inputId}-description`}
-            onChange={(event) => {
-              setTag(event.target.value);
-              if (error) setError("");
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                add();
-              }
-            }}
-          />
-          <InputGroupAddon align="inline-end">
-            <InputGroupButton disabled={!tag.trim()} onClick={add}>
-              <Plus aria-hidden="true" />
-              Add language
-            </InputGroupButton>
-          </InputGroupAddon>
-        </InputGroup>
-        <FieldDescription id={`${inputId}-description`}>
-          Use a canonical language tag such as en-US or pt-BR. The interface
-          stays in English; activation controls creation choices only.
-        </FieldDescription>
-        {error && <FieldError>{error}</FieldError>}
-      </Field>
+      <ContentLanguagePicker
+        existingTags={values.map(({ tag }) => tag)}
+        onAdd={(tag) => onChange([...values, { tag, active: true }])}
+      />
     </div>
   );
 }
@@ -1591,6 +1559,7 @@ export function CareerWorkspace({
   const exportWorkspace = (head = state.head!) => {
     const content = JSON.stringify({
       format: "verso.workspace",
+      template: CAREER_TEMPLATE,
       schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       workspaceId: head.workspaceId,
@@ -1871,6 +1840,21 @@ export function CareerWorkspace({
         <BrandLoading message="Opening saved workspace…" />
       </main>
     );
+  if (state.blocked)
+    return (
+      <BlockedWorkspace
+        owner={account ? "account" : "guest"}
+        state={{ ...state, blocked: state.blocked }}
+        controller={controller}
+        onDeleted={() =>
+          toast.add({
+            type: "success",
+            title: "Workspace data deleted",
+            description: "You're starting fresh.",
+          })
+        }
+      />
+    );
   const selectedSection = documentValue.sections.find(
     (section) => `list/${section.id}` === destination,
   );
@@ -2148,7 +2132,7 @@ export function CareerWorkspace({
       const base = {
         id: crypto.randomUUID(),
         name: "",
-        template: "yabuki-reference@1.0.3",
+        template: CAREER_TEMPLATE,
         layout: structuredClone(appLayoutDefaults),
       };
       navigate(
@@ -2693,7 +2677,9 @@ export function CareerWorkspace({
             : undefined
         }
         deletion={state.workspaceDeletion}
-        exportWorkspace={(head) => exportWorkspace(head)}
+        exportWorkspace={(head) =>
+          head.document && exportWorkspace(head as CareerHead)
+        }
         refreshRecovery={async () => {
           await controller.reloadRecovery();
         }}
@@ -3498,7 +3484,7 @@ export function CareerWorkspace({
                 activeResume &&
                 scope.startsWith("resume-details/") &&
                 careerDocumentSchema.shape.resumes.element
-                  .pick({ name: true, color: true })
+                  .pick({ name: true, color: true, hanForms: true })
                   .safeParse(state.draft.values).success ? (
                 <Card>
                   <CardHeader>
@@ -3519,6 +3505,7 @@ export function CareerWorkspace({
                           }
                         }
                         onChange={(values) => controller.change(values)}
+                        language={activeResume.language}
                       />
                     </fieldset>
                   </CardContent>

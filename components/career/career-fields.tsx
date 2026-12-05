@@ -80,7 +80,14 @@ import {
  * @example contentLanguageName("pt-BR")
  */
 export function contentLanguageName(tag: string): string {
-  return `${new Intl.DisplayNames(["en"], { type: "language" }).of(tag) ?? tag} (${tag})`;
+  let name: string | undefined;
+  try {
+    // Private-use and grandfathered tags have no display name and throw here.
+    name = new Intl.DisplayNames(["en"], { type: "language" }).of(tag);
+  } catch {
+    name = undefined;
+  }
+  return name && name !== tag ? `${name} (${tag})` : tag;
 }
 
 export function CareerTextField({

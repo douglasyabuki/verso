@@ -158,7 +158,7 @@ export function TailoringIllustration() {
                 )}
                 data-document={id}
               >
-                <ResumeSheet resume={resume} variant="demo" />
+                <ResumeSheet resume={resume} />
                 <figcaption className="text-[0.6875rem]/[1.35] font-[550] text-[color:var(--document-edge,var(--muted-foreground))] motion-safe:transition-colors motion-safe:delay-[var(--document-delay,0ms)] motion-safe:duration-230 motion-safe:ease-welcome">
                   {label}
                 </figcaption>

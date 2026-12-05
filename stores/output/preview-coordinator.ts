@@ -1,4 +1,4 @@
-import { BrowserCompiler } from "@/tools/compiler-proof/compiler.mjs";
+import { RendererCompiler } from "@/stores/output/renderer-compiler";
 import {
   compilerTimeouts,
   devicePreferenceDefaults,
@@ -15,6 +15,7 @@ export type PreviewTag = {
 /** Committed output ready to compile; never derived from form drafts. */
 export type PreviewJob = {
   tag: PreviewTag;
+  /** JSON of the resolved renderer input and its font packs. */
   source: string;
   revision: number;
   resumeName: string;
@@ -30,7 +31,7 @@ export type PreviewOutput = Omit<PreviewJob, "source"> & {
   bytes: Uint8Array;
   /** Opening the editor alone does not authorize automatic publication. */
   trigger: RefreshTrigger;
-  /** Compiler-reported template identity, such as `yabuki-reference@1.0.3`. */
+  /** Compiler-reported template identity, such as `yabuki-reference@2.0.0`. */
   template: string;
 };
 
@@ -51,7 +52,7 @@ export type PreviewState = {
   automaticPending: boolean;
 };
 
-type CompilerLike = Pick<BrowserCompiler, "compile" | "close">;
+type CompilerLike = Pick<RendererCompiler, "compile" | "close">;
 
 type RefreshTrigger = "manual" | "committed-change" | "editor-open";
 type AutomaticTrigger = Exclude<RefreshTrigger, "manual">;
@@ -84,7 +85,7 @@ const idle: PreviewStatus = { kind: "idle" };
  * one replaceable queued job, one retained PDF, and one in-flight result.
  * Results whose tag no longer matches the current target are discarded before
  * any URL is created. Failures retain the last successful PDF.
- * @param options Optional factories for tests; defaults use BrowserCompiler and blob URLs.
+ * @param options Optional factories for tests; defaults use the renderer and blob URLs.
  * @example const preview = new PreviewCoordinator(); preview.setTarget(job); preview.refresh();
  */
 export class PreviewCoordinator {
@@ -118,8 +119,7 @@ export class PreviewCoordinator {
   constructor(options: PreviewCoordinatorOptions = {}) {
     this.createCompiler =
       options.createCompiler ??
-      ((settings) =>
-        new BrowserCompiler({ assetBase: "/compiler/", ...settings }));
+      ((settings) => new RendererCompiler(settings));
     this.createUrl =
       options.createUrl ??
       ((bytes) =>
@@ -384,6 +384,7 @@ export class PreviewCoordinator {
         source: job.source,
         snapshotId: key,
         locale: job.language,
+        fingerprint: job.tag.fingerprint,
       });
       if (this.lifecycle !== lifecycle) return;
       const latest = this.target;

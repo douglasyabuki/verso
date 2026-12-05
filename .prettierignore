@@ -20,6 +20,11 @@ bun.lock
 .npm-cache/
 .cache/
 public/compiler/
+public/renderer/
+# Written by tools/compiler-proof/multiscript/repertoire.mjs; the runner owns its bytes.
+tools/compiler-proof/renderer/repertoire.json
+# Written by tools/compiler-proof/multiscript/unicode.mjs; the generator owns its bytes.
+tools/compiler-proof/renderer/linebreak-data.mjs
 temp/
 output/
 !tests/**/output/

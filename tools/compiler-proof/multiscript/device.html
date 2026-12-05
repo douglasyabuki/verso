@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Verso Android selection proof</title>
+    <link rel="stylesheet" href="/reader/pdf_viewer.css" />
+    <style>
+      body {
+        font:
+          16px system-ui,
+          sans-serif;
+        margin: 0;
+        padding: 12px;
+      }
+      .page {
+        position: relative;
+        background: #fff;
+        box-shadow: 0 0 0 1px #999;
+        margin: 8px 0;
+      }
+      .page canvas {
+        position: absolute;
+        inset: 0;
+      }
+      fieldset {
+        margin: 12px 0;
+      }
+      textarea {
+        width: 100%;
+        min-height: 3em;
+        font-size: 16px;
+      }
+      .pass {
+        color: #075e00;
+      }
+      .fail {
+        color: #a00000;
+      }
+      button {
+        font-size: 16px;
+        padding: 8px 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Android selection proof</h1>
+    <p id="reader"></p>
+    <label>Tester <input id="tester" autocomplete="name" /></label>
+    <p>
+      <label for="specimen">Specimen</label>
+      <select id="specimen"></select>
+    </p>
+    <div id="pages"></div>
+    <div id="tasks"></div>
+    <script type="module">
+      const { getDocument, GlobalWorkerOptions, version, build } =
+        await import("/reader/pdf.mjs");
+      const { TextLayerBuilder } = await import("/reader/pdf_viewer.mjs");
+      GlobalWorkerOptions.workerSrc = "/reader/pdf.worker.mjs";
+      document.querySelector("#reader").textContent =
+        `PDF.js ${version} (${build}) · ${navigator.userAgent}`;
+      const specimens = await (await fetch("/specimens.json")).json();
+      const select = document.querySelector("#specimen");
+      for (const { id } of specimens) select.append(new Option(id, id));
+
+      const normalize = (text) =>
+        text.normalize("NFC").replace(/\s+/g, " ").trim();
+      const letters = {
+        latin: /\p{Script=Latin}|\p{Script=Cyrillic}/u,
+        other:
+          /\p{Script=Arabic}|\p{Script=Han}|\p{Script=Hangul}|\p{Script=Hiragana}|\p{Script=Katakana}/u,
+      };
+      /** A selection must be one exact, contiguous range of the source. */
+      const contiguous = (copied, expected) =>
+        Boolean(copied) && normalize(expected).includes(copied);
+      const tasks = [
+        {
+          id: "long-press",
+          label:
+            "Long-press a word that touches the other script. Copy with the Copy action.",
+          check: (copied, expected) => contiguous(copied, expected),
+        },
+        {
+          id: "handle-forward",
+          label:
+            "Long-press, then drag the end handle forward across the boundary between scripts. Copy.",
+          check: (copied, expected, mixed) =>
+            contiguous(copied, expected) &&
+            (!mixed ||
+              (letters.latin.test(copied) && letters.other.test(copied))),
+        },
+        {
+          id: "handle-backward",
+          label:
+            "Long-press, then drag the start handle backward across the boundary between scripts. Copy.",
+          check: (copied, expected, mixed) =>
+            contiguous(copied, expected) &&
+            (!mixed ||
+              (letters.latin.test(copied) && letters.other.test(copied))),
+        },
+      ];
+
+      async function post(result) {
+        await fetch("/result", {
+          method: "POST",
+          body: JSON.stringify({
+            ...result,
+            tester: document.querySelector("#tester").value,
+            userAgent: navigator.userAgent,
+            reader: `PDF.js ${version} (${build})`,
+            devicePixelRatio: devicePixelRatio,
+          }),
+        });
+      }
+
+      let open;
+      async function show(id) {
+        open?.destroy();
+        const specimen = specimens.find((item) => item.id === id);
+        const task = getDocument({
+          url: `/pdf/${id}.pdf`,
+          isEvalSupported: false,
+        });
+        open = task;
+        const pdf = await task.promise;
+        const pages = document.querySelector("#pages");
+        pages.replaceChildren();
+        let text = "";
+        for (let index = 1; index <= pdf.numPages; index++) {
+          const page = await pdf.getPage(index);
+          const scale =
+            (pages.clientWidth || innerWidth - 24) /
+            page.getViewport({ scale: 1 }).width;
+          const viewport = page.getViewport({ scale });
+          const host = document.createElement("div");
+          host.className = "page";
+          host.style.width = `${viewport.width}px`;
+          host.style.height = `${viewport.height}px`;
+          for (const name of ["--scale-factor", "--total-scale-factor"])
+            host.style.setProperty(name, String(scale));
+          host.style.setProperty("--user-unit", "1");
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.floor(viewport.width * devicePixelRatio);
+          canvas.height = Math.floor(viewport.height * devicePixelRatio);
+          canvas.style.width = `${viewport.width}px`;
+          canvas.style.height = `${viewport.height}px`;
+          host.append(canvas);
+          pages.append(host);
+          await page.render({
+            canvas,
+            viewport,
+            transform:
+              devicePixelRatio === 1
+                ? undefined
+                : [devicePixelRatio, 0, 0, devicePixelRatio, 0, 0],
+          }).promise;
+          const layer = new TextLayerBuilder({
+            pdfPage: page,
+            onAppend: (div) => host.append(div),
+          });
+          await layer.render({ viewport });
+          const { items } = await page.getTextContent();
+          text += items
+            .map(({ str, hasEOL }) => str + (hasEOL ? "\n" : ""))
+            .join("");
+          text += "\n";
+        }
+        const extraction = normalize(text) === normalize(specimen.expected);
+        await post({ specimen: id, task: "page-text", passed: extraction });
+        const list = document.querySelector("#tasks");
+        list.replaceChildren();
+        const status = document.createElement("p");
+        status.className = extraction ? "pass" : "fail";
+        status.textContent = `Page text on this device: ${extraction ? "matches" : "differs from"} the source.`;
+        list.append(status);
+        const rendering = document.createElement("fieldset");
+        rendering.innerHTML = `<legend>Rendering</legend><p>Every glyph is drawn, nothing overlaps or is clipped, and Arabic letters join.</p>`;
+        for (const [label, passed] of [
+          ["Looks correct", true],
+          ["Has a problem", false],
+        ]) {
+          const button = document.createElement("button");
+          button.textContent = label;
+          button.onclick = async () => {
+            await post({ specimen: id, task: "rendering", passed });
+            rendering.querySelector("p").className = passed ? "pass" : "fail";
+          };
+          rendering.append(button, " ");
+        }
+        list.append(rendering);
+        for (const item of tasks) {
+          const field = document.createElement("fieldset");
+          field.innerHTML = `<legend>${item.label}</legend><textarea placeholder="Paste here"></textarea><label><input type="checkbox"> The highlight covered exactly the pasted text</label><br><button>Record</button> <output></output>`;
+          const [area, box, button, output] = [
+            "textarea",
+            "input",
+            "button",
+            "output",
+          ].map((name) => field.querySelector(name));
+          button.onclick = async () => {
+            const copied = normalize(area.value);
+            const passed =
+              item.check(copied, specimen.expected, specimen.mixed) &&
+              box.checked;
+            output.className = passed ? "pass" : "fail";
+            output.textContent = passed ? "Passed" : "Failed";
+            await post({
+              specimen: id,
+              task: item.id,
+              copied: area.value,
+              highlightMatched: box.checked,
+              passed,
+            });
+          };
+          list.append(field);
+        }
+      }
+      select.onchange = () => show(select.value);
+      await show(select.value);
+    </script>
+  </body>
+</html>

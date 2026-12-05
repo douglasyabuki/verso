@@ -22,24 +22,31 @@ import type {
   WorkspaceDeletionResult,
   WorkspaceDeletionStatus,
 } from "@/stores/career/controller";
-import type { CareerHead } from "@/stores/career/persistence";
 import { WORKSPACE_DELETION } from "@/types-and-constants/account";
+import type { CareerDocument } from "@/types-and-constants/career";
+
+/** A workspace under review: its identity, and its contents when they can be read.
+ * A stored workspace in an unsupported format has no readable document. */
+export type ReviewedWorkspace = WorkspaceIdentity & {
+  document?: CareerDocument;
+};
 
 type Stage =
   | { kind: "closed" }
-  | { kind: "confirm"; reviewed: CareerHead; changed: boolean }
-  | { kind: "deleting"; reviewed: CareerHead }
+  | { kind: "confirm"; reviewed: ReviewedWorkspace; changed: boolean }
+  | { kind: "deleting"; reviewed: ReviewedWorkspace }
   | { kind: "pending"; message: string }
   | { kind: "working"; label: string }
   | { kind: "error"; message: string };
 
 /** Counts shown in the confirmation for one reviewed head.
- * @param head Reviewed committed head.
- * @returns Section, entry, resume, preset, and starter counts.
+ * @param head Reviewed workspace.
+ * @returns Section, entry, resume, preset, and starter counts, or null when its contents cannot be read.
  * @example contents(state.head)
  */
-function contents(head: CareerHead) {
+function contents(head: ReviewedWorkspace) {
   const { document } = head;
+  if (!document) return null;
   return {
     sections: document.sections.length,
     entries: document.sections.reduce(
@@ -52,7 +59,10 @@ function contents(head: CareerHead) {
   };
 }
 
-const sameRevision = (current: CareerHead | null, reviewed: CareerHead) =>
+const sameRevision = (
+  current: ReviewedWorkspace | null,
+  reviewed: ReviewedWorkspace,
+) =>
   current?.workspaceId === reviewed.workspaceId &&
   current.revision === reviewed.revision &&
   current.generation === reviewed.generation;
@@ -84,7 +94,7 @@ export function DeleteWorkspaceData({
   onDeleted,
 }: {
   owner: "guest" | "account";
-  head: CareerHead | null;
+  head: ReviewedWorkspace | null;
   /** Durable storage is available (not tab-only or unavailable). */
   available: boolean;
   /** A Save or other workspace operation is in progress. */
@@ -95,7 +105,7 @@ export function DeleteWorkspaceData({
   /** Account only: public links and their releases, when the list is loaded. */
   publicLinks?: { links: number; releases: number };
   deletion: WorkspaceDeletionStatus | null;
-  exportWorkspace: (head: CareerHead) => void;
+  exportWorkspace: (head: ReviewedWorkspace) => void;
   /** Re-read stored recovery so the count includes drafts stored by other tabs. */
   refreshRecovery: () => Promise<void>;
   onDelete: (reviewed: WorkspaceIdentity) => Promise<WorkspaceDeletionResult>;
@@ -146,7 +156,7 @@ export function DeleteWorkspaceData({
     setStage({ kind: "error", message: result.message });
   };
 
-  const confirm = async (reviewed: CareerHead) => {
+  const confirm = async (reviewed: ReviewedWorkspace) => {
     setStage({ kind: "deleting", reviewed });
     settle(
       await onDelete({
@@ -257,7 +267,7 @@ export function DeleteWorkspaceData({
         }
       >
         <AlertDialogContent>
-          {reviewed && counts && (
+          {reviewed && (
             <>
               <AlertDialogHeader>
                 <AlertDialogTitle>
@@ -292,27 +302,39 @@ export function DeleteWorkspaceData({
                 <div>
                   <p className="font-medium">Deleted</p>
                   <ul className="list-disc pl-5 text-muted-foreground">
-                    <li>
-                      Career details:{" "}
-                      {formatCount(counts.sections, "section", "sections")} and{" "}
-                      {formatCount(counts.entries, "entry", "entries")},
-                      including archived content
-                    </li>
-                    <li>{formatCount(counts.resumes, "resume", "resumes")}</li>
-                    <li>
-                      Workspace settings: resume defaults, content languages,{" "}
-                      {formatCount(
-                        counts.presets,
-                        "layout preset",
-                        "layout presets",
-                      )}
-                      , and{" "}
-                      {formatCount(
-                        counts.starters,
-                        "resume starter",
-                        "resume starters",
-                      )}
-                    </li>
+                    {counts ? (
+                      <>
+                        <li>
+                          Career details:{" "}
+                          {formatCount(counts.sections, "section", "sections")}{" "}
+                          and {formatCount(counts.entries, "entry", "entries")},
+                          including archived content
+                        </li>
+                        <li>
+                          {formatCount(counts.resumes, "resume", "resumes")}
+                        </li>
+                        <li>
+                          Workspace settings: resume defaults, content
+                          languages,{" "}
+                          {formatCount(
+                            counts.presets,
+                            "layout preset",
+                            "layout presets",
+                          )}
+                          , and{" "}
+                          {formatCount(
+                            counts.starters,
+                            "resume starter",
+                            "resume starters",
+                          )}
+                        </li>
+                      </>
+                    ) : (
+                      <li>
+                        Everything in the unsupported workspace: career details,
+                        resumes, and workspace settings
+                      </li>
+                    )}
                     {previousAvailable && <li>The previous workspace</li>}
                     <li>Undo and Redo history</li>
                     <li>
@@ -367,11 +389,14 @@ export function DeleteWorkspaceData({
                     }}
                   >
                     <Download data-icon="inline-start" aria-hidden="true" />
-                    Download workspace backup
+                    {counts
+                      ? "Download workspace backup"
+                      : "Download stored data"}
                   </Button>
                   <p className="text-xs text-muted-foreground">
-                    Optional. Saved content only; unsaved drafts aren&apos;t
-                    included.
+                    {counts
+                      ? "Optional. Saved content only; unsaved drafts aren't included."
+                      : "Optional. The stored data as JSON. This release can't import it."}
                   </p>
                   {backupError && (
                     <p role="alert" className="text-destructive">
