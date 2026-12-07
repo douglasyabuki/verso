@@ -1,10 +1,19 @@
+/** Run Prisma and the Next.js dev server against a selected database.
+ *
+ * Usage: node tools/database/dev.mjs <local|prisma> <dev|migrate> [args]
+ *
+ * "local" starts Docker Compose Postgres on 127.0.0.1:5433 and ignores any
+ * configured DATABASE_URL. "prisma" uses DATABASE_URL from
+ * .env.development.local. "dev" generates the Prisma client, deploys migrations
+ * (local only), and starts `next dev` with the remaining arguments; "migrate"
+ * runs `prisma migrate deploy` with them. Writes nothing itself. */
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import nextEnv from "@next/env";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
+const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);
 const [database, command, ...args] = process.argv.slice(2);
 
@@ -13,7 +22,7 @@ if (
   !["dev", "migrate"].includes(command)
 ) {
   console.error(
-    "Usage: node tools/database.mjs <local|prisma> <dev|migrate> [args]",
+    "Usage: node tools/database/dev.mjs <local|prisma> <dev|migrate> [args]",
   );
   process.exit(1);
 }

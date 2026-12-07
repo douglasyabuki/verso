@@ -199,37 +199,33 @@ test("navbar Appearance works by keyboard at a narrow viewport", async ({
   await expect(dark).toHaveAttribute("aria-checked", "true");
 });
 
-test("the welcome language folder waits for client initialization", async ({
+test("the welcome language folder opens to six verified PDF examples", async ({
   page,
 }) => {
-  const scripts = Promise.withResolvers<void>();
-  await page.route(/\/_next\/static\/.*\.js(?:\?|$)/, async (route) => {
-    await scripts.promise;
-    await route.continue();
-  });
-
+  await page.goto("/#languages");
   const languages = page.locator("#languages");
-  try {
-    await page.goto("/#languages", { waitUntil: "commit" });
-    await expect(
-      languages.getByText(
-        /PDF output is verified for English and Brazilian Portuguese/,
-      ),
-    ).toBeVisible();
-    await expect(
-      languages.locator('button[aria-label="PDF languages"]'),
-    ).toBeHidden();
-    await expect(languages.getByText("PT-BR", { exact: true })).toBeHidden();
-  } finally {
-    scripts.resolve();
-  }
-
   const trigger = languages.getByRole("button", { name: "PDF languages" });
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await trigger.click();
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
-  await expect(languages.getByText("EN-US", { exact: true })).toBeVisible();
-  await expect(languages.getByText("PT-BR", { exact: true })).toBeVisible();
+
+  const examples = languages.getByRole("img", {
+    name: /^The top of a fictional resume PDF in /,
+  });
+  await expect(examples).toHaveCount(6);
+  for (const image of await examples.all())
+    await expect
+      .poll(() =>
+        image.evaluate(
+          (node: HTMLImageElement) => node.complete && node.naturalWidth > 0,
+        ),
+      )
+      .toBe(true);
+  await expect(
+    languages.getByRole("img", { name: /in Arabic, right to left/ }),
+  ).toHaveAttribute("dir", "rtl");
+  await expect(languages.getByText("AR-SA", { exact: true })).toBeVisible();
+
   await trigger.press("Enter");
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
 });
@@ -265,9 +261,7 @@ test.describe("welcome page without motion or JavaScript", () => {
     }
     const languages = page.locator("#languages");
     await expect(
-      languages.getByText(
-        /PDF output is verified for English and Brazilian Portuguese/,
-      ),
+      languages.getByText(/PDFs are tested in English, Portuguese/),
     ).toBeVisible();
     await expect(
       languages.getByRole("button", { name: "PDF languages" }),

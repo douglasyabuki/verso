@@ -41,8 +41,23 @@ resumes, customize each resume, and generate PDFs in the browser.
   Resume starters. In a resume’s Layout, **Use this layout for new blank resumes…**
   opens Settings › Resume defaults for review and Save. New Library presets and
   starters created from scratch use the built-in appearance.
-- Extensible content languages, one language per resume, and verified PDF output
-  capabilities for English and Brazilian Portuguese. The interface is English.
+- In Settings › **Content languages**, search the offline catalog by English
+  language name or exact tag, select an option, then choose **Add language**.
+  The catalog bundles all 766 CLDR 48.0.0 locales and nine additional regional
+  or script tags. **Custom language tag…** accepts
+  any well-formed BCP 47 tag up to 100 characters, including private-use and
+  grandfathered tags, and keeps its spelling. Inactive languages can be
+  reactivated from the list. **Save** commits additions and activation changes.
+  Each resume uses one stored tag.
+  PDFs work in any tag once each visible
+  section, and the summary when it shows, has a heading in that language
+  (Wording › **Required headings**) and the text uses supported characters: Latin,
+  Cyrillic, Arabic with vowel marks, Chinese, Japanese, and Korean. Arabic pages are
+  right to left. Dates keep their stored Gregorian precision (`YYYY`, `YYYY-MM`,
+  or `YYYY-MM-DD`). Han text follows nearby kana or Hangul, then **Han forms**, the
+  tag's regional form, or Simplified Chinese. Activate a language before creating
+  resumes in it. Existing resumes stay editable after deactivation. The interface
+  is English. [CLDR 48.0.0 locale list](https://raw.githubusercontent.com/unicode-org/cldr-json/48.0.0/cldr-json/cldr-core/availableLocales.json).
 - Explicit Save/Cancel, workspace Undo/Redo, separate unsaved-draft recovery,
   and JSON backups. Reopening an editor with stored edits offers **Show changes**,
   **Continue editing**, **Discard changes**, and **Decide later**. Draft files and
@@ -57,7 +72,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   workspace. Use **Import workspace backup** to recover saved content from a file
   after deletion. Guests clear only the workspace in this browser. Signed-in users
   stay signed in, and their public PDF links, including pinned versions, stop working.
-- Browser-based LaTeX compilation and live PDF preview in Layout, Wording, and
+- Browser-based PDF rendering and live PDF preview in Layout, Wording, and
   Content & order. Finish an interaction or leave the text fields to preview the
   open draft. Use **Update preview** to refresh immediately. On mobile, select
   **PDF preview** to see the draft. Enable **Refresh preview automatically after
@@ -65,10 +80,10 @@ resumes, customize each resume, and generate PDFs in the browser.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
   a navbar Appearance control.
   An interactive fictional example shows which parts of one career record two
-  independently tailored resumes use. The PDF languages folder opens to show
-  draggable papers labeled EN-US and PT-BR. The section text lists both
-  languages while the folder loads and if JavaScript is unavailable. The
-  welcome page respects reduced-motion preferences. The workspace lives at
+  independently tailored resumes use. The content languages section shows static
+  images of six real example PDFs (English, Arabic, Japanese, Traditional Chinese,
+  Korean, and Russian); they need no JavaScript or motion and scroll sideways on
+  narrow screens. The welcome page respects reduced-motion preferences. The workspace lives at
   `/app` for guests and account owners.
   Deep links such as `/app/settings/account` survive reload and sign-in.
 - Guest workspaces stored in this browser. Optional GitHub/Google sign-in adds
@@ -79,8 +94,9 @@ resumes, customize each resume, and generate PDFs in the browser.
   pinned version. Settings › Public PDFs manages versions and automatic publishing.
 
 Saving, draft recovery, PDF generation, backups, and publication are separate
-operations. The preview labels unsaved PDFs and keeps the last readable version
-visible while updating. **Download saved PDF** and **Publish saved PDF** prepare
+operations. The preview labels unsaved PDFs **Draft PDF · Unsaved** and keeps the
+last readable version visible while updating; if an update fails, that version is
+marked **Out of date** with the error and a **Retry** button. **Download saved PDF** and **Publish saved PDF** prepare
 the committed PDF on demand. Incomplete content can be saved. The preview’s
 **Issues** list links to fields that need attention for Save or PDF generation.
 
@@ -88,8 +104,10 @@ the committed PDF on demand. Incomplete content can be saved. The preview’s
 
 Next.js 16.4.6, React 19.3, TypeScript, Tailwind CSS 4, and shadcn/Base UI form the
 application. Guests use transactional IndexedDB; configured accounts use Better
-Auth and Prisma 7 with PostgreSQL. A pinned, self-hosted SwiftLaTeX WebAssembly
-bundle generates PDFs locally, and PDF.js displays them.
+Auth and Prisma 7 with PostgreSQL. A pinned, self-hosted renderer (HarfBuzz text
+shaping and a pdfTeX WebAssembly layout engine, with a JavaScript PDF exporter)
+generates PDFs locally, and PDF.js 5.5.207 with a hash-pinned text-content patch
+displays them.
 
 ## Getting started
 
@@ -99,13 +117,16 @@ Prerequisites:
   **11.3.0**). Use the existing `package-lock.json`.
 - Python **3.10+** with `lzma` support, available as `python3`, `python`, or `py -3`,
   for compiler asset preparation.
+- Git LFS for the prepared renderer archive.
 - Docker with Compose v2 running for the default local database workflow.
 - Network access for npm installation, locked compiler downloads, and build-time
   Google fonts.
 
 ```sh
+git lfs pull
 npm ci
 npm run compiler:prepare
+npm run renderer:build
 npm run dev
 ```
 
@@ -123,6 +144,19 @@ accept Next.js flags, for example `npm run dev -- --port 3001`.
 Compiler assets are generated into gitignored `public/compiler/`. Private reference
 ZIP/PDF inputs are optional and not distributed; a fresh checkout can prepare the
 editor assets without them. See [compiler maintenance](docs/compilation-proof.md).
+
+`npm run renderer:build` copies the hash-locked renderer assets
+(`tools/compiler-proof/renderer/assets.lock.json`) into gitignored
+`public/renderer/`. It restores missing engine and font packs from the Git LFS
+archive into `.cache/compiler-proof/multiscript/` and fails if any asset differs
+from the lock. If the checkout contains an LFS pointer, run `git lfs pull`.
+
+The [multiscript release gates](docs/compilation-proof.md#multiscript-release-gate)
+cover desktop Chromium 158.0.8127.18 with `pdfjs-dist` 5.5.207 and its hash-pinned
+worker patch. The integration checks cover guest and account workspaces and
+reviewed and automatic publication. Mobile emulation covers layout, preview
+controls, and saved downloads. Native mobile selection and clipboard behavior
+remain unverified.
 
 ## Configuration
 
@@ -155,12 +189,24 @@ selects Docker; `db:migrate:deploy` uses the configured database.
 
 For guest-only Vercel deployments, select **`npm run build`**. For account deployments,
 configure the variables above for the exact deployment origin and select
-**`npm run vercel-build`**: it prepares compiler assets, generates Prisma Client,
+**`npm run vercel-build`**: it prepares compiler assets, publishes the locked
+renderer assets, generates Prisma Client,
 applies checked-in migrations, and builds Next.js. Ordinary `build` never migrates.
 Public PDFs use the same account database and need no additional credentials.
 
 The build image needs Node 24.x within the manifest's range, Python 3.10+ with
-`lzma`, and outbound HTTPS. Builds verify locked compiler downloads and reuse valid
+`lzma`, and outbound HTTPS. Enable Git LFS in the Vercel project's **Settings → Git**
+before deploying. Vercel fetches `tools/compiler-proof/multiscript/renderer-cache.tar.gz`
+with the checkout. When the prepared cache is incomplete, `renderer:build` uses
+`tools/compiler-proof/multiscript/cache.lock.json` to verify the archive and its
+renderer lock before unpacking it.
+
+After any change to `tools/compiler-proof/renderer/assets.lock.json`, rebuild the
+cache with `node tools/compiler-proof/multiscript/packs.mjs` (Playwright Chromium and
+`VERSO_PROOF_PYTHON` with fontTools and Brotli), then run
+`node tools/compiler-proof/multiscript/packs.mjs archive`. Commit the updated
+`renderer-cache.tar.gz` and `cache.lock.json` alongside the renderer lock.
+Builds verify locked compiler downloads and renderer assets and reuse valid
 assets/cache; a failed preparation stops the build. SwiftLaTeX's AGPL source and
 third-party notices must remain available with the served compiler assets; see
 [licenses and maintenance](docs/compilation-proof.md#licenses-and-maintenance).
@@ -197,14 +243,21 @@ npx playwright install chromium firefox webkit
 ```
 
 E2E commands build fresh production servers on `127.0.0.1` ports 3100 (guest) and 3101
-(accounts). The isolated account test database uses an OS-assigned loopback port.
-Tests use isolated origins/databases and do not require real OAuth credentials.
-Run focused checks for the behavior being changed; documentation
+(accounts). The font-only publication test builds a temporary second account app
+on port 3102 using a hash-pinned upstream font archive. Run it with outbound HTTPS
+and `VERSO_PROOF_PYTHON` pointing to Python with `fonttools==4.69.1` and
+`brotli==1.2.1`. The isolated account test database uses an OS-assigned loopback
+port. Tests use isolated origins and a seeded session without real OAuth credentials.
+No single E2E test may run longer than 5 minutes: a test that needs more is treated
+as a defect, not given a longer timeout. Run focused checks for the behavior being changed; documentation
 changes generally need only formatting and link/configuration validation.
 
 Tests are grouped by runner, then feature under `tests/unit/`, `tests/db/`,
 `tests/browser/`, and `tests/e2e/{guest,accounts}/`. Shared harnesses live in
-`tests/support/`; static fixtures live in `tests/fixtures/`. The core suite protects
+`tests/support/`; static fixtures live in `tests/fixtures/`. Maintenance scripts live
+in `tools/` by domain: `database/`, `recovery/`, `brand/`, and `compiler-proof/`, whose
+`multiscript/` folder holds the renderer build and release gates (see
+[tool conventions](tools/AGENTS.md)). The core suite protects
 data integrity, security, resume output, and essential user journeys, with each
 rule primarily tested at its owning layer. Production performance scenarios live
 in `tests/measurements/` and run only through `test:measure`. `npm test` uses Chromium
@@ -220,16 +273,25 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
 - Accounts use periodic/event-driven freshness checks rather than live coauthoring.
   Offline or uncertain Saves retain recoverable work; they are not confirmed server Saves.
   Guest content is imported into an account only through explicit reviewed replacement.
-- Workspace schema 2 and recovery format 1 are supported. Earlier development data,
-  incomplete layout models, and old template identities are rejected without conversion,
-  silent resets, or reseeding. Backups that use internal names, link icon choices,
+- Workspace schema 2 and recovery format 1 require `yabuki-reference@2.0.0` on
+  the documents and portable envelopes, including empty workspaces. Earlier data,
+  including `yabuki-reference@1.0.3` workspaces and
+  backups, incomplete layout models, and old template identities are rejected without
+  conversion, silent resets, or reseeding. A stored workspace in an older format opens
+  a blocked screen that offers its stored data as JSON and **Delete workspace data**. Backups that use internal names, link icon choices,
   Languages, or test results cannot be opened by builds released before those
   features. Workspace/backup files are capped at 4 MiB; recovery
   files at 32 MiB, with an 8-MiB draft limit and separate raw-salvage export for oversized drafts.
 - Layout uses the supported single-column template and bundled fonts. A style sample
-  approximates appearance; the compiled PDF determines pagination. Unsupported
-  content languages cannot generate PDFs. No PDF/UA, universal ATS, or Safari
-  compatibility is claimed.
+  approximates appearance; the rendered PDF determines pagination. Characters
+  outside the verified repertoire (emoji, vertical forms, rare Han extensions, and
+  others listed in the compiler reference) block PDF generation until they are
+  replaced; hidden content never blocks it. No PDF/UA or universal ATS compatibility
+  is claimed. PDF output and text selection are verified in desktop Chromium only;
+  native mobile selection and clipboard and full Safari, Firefox, and WebKit
+  application flows remain unverified. Copying Arabic
+  from a downloaded PDF in Chrome's built-in viewer (PDFium) can reorder vowel marks;
+  Verso's own preview copies it correctly.
 - Deleting workspace data is permanent and is not undone by Undo or the previous
   workspace. Backups and PDFs already downloaded remain with whoever has them.
   Another signed-in device stops saving to the deleted workspace and clears its

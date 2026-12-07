@@ -57,6 +57,8 @@ open and offers retry. Confirmed intents exclude resolved versions from
 discovery while physical removal is pending. **Recovery cleanup pending** offers a retry,
 and the next load also attempts cleanup. Removal after confirmed Save or Discard
 is limited to the resolved version and older versions of the same draft ID.
+Edits made during a durable Save remain recoverable against the acknowledged
+Save, including when their recovery was written before the acknowledgment.
 Protect pending, uncertain,
 unacknowledged, and recovery-referenced receipts regardless of retention limits.
 Eligible completed receipts are kept for up to 30 days or 1,000 per workspace,
@@ -161,6 +163,36 @@ Deletion discards nothing before storage confirms it. Before sending, the
 controller stores the latest typing. If the deletion fails, conflicts, or stays
 unresolved, open drafts remain and recovery resumes.
 
+### Unsupported formats
+
+The one supported content format is workspace schema 2 with template
+`yabuki-reference@2.0.0` (summary headings, per-resume Han forms, BCP 47 tags).
+Portable workspace files (`verso.workspace`, schemaVersion 2) and recovery files
+(`verso.recovery`, `.raw`, and `.manifest`, schemaVersion 1) carry
+`"template": "yabuki-reference@2.0.0"`; a file without it, or with another value, is
+rejected before parsing its contents and nothing is imported. A stored guest
+workspace, account workspace, cached account head, or previous workspace must
+carry the same template identity on the workspace document itself, even when it
+contains no resumes. An absent or incompatible identity raises
+`UnsupportedWorkspaceError`. Its stored data is retained for review and deletion.
+
+Summary heading edits use the Summary scope and reserve `@summary-heading` in
+the Wording scope. Wording drafts record the original resume language. When a
+recovered Wording draft targets a different language, review and reconciliation
+are required before Save. A review to restore it as a new resume keeps the original
+recovery separately.
+
+Instead of the workspace, guest and account owners then see **This workspace can't
+be opened** (`components/career/blocked-workspace.tsx`). It offers the stored data
+as a JSON download and **Delete workspace data** with the same typed `DELETE`
+confirmation and, for accounts, the disclosure that latest and pinned public links
+stop working. The confirmation names the stored workspace ID, revision, and
+generation; `controller.deleteBlockedWorkspace` passes them to the same authoritative
+reset as Settings › Data (the guest IndexedDB transaction or the account
+`POST /api/account/workspace/reset` under the owner lock), which rechecks them before
+deleting and creating a fresh workspace. Cancel, a changed workspace, or a cancelled
+account attempt deletes nothing. After success the fresh workspace opens normally.
+
 ### Validation boundaries
 
 Workspace imports reject unknown versions, malformed committed values, invalid
@@ -195,7 +227,7 @@ fragments; they are not normal imports or a claim of durable browser recovery.
 Keep every chunk for that draft version. Reassemble a single matching version:
 
 ```sh
-node tools/reassemble-recovery.mjs recovered-draft.json chunk-1.json chunk-2.json
+node tools/recovery/reassemble.mjs recovered-draft.json chunk-1.json chunk-2.json
 ```
 
 Pass all chunk paths, in any order. The tool rejects missing, duplicate, mixed,
@@ -257,8 +289,8 @@ schema 2; no compatibility format or migration is added.
 Workspace envelopes remain `verso.workspace`, schemaVersion 2, with `exportedAt`,
 `workspaceId`, and `document`. Documents include full resume layout, independent
 appearance presets, empty starters, and workspace defaults. Every resume, preset,
-and starter pins `yabuki-reference@1.0.3`. Earlier development layouts/templates
-are rejected, never converted or silently reset. The current complete layout is
+and starter pins `yabuki-reference@2.0.0`. Earlier layouts/templates, including
+`yabuki-reference@1.0.3`, are rejected, never converted or silently reset. The current complete layout is
 required even when library collections are empty.
 
 Resume layout additionally allows `defaults`: a complete flat appearance snapshot

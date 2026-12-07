@@ -1,0 +1,64 @@
+import type { TemplateSettings } from "@/types-and-constants/output";
+
+/** Literal text, optionally formatted, exactly as the renderer receives it. */
+export type RendererRich =
+  string | { text: string; emphasis: boolean; href: string }[];
+
+/** One run of a detail line. Direction "auto" follows its first strong character. */
+export type RendererText = {
+  text: string;
+  direction?: "auto" | "ltr";
+  /** Destination for a clickable value; a blank label shows the URL. */
+  url?: string;
+};
+
+export type RendererEntry = {
+  title?: string;
+  subtitle?: string;
+  /** A bold lead before the details, used by spoken languages. */
+  lead?: string;
+  details?: RendererText[];
+  achievements?: RendererRich[];
+  links?: { url: string; label: string }[];
+  /** Small indented lines beneath the entry, such as attached certificates. */
+  notes?: RendererText[][];
+};
+
+export type RendererContact = {
+  kind: "email" | "phone" | "place" | "link";
+  text: string;
+  url?: string;
+  /** Icon face and code point; omitted uses the kind's default icon. */
+  icon?: [string, number];
+};
+
+/** The renderer's whole input for one resume. Everything visible is resolved:
+ * wording, casing, dates, numbers, directions, links, and Han forms. */
+export type RendererResume = {
+  /** Stored BCP 47 tag, written to /Lang unchanged. */
+  language: string;
+  form: "sc" | "tc" | "jp" | "kr" | null;
+  direction: "ltr" | "rtl";
+  numbering?: "arabic";
+  settings: TemplateSettings;
+  layout: {
+    contactSeparator: "dot" | "bar" | "space";
+    /** Contacts per row in order; the last row takes any remainder. */
+    contactRows: number[];
+    contactRowGap: number;
+  };
+  name: string;
+  revision: number | null;
+  summary?: { heading: string; text: RendererRich };
+  sections: {
+    heading: string;
+    /** Spoken languages use the compact entry gap. */
+    compact?: boolean;
+    entries: RendererEntry[];
+  }[];
+  contacts: RendererContact[];
+  /** Headings are already cased with pinned Unicode data. */
+  headingsCased: true;
+  /** Page labels are numeric; `of` separates the page from the total. */
+  labels: { page: string; of: string };
+};

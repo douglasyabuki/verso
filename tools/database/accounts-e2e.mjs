@@ -1,7 +1,10 @@
-// Isolated in-process Postgres for account end-to-end tests. Applies the
-// checked-in migrations to a fresh in-memory database, serves it over the
-// Postgres wire protocol, and prints its connection URL. Never point account
-// tests at shared or hosted data.
+/** Isolated in-process Postgres for account end-to-end tests. Applies the
+ * checked-in migrations to a fresh in-memory database, serves it over the
+ * Postgres wire protocol on an OS-assigned loopback port, and prints its
+ * connection URL. Never point account tests at shared or hosted data.
+ *
+ * Usage: node tools/database/accounts-e2e.mjs (started by playwright.accounts.config.ts)
+ */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 

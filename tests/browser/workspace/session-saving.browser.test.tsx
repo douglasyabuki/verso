@@ -289,6 +289,7 @@ describe("session-only saving", () => {
     const file = create.mock.calls[0][0] as Blob;
     expect(JSON.parse(await file.text())).toMatchObject({
       format: "verso.workspace",
+      template: "yabuki-reference@2.0.0",
       schemaVersion: 2,
       workspaceId: original.workspaceId,
       document: original.document,

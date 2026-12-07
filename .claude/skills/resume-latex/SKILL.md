@@ -28,6 +28,16 @@ owner's Overleaf project/PDF pairs under `temp/`, not a newly designed template.
   `tools/compiler-proof/resources.lock.json`, builds local assets, and extracts
   reference inputs. `npm run compiler:proof` serves the independent demonstration
   on localhost:3199. Workers must never fall back to remote package/font fetching.
+- Follow `tools/AGENTS.md` for tool layout and conventions. The shipped renderer
+  sources in `tools/compiler-proof/renderer/` are hash-locked by
+  `renderer/assets.lock.json`; `npm run renderer:build` runs
+  `tools/compiler-proof/multiscript/packs.mjs publish` and rejects any difference.
+  When the prepared cache is incomplete, it verifies and unpacks the Git LFS
+  archive from the checkout. After a lock change, run `packs.mjs archive` and
+  commit `multiscript/renderer-cache.tar.gz` and `multiscript/cache.lock.json`
+  with the renderer lock.
+  The renderer build and release-gate harnesses live in
+  `tools/compiler-proof/multiscript/`.
 - `npm run build` runs `compiler:build` (`prepare.mjs --assets-only --if-needed`),
   which regenerates the gitignored `public/compiler/` for Vercel and local builds.
   Keep it deterministic, integrity-checked, and all-or-nothing.

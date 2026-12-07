@@ -1,5 +1,8 @@
 import { applyCommitted } from "@/lib/career/commit";
-import { validateDocument } from "@/lib/career/model";
+import {
+  UnsupportedWorkspaceError,
+  validateDocument,
+} from "@/lib/career/model";
 import type {
   CareerBackend,
   WorkspaceIdentity,
@@ -23,6 +26,7 @@ import {
   type AccountResetRequest,
   type AccountSaveResponse,
   type AccountWorkspaceUnchanged,
+  type AutomaticReleaseAuthorization,
   WORKSPACE_DELETION,
 } from "@/types-and-constants/account";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
@@ -203,11 +207,26 @@ export class AccountCareerBackend implements CareerBackend {
    * @example return this.adopt(head)
    */
   private async adopt(head: CareerHead): Promise<CareerHead> {
+    let document;
+    try {
+      document = validateDocument(head.document);
+    } catch (error) {
+      // An older format is neither cached nor written; it can only be deleted after review.
+      if (error instanceof UnsupportedWorkspaceError) {
+        error.identity = {
+          workspaceId: head.workspaceId,
+          revision: head.revision,
+          generation: head.generation,
+        };
+        error.document = head.document;
+      }
+      throw error;
+    }
     this.head = {
       workspaceId: head.workspaceId,
       revision: head.revision,
       generation: head.generation,
-      document: validateDocument(head.document),
+      document,
     };
     await this.local.cacheAccountHead(this.head).catch(() => {});
     return this.head;
@@ -244,7 +263,14 @@ export class AccountCareerBackend implements CareerBackend {
    * @example await backend.cachedHead()
    */
   async cachedHead(): Promise<CareerHead | undefined> {
-    return this.local.cachedAccountHead().catch(() => undefined);
+    const cached = await this.local.cachedAccountHead().catch(() => undefined);
+    // A cached head in an older format never opens, even offline.
+    if (!cached) return undefined;
+    try {
+      return { ...cached, document: validateDocument(cached.document) };
+    } catch {
+      return undefined;
+    }
   }
 
   /** Ask the server whether an operation committed, without sending it again.
@@ -278,7 +304,11 @@ export class AccountCareerBackend implements CareerBackend {
    * @returns {Promise<CareerHead>} Acknowledged head.
    * @example await backend.commit(request.id)
    */
-  async commit(operationId: string): Promise<CareerHead> {
+  async commit(
+    operationId: string,
+  ): Promise<
+    CareerHead & { automaticRelease?: AutomaticReleaseAuthorization }
+  > {
     const request = await this.local.operation(operationId);
     if (!request)
       throw new CareerStorageError(
@@ -291,7 +321,8 @@ export class AccountCareerBackend implements CareerBackend {
       { ...request, knownRevision: head.revision },
     );
     let next: CareerHead;
-    if (response.document)
+    if (response.replayed && response.document) next = await this.load();
+    else if (response.document)
       next = {
         workspaceId: response.workspaceId,
         revision: response.revision,
@@ -312,7 +343,7 @@ export class AccountCareerBackend implements CareerBackend {
       // retry replays the receipt. Report it as cleanup pending, not failure.
       this.localAcknowledgmentFailed.add(operationId);
     }
-    return next;
+    return { ...next, automaticRelease: response.automaticRelease };
   }
 
   /** Mark the local receipt eligible for retention cleanup.

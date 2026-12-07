@@ -28,6 +28,7 @@ export const releaseMetadataSchema: z.ZodType<ReleaseRequestMetadata> =
     templateId: z.string().min(1).max(200),
     advance: z.boolean(),
     automatic: z.boolean(),
+    saveOperationId: z.uuid().optional(),
   });
 
 /** Strict link action schema. */

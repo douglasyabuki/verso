@@ -1,255 +1,107 @@
-import { contactRows, templateSettings } from "@/lib/career/layout";
-import { resolveLinkIcon, sameDestination } from "@/lib/career/link-icons";
-import { assessResumeOutput } from "@/lib/career/readiness";
+import { effectiveResume, resolveResumeWording } from "@/lib/career/resumes";
+import { wordingText } from "@/lib/career/wording";
 import {
-  effectiveResume,
-  profileContacts,
-  resolveResumeWording,
-} from "@/lib/career/resumes";
-import {
-  renderWording,
-  type RichText,
-  wordingText,
-} from "@/lib/career/wording";
-import { escapeLatex, escapeLatexUrl } from "@/lib/output/encoding";
-import { renderTemplate } from "@/lib/output/template";
-import {
-  CAREER_OUTPUT_CAPABILITIES,
+  CAREER_TEMPLATE,
   type CareerDocument,
-  type CareerEntry,
-  type CareerField,
-  type CareerLink,
 } from "@/types-and-constants/career";
-import { LINK_BRAND_CODEPOINTS } from "@/types-and-constants/link-icons";
+import type { RendererResume } from "@/types-and-constants/renderer";
 
-export const outputCapabilities = CAREER_OUTPUT_CAPABILITIES;
+/** The renderer assets an output was, or will be, produced with: the served
+ * manifest in the browser worker, `assets.lock.json` on the server. */
+export type RendererIdentity = {
+  version: string;
+  core: Record<string, { sha256: string; bytes: number }>;
+  packs: Record<string, { sha256: string; fontSha256: string }>;
+};
 
-/** Emit a clickable link. A blank label shows the URL, which may wrap at delimiters.
- * @param url Validated safe-scheme destination.
- * @param label Display label.
- * @returns {string} Trusted hyperref source.
- * @example hyperlink("https://example.com/a", "Live demo")
+/** Serialize JSON with sorted object keys, so equal values hash equally everywhere.
+ * @param value JSON-compatible value without undefined array members.
+ * @returns {string} Compact JSON whose object keys are in code-unit order at every depth; undefined properties are omitted.
+ * @example canonicalJson({ b: 1, a: [true] }) // '{"a":[true],"b":1}'
  */
-function hyperlink(url: string, label: string): string {
-  const text = label.trim()
-    ? escapeLatex(label.trim())
-    : Array.from(url)
-        .map(
-          (char) =>
-            escapeLatex(char) +
-            (/[/@.?&=_-]/.test(char) ? "\\allowbreak{}" : ""),
-        )
-        .join("");
-  return `\\href{${escapeLatexUrl(url)}}{${text}}`;
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
+      .sort()
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`,
+      )
+      .join(",")}}`;
+  return JSON.stringify(value);
 }
 
-/** Render one committed schema-2 resume through the pinned template, retaining selected archived content.
- * @param document Committed validated workspace, never form-draft values.
- * @param resumeId Independent resume identity.
- * @param revision Committed revision displayed in PDF metadata.
- * @returns {string} Deterministic trusted TeX; throws for unsupported output languages or missing selected wording. Activation never changes output capability.
- * @example renderCareerResume(document, resume.id, 4)
+/** Hash text with SHA-256 through Web Crypto, available in browsers, workers, and Node.
+ * @param text Text encoded as UTF-8.
+ * @returns {Promise<string>} Lowercase hexadecimal digest.
+ * @example await sha256Hex("") // "e3b0c442…"
  */
-export function renderCareerResume(
-  document: Pick<
-    CareerDocument,
-    "profile" | "summary" | "sections" | "resumes"
-  >,
-  resumeId: string,
-  revision: number | null,
+export async function sha256Hex(text: string | Uint8Array): Promise<string> {
+  const bytes =
+    typeof text === "string" ? new TextEncoder().encode(text) : text;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    bytes as Uint8Array<ArrayBuffer>,
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/** Describe what a resume's rendered output depends on, independently of its revision:
+ * the resolved input, template, renderer assets, and the selected fonts' hashes.
+ * @param input Resolved renderer input; its revision is ignored.
+ * @param packs Font packs the input needs.
+ * @param identity Renderer assets the output uses.
+ * @returns {string} Canonical JSON; equal descriptions mean equal output. Throws for an unknown pack.
+ * @example fingerprintDescription(resolved.input!, resolved.packs, lock)
+ */
+export function fingerprintDescription(
+  input: RendererResume,
+  packs: readonly string[],
+  identity: RendererIdentity,
 ): string {
-  const assessment = assessResumeOutput(document, resumeId);
-  if (!assessment.ready)
-    throw new Error(assessment.issues.map((issue) => issue.message).join("\n"));
-  const stored = document.resumes.find((item) => item.id === resumeId);
-  if (!stored) throw new Error("Resume not found.");
-  const resume = effectiveResume(document, stored);
-  const capability = outputCapabilities[resume.language];
-  const wording = (id: string, values: Record<string, RichText>) =>
-    resolveResumeWording(resume, id, values);
-  const nameField = document.profile.fields.find(
-    (field) => field.key === "fullName",
-  )!;
-  const name = wordingText(wording(nameField.id, nameField.wording));
-  const icons = resume.layout.contactIcons === "on";
-  const contacts = profileContacts(document, resume).map((item) => {
-    if (item.kind === "link") {
-      const icon = resolveLinkIcon(item);
-      const glyph =
-        icon === "website"
-          ? "\\faLink"
-          : `\\VersoBrand{${LINK_BRAND_CODEPOINTS[icon]}}`;
-      return `${icons ? `{\\color{icnclr}${glyph}}\\enspace ` : ""}${hyperlink(item.url, item.text)}`;
-    }
-    const icon =
-      item.kind === "email"
-        ? "Envelope"
-        : item.kind === "phone"
-          ? "Phone"
-          : "MapMarker*";
-    return `${icons ? `{\\color{icnclr}\\fa${icon}}\\enspace ` : ""}${escapeLatex(item.text)}`;
-  });
-  const body: string[] = [];
-  const summary = wording(document.summary.id, document.summary.wording);
-  if (resume.summaryIncluded && wordingText(summary).trim())
-    body.push(
-      `\\section{${escapeLatex(resume.layout.sectionCasing === "uppercase" ? capability.summaryLabel.toLocaleUpperCase(resume.language) : capability.summaryLabel)}}\n${renderWording(summary)}\\par`,
-    );
-  const fieldValue = (field: CareerField) => {
-    const value =
-      field.type === "text"
-        ? wordingText(wording(field.id, field.wording))
-        : field.fact;
-    if (field.type === "url") return value ? hyperlink(value, "") : "";
-    if (field.type !== "date" || !value || value.length === 4)
-      return escapeLatex(value);
-    const date = new Date(
-      `${value.length === 7 ? value + "-01" : value}T12:00:00Z`,
-    );
-    return escapeLatex(
-      new Intl.DateTimeFormat(resume.language, {
-        month: "short",
-        year: "numeric",
-        ...(value.length === 10 ? { day: "numeric" as const } : {}),
-        timeZone: "UTC",
-      }).format(date),
-    );
-  };
-  const linkSource = (link: CareerLink) =>
-    hyperlink(link.url, wordingText(wording(link.id, link.label)));
-  const certification = (entryId: string) => {
-    for (const section of document.sections) {
-      const entry = section.entries.find((item) => item.id === entryId);
-      if (entry) return entry;
-    }
-  };
-  /** One attached test or certificate beneath its language: name, issuer,
-   * reported result, issue date, then verification links (Website deduplicated). */
-  const evidenceLine = (entry: CareerEntry) => {
-    const byKey = (key: string) =>
-      entry.fields.find((field) => field.key === key);
-    const links = entry.links.filter((link) => !link.archived && link.url);
-    const website = byKey("url");
-    const parts = [
-      ...["title", "organization", "score", "issued"].map((key) => {
-        const field = byKey(key);
-        return field ? fieldValue(field) : "";
-      }),
-      ...(website?.fact &&
-      !links.some((link) => sameDestination(link.url, website.fact))
-        ? [fieldValue(website)]
-        : []),
-      ...links.map(linkSource),
-    ].filter(Boolean);
-    return parts.length
-      ? `\\noindent\\hspace*{1em}{\\small ${parts.join(" · ")}}\\par`
-      : "";
-  };
-  for (const selection of resume.selection) {
-    const section = document.sections.find(
-      (item) => item.id === selection.sectionId,
-    )!;
-    if (!selection.entryIds.length) continue;
-    const heading =
-      wordingText(wording(section.id, section.heading)) ||
-      capability.labels[section.kind];
-    body.push(
-      `\\section{${escapeLatex(resume.layout.sectionCasing === "uppercase" ? heading.toLocaleUpperCase(resume.language) : heading)}}`,
-    );
-    for (const entryId of selection.entryIds) {
-      const entry = section.entries.find((item) => item.id === entryId)!;
-      const selectedFields = selection.fieldIds
-        .map((id) => entry.fields.find((field) => field.id === id))
-        .filter((field) => field !== undefined);
-      const selectedLinks = selection.linkIds
-        .map((id) => entry.links.find((item) => item.id === id))
-        .filter((link): link is CareerLink => !!link?.url);
-      const title = selectedFields.find((field) =>
-        ["title", "degree"].includes(field.key),
-      );
-      const titleText = title
-        ? wordingText(wording(title.id, title.wording))
-        : "";
-      if (section.kind === "languages") {
-        const level = selectedFields.find((field) => field.key === "level");
-        const levelText = level ? fieldValue(level) : "";
-        if (titleText || levelText)
-          body.push(
-            `\\noindent ${[titleText && `\\textbf{${escapeLatex(titleText)}}`, levelText].filter(Boolean).join(" · ")}\\par`,
-          );
-        for (const id of selection.evidenceIds ?? []) {
-          const attachment = entry.evidence?.find((item) => item.id === id);
-          const record = attachment && certification(attachment.entryId);
-          const line = record ? evidenceLine(record) : "";
-          if (line) body.push(line);
-        }
-      } else {
-        if (titleText) body.push(`\\subsection{${escapeLatex(titleText)}}`);
-        const subtitle = selectedFields.find((field) =>
-          ["organization", "institution"].includes(field.key),
-        );
-        const subtitleText = subtitle
-          ? wordingText(wording(subtitle.id, subtitle.wording))
-          : "";
-        if (subtitleText)
-          body.push(`\\subsubsection{${escapeLatex(subtitleText)}}`);
-        const details = selectedFields
-          .filter(
-            (field) =>
-              field !== title &&
-              field !== subtitle &&
-              // A selected entry link to the same destination replaces the Website value.
-              !(
-                field.type === "url" &&
-                selectedLinks.some((link) =>
-                  sameDestination(link.url, field.fact),
-                )
-              ),
-          )
-          .map(fieldValue)
-          .filter(Boolean);
-        if (details.length) body.push(`\\noindent ${details.join(" · ")}\\par`);
-      }
-      const achievements = selection.achievementIds
-        .map((id) => entry.achievements.find((item) => item.id === id))
-        .filter((item) => item !== undefined);
-      if (
-        (achievements.length || selectedLinks.length) &&
-        resume.layout.beforeDetailsGap !== "template-default"
-      )
-        body.push(`\\vspace{${resume.layout.beforeDetailsGap}pt}`);
-      if (achievements.length) {
-        const text = achievements.map((item) => wording(item.id, item.wording));
-        body.push(
-          `\\begin{achievements}\n${text.map((value) => `\\item ${renderWording(value)}`).join("\n")}\n\\end{achievements}`,
-        );
-      }
-      for (const link of selectedLinks)
-        body.push(`\\noindent ${linkSource(link)}\\par`);
-      body.push(
-        `\\par\\vspace{${resume.layout.entryGap === "template-default" ? (section.kind === "languages" ? "0.3em" : "0.7em") : `${resume.layout.entryGap}pt`}}`,
-      );
-    }
-  }
-  return renderTemplate({
-    settings: templateSettings(resume.layout),
-    name,
-    resumeName: resume.name,
-    revision,
-    locale: resume.language,
-    ...capability,
-    contacts: contactRows(contacts, resume.layout).map((row) =>
-      row.join(
-        resume.layout.contactSeparator === "dot"
-          ? " \\enspace \u00b7 \\enspace "
-          : resume.layout.contactSeparator === "bar"
-            ? " \\enspace | \\enspace "
-            : " \\quad ",
+  const { revision: _revision, ...content } = input;
+  void _revision;
+  return canonicalJson({
+    format: "verso-output-fingerprint@1",
+    template: CAREER_TEMPLATE,
+    renderer: {
+      version: identity.version,
+      core: Object.fromEntries(
+        Object.entries(identity.core).map(([name, { sha256 }]) => [
+          name,
+          sha256,
+        ]),
       ),
-    ),
-    contactRowGap: resume.layout.contactRowGap,
-    body,
+    },
+    fonts: [...new Set(packs)].sort().map((pack) => {
+      const entry = identity.packs[pack];
+      if (!entry) throw new Error(`Unknown font pack ${pack}`);
+      return { pack, font: entry.fontSha256 };
+    }),
+    input: content,
   });
+}
+
+/** Identify a resume's rendered output independently of its committed revision.
+ * The same input, template, renderer assets, and selected fonts always give the same
+ * fingerprint in the browser worker and on the server; anything visible that changes
+ * gives a different one.
+ * @param input Resolved renderer input; its revision is ignored.
+ * @param packs Font packs the input needs.
+ * @param identity Renderer assets the output uses.
+ * @returns {Promise<string>} "sha256:" and the hexadecimal SHA-256 of `fingerprintDescription`.
+ * @example await outputFingerprint(resolved.input!, resolved.packs, lock)
+ */
+export async function outputFingerprint(
+  input: RendererResume,
+  packs: readonly string[],
+  identity: RendererIdentity,
+): Promise<string> {
+  return `sha256:${await sha256Hex(fingerprintDescription(input, packs, identity))}`;
 }
 
 /** Resolve the effective full-name wording a resume renders, for release file names.
@@ -272,52 +124,4 @@ export function resumeFullName(
       field.wording,
     ),
   );
-}
-
-/** Render one committed resume and derive its revision-independent output fingerprint.
- * The fingerprint ignores only the committed revision embedded in PDF metadata, so
- * Saves that do not change this resume's rendered source keep the same fingerprint.
- * @param document Committed validated workspace, never form-draft values.
- * @param resumeId Independent resume identity.
- * @param revision Committed revision displayed in PDF metadata.
- * @returns {{ source: string; fingerprint: string }} Trusted TeX plus a stable hash; throws like renderCareerResume.
- * @example renderCareerOutput(document, resume.id, 4).fingerprint
- */
-export function renderCareerOutput(
-  document: Pick<
-    CareerDocument,
-    "profile" | "summary" | "sections" | "resumes"
-  >,
-  resumeId: string,
-  revision: number | null,
-): { source: string; fingerprint: string } {
-  const source = renderCareerResume(document, resumeId, revision);
-  return {
-    source,
-    fingerprint: outputFingerprint(
-      source.replace(
-        revision === null
-          ? "pdfsubject={Verso unsaved draft;"
-          : `pdfsubject={Verso revision ${revision};`,
-        "pdfsubject={Verso revision;",
-      ),
-    ),
-  };
-}
-
-function outputFingerprint(value: string) {
-  let first = 0xdeadbeef;
-  let second = 0x41c6ce57;
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    first = Math.imul(first ^ code, 2654435761);
-    second = Math.imul(second ^ code, 1597334677);
-  }
-  first =
-    Math.imul(first ^ (first >>> 16), 2246822507) ^
-    Math.imul(second ^ (second >>> 13), 3266489909);
-  second =
-    Math.imul(second ^ (second >>> 16), 2246822507) ^
-    Math.imul(first ^ (first >>> 13), 3266489909);
-  return `${value.length.toString(36)}-${(second >>> 0).toString(36)}${(first >>> 0).toString(36)}`;
 }

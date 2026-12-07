@@ -6,6 +6,8 @@
  * `.next/cache`, which the Next.js build cache restores between deployments.
  * Arguments are forwarded unchanged and the exit code is propagated.
  *
+ * Usage: node tools/compiler-proof/prepare.mjs [--assets-only] [--if-needed]
+ *
  * @example
  * node tools/compiler-proof/prepare.mjs --assets-only --if-needed
  */

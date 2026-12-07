@@ -83,6 +83,7 @@ describe("frozen layout defaults", () => {
     resume.layout.marginLeft = 20;
     const portable = {
       format: "verso.workspace",
+      template: "yabuki-reference@2.0.0",
       schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       workspaceId: "workspace",
@@ -380,6 +381,7 @@ describe("independent appearance and reusable structure", () => {
     ];
     const envelope = {
       format: "verso.workspace",
+      template: "yabuki-reference@2.0.0",
       schemaVersion: 2,
       workspaceId: "workspace",
       exportedAt: "2026-11-05T12:00:00Z",

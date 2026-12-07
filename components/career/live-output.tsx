@@ -119,14 +119,23 @@ export function LiveOutput({
               : state.matchesSaved
                 ? "Draft matches saved PDF"
                 : "";
-  const version =
+  // A failed or blocked refresh keeps the last readable PDF, marked out of date.
+  const outdated = phase === "failed" || phase === "blocked";
+  const identity =
     displayed?.kind === "draft"
-      ? current
-        ? "Draft PDF · Unsaved"
-        : "Showing previous draft"
+      ? "Draft PDF · Unsaved"
       : displayed
-        ? `${current ? "Saved PDF" : "Showing saved PDF"} · Revision ${displayed.revision}`
+        ? `Saved PDF · Revision ${displayed.revision}`
         : "";
+  const version = !displayed
+    ? ""
+    : outdated
+      ? `Out of date · ${identity}`
+      : current
+        ? identity
+        : displayed.kind === "draft"
+          ? "Showing previous draft"
+          : `Showing saved PDF · Revision ${displayed.revision}`;
   const failure = state.savedFailure ?? state.failure;
   return (
     <section
@@ -198,15 +207,25 @@ export function LiveOutput({
               {state.savedFailure ? "Saved PDF error" : "Preview error"}
             </AlertTitle>
             <AlertDescription>
-              <details>
-                <summary>Technical details</summary>
-                <p className="wrap-anywhere">{failure.message}</p>
-                {failure.log && (
+              <p className="wrap-anywhere">{failure.message}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="justify-self-start"
+                disabled={waiting || phase === "paused"}
+                onClick={preview.commands.update}
+              >
+                <RefreshCw aria-hidden="true" data-icon="inline-start" />
+                Retry
+              </Button>
+              {failure.log && (
+                <details>
+                  <summary>Technical details</summary>
                   <pre className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">
                     {failure.log}
                   </pre>
-                )}
-              </details>
+                </details>
+              )}
             </AlertDescription>
           </Alert>
         )}

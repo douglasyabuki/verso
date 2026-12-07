@@ -48,7 +48,9 @@ function fixture(language = "en-US") {
     name: "Fictional work",
     kind: "experience",
     icon: "briefcase-business",
-    heading: {},
+    heading: {
+      [language]: language === "pt-BR" ? "Experiência" : "Experience",
+    },
     archived: false,
     entries: [entry],
   });
@@ -56,7 +58,7 @@ function fixture(language = "en-US") {
     id: "resume",
     name: "Application",
     language,
-    template: "yabuki-reference@1.0.3",
+    template: "yabuki-reference@2.0.0",
     selection: [
       {
         sectionId: "section",
@@ -74,6 +76,7 @@ function fixture(language = "en-US") {
 
 const envelope = (document: ReturnType<typeof fixture>["document"]) => ({
   format: "verso.workspace",
+  template: "yabuki-reference@2.0.0",
   schemaVersion: 2,
   workspaceId: "external-workspace",
   exportedAt: "2026-11-02T12:00:00.000Z",
@@ -357,18 +360,24 @@ test("opens Data pickers with the keyboard and retries recovery without saving i
 
   const original = await downloadWorkspaceBackup(page);
   await page.setViewportSize({ width: 375, height: 812 });
-  const downloadBounds = (await downloadBackup.boundingBox())!;
-  const importBounds = (await importBackup.boundingBox())!;
-  expect(importBounds.x).toBe(downloadBounds.x);
-  expect(importBounds.y).toBeGreaterThanOrEqual(
-    downloadBounds.y + downloadBounds.height,
-  );
-  expect(
-    Math.max(
-      downloadBounds.x + downloadBounds.width,
-      importBounds.x + importBounds.width,
-    ),
-  ).toBeLessThan(375);
+  const downloadButton = await downloadBackup.elementHandle();
+  const importButton = await importBackup.elementHandle();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        ([download, upload]) => {
+          const first = download.getBoundingClientRect();
+          const second = upload.getBoundingClientRect();
+          return {
+            aligned: first.left === second.left,
+            stacked: first.bottom <= second.top,
+            inside: Math.max(first.right, second.right) < innerWidth,
+          };
+        },
+        [downloadButton, importButton],
+      ),
+    )
+    .toEqual({ aligned: true, stacked: true, inside: true });
 
   await downloadBackup.focus();
   await page.keyboard.press("Tab");
@@ -440,6 +449,7 @@ test("opens Data pickers with the keyboard and retries recovery without saving i
     recoveryPath,
     JSON.stringify({
       format: "verso.recovery",
+      template: "yabuki-reference@2.0.0",
       schemaVersion: 1,
       sourceWorkspaceId: workspaceId,
       exportedAt: "2026-11-23T10:00:00.000Z",
