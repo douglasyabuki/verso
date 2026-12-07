@@ -352,6 +352,8 @@ export async function rendererAssets(
   ];
   const served = { ...(await bundleEngine(directory, python)) };
   served["core.bundle"] = gzipSync(encodeBundle(files), { level: 9 });
+  // Keep the gzip OS byte used by the locked bundle on every platform.
+  served["core.bundle"][9] = 0x0a;
   for (const name of ["layout.js", "layout.wasm"])
     served[name] = await readFile(`${engine}/${name}`);
   for (const name of ["client.mjs", "repertoire.mjs", "text-worker.mjs"])
