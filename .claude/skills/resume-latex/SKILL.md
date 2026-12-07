@@ -32,6 +32,10 @@ owner's Overleaf project/PDF pairs under `temp/`, not a newly designed template.
   sources in `tools/compiler-proof/renderer/` are hash-locked by
   `renderer/assets.lock.json`; `npm run renderer:build` runs
   `tools/compiler-proof/multiscript/packs.mjs publish` and rejects any difference.
+  When the prepared cache is incomplete, it verifies and unpacks the Git LFS
+  archive from the checkout. After a lock change, run `packs.mjs archive` and
+  commit `multiscript/renderer-cache.tar.gz` and `multiscript/cache.lock.json`
+  with the renderer lock.
   The renderer build and release-gate harnesses live in
   `tools/compiler-proof/multiscript/`.
 - `npm run build` runs `compiler:build` (`prepare.mjs --assets-only --if-needed`),

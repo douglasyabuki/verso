@@ -1,18 +1,23 @@
 /** Renderer build: the pinned pdfTeX layout engine, subset font packs, the
  * renderer asset lock, and the assets the application serves from /renderer/.
  *
- * Usage: node tools/compiler-proof/multiscript/packs.mjs [all|engine|packs|lock|publish]
+ * Usage: node tools/compiler-proof/multiscript/packs.mjs [all|engine|packs|lock|archive|publish]
  *        node tools/compiler-proof/multiscript/packs.mjs arabic-2.012 <output dir>
  *
  * "all" (default), "engine", and "packs" write .cache/compiler-proof/multiscript/
  * engine/ and packs/. They need prepared compiler assets (npm run compiler:prepare),
  * Playwright Chromium, and VERSO_PROOF_PYTHON with fontTools and Brotli. "lock"
  * rewrites tools/compiler-proof/renderer/assets.lock.json from that cache.
- * "publish" (npm run renderer:build) verifies the cache against the lock and
- * replaces public/renderer/. "arabic-2.012" builds the earlier Noto Sans Arabic
- * pack into the given directory for the alternate-renderer account test. */
+ * "archive" checks the cache against the lock and writes the Git LFS archive
+ * tools/compiler-proof/multiscript/renderer-cache.tar.gz and its cache.lock.json.
+ * "publish" (npm run renderer:build) needs prepared compiler assets and Python 3
+ * (VERSO_PROOF_PYTHON, else python3 or python). When the cache is incomplete it
+ * verifies and unpacks the archive from the checkout. It then verifies the cache
+ * against the lock and replaces public/renderer/. "arabic-2.012"
+ * builds the earlier Noto Sans Arabic pack into the given directory for the
+ * alternate-renderer account test. */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -58,6 +63,9 @@ const brotliDecoder = [
 ];
 
 const lockFile = "tools/compiler-proof/renderer/assets.lock.json";
+const cacheLockFile = "tools/compiler-proof/multiscript/cache.lock.json";
+const cacheArchive = "tools/compiler-proof/multiscript/renderer-cache.tar.gz";
+const scripts = ["arabic", "sc", "tc", "jp", "kr"];
 const families = ["Inter", "SourceSans3", "SourceSerif4"];
 const keptFonts = new Set([
   ...families.flatMap((family) =>
@@ -410,9 +418,133 @@ export function transferBytes(data) {
   );
 }
 
+/** Prepared cache files that renderer:build reads, relative to the cache directory. */
+function preparedFiles(directory) {
+  const runtime = existsSync(`${directory}/engine/runtime`)
+    ? readdirSync(`${directory}/engine/runtime`).map(
+        (name) => `engine/runtime/${name}`,
+      )
+    : ["engine/runtime"];
+  return [
+    ...runtime,
+    "engine/layout.js",
+    "engine/layout.wasm",
+    "engine/pdflatex.fmt",
+    ...scripts.flatMap((script) => [
+      `packs/${script}.font.br`,
+      `packs/${script}.json`,
+    ]),
+  ].sort();
+}
+
+/** SHA-256 of the renderer lock, independent of checkout line endings. */
+async function assetsLockDigest() {
+  return sha256(
+    Buffer.from((await readFile(lockFile, "utf8")).replaceAll("\r\n", "\n")),
+  );
+}
+
+/** A gzipped ustar archive with fixed metadata, so equal files give equal bytes. */
+async function writeTar(directory, names) {
+  const blocks = [];
+  for (const name of names) {
+    const data = await readFile(`${directory}/${name}`);
+    const header = Buffer.alloc(512);
+    if (Buffer.byteLength(name) > 99) throw new Error(`Name too long: ${name}`);
+    header.write(name, 0);
+    header.write("0000644\0", 100);
+    header.write("0000000\0", 108);
+    header.write("0000000\0", 116);
+    header.write(`${data.length.toString(8).padStart(11, "0")}\0`, 124);
+    header.write("00000000000\0", 136);
+    header.fill(" ", 148, 156);
+    header.write("0", 156);
+    header.write("ustar\0" + "00", 257);
+    const sum = header.reduce((total, byte) => total + byte, 0);
+    header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+    blocks.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  const archive = gzipSync(Buffer.concat(blocks), { level: 9 });
+  archive[9] = 0xff; // Unknown operating system, so every platform writes the same bytes.
+  return archive;
+}
+
+/** Regular files of an archive written by writeTar, by relative path. */
+function readTar(archive) {
+  const tar = gunzipSync(archive);
+  const files = new Map();
+  for (let offset = 0; offset + 512 <= tar.length;) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const field = (start, end) =>
+      header.toString("utf8", start, end).replace(/\0.*$/s, "").trim();
+    const name = field(0, 100);
+    const size = parseInt(field(124, 136), 8);
+    if (
+      header[156] !== 0x30 ||
+      !/^(engine|packs)\/[\w./-]+$/.test(name) ||
+      name.includes("..")
+    )
+      throw new Error(`Unexpected ${name} in ${cacheArchive}`);
+    offset += 512;
+    files.set(name, tar.subarray(offset, offset + size));
+    offset += Math.ceil(size / 512) * 512;
+  }
+  return files;
+}
+
+/** Verify and unpack the Git LFS archive from the checkout. */
+async function restorePreparedCache(directory, missing) {
+  const pin = JSON.parse(await readFile(cacheLockFile, "utf8"));
+  if (pin.assetsLockSha256 !== (await assetsLockDigest()))
+    throw new Error(
+      `The prepared renderer cache is missing ${missing.join(", ")}, and ${cacheLockFile} pins an archive for a different renderer lock. Rebuild the engine and packs, run "node tools/compiler-proof/multiscript/packs.mjs archive", and commit the archive and its lock.`,
+    );
+
+  const fetchLfs = `Run "git lfs pull" locally or enable Git LFS in the Vercel project's Git settings.`;
+  let archive;
+  try {
+    archive = await readFile(cacheArchive);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    throw new Error(`Missing ${cacheArchive}. ${fetchLfs}`, { cause: error });
+  }
+  if (
+    archive
+      .subarray(0, 64)
+      .toString("utf8")
+      .startsWith("version https://git-lfs.github.com/spec/v1")
+  )
+    throw new Error(`${cacheArchive} contains a Git LFS pointer. ${fetchLfs}`);
+  if (archive.length !== pin.bytes || sha256(archive) !== pin.sha256)
+    throw new Error(
+      `${cacheArchive} does not match ${cacheLockFile}. ${fetchLfs}`,
+    );
+
+  for (const [name, bytes] of readTar(archive)) {
+    const file = `${directory}/${name}`;
+    await mkdir(file.slice(0, file.lastIndexOf("/")), { recursive: true });
+    await writeFile(file, bytes);
+  }
+  console.log(`Restored the prepared renderer cache from ${cacheArchive}`);
+}
+
+/** VERSO_PROOF_PYTHON, else the first of python3 and python on PATH. */
+function defaultPython() {
+  if (process.env.VERSO_PROOF_PYTHON) return process.env.VERSO_PROOF_PYTHON;
+  return (
+    ["python3", "python"].find(
+      (command) =>
+        spawnSync(command, ["-c", "import sys"], { stdio: "ignore" }).status ===
+        0,
+    ) ?? "python"
+  );
+}
+
 if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   const directory = ".cache/compiler-proof/multiscript";
-  const python = process.env.VERSO_PROOF_PYTHON ?? "python";
+  const python = defaultPython();
   const part = process.argv[2] ?? "all";
   if (["all", "engine"].includes(part)) await buildEngine(directory, python);
   if (["all", "packs"].includes(part)) await buildPacks(directory, python);
@@ -422,24 +554,40 @@ if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
       throw new Error("Provide an output directory for Noto Sans Arabic 2.012");
     await buildArabicPack(destination, python, "2.012");
   }
-  if (part === "lock")
+  if (part === "lock") {
     await writeFile(
       lockFile,
       `${JSON.stringify(await rendererAssets(directory, new Map(), python, false), null, 2)}\n`,
     );
+    console.log(
+      `Rewrote ${lockFile}; run "node tools/compiler-proof/multiscript/packs.mjs archive" before deploying.`,
+    );
+  }
+  if (part === "archive") {
+    // Only a cache that matches the lock is archived.
+    await rendererAssets(directory, new Map(), python, true);
+    const archive = await writeTar(directory, preparedFiles(directory));
+    const pin = {
+      assetsLockSha256: await assetsLockDigest(),
+      sha256: sha256(archive),
+      bytes: archive.length,
+    };
+    await writeFile(cacheArchive, archive);
+    await writeFile(cacheLockFile, `${JSON.stringify(pin, null, 2)}\n`);
+    console.log(
+      `Wrote ${cacheArchive} (${archive.length} bytes) and ${cacheLockFile}. Commit both files together.`,
+    );
+  }
   if (part === "publish") {
     // The application serves exactly the locked assets from /renderer/.
-    const missing = [
-      `${directory}/engine/runtime`,
-      `${directory}/engine/pdflatex.fmt`,
-      ...["arabic", "sc", "tc", "jp", "kr"].map(
-        (script) => `${directory}/packs/${script}.font.br`,
-      ),
-    ].filter((path) => !existsSync(path));
-    if (missing.length)
-      throw new Error(
-        `The prepared renderer cache is missing ${missing.join(", ")}. Restore ${directory}/engine and ${directory}/packs from a prepared build, or produce them with "node tools/compiler-proof/multiscript/packs.mjs" (needs Playwright Chromium and VERSO_PROOF_PYTHON with fontTools and Brotli).`,
+    const absent = () =>
+      preparedFiles(directory).filter(
+        (name) => !existsSync(`${directory}/${name}`),
       );
+    const missing = absent();
+    if (missing.length) await restorePreparedCache(directory, missing);
+    if (absent().length)
+      throw new Error(`${cacheArchive} did not contain ${absent().join(", ")}`);
     const assets = new Map();
     await rendererAssets(directory, assets, python, true);
     await rm("public/renderer", { recursive: true, force: true });

@@ -183,6 +183,7 @@ outputs, and the renderer lock.
 node tools/compiler-proof/multiscript/readers.mjs   # diagnostic 4dfe24f build
 node tools/compiler-proof/multiscript/unicode.mjs   # line-break data (Unicode upgrades only)
 node tools/compiler-proof/multiscript/packs.mjs     # engine, format, font packs
+node tools/compiler-proof/multiscript/packs.mjs archive   # deployment cache archive and pin
 node tools/compiler-proof/multiscript/fixture-gate.mjs verso chromium     # or firefox, webkit
 node tools/compiler-proof/multiscript/contract.mjs all chromium
 node tools/compiler-proof/multiscript/contract.mjs contents firefox   # or webkit
@@ -199,7 +200,8 @@ npm run renderer:build                              # publish to public/renderer
 For the native candidates, set `VERSO_PROOF_TEXLIVE` to the `bin` directory of a TeX
 Live 2026 tree with the packages above. After a reviewed asset change, including any
 change to `renderer/*.mjs` or `lib/output/template.ts`, run
-`node tools/compiler-proof/multiscript/packs.mjs lock`. Run browser checks one at a
+`node tools/compiler-proof/multiscript/packs.mjs lock`, then `packs.mjs archive` and
+commit the Git LFS archive and its pin with the renderer lock. Run browser checks one at a
 time; they share the clipboard.
 
 The adjacency runner takes a fixture id or `all`, the reader (`shipped`, the default;
@@ -215,8 +217,15 @@ Chromium's floored drag start.
   engine and packs in `.cache/compiler-proof/multiscript/`, refuses any difference
   from `renderer/assets.lock.json`, and writes them to gitignored `public/renderer/`.
   Preparing the engine needs Playwright Chromium (the format is built inside the
-  engine) and the packs need fontTools and Brotli; see the
-  [clean build environment](#results) check for the exact deployment requirement.
+  engine) and the packs need fontTools and Brotli, so deployments do not prepare
+  them. When the cache is incomplete, `publish` reads
+  `multiscript/renderer-cache.tar.gz` from the Git LFS checkout. It checks the
+  archive's size and SHA-256 against `multiscript/cache.lock.json` and checks
+  that the pin matches `renderer/assets.lock.json` before unpacking the files.
+  Run `git lfs pull` for a local checkout or enable Git LFS in the Vercel project's
+  Git settings. After each lock change, run `packs.mjs`, then `packs.mjs archive`.
+  The archive command writes the deterministic archive and its pin next to the
+  script so they can be committed with the renderer lock.
 - **Worker.** `lib/career/preview.worker.ts` owns one `Renderer`
   (`renderer/client.mjs`) loaded from same-origin `/renderer/`. Every download and
   Cache Storage read is hash-checked against the served manifest. The workers and
@@ -384,9 +393,8 @@ account variable empty:
    lock, `manifest.json` is served with `max-age=0` so it revalidates, the patched
    PDF.js worker is served, and `/app` responds.
 
-A deployment therefore needs `.cache/compiler-proof/multiscript/engine/` and
-`.cache/compiler-proof/multiscript/packs/` restored from a prepared build, or a build
-image that can run step 2. Everything else is prepared by `npm run build`.
+Current deployments restore the prepared cache from the Git LFS archive during
+`npm run build`. See [deployment setup](../README.md#deployment).
 
 ### Desktop Chromium integration follow-up
 

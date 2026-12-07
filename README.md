@@ -117,11 +117,13 @@ Prerequisites:
   **11.3.0**). Use the existing `package-lock.json`.
 - Python **3.10+** with `lzma` support, available as `python3`, `python`, or `py -3`,
   for compiler asset preparation.
+- Git LFS for the prepared renderer archive.
 - Docker with Compose v2 running for the default local database workflow.
 - Network access for npm installation, locked compiler downloads, and build-time
   Google fonts.
 
 ```sh
+git lfs pull
 npm ci
 npm run compiler:prepare
 npm run renderer:build
@@ -145,10 +147,9 @@ editor assets without them. See [compiler maintenance](docs/compilation-proof.md
 
 `npm run renderer:build` copies the hash-locked renderer assets
 (`tools/compiler-proof/renderer/assets.lock.json`) into gitignored
-`public/renderer/`. It needs the renderer engine and font packs prepared in
-`.cache/compiler-proof/multiscript/` (see
-[multiscript release gate](docs/compilation-proof.md#multiscript-release-gate)) and
-fails if any asset differs from the lock.
+`public/renderer/`. It restores missing engine and font packs from the Git LFS
+archive into `.cache/compiler-proof/multiscript/` and fails if any asset differs
+from the lock. If the checkout contains an LFS pointer, run `git lfs pull`.
 
 The [multiscript release gates](docs/compilation-proof.md#multiscript-release-gate)
 cover desktop Chromium 158.0.8127.18 with `pdfjs-dist` 5.5.207 and its hash-pinned
@@ -194,12 +195,17 @@ applies checked-in migrations, and builds Next.js. Ordinary `build` never migrat
 Public PDFs use the same account database and need no additional credentials.
 
 The build image needs Node 24.x within the manifest's range, Python 3.10+ with
-`lzma`, outbound HTTPS, and the prepared renderer cache:
-`.cache/compiler-proof/multiscript/engine/` and `.cache/compiler-proof/multiscript/packs/`.
-Restore both from a prepared build, or produce them in the image with
-`node tools/compiler-proof/multiscript/packs.mjs` after compiler assets are prepared;
-that needs Playwright Chromium and `VERSO_PROOF_PYTHON` with fontTools and Brotli.
-Without the cache, `renderer:build` stops the build and names the missing files.
+`lzma`, and outbound HTTPS. Enable Git LFS in the Vercel project's **Settings → Git**
+before deploying. Vercel fetches `tools/compiler-proof/multiscript/renderer-cache.tar.gz`
+with the checkout. When the prepared cache is incomplete, `renderer:build` uses
+`tools/compiler-proof/multiscript/cache.lock.json` to verify the archive and its
+renderer lock before unpacking it.
+
+After any change to `tools/compiler-proof/renderer/assets.lock.json`, rebuild the
+cache with `node tools/compiler-proof/multiscript/packs.mjs` (Playwright Chromium and
+`VERSO_PROOF_PYTHON` with fontTools and Brotli), then run
+`node tools/compiler-proof/multiscript/packs.mjs archive`. Commit the updated
+`renderer-cache.tar.gz` and `cache.lock.json` alongside the renderer lock.
 Builds verify locked compiler downloads and renderer assets and reuse valid
 assets/cache; a failed preparation stops the build. SwiftLaTeX's AGPL source and
 third-party notices must remain available with the served compiler assets; see
