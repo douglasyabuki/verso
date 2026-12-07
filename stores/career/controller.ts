@@ -3,7 +3,7 @@ import {
   commitScopeRequest,
   scopeFingerprint,
 } from "@/lib/career/commit";
-import { draftConflict } from "@/lib/career/conflict";
+import { draftConflict, recoveryWordingLanguage } from "@/lib/career/conflict";
 import {
   devicePreferencesSchema,
   readDevicePreferences,
@@ -16,6 +16,7 @@ import {
   createCareerDocument,
   readScope,
   resumeLayoutSchema,
+  UnsupportedWorkspaceError,
   validateDocument,
 } from "@/lib/career/model";
 import { destinationScope, settingsPanel } from "@/lib/career/navigation";
@@ -37,6 +38,7 @@ import {
   saveFailureReason,
   type SaveRequest,
 } from "@/stores/career/persistence";
+import type { AutomaticReleaseAuthorization } from "@/types-and-constants/account";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
 import {
   describeSaveStatus,
@@ -128,6 +130,7 @@ export type CareerState = {
   preferenceStatus: string;
   ready: boolean;
   head: CareerHead | null;
+  automaticRelease?: AutomaticReleaseAuthorization | null;
   draft: CareerDraft | null;
   orderDraft: CareerDraft | null;
   orderError: string;
@@ -151,6 +154,17 @@ export type CareerState = {
   historyBoundary: boolean;
   /** Unresolved account deletion or pending local cleanup; null when none. */
   workspaceDeletion: WorkspaceDeletionStatus | null;
+  /** The stored workspace is in an unsupported format. It is never written; the
+   * owner can review its identity and delete it to start fresh. */
+  blocked: {
+    workspaceId: string;
+    revision: number;
+    generation: number;
+    template: string | undefined;
+    message: string;
+    /** The stored document as read, for an optional raw download. */
+    document: unknown;
+  } | null;
   /** Set when this tab adopted a fresh workspace after deletion here or elsewhere. */
   workspaceReset: {
     source: "here" | "elsewhere";
@@ -186,6 +200,7 @@ export class CareerController {
     redoCount: 0,
     historyBoundary: false,
     workspaceDeletion: null,
+    blocked: null,
     workspaceReset: null,
   };
   private listeners = new Set<() => void>();
@@ -194,6 +209,7 @@ export class CareerController {
   /** True while a deletion is sent or resolved; recovery writes wait and resume on failure. */
   private deletionInFlight = false;
   private storage: CareerBackend | null = null;
+  private automaticResumeId: string | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private maxTimer: ReturnType<typeof setTimeout> | undefined;
   private channel: BroadcastChannel | null = null;
@@ -547,6 +563,36 @@ export class CareerController {
       }
     } catch (error) {
       if (this.disposed || lifecycle !== this.lifecycle) return;
+      if (
+        (!this.state.head || this.state.blocked) &&
+        error instanceof UnsupportedWorkspaceError &&
+        error.identity &&
+        this.storage
+      ) {
+        // Keep storage open only for a reviewed deletion; nothing else reads or writes it.
+        const identity = error.identity;
+        this.publish({
+          ready: true,
+          head: {
+            key: "guest",
+            workspaceId: crypto.randomUUID(),
+            revision: 0,
+            generation: 0,
+            document: createCareerDocument(),
+          },
+          blocked: {
+            ...identity,
+            template: error.template,
+            message: error.message,
+            document: error.document,
+          },
+          saveStatus: { kind: "unavailable", reason: "unsupported" },
+          storageMode: "unavailable",
+          error: error.message,
+          durable: false,
+        });
+        return;
+      }
       if (!this.state.head) {
         // Never pair the memory fallback head with an open durable store.
         this.storage?.close();
@@ -566,11 +612,12 @@ export class CareerController {
           },
           saveStatus: {
             kind: "unavailable",
-            reason: String(error).includes("unsupported layout format")
-              ? "unsupported"
-              : this.owner === "account"
-                ? "account"
-                : "storage",
+            reason:
+              error instanceof UnsupportedWorkspaceError
+                ? "unsupported"
+                : this.owner === "account"
+                  ? "account"
+                  : "storage",
           },
           storageMode: "unavailable",
           error: String(error),
@@ -798,6 +845,7 @@ export class CareerController {
       if (draft?.operationId && draft.fingerprint)
         pending.set(draft.operationId, draft);
     let resolved = 0;
+    let authorization: AutomaticReleaseAuthorization | undefined;
     for (const draft of pending.values()) {
       const operationId = draft.operationId!;
       let status;
@@ -819,6 +867,12 @@ export class CareerController {
         continue;
       }
       resolved++;
+      if (
+        status.automaticRelease &&
+        (!authorization ||
+          status.automaticRelease.revision > authorization.revision)
+      )
+        authorization = status.automaticRelease;
       for (const target of ["form", "order"] as const) {
         const lane = this.draftFor(target);
         if (
@@ -837,10 +891,20 @@ export class CareerController {
       this.accountSync?.observe(Date.now());
       if (this.state.head)
         this.publish({
+          ...(authorization ? { automaticRelease: authorization } : {}),
           saveStatus: { kind: "saved", revision: this.state.head.revision },
         });
     }
     return resolved;
+  }
+
+  /** Set the eligible resume to capture in the next new account Save.
+   * @param resumeId Currently previewed, opted-in resume, or undefined.
+   * @returns No value. Prepared Saves retain their original choice.
+   * @example controller.setAutomaticReleaseResume(resume.id)
+   */
+  setAutomaticReleaseResume(resumeId: string | undefined): void {
+    this.automaticResumeId = resumeId;
   }
 
   /** Start a clean editing scope; callers must resolve an existing dirty scope first.
@@ -891,6 +955,7 @@ export class CareerController {
         baselineRevision: head.revision,
         generation: head.generation,
         values: structuredClone(baseline),
+        wordingLanguage: recoveryWordingLanguage(head, scope),
       },
       error: "",
       recoveryStatus: "No unsaved changes",
@@ -1118,11 +1183,27 @@ export class CareerController {
     try {
       // A prepared request may already have committed (notably resume creation).
       // Its receipt must be checked before trying to apply that creation again.
+      if (!draft.operationId && draftConflict(head, draft)?.wordingLanguage)
+        throw new CareerStorageError(
+          "conflict",
+          "Review the recovered wording for this resume's language before saving.",
+        );
       if (!draft.operationId)
         applyScope(head.document, draft.scope, draft.values);
       const operationId = draft.operationId ?? crypto.randomUUID();
-      const fingerprint = draft.fingerprint ?? scopeFingerprint(draft);
-      const captured = { ...draft, operationId, fingerprint };
+      const automaticResumeId = draft.operationId
+        ? draft.automaticResumeId
+        : !memory && this.storage?.kind === "account"
+          ? this.automaticResumeId
+          : undefined;
+      const fingerprint =
+        draft.fingerprint ?? scopeFingerprint({ ...draft, automaticResumeId });
+      const captured = {
+        ...draft,
+        operationId,
+        fingerprint,
+        automaticResumeId,
+      };
       this.publishFor(target, { draft: captured });
       const request: SaveRequest = {
         id: operationId,
@@ -1135,8 +1216,10 @@ export class CareerController {
         draftVersion: draft.draftVersion,
         fingerprint,
         baselineRevision: draft.baselineRevision,
+        automaticResumeId,
       };
       let next: CareerHead;
+      let automaticRelease: AutomaticReleaseAuthorization | undefined;
       if (memory) {
         const decision = commitScopeRequest(head, request);
         if (!decision.ok)
@@ -1161,7 +1244,10 @@ export class CareerController {
           !draft.operationId,
           head.workspaceId,
         );
-        next = await this.storage.commit(operationId);
+        const { automaticRelease: authorization, ...committed } =
+          await this.storage.commit(operationId);
+        next = committed;
+        automaticRelease = authorization;
         try {
           await this.storage.acknowledge(operationId);
         } catch {
@@ -1239,13 +1325,10 @@ export class CareerController {
           this.committedIds.delete(this.committedIds.values().next().value!);
       }
       const current = this.draftFor(target);
-      const newer =
+      const rebased =
         current &&
         current.draftId === draft.draftId &&
-        current.draftVersion !== draft.draftVersion;
-      this.publishFor(target, {
-        head: next,
-        draft: newer
+        current.draftVersion !== draft.draftVersion
           ? {
               ...current,
               baseline: structuredClone(draft.values),
@@ -1254,7 +1337,13 @@ export class CareerController {
               operationId: undefined,
               fingerprint: undefined,
             }
-          : null,
+          : null;
+      // Recovery may have flushed these edits before the durable Save completed.
+      if (rebased && !memory) this.pendingRecovery[target] = rebased;
+      this.publishFor(target, {
+        head: next,
+        ...(automaticRelease ? { automaticRelease } : {}),
+        draft: rebased,
         saveStatus: memory
           ? { kind: "session", revision: next.revision }
           : cleanupPending
@@ -1273,7 +1362,7 @@ export class CareerController {
           (item) => item.draftId !== draft.draftId,
         ),
       });
-      if (newer) await this.flushRecovery();
+      if (rebased) await this.flushRecovery();
       if (!memory) {
         this.announce("saved");
         // An acknowledged Save proves the session and returns the current head.
@@ -1574,6 +1663,7 @@ export class CareerController {
       baseline: structuredClone(baseline),
       baselineRevision: head.revision,
       generation: head.generation,
+      wordingLanguage: recoveryWordingLanguage(head, draft.scope),
       operationId: undefined,
       fingerprint: undefined,
       draftVersion: draft.draftVersion + 1,
@@ -1670,7 +1760,7 @@ export class CareerController {
                 : {
                     ...created,
                     ...schema
-                      .pick({ name: true, color: true })
+                      .pick({ name: true, color: true, hanForms: true })
                       .parse(draft.values),
                   };
       applyScope(head.document, `resume/${created.id}`, resume);
@@ -1688,6 +1778,7 @@ export class CareerController {
         values: resume,
         operationId: undefined,
         fingerprint: undefined,
+        wordingLanguage: undefined,
       };
       this.pendingRecovery.form = changed;
       this.publish({
@@ -1698,7 +1789,9 @@ export class CareerController {
           : [...this.state.recovery, structuredClone(draft)],
         draft: changed,
         error:
-          "Restored as a new resume draft. Review and Save; original recovery is retained separately.",
+          draft.wordingLanguage && draft.wordingLanguage !== language
+            ? `Review the recovered ${draft.wordingLanguage} wording for this new ${language} resume before saving.`
+            : "Restored as a new resume draft. Review and Save; original recovery is retained separately.",
       });
       void this.flushRecovery();
       return true;
@@ -1794,6 +1887,48 @@ export class CareerController {
           : "Durable saving must be available before deleting workspace data.",
       };
     return this.runDeletion(() => storage.resetWorkspace(reviewed));
+  }
+
+  /** Delete a stored workspace in an unsupported format after the owner reviewed its
+   * identity, then open the fresh workspace. Storage rechecks the reviewed workspace
+   * ID, revision, and generation inside its authoritative transaction; a changed or
+   * cancelled attempt deletes nothing.
+   * @param reviewed Identity shown in the blocked screen's confirmation.
+   * @returns Outcome as for `deleteWorkspaceData`.
+   * @example await controller.deleteBlockedWorkspace(state.blocked!)
+   */
+  async deleteBlockedWorkspace(
+    reviewed: WorkspaceIdentity,
+  ): Promise<WorkspaceDeletionResult> {
+    const storage = this.storage;
+    const blocked = this.state.blocked;
+    if (!storage || !blocked)
+      return { ok: false, reason: "invalid", message: "Nothing to delete." };
+    if (
+      blocked.workspaceId !== reviewed.workspaceId ||
+      blocked.revision !== reviewed.revision ||
+      blocked.generation !== reviewed.generation
+    )
+      return {
+        ok: false,
+        reason: "conflict",
+        message:
+          "Your workspace changed since you reviewed it. Nothing was deleted.",
+      };
+    const result = await this.runDeletion(() =>
+      storage.resetWorkspace(reviewed),
+    );
+    if (result.ok || result.reason === "conflict") {
+      // Open the fresh workspace, or re-read the changed stored one for a new
+      // review, through the normal path.
+      this.refreshPending = false;
+      this.storage?.close();
+      this.storage = null;
+      // A stale review keeps the blocked screen and its dialog mounted.
+      if (result.ok) this.publish({ blocked: null, head: null, ready: false });
+      await this.initialize();
+    }
+    return result;
   }
 
   /** Re-read stored recovery, including drafts other tabs stored, without restoring any.
@@ -2015,6 +2150,7 @@ export class CareerController {
       draftId: crypto.randomUUID(),
       operationId: undefined,
       fingerprint: undefined,
+      automaticResumeId: undefined,
     }));
     let completed = 0;
     try {

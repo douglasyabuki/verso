@@ -1,15 +1,17 @@
 ﻿import { ZodError } from "zod";
 
 import { checkWordingReferences, previewResumeScope } from "@/lib/career/model";
-import { renderCareerOutput } from "@/lib/career/output";
+import { outputFingerprint, type RendererIdentity } from "@/lib/career/output";
 import type {
   PreviewRequest,
   PreviewWorkerInput,
   PreviewWorkerOutput,
 } from "@/lib/career/preview-protocol";
 import { assessResumeOutput } from "@/lib/career/readiness";
-import { BrowserCompiler } from "@/tools/compiler-proof/compiler.mjs";
+import { resolveResumeOutput } from "@/lib/career/render-input";
+import { Renderer } from "@/tools/compiler-proof/renderer/client.mjs";
 import {
+  CAREER_TEMPLATE,
   type CareerDocument,
   type CareerEntry,
   type CareerResume,
@@ -23,10 +25,38 @@ import { compilerTimeouts } from "@/types-and-constants/settings";
 const projection = new Map<string, unknown>();
 let patches: Map<string, string | null> | undefined;
 let latest = 0;
-const compiler = new BrowserCompiler({
-  assetBase: "/compiler/",
-  ...compilerTimeouts,
-});
+let renderer: Renderer | null = null;
+let starting: Promise<Renderer> | null = null;
+
+/** Start, or reuse, the one renderer: hash-checked same-origin assets and two
+ * workers. A failure or timeout closes it, so the next request starts fresh. */
+function warmRenderer(): Promise<Renderer> {
+  if (renderer && !renderer.closed) return Promise.resolve(renderer);
+  starting ??= (async () => {
+    const next = new Renderer(new URL("/renderer/", self.location.href));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        next.initialize(),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("PDF tools took too long to start.")),
+            compilerTimeouts.initializationTimeoutMs,
+          );
+        }),
+      ]);
+      renderer = next;
+      return next;
+    } catch (error) {
+      next.close();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      starting = null;
+    }
+  })();
+  return starting;
+}
 const send = (message: PreviewWorkerOutput, transfer: Transferable[] = []) =>
   (
     self as unknown as {
@@ -142,12 +172,17 @@ async function run(request: PreviewRequest) {
         return;
       }
     }
-    const assessment = assessResumeOutput(document, resumeId);
-    if (!assessment.ready) {
+    // Readiness and the renderer input come from one resolution.
+    const resolved = resolveResumeOutput(
+      document,
+      resumeId,
+      draft ? null : revision,
+    );
+    if (!resolved.input) {
       const fullName = document.profile.fields.find(
         (field) => field.key === "fullName",
       )?.id;
-      const issues = assessment.issues.map((issue) =>
+      const issues = resolved.issues.map((issue) =>
         baselineIssues &&
         !baselineIssues.has(issue.id) &&
         issue.target &&
@@ -169,16 +204,19 @@ async function run(request: PreviewRequest) {
       send({ kind: "inspected", id });
       return;
     }
-    const { source, fingerprint } = renderCareerOutput(
-      document,
-      resumeId,
-      draft ? null : revision,
+    // The fingerprint names the assets this worker actually loaded.
+    const engine = await warmRenderer();
+    const identity = engine.manifest as RendererIdentity;
+    const fingerprint = await outputFingerprint(
+      resolved.input,
+      resolved.packs,
+      identity,
     );
     const result = {
       id,
       fingerprint,
       targetPages: resume.layout.targetPages,
-      template: resume.template,
+      template: CAREER_TEMPLATE,
     };
     const matching =
       reuse.saved === fingerprint
@@ -196,15 +234,26 @@ async function run(request: PreviewRequest) {
       send({ kind: "obsolete", id });
       return;
     }
-    const compiled = await compiler.compile({
-      source,
-      snapshotId: String(id),
-      locale: resume.language,
-      current: fresh,
-    });
+    const { settings } = resolved.input;
+    const compiled = await engine.render(
+      {
+        resume: resolved.input,
+        // A page total needs a second layout pass.
+        passes:
+          settings.pageNumbering !== "hidden" &&
+          settings.pageNumberFormat === "page-x-of-y"
+            ? 2
+            : 1,
+      },
+      {
+        packs: resolved.packs as never[],
+        timeoutMs: compilerTimeouts.compilationTimeoutMs,
+      },
+    );
+    const bytes = new Uint8Array(compiled.bytes);
     if (fresh())
-      send({ kind: "ready", result: { ...result, bytes: compiled.bytes } }, [
-        compiled.bytes.buffer as ArrayBuffer,
+      send({ kind: "ready", result: { ...result, bytes } }, [
+        bytes.buffer as ArrayBuffer,
       ]);
     else send({ kind: "obsolete", id });
   } catch (error) {

@@ -5,10 +5,19 @@ contracts. Code paths in backticks are relative to the repository root.
 See the [README](../README.md#configuration) for setup and
 [Save and recovery](recovery-files.md#save-and-recovery-protocol) for shared commit rules.
 
+Guests and configured accounts use the same multiscript renderer for previews
+and saved PDF downloads. Configured accounts can also review a saved PDF for
+publication and opt into automatic release after an acknowledged Save. The
+isolated account suite uses seeded sessions to check reviewed publication,
+font-only changes across two builds, release replay, and size-limit handling
+alongside full-size previews and downloads. See the
+[integration results](compilation-proof.md#desktop-chromium-integration-follow-up).
+Live hosted OAuth and the hosted rollout remain unverified.
+
 ## Account storage and sessions
 
 - Stack: Better Auth 1.7.x with its Prisma adapter; Prisma ORM 7.10.x using the `prisma-client` generator (gitignored output), `@prisma/adapter-pg` with `pg`, and `prisma.config.ts` loading env through `@next/env`. Preserve the installed versions; a major upgrade requires a separate compatibility review.
-- Hosting: Prisma Postgres through the Vercel Marketplace. Local development defaults to Docker PostgreSQL; `dev:prisma` uses the configured hosted PostgreSQL URL. Automated database tests (`tests/db/`) and account E2E (`tools/accounts-e2e-database.mjs`) apply the checked-in migrations to isolated in-process PGlite servers; never point tests at shared or hosted data. PGlite serializes connections, so real concurrent row locking remains an owner check against an isolated Postgres database.
+- Hosting: Prisma Postgres through the Vercel Marketplace. Local development defaults to Docker PostgreSQL; `dev:prisma` uses the configured hosted PostgreSQL URL. Automated database tests (`tests/db/`) and account E2E (`tools/database/accounts-e2e.mjs`) apply the checked-in migrations to isolated in-process PGlite servers; never point tests at shared or hosted data. PGlite serializes connections, so real concurrent row locking remains an owner check against an isolated Postgres database.
 - `getPrisma()` and `getAuth()` are lazy, `server-only` singletons. Building without account env must succeed and keep the app guest-only. Accounts activate only when `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, and at least one provider's `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` or `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are present. See [configuration and deployment](../README.md#configuration) for environment settings.
 - Sessions are database-backed with the cookie cache disabled, so expiry and revocation apply on the next request. Google/GitHub sign-ins automatically link only when resolved emails match and both incoming and existing local emails are verified. Keep trustedProviders empty and requireLocalEmailVerified enabled; preserve the existing profile and workspace. Different-email sign-ins remain separate accounts. No password auth. Display safe OAuth callback errors (`lib/account/auth-feedback.ts`) on the auth pages and in Settings › Account without exposing provider descriptions.
 - Account data uses Node-runtime Route Handlers, not Server Actions, so retries and uncertainty receive explicit status codes. Each handler derives `userId` from the verified session using `request.headers`, requires a same-origin `Origin` on mutations, binds the request to the client's session ID to reject writes from a previous session, rejects unknown body fields, and responds `no-store`. With Cache Components enabled, the workspace page stays a static client shell; any server component that reads the session sits behind `<Suspense>`.
@@ -106,14 +115,21 @@ See the [README](../README.md#configuration) for setup and
   `lib/account/public-pdf.ts`; contracts and quotas in `types-and-constants/releases.ts`.
 - Release upload is multipart (strict JSON `metadata` + `pdf`), capped at 4 MiB + 64 KiB
   before parsing, behind `accountRequest`. Under the owner lock, one transaction
-  replays a matching receipt (different hash → `operation_mismatch`), re-renders the
-  resume from the committed account workspace with `renderCareerOutput`, requires the
-  same workspace/generation and output fingerprint (the claimed revision may be older
-  than the head when output is unchanged), checks readiness/template/PDF markers,
-  enforces quotas (`quota_exceeded`, never pruning), creates the link, inserts the
-  release, and moves latest when `advance` (default). Runtime identity comes from the
-  server's `tools/compiler-proof/resources.lock.json`, not the client. Automatic
-  releases whose source SHA-256 equals latest store nothing (`unchanged`).
+  replays a matching receipt (different hash → `operation_mismatch`), validates the
+  committed account workspace (an unsupported format publishes nothing), resolves the
+  resume with `resolveResumeOutput`, and recomputes the output fingerprint
+  (`outputFingerprint`, SHA-256) from that input and the server's
+  `tools/compiler-proof/renderer/assets.lock.json`. It requires the same
+  workspace/generation and fingerprint (the claimed revision may be older than the
+  head when output is unchanged). The browser worker computed the claimed
+  fingerprint from the renderer assets it loaded, so a tab running other assets, or
+  older content, is rejected as `conflict` and must refresh. It then checks the
+  template and PDF markers, enforces quotas (`quota_exceeded`, never pruning), creates
+  the link, inserts the release, and moves latest when `advance` (default). Runtime
+  identity comes from the server's renderer lock. Reviewed publication always creates
+  the release it confirmed.
+  `sourceSha256` stores the fingerprint's digest; `pdfSha256` hashes the PDF bytes.
+  The 4 MiB limit applies to publishing only; previews and downloads have none.
 - Latest moves only through explicit release, `set-latest`, or opted-in automatic
   release. The current latest cannot be revoked or deleted. Revoking a link deletes it
   and its releases. Owner actions are `PATCH`/`DELETE` on
@@ -134,11 +150,25 @@ See the [README](../README.md#configuration) for setup and
   clears when the resume, owner, or workspace generation changes. A stale review
   requires fresh confirmation. An unanswered upload retains its original request
   for receipt-aware retry.
-- Settings › Public PDFs manages versions and automatic publishing. An acknowledged
-  account Save can authorize publication for the previewed resume’s opted-in link.
-  Opening an editor or preparing a saved PDF for download or review confers no
-  automatic-publication authorization. Eligible committed output releases at most
-  once per tab under a `verso-release-<userId>` Web Lock.
+- Settings › Public PDFs manages versions and automatic publishing. A prepared Save
+  can name one eligible previewed resume in its immutable request and request hash.
+  Under the owner lock, the server resolves the newly committed output. When it is
+  ready and its link is opted in, the Save receipt records the workspace, resume,
+  and output fingerprint with the result generation and revision. The acknowledgment,
+  Save replay, and matching receipt lookup return the original authorization.
+- An automatic upload includes the triggering Save ID separately from the artifact
+  revision. Under the same owner lock it must match the authorization, current
+  workspace generation, opted-in link, and current head fingerprint. A newer head
+  with the same fingerprint is eligible. Creation and latest advancement commit
+  together with the `published` outcome on the receipt. If latest already has the
+  fingerprint, the receipt records `unchanged` without advancing latest.
+- Both outcomes consume the authorization and retain the upload ID, request hash,
+  and link and release IDs until workspace or account deletion. The exact upload
+  replays that outcome alongside the current list, with no writes. Retrying with
+  different bytes or metadata under the upload ID, or using a new upload ID for
+  a consumed authorization, conflicts. Rollback, revocation, release deletion,
+  and routine receipt pruning preserve consumed authorization records. Rejected or
+  rolled-back uploads leave the authorization available.
 - Database statement regression bounds (`tests/db/accounts/operation-counts.db.test.ts`, including the 2-read
   session lookup for owner routes): public download 1 read; list 4; release 12
   (2 writes); first release 14 (4 writes); set-latest 8 (1 write). Treat these as
@@ -153,7 +183,9 @@ Unlisted URLs are bearer access, not authentication. Keep career data, backups,
 recovery, and credentials out of public artifacts and metadata except the intended
 resume output. Failed publication must preserve prior links and latest identity.
 
-The database tests apply checked-in migrations to isolated PGlite; account E2E
-seeds sessions rather than contacting OAuth providers. These do not establish
-hosted provider callbacks, real PostgreSQL concurrent row locking, or hosted
-release access. Verify those boundaries separately before making acceptance claims.
+The database tests apply checked-in migrations to isolated PGlite by default.
+To verify real PostgreSQL locking, run the release and workspace repository tests
+with `VERSO_TEST_POSTGRES_URL` pointing to a disposable `verso_test_…` database on
+`127.0.0.1`. The tests create a test schema and use a separate connection to hold
+the owner lock while both uploads wait. Account E2E seeds authenticated sessions.
+Hosted provider callbacks and hosted release access require separate verification.

@@ -29,8 +29,8 @@ const runtime = vi.hoisted(() => ({
   closed: 0,
   compile: vi.fn(),
 }));
-vi.mock("@/tools/compiler-proof/compiler.mjs", () => ({
-  BrowserCompiler: class {
+vi.mock("@/stores/output/renderer-compiler", () => ({
+  RendererCompiler: class {
     constructor() {
       runtime.created += 1;
     }
@@ -88,15 +88,19 @@ afterEach(async () => {
 });
 
 /** Committed fixture with one ready English resume. */
-function head(revision = 1, name = "Application"): CareerHead {
+function head(
+  revision = 1,
+  name = "Application",
+  fullName = "Ana",
+): CareerHead {
   const document = createCareerDocument();
-  document.profile.fields[0].wording = { "en-US": "Ana" };
+  document.profile.fields[0].wording = { "en-US": fullName };
   document.resumes = [
     {
       id: "resume",
       name,
       language: "en-US",
-      template: "yabuki-reference@1.0.3",
+      template: "yabuki-reference@2.0.0",
       selection: [],
       overrides: {},
       layout: { ...document.defaults },
@@ -282,7 +286,7 @@ it("keeps the page and zoom on automatic PDF replacement and clamps to a shorter
   await expect.element(number).toHaveValue("3");
 
   await screen.rerender(
-    <EditorPreview value={head(2, "Updated application")} />,
+    <EditorPreview value={head(2, "Updated application", "Ana Updated")} />,
   );
   await expect.element(screen.getByText(/revision 2.*Current/)).toBeVisible();
   await expect.element(zoom).toHaveValue("125%");
@@ -290,7 +294,7 @@ it("keeps the page and zoom on automatic PDF replacement and clamps to a shorter
 
   runtime.compile.mockResolvedValueOnce({ bytes: previewPdf("Shorter", 1) });
   await screen.rerender(
-    <EditorPreview value={head(3, "Shorter application")} />,
+    <EditorPreview value={head(3, "Shorter application", "Ana Shorter")} />,
   );
   await expect.element(screen.getByText(/revision 3.*Current/)).toBeVisible();
   await expect.element(zoom).toHaveValue("125%");

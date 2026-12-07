@@ -127,7 +127,7 @@ describe("schema-2 career information", () => {
       id: `resume-${index}`,
       name: "Resume",
       language,
-      template: "yabuki-reference@1.0.3",
+      template: "yabuki-reference@2.0.0",
       selection: [
         {
           sectionId: "section",
@@ -147,6 +147,7 @@ describe("schema-2 career information", () => {
     }));
     const envelope = {
       format: "verso.workspace",
+      template: "yabuki-reference@2.0.0",
       schemaVersion: 2,
       workspaceId: "workspace",
       exportedAt: "2026-11-02T12:00:00.000Z",
@@ -182,6 +183,7 @@ describe("schema-2 career information", () => {
   it("retains malformed recovery values but rejects unknown envelopes", () => {
     const envelope = {
       format: "verso.recovery",
+      template: "yabuki-reference@2.0.0",
       schemaVersion: 1,
       exportedAt: "2026-11-02T12:00:00.000Z",
       sourceWorkspaceId: "source",
@@ -293,7 +295,7 @@ describe("shared custom-section icons", () => {
       {
         id: "starter",
         name: "Research",
-        template: "yabuki-reference@1.0.3",
+        template: "yabuki-reference@2.0.0",
         summaryIncluded: false,
         sections: [
           {

@@ -39,9 +39,13 @@ export async function inspectPdf(base64: string) {
       pages.push({
         width,
         height,
+        // PDF.js marks word gaps with its own space items and line ends with
+        // hasEOL; joining items with spaces would split words drawn per letter.
         text: text.items
-          .flatMap((item) => ("str" in item ? [item.str] : []))
-          .join(" "),
+          .flatMap((item) =>
+            "str" in item ? [item.str + (item.hasEOL ? "\n" : "")] : [],
+          )
+          .join(""),
         urls: (await page.getAnnotations()).flatMap((item) =>
           item.url ? [item.url as string] : [],
         ),

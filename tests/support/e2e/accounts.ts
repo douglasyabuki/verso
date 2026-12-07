@@ -28,7 +28,11 @@ let clientIp = 0;
  * Each signed-in context gets its own client IP: Better Auth rate-limits per IP and
  * only resets after a quiet window, so one shared localhost bucket would otherwise
  * exhaust across the whole suite. Next.js keeps a client-supplied X-Forwarded-For. */
-async function signIn(context: BrowserContext, userId = randomUUID()) {
+async function signIn(
+  context: BrowserContext,
+  userId = randomUUID(),
+  origin = accountsTestEnv.BETTER_AUTH_URL,
+) {
   clientIp += 1;
   await context.setExtraHTTPHeaders({
     "x-forwarded-for": `10.${(process.pid >> 8) & 255}.${process.pid & 255}.${clientIp % 250}`,
@@ -52,7 +56,7 @@ async function signIn(context: BrowserContext, userId = randomUUID()) {
     {
       name: "better-auth.session_token",
       value: encodeURIComponent(`${token}.${signature}`),
-      url: accountsTestEnv.BETTER_AUTH_URL,
+      url: origin,
       httpOnly: true,
       sameSite: "Lax",
     },
@@ -66,6 +70,22 @@ async function revision(userId: string): Promise<number | undefined> {
     [userId],
   );
   return result.rows[0]?.revision;
+}
+
+export async function latestUrl(userId: string) {
+  const result = await database.query<{ token: string }>(
+    `SELECT token FROM public_link WHERE "userId" = $1`,
+    [userId],
+  );
+  return `/pdf/${result.rows[0].token}`;
+}
+
+export async function releaseCount(userId: string) {
+  const result = await database.query<{ count: string }>(
+    `SELECT count(*) FROM public_release WHERE "userId" = $1`,
+    [userId],
+  );
+  return Number(result.rows[0].count);
 }
 
 function status(page: Page, text: string | RegExp) {

@@ -13,7 +13,23 @@ export type DraftConflict = {
   revision: number;
   /** True when a replacement or rollback started a new generation since the draft opened. */
   replaced: boolean;
+  wordingLanguage?: { from: string; to: string };
 };
+
+/** Read the destination tag for recovery tied to a resume's Wording scope.
+ * @param head Current workspace.
+ * @param scope Draft scope.
+ * @returns {string | undefined} Tag of the destination resume, when it exists.
+ * @example recoveryWordingLanguage(head, "resume-wording/application")
+ */
+export function recoveryWordingLanguage(
+  head: CommittedHead,
+  scope: string,
+): string | undefined {
+  if (!scope.startsWith("resume-wording/")) return undefined;
+  const id = scope.slice("resume-wording/".length);
+  return head.document.resumes.find((resume) => resume.id === id)?.language;
+}
 
 /** Detect whether committed content moved underneath a draft's scope baseline.
  * Only the draft's own scope is compared, so unrelated changes never conflict.
@@ -29,12 +45,19 @@ export function draftConflict(
 ): DraftConflict | null {
   const saved = readScope(head.document, draft.scope);
   const replaced = head.generation !== draft.generation;
-  if (!replaced && sameScope(saved, draft.baseline)) return null;
+  const tag = recoveryWordingLanguage(head, draft.scope);
+  const wordingLanguage =
+    tag && draft.wordingLanguage && tag !== draft.wordingLanguage
+      ? { from: draft.wordingLanguage, to: tag }
+      : undefined;
+  if (!replaced && !wordingLanguage && sameScope(saved, draft.baseline))
+    return null;
   return {
     scope: draft.scope,
     saved,
     draft: draft.values,
     revision: head.revision,
     replaced,
+    ...(wordingLanguage ? { wordingLanguage } : {}),
   };
 }

@@ -20,6 +20,7 @@ export default defineConfig([
     ".npm-cache/**",
     ".cache/**",
     "public/compiler/**",
+    "public/renderer/**",
     "temp/**",
     "output/**",
     ".next/**",

@@ -143,6 +143,7 @@ export const saveRequestSchema = z.strictObject({
   draftVersion: z.number().int().positive().optional(),
   fingerprint: z.string().max(MAX_BODY_BYTES),
   baselineRevision: revision.optional(),
+  automaticResumeId: opaqueId.optional(),
   knownRevision: revision,
 });
 

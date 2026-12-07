@@ -9,6 +9,7 @@ import {
   RefreshCw,
   SunMoon,
 } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 
 import { BrandLockup, BrandMark } from "@/components/brand/brand";
@@ -17,7 +18,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { workspaceBasePath } from "@/lib/career/navigation";
 
 import { LanguageFolder } from "./language-folder";
-import { CareerRecord, frontendResume, ResumeSheet } from "./resume-example";
+import { CareerRecord } from "./resume-example";
 import { TailoringIllustration } from "./tailoring-illustration";
 
 const actionSize =
@@ -207,7 +208,15 @@ function Workflow() {
                   <RefreshCw className="size-3.5" /> Refresh
                 </span>
               </div>
-              <ResumeSheet resume={frontendResume} variant="preview" />
+              {/* The verified English PDF from the Content languages examples. */}
+              <Image
+                src="/welcome/resume-en-US.png"
+                alt=""
+                width={640}
+                height={397}
+                sizes="244px"
+                className="mx-auto mt-4 h-auto w-[min(76%,244px)] border border-(--paper-rule) bg-(--paper) shadow-(--welcome-shadow)"
+              />
             </div>
           </li>
         </ol>
@@ -230,8 +239,10 @@ function Languages() {
             Write for the role, in its language.
           </h2>
           <p className={sectionText}>
-            PDF output is verified for English and Brazilian Portuguese. Each
-            resume uses one language, with wording you write and maintain.
+            Each resume uses one language, with wording you write and maintain.
+            Add any language tag. PDFs are tested in English, Portuguese,
+            Spanish, French, Russian, Arabic, Chinese, Japanese, and Korean,
+            including right-to-left pages and mixed scripts.
           </p>
         </div>
         <LanguageFolder />

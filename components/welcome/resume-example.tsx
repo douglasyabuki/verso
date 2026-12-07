@@ -180,41 +180,14 @@ export function CareerRecord({
   );
 }
 
-export function ResumeSheet({
-  resume,
-  variant,
-}: {
-  resume: ResumeExample;
-  variant: "demo" | "preview";
-}) {
-  const isDemo = variant === "demo";
-
+export function ResumeSheet({ resume }: { resume: ResumeExample }) {
   return (
     <div
-      className={cn(
-        "min-w-0 border border-[color:var(--document-edge,var(--paper-rule))] bg-[var(--document-surface,var(--paper))] text-[0.6875rem]/[1.36] text-[color:var(--paper-ink)] shadow-(--welcome-shadow)",
-        variant === "preview" && "mx-auto mt-4 w-[min(76%,244px)]",
-        // The shared grid cell lets wrapped text exceed the A4 minimum height.
-        isDemo &&
-          "grid origin-top grid-cols-1 opacity-[var(--document-opacity,0.65)] before:col-start-1 before:row-start-1 before:aspect-[210/297] before:w-full motion-safe:animate-welcome-paper motion-safe:transition-[color,background-color,border-color,opacity] motion-safe:delay-[var(--document-delay,0ms)] motion-safe:duration-230 motion-safe:ease-welcome max-[361px]:text-[0.65625rem]/[1.3]",
-      )}
+      className="grid min-w-0 origin-top grid-cols-1 border border-[color:var(--document-edge,var(--paper-rule))] bg-[var(--document-surface,var(--paper))] text-[0.6875rem]/[1.36] text-[color:var(--paper-ink)] opacity-[var(--document-opacity,0.65)] shadow-(--welcome-shadow) before:col-start-1 before:row-start-1 before:aspect-[210/297] before:w-full motion-safe:animate-welcome-paper motion-safe:transition-[color,background-color,border-color,opacity] motion-safe:delay-[var(--document-delay,0ms)] motion-safe:duration-230 motion-safe:ease-welcome max-[361px]:text-[0.65625rem]/[1.3]"
       lang={resume.language}
     >
-      <div
-        className={cn(
-          "min-w-0 px-[clamp(9px,1.05vw,16px)] pt-[13px] pb-[18px]",
-          isDemo &&
-            "col-start-1 row-start-1 wrap-anywhere max-[361px]:px-[7px] max-[361px]:pt-[9px] max-[361px]:pb-3",
-        )}
-      >
-        <div
-          className={cn(
-            "mb-[13px] text-(--paper-muted)",
-            isDemo &&
-              "relative before:absolute before:inset-y-0 before:-start-[5px] before:w-0.5 before:bg-[var(--document-indicator,transparent)] motion-safe:before:transition-colors motion-safe:before:delay-[var(--document-delay,0ms)] motion-safe:before:duration-230 motion-safe:before:ease-welcome max-[361px]:mb-2",
-          )}
-          data-paper-heading={isDemo || undefined}
-        >
+      <div className="col-start-1 row-start-1 min-w-0 px-[clamp(9px,1.05vw,16px)] pt-[13px] pb-[18px] wrap-anywhere max-[361px]:px-[7px] max-[361px]:pt-[9px] max-[361px]:pb-3">
+        <div className="relative mb-[13px] text-(--paper-muted) before:absolute before:inset-y-0 before:-start-[5px] before:w-0.5 before:bg-[var(--document-indicator,transparent)] motion-safe:before:transition-colors motion-safe:before:delay-[var(--document-delay,0ms)] motion-safe:before:duration-230 motion-safe:before:ease-welcome max-[361px]:mb-2">
           <p className="mb-[3px] text-[length:clamp(0.975rem,1.4vw,1.35rem)]/[1.05] font-semibold tracking-[-0.05em] text-(--paper-ink)">
             Alex Morgan
           </p>
@@ -222,10 +195,7 @@ export function ResumeSheet({
         </div>
         {resume.sections.map(({ heading, entries }, index) => (
           <div
-            className={cn(
-              "nth-[n+3]:mt-2.5",
-              isDemo && "motion-safe:animate-welcome-type",
-            )}
+            className="nth-[n+3]:mt-2.5 motion-safe:animate-welcome-type"
             key={heading}
             style={{ "--section-index": index } as CSSProperties}
           >

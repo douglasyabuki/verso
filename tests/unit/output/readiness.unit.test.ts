@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { createCareerDocument, createEntry } from "@/lib/career/model";
-import { renderCareerResume } from "@/lib/career/output";
 import { assessResumeOutput } from "@/lib/career/readiness";
 import { createResume } from "@/lib/career/resumes";
+import { renderedInput, renderedText } from "@/tests/support/output";
 
 /** Create selected custom content with independently addressable missing wording. */
 function fixture() {
@@ -32,18 +32,24 @@ function fixture() {
 describe("committed resume output readiness", () => {
   it("collects every blocker in output order with stable identities and precise repair targets", () => {
     const { document, section, entry, resume, name } = fixture();
+    // Every well-formed tag is eligible; only its wording and headings block.
+    document.languages.push({ tag: "fr-FR", active: true });
     resume.language = "fr-FR";
     const result = assessResumeOutput(document, resume.id);
     expect(result.ready).toBe(false);
     expect(result.issues.map((issue) => issue.recordId)).toEqual([
-      resume.id,
       name.id,
       section.id,
       entry.fields[0].id,
       "detail",
     ]);
-    expect(result.issues[0].target).toBeUndefined();
-    expect(result.issues.slice(1).map((issue) => issue.target)).toEqual(
+    expect(result.issues.map((issue) => issue.code)).toEqual([
+      "missing-wording",
+      "missing-heading",
+      "missing-wording",
+      "missing-wording",
+    ]);
+    expect(result.issues.map((issue) => issue.target)).toEqual(
       [name.id, section.id, entry.fields[0].id, "detail"].map((fieldId) => ({
         destination: `resume-wording/${resume.id}`,
         fieldId,
@@ -52,7 +58,7 @@ describe("committed resume output readiness", () => {
     expect(assessResumeOutput(structuredClone(document), resume.id)).toEqual(
       result,
     );
-    expect(() => renderCareerResume(document, resume.id, 1)).toThrow(
+    expect(() => renderedInput(document, resume.id)).toThrow(
       result.issues.map((issue) => issue.message).join("\n"),
     );
   });
@@ -99,10 +105,10 @@ describe("committed resume output readiness", () => {
     selection.fieldIds = [];
     selection.achievementIds = [];
     expect(assessResumeOutput(document, resume.id).ready).toBe(true);
-    expect(() => renderCareerResume(document, resume.id, 1)).not.toThrow();
+    expect(() => renderedInput(document, resume.id)).not.toThrow();
   });
 
-  it("retains built-in headings, URL-label fallback, optional empty values and archived inactive-language output", () => {
+  it("requires visible headings, keeps URL-label fallback, optional empty values and archived inactive-language output", () => {
     const { document, section, entry, resume, name } = fixture();
     section.kind = "education";
     section.icon = "graduation-cap";
@@ -117,14 +123,23 @@ describe("committed resume output readiness", () => {
       { id: "url", archived: false, label: {}, url: "https://example.com" },
     ];
     resume.selection[0].linkIds = ["url"];
+    // An empty summary shows nothing, so it needs no heading.
     resume.summaryIncluded = true;
+    expect(
+      assessResumeOutput(document, resume.id).issues.map((issue) => issue.code),
+    ).toEqual(["missing-heading"]);
+    section.heading["en-US"] = "Education";
+    resume.layout.sectionCasing = "uppercase";
     expect(assessResumeOutput(document, resume.id)).toEqual({
       ready: true,
       issues: [],
     });
-    const source = renderCareerResume(document, resume.id, 1);
-    expect(source).toContain("EDUCATION");
-    expect(source).toContain("{https://example.com}");
+    const input = renderedInput(document, resume.id);
+    expect(input.sections[0].heading).toBe("EDUCATION");
+    expect(input.sections[0].entries[0].links).toEqual([
+      { url: "https://example.com", label: "" },
+    ]);
+    const source = renderedText(document, resume.id);
     document.languages[0].active = false;
     section.archived =
       entry.archived =
@@ -132,7 +147,7 @@ describe("committed resume output readiness", () => {
       entry.links[0].archived =
         true;
     expect(assessResumeOutput(document, resume.id).ready).toBe(true);
-    expect(renderCareerResume(document, resume.id, 1)).toBe(source);
+    expect(renderedText(document, resume.id)).toBe(source);
     entry.fields[0].wording = {};
     expect(
       assessResumeOutput(document, resume.id).issues.map(
@@ -165,7 +180,7 @@ describe("committed resume output readiness", () => {
         },
       ],
     });
-    expect(() => renderCareerResume(document, "removed", 1)).toThrow(
+    expect(() => renderedInput(document, "removed")).toThrow(
       "Resume not found.",
     );
   });

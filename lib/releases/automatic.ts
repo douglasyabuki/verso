@@ -1,56 +1,47 @@
+import type { AutomaticReleaseAuthorization } from "@/types-and-constants/account";
 import type { PublicLinkSummary } from "@/types-and-constants/releases";
 
-/** Inputs for deciding whether the visible tab should publish automatically. */
-export type AutomaticReleaseInput = {
-  /** Owner storage mode; automatic release exists only for acknowledged account Saves. */
-  accountMode: boolean;
-  /** Link for the previewed resume, if any. */
+type AutomaticReleaseInput = {
   link: PublicLinkSummary | undefined;
-  /** Identity of the current committed preview output, when it matches the committed target. */
+  authorization: AutomaticReleaseAuthorization | undefined;
   output:
     { resumeId: string; generation: number; fingerprint: string } | undefined;
-  /** Committed workspace generation. */
-  generation: number;
-  /** Output keys already attempted in this tab, so failures are never replayed blindly. */
+  workspaceId: string;
   attempted: ReadonlySet<string>;
 };
 
-/** Stable key for one automatic release attempt.
- * @param linkId Public link identity.
- * @param output Committed output identity.
- * @returns {string} Key distinguishing link, generation, and fingerprint.
- * @example automaticReleaseKey(link.id, output)
+/** Identify the tab's upload attempt for one Save and its authorized output.
+ * @param authorization Original account Save authorization.
+ * @returns {string} Stable attempt key for the Save and output digest.
+ * @example automaticReleaseKey(authorization)
  */
 export function automaticReleaseKey(
-  linkId: string,
-  output: { generation: number; fingerprint: string },
+  authorization: AutomaticReleaseAuthorization,
 ): string {
-  return `${linkId}:${output.generation}:${output.fingerprint}`;
+  return JSON.stringify([
+    authorization.saveOperationId,
+    authorization.fingerprint,
+  ]);
 }
 
-/** Decide whether a committed preview should be released automatically.
- * Requires an account, an opted-in link for the same resume, a current output for
- * the committed generation, a fingerprint different from the latest release, and
- * no earlier attempt for the same output in this tab.
- * @param input Current tab state.
- * @returns {boolean} True when an automatic release should be sent now.
- * @example if (shouldReleaseAutomatically(input)) void store.release(...)
+/** Check that the current preview and opted-in link match an unattempted Save authorization.
+ * @param input Current account preview, its link, authorization, and attempted keys.
+ * @returns {boolean} Whether this tab can send an upload. The server decides whether latest changes.
+ * @example if (shouldReleaseAutomatically(input)) void release()
  */
 export function shouldReleaseAutomatically(
   input: AutomaticReleaseInput,
 ): boolean {
-  const { link, output } = input;
-  if (!input.accountMode || !link?.autoRelease || !output) return false;
-  if (output.resumeId !== link.resumeId) return false;
-  if (output.generation !== input.generation) return false;
-  const latest = link.releases.find(
-    (release) => release.id === link.latestReleaseId,
+  const { authorization, link, output } = input;
+  return Boolean(
+    authorization &&
+    output &&
+    link?.autoRelease &&
+    link.resumeId === authorization.resumeId &&
+    output.resumeId === authorization.resumeId &&
+    output.generation === authorization.generation &&
+    output.fingerprint === authorization.fingerprint &&
+    input.workspaceId === authorization.workspaceId &&
+    !input.attempted.has(automaticReleaseKey(authorization)),
   );
-  if (
-    latest &&
-    latest.generation === output.generation &&
-    latest.fingerprint === output.fingerprint
-  )
-    return false;
-  return !input.attempted.has(automaticReleaseKey(link.id, output));
 }

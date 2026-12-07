@@ -1,0 +1,78 @@
+{
+  "version": "verso-dvi-proof@1",
+  "core": {
+    "engine.mjs": {
+      "sha256": "0d328cc549a5e2a63dd0b9ad09622ca024076fb608f827692b75c421a9a1d2b1",
+      "bytes": 100300
+    },
+    "harfbuzz.wasm": {
+      "sha256": "6eeed8e1bc9ad7773038e48ff8f9e07e0ad228572c594b45e5357e9c2f7a0b2e",
+      "bytes": 444394
+    },
+    "core.bundle": {
+      "sha256": "e1c44b6011121b709ffd408789f4712f0480a0721c663c916d9669dcde26a8a5",
+      "bytes": 5100257
+    },
+    "layout.js": {
+      "sha256": "deb2d363cb26678a33da6e34bbfe5fa4834f6514a89635c04335f6394572ff7d",
+      "bytes": 88720
+    },
+    "layout.wasm": {
+      "sha256": "84134c40c1d031dc26f611b448a5c3be1b4a3cb7026c75a099c57d9da5cdbf5e",
+      "bytes": 1782913
+    },
+    "client.mjs": {
+      "sha256": "d3334762c934c0a3b4c8837017a4eb1272c1efc41edd8f465d20a7aa101cc438",
+      "bytes": 13348
+    },
+    "repertoire.mjs": {
+      "sha256": "91905e4ff1f2472c26c8607a49e338116847c4e0d3f106849e1fa194a10980d0",
+      "bytes": 5045
+    },
+    "text-worker.mjs": {
+      "sha256": "6dedaadcda3b64754674a9920b14f0d1016fd374a028e682511083b915a7846c",
+      "bytes": 2662
+    },
+    "brotli.mjs": {
+      "sha256": "7fd3ecb658c9c7e389eaf0aaf7e0adcc8ba47e043c21bdefb8c3caa83d893d35",
+      "bytes": 213246
+    }
+  },
+  "packs": {
+    "arabic": {
+      "path": "packs/arabic.font.br",
+      "sha256": "5bab25cedbd39cb01f6ef66387926db408f1b93e24bf2ccd9ffbdc2232175bdf",
+      "bytes": 19568,
+      "fontBytes": 34980,
+      "fontSha256": "780daeb10ef05d1756eef32fab535f48edcbdb2b8000635aaeef4e8f460b898f"
+    },
+    "sc": {
+      "path": "packs/sc.font.br",
+      "sha256": "1c63e5e5f606d7fa820e890e5dc0db465e0962490c000c8554e57bed31bb3ac2",
+      "bytes": 10545050,
+      "fontBytes": 24042060,
+      "fontSha256": "e2819c96a053912b1ae2859c8a005f114a4ad1717d7511697d0c4e4533bca32a"
+    },
+    "tc": {
+      "path": "packs/tc.font.br",
+      "sha256": "9dd5d21f639a26e8499589847bee048dafcc678be543f473794c2490bf1967e1",
+      "bytes": 10550798,
+      "fontBytes": 24047468,
+      "fontSha256": "ca6a1547a989765b619153e8af45815e5b0d56e35a83979ea96441d4f0e16e7d"
+    },
+    "jp": {
+      "path": "packs/jp.font.br",
+      "sha256": "ed2c57308ff6aaf766032e5a77888e6581441d166833c87d6945a4a858a123c5",
+      "bytes": 10546269,
+      "fontBytes": 24041584,
+      "fontSha256": "1eef8d447f1e85e7273fd8e3089d57e91738a9787b1c31e8015b4561699c011e"
+    },
+    "kr": {
+      "path": "packs/kr.font.br",
+      "sha256": "a11997863e6bb6152351e73f625650458ce755d3055f08d19337e1fa392be1f1",
+      "bytes": 11462733,
+      "fontBytes": 27779972,
+      "fontSha256": "2c7813675da51da55c8f9dc122ee183f5b2ede01a353c0c4bcf36257bccc4346"
+    }
+  }
+}

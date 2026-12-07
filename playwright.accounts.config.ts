@@ -37,7 +37,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "node tools/accounts-e2e-database.mjs",
+      command: "node tools/database/accounts-e2e.mjs",
       // The app inherits DATABASE_URL. Fixtures read the same URL from the
       // suite-specific variable so they cannot fall back to a local .env URL.
       wait: {

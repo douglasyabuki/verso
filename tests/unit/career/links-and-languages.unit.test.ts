@@ -9,11 +9,11 @@ import {
   readScope,
   validateDocument,
 } from "@/lib/career/model";
-import { renderCareerResume } from "@/lib/career/output";
 import { assessResumeOutput } from "@/lib/career/readiness";
 import { resumeWordingFields, resumeWordingGroups } from "@/lib/career/resumes";
 import { detailsForNewEntries } from "@/lib/career/starters";
 import { detailRowLabel, linkRowLabel } from "@/lib/career/terminology";
+import { renderedInput, renderedText } from "@/tests/support/output";
 import type {
   CareerDocument,
   CareerEntry,
@@ -62,6 +62,13 @@ function fixture(language = "en-US") {
     { id: "english-toefl", entryId: "toefl", archived: false },
   ];
   const sections = document.sections;
+  const portuguese = language === "pt-BR";
+  for (const section of sections)
+    section.heading[language] = portuguese
+      ? ({ projects: "Projetos", certifications: "Certificações" }[
+          section.kind as string
+        ] ?? "Seção")
+      : section.kind[0].toUpperCase() + section.kind.slice(1);
   sections
     .find((section) => section.kind === "projects")!
     .entries.push(project);
@@ -73,7 +80,7 @@ function fixture(language = "en-US") {
     kind: "languages",
     icon: "languages",
     name: "Languages",
-    heading: {},
+    heading: { [language]: language === "pt-BR" ? "Idiomas" : "Languages" },
     archived: false,
     entries: [english],
   });
@@ -89,7 +96,7 @@ function fixture(language = "en-US") {
     id: "resume",
     name: "Application",
     language,
-    template: "yabuki-reference@1.0.3",
+    template: "yabuki-reference@2.0.0",
     selection: [
       select("projects", project),
       select("languages", english, { evidenceIds: ["english-toefl"] }),
@@ -157,32 +164,33 @@ describe("link icons", () => {
       id: "resume",
       name: "",
       language: "en-US",
-      template: "yabuki-reference@1.0.3",
+      template: "yabuki-reference@2.0.0",
       selection: [],
       profileSelection: ["github", "site"],
       overrides: {},
       layout: { ...document.defaults, contactIcons: "on" },
     });
-    const on = renderCareerResume(validateDocument(document), "resume", 1);
-    expect(on).toContain(
-      "{\\color{icnclr}\\VersoBrand{F09B}}\\enspace \\href{https://github.com/ana}{github.com/ana}",
-    );
-    // The override wins and a blank label shows the breakable URL.
-    expect(on).toContain(
-      "{\\color{icnclr}\\faLink}\\enspace \\href{https://linkedin.com/in/ana}{https:",
-    );
-    expect(on).not.toContain("\\VersoBrand{F0E1}");
+    const on = renderedInput(validateDocument(document), "resume");
+    expect(on.settings.contactIcons).toBe("on");
+    expect(on.contacts).toEqual([
+      {
+        kind: "link",
+        text: "github.com/ana",
+        url: "https://github.com/ana",
+        icon: ["FontAwesome6Brands-Regular-400", 0xf09b],
+      },
+      // The override wins: the generic link icon, and a blank label shows the URL.
+      { kind: "link", text: "", url: "https://linkedin.com/in/ana" },
+    ]);
     document.resumes[0].layout.contactIcons = "off";
-    const off = renderCareerResume(document, "resume", 1);
-    expect(off).not.toContain("VersoBrand{F09B}");
-    expect(off).not.toContain("\\faLink");
+    expect(renderedInput(document, "resume").settings.contactIcons).toBe("off");
   });
 });
 
 describe("internal names", () => {
   it("label editor rows without reaching the PDF", () => {
     const { document } = fixture();
-    const output = renderCareerResume(document, "resume", 1);
+    const output = renderedText(document, "resume");
     expect(output).not.toContain("Demo link for product roles");
     expect(output).not.toContain("Pitch");
     expect(output).toContain("A small writing tool.");
@@ -225,13 +233,13 @@ describe("internal names", () => {
 
   it("renaming keeps identities, selections, and rendered output", () => {
     const { document, project } = fixture();
-    const before = renderCareerResume(document, "resume", 1);
+    const before = renderedText(document, "resume");
     const renamed = applyScope(document, `entry/${project.id}`, {
       ...project,
       achievements: [{ ...project.achievements[0], name: "Renamed" }],
       links: [{ ...project.links[0], name: undefined }],
     });
-    expect(renderCareerResume(renamed, "resume", 1)).toBe(before);
+    expect(renderedText(renamed, "resume")).toBe(before);
     expect(renamed.resumes[0].selection).toEqual(document.resumes[0].selection);
   });
 });
@@ -253,17 +261,15 @@ describe("Website and entry-link duplicates", () => {
     if (!linkSelected) selection.linkIds = [];
     if (!websiteSelected)
       selection.fieldIds = selection.fieldIds.filter((id) => id !== website);
-    return renderCareerResume(validateDocument(next), "resume", 1);
+    return renderedText(validateDocument(next), "resume");
   };
   const hrefs = (source: string) =>
-    source
-      .match(/\\href\{[^}]*\}/g)
-      ?.map((value) => value.slice(6, -1).replace(/\\([#%&_])/g, "$1")) ?? [];
+    [...source.matchAll(/"url":"([^"]*)"/g)].map((match) => match[1]);
 
   it("renders a shared destination once with its label", () => {
     const source = render("https://EXAMPLE.com/project", true);
     expect(hrefs(source)).toEqual(["https://EXAMPLE.com/project"]);
-    expect(source).toContain("{Live demo}");
+    expect(source).toContain('"label":"Live demo"');
   });
 
   it("renders whichever one is selected", () => {
@@ -291,10 +297,19 @@ describe("Website and entry-link duplicates", () => {
 describe("spoken languages and attached tests", () => {
   it("renders the language, proficiency, and attached result beneath it", () => {
     const { document } = fixture();
-    const source = renderCareerResume(document, "resume", 1);
-    expect(source).toMatch(/\\section\{Languages\}/i);
-    expect(source).toContain("\\noindent \\textbf{English} · Advanced\\par");
-    expect(source).toContain("{\\small TOEFL iBT · ETS · 110/120}");
+    const input = renderedInput(document, "resume");
+    const languages = input.sections.find((section) => section.compact)!;
+    expect(languages.heading.toLowerCase()).toBe("languages");
+    expect(languages.entries[0]).toMatchObject({
+      lead: "English",
+      details: [{ text: "Advanced" }],
+    });
+    const notes = (resume: ReturnType<typeof renderedInput>) =>
+      resume.sections
+        .flatMap((section) => section.entries)
+        .flatMap((entry) => entry.notes ?? [])
+        .map((note) => note.map((run) => run.text).join(" · "));
+    expect(notes(input)).toEqual(["TOEFL iBT · ETS · 110/120"]);
   });
 
   it("renders a language without proficiency or a test, and a test without a URL", () => {
@@ -305,16 +320,19 @@ describe("spoken languages and attached tests", () => {
       .find((item) => item.id === english.id)!;
     entry.fields[1].wording["en-US"] = "";
     next.resumes[0].selection[1].evidenceIds = [];
-    const source = renderCareerResume(validateDocument(next), "resume", 1);
-    expect(source).toContain("\\noindent \\textbf{English}\\par");
-    expect(source).not.toContain("TOEFL");
+    const input = renderedInput(validateDocument(next), "resume");
+    const languages = input.sections.find((section) => section.compact)!;
+    expect(languages.entries[0]).toEqual({ lead: "English" });
+    expect(JSON.stringify(input)).not.toContain("TOEFL");
   });
 
   it("uses Portuguese headings and wording on Portuguese resumes", () => {
     const { document } = fixture("pt-BR");
-    expect(renderCareerResume(document, "resume", 1)).toMatch(
-      /\\section\{Idiomas\}/i,
-    );
+    expect(
+      renderedInput(document, "resume").sections.map((section) =>
+        section.heading.toLowerCase(),
+      ),
+    ).toContain("idiomas");
   });
 
   it("keeps Languages and Certifications selections independent", () => {
@@ -336,10 +354,21 @@ describe("spoken languages and attached tests", () => {
       profileSelection: [],
       summaryIncluded: false,
     });
-    const source = renderCareerResume(next, "resume", 1);
-    expect(source).toMatch(/\\section\{Certifications\}/i);
-    expect(source).toContain("\\subsection{TOEFL iBT}");
-    expect(source).toContain("{\\small TOEFL iBT · ETS · 110/120}");
+    const notes = (resume: ReturnType<typeof renderedInput>) =>
+      resume.sections
+        .flatMap((section) => section.entries)
+        .flatMap((entry) => entry.notes ?? [])
+        .map((note) => note.map((run) => run.text).join(" · "));
+    const titles = (resume: ReturnType<typeof renderedInput>) =>
+      resume.sections.flatMap((section) =>
+        section.entries.map((entry) => entry.title),
+      );
+    const input = renderedInput(next, "resume");
+    expect(
+      input.sections.map((section) => section.heading.toLowerCase()),
+    ).toContain("certifications");
+    expect(titles(input)).toContain("TOEFL iBT");
+    expect(notes(input)).toEqual(["TOEFL iBT · ETS · 110/120"]);
     // Removing it from Languages leaves the Certifications selection untouched.
     const withoutEvidence = applyScope(next, "resume-content/resume", {
       selection: next.resumes[0].selection.map((item) =>
@@ -348,9 +377,9 @@ describe("spoken languages and attached tests", () => {
       profileSelection: [],
       summaryIncluded: false,
     });
-    const other = renderCareerResume(withoutEvidence, "resume", 1);
-    expect(other).toContain("\\subsection{TOEFL iBT}");
-    expect(other).not.toContain("{\\small TOEFL");
+    const other = renderedInput(withoutEvidence, "resume");
+    expect(titles(other)).toContain("TOEFL iBT");
+    expect(notes(other)).toEqual([]);
   });
 
   it("reaches every resume after one shared edit", () => {
@@ -361,7 +390,7 @@ describe("spoken languages and attached tests", () => {
         field.key === "score" ? { ...field, fact: "112/120" } : field,
       ),
     });
-    expect(renderCareerResume(edited, "resume", 1)).toContain("112/120");
+    expect(renderedText(edited, "resume")).toContain("112/120");
   });
 
   it("blocks output when the attached test has no name in the resume language", () => {
@@ -409,7 +438,7 @@ describe("spoken languages and attached tests", () => {
       evidence: [{ ...english.evidence![0], archived: true }],
     });
     // Existing selections keep rendering.
-    expect(renderCareerResume(detached, "resume", 1)).toContain("TOEFL iBT");
+    expect(renderedText(detached, "resume")).toContain("TOEFL iBT");
     const cleared = applyScope(detached, "resume-content/resume", {
       selection: detached.resumes[0].selection.map((item) => ({
         ...item,
@@ -544,6 +573,7 @@ describe("compatibility", () => {
     });
     const source = JSON.stringify({
       format: "verso.workspace",
+      template: "yabuki-reference@2.0.0",
       schemaVersion: 2,
       exportedAt: new Date(0).toISOString(),
       workspaceId: "workspace",

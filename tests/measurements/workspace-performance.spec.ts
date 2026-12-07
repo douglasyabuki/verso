@@ -69,7 +69,7 @@ for (const cpuRate of [1, 4])
                 id: `resume-${i}`,
                 name: `Resume ${i}`,
                 language: "en-US",
-                template: "yabuki-reference@1.0.3" as const,
+                template: "yabuki-reference@2.0.0" as const,
                 selection: [],
                 overrides: {},
                 layout: { ...document.defaults },
@@ -146,6 +146,7 @@ for (const cpuRate of [1, 4])
               }
               const json = JSON.stringify({
                 format: "verso.workspace",
+                template: "yabuki-reference@2.0.0",
                 schemaVersion: 2,
                 exportedAt: new Date().toISOString(),
                 workspaceId: "measurement",
@@ -320,6 +321,7 @@ for (const cpuRate of [1, 4])
               [
                 JSON.stringify({
                   format: "verso.workspace",
+                  template: "yabuki-reference@2.0.0",
                   schemaVersion: 2,
                   exportedAt: new Date().toISOString(),
                   workspaceId: head.workspaceId,
@@ -426,6 +428,7 @@ for (const cpuRate of [1, 4])
             "pt-BR": "Ana Silva",
           };
           const section = document.sections[0];
+          section.heading = { "en-US": "Experience", "pt-BR": "Experiência" };
           for (let i = 0; i < 12; i++) {
             const entry = api.createEntry("experience");
             entry.fields[0].wording = {
@@ -449,7 +452,7 @@ for (const cpuRate of [1, 4])
             id: `resume-${i}`,
             name: "Measured application",
             language,
-            template: "yabuki-reference@1.0.3",
+            template: "yabuki-reference@2.0.0",
             selection: [
               {
                 sectionId: section.id,
@@ -473,31 +476,43 @@ for (const cpuRate of [1, 4])
             compilationMs: number;
           } | null = null;
           for (let i = 0; i < 6; i++) {
-            const compiler = new api.BrowserCompiler({
-              assetBase: "/compiler/",
+            const compiler = new api.RendererCompiler({
+              initializationTimeoutMs: 120_000,
+              compilationTimeoutMs: 30_000,
             });
+            const source = (id: string, revision: number) => {
+              const resolved = api.resolveResumeOutput(document, id, revision);
+              return JSON.stringify({
+                input: resolved.input,
+                packs: resolved.packs,
+              });
+            };
             try {
               const resume = document.resumes[i % 2];
-              const result = await compiler.compile({
-                source: api.renderCareerResume(document, resume.id, 0),
+              // The first compile includes starting the renderer.
+              const started = performance.now();
+              await compiler.compile({
+                source: source(resume.id, 0),
                 snapshotId: `cold-${i}`,
                 locale: resume.language,
               });
+              const total = performance.now() - started;
               if (i === 0)
                 firstInitialization = {
-                  initializationMs: result.initializationMs,
-                  compilationMs: result.compilationMs,
+                  initializationMs: total,
+                  compilationMs: 0,
                 };
-              else cold.push(result.initializationMs + result.compilationMs);
+              else cold.push(total);
               if (i === 5)
                 for (let j = 0; j < 10; j++) {
                   const active = document.resumes[j % 2];
-                  const result = await compiler.compile({
-                    source: api.renderCareerResume(document, active.id, j + 1),
+                  const begin = performance.now();
+                  await compiler.compile({
+                    source: source(active.id, j + 1),
                     snapshotId: `warm-${j}`,
                     locale: active.language,
                   });
-                  warm.push(result.compilationMs);
+                  warm.push(performance.now() - begin);
                 }
             } finally {
               compiler.close();

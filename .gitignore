@@ -57,6 +57,7 @@ temp
 /public/compiler/
 /public/compiler.tmp/
 /public/compiler.old/
+/public/renderer/
 
 # Generated Prisma client
 /lib/generated/

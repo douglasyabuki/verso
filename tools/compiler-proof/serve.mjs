@@ -1,3 +1,10 @@
+/** Serve the independent SwiftLaTeX compiler proof page on loopback.
+ *
+ * Usage: node tools/compiler-proof/serve.mjs (npm run compiler:proof)
+ *
+ * Serves index.html, proof.mjs, and compiler.mjs from this folder with the assets
+ * and optional private reference inputs that `npm run compiler:prepare` writes to
+ * .cache/compiler-proof/. COMPILER_PROOF_PORT overrides port 3199. Writes nothing. */
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -60,9 +67,7 @@ createServer(async (request, response) => {
   } catch {
     response
       .writeHead(404)
-      .end(
-        "Missing local asset. Run python tools/compiler-proof/prepare.py first.",
-      );
+      .end("Missing local asset. Run npm run compiler:prepare first.");
   }
 }).listen(port, "127.0.0.1", () => {
   console.log(`Compiler proof: http://127.0.0.1:${port}`);

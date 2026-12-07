@@ -13,10 +13,9 @@ import {
   sectionFieldLabel,
 } from "@/lib/career/terminology";
 import { wordingText } from "@/lib/career/wording";
-import {
-  CAREER_OUTPUT_CAPABILITIES,
-  type CareerDocument,
-  type CareerResume,
+import type {
+  CareerDocument,
+  CareerResume,
 } from "@/types-and-constants/career";
 import type { SectionIconId } from "@/types-and-constants/section-icons";
 
@@ -184,21 +183,15 @@ function evidenceRows(
 }
 
 /** Resolve the default labels that contribute effective values to the comparison.
- * @param document Saved workspace, including link URLs and section metadata.
- * @param language Resume language for template heading defaults.
- * @returns {Map<string, string>} Fallback display text keyed by section or link ID.
- * @example wordingDefaults(document, "pt-BR").get(section.id)
+ * @param document Saved workspace with link destinations.
+ * @returns {Map<string, string>} Fallback link labels keyed by link ID.
+ * @example wordingDefaults(document).get(link.id)
  */
-function wordingDefaults(
-  document: CareerDocument,
-  language: string,
-): Map<string, string> {
-  const headings = CAREER_OUTPUT_CAPABILITIES[language]?.labels;
+function wordingDefaults(document: CareerDocument): Map<string, string> {
   const defaults = new Map(
     document.profile.links.map((link) => [link.id, link.url]),
   );
   for (const section of document.sections) {
-    defaults.set(section.id, headings?.[section.kind] ?? "");
     for (const entry of section.entries)
       for (const link of entry.links) defaults.set(link.id, link.url);
   }
@@ -223,7 +216,7 @@ export function buildResumeComparison(
       selections: new Map(
         effective.selection.map((item) => [item.sectionId, item]),
       ),
-      defaults: wordingDefaults(document, resume.language),
+      defaults: wordingDefaults(document),
       fields: resumeWordingFields(document, resume.language),
     };
   });
@@ -481,7 +474,13 @@ export function compareWording(
 ): Pair<WordingPart[]> | undefined {
   if (values.some((value) => !value || value.length > 4096) || !Intl.Segmenter)
     return undefined;
-  const segmenter = new Intl.Segmenter(language, { granularity: "word" });
+  let segmenter: Intl.Segmenter;
+  try {
+    segmenter = new Intl.Segmenter(language, { granularity: "word" });
+  } catch {
+    // Private-use and grandfathered tags are not Intl locales.
+    segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+  }
   const [left, right] = mapPair(values, (value) =>
     Array.from(segmenter.segment(value), ({ segment }) => segment),
   );
