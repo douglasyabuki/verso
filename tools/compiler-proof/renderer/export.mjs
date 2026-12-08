@@ -342,6 +342,15 @@ export async function exportPdf(dvi, job, diagnostics = false) {
                 size,
                 colors.at(-1),
               );
+          if (atom.link !== undefined)
+            links.push({
+              link: atom.link,
+              y,
+              x0: left,
+              x1: left + extent,
+              y0: y + shaped.bottom * size,
+              y1: y + shaped.top * size,
+            });
           continue;
         }
         const placed = {

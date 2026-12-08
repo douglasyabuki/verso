@@ -95,8 +95,8 @@ export class DocumentJob {
     return entry.id;
   }
 
-  /** Register one decorative glyph. */
-  icon(name, codePoint) {
+  /** Register one decorative glyph with an optional PDF link. */
+  icon(name, codePoint, link) {
     const text = String.fromCodePoint(codePoint);
     const id = this.atoms.length;
     const atom = {
@@ -105,6 +105,7 @@ export class DocumentJob {
       end: text.length,
       script: name,
       icon: name,
+      link,
       rtl: false,
       // Contact rows and list labels set icons in the page direction.
       reversed: false,

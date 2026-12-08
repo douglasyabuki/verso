@@ -18,7 +18,10 @@ resumes, customize each resume, and generate PDFs in the browser.
   Instagram, LinkedIn, Medium, TikTok, X (Twitter), and YouTube, or you can choose
   one. Entry links print as clickable labels beneath their entry. When an entry's
   saved **Website** and a selected entry link lead to the same address, the
-  labeled link prints once.
+  labeled link prints once. In a resume's **Layout → Header & contacts**, enable
+  **Link phone to WhatsApp** to make the displayed phone number and its WhatsApp
+  icon open a chat. Include the country code in the Profile phone number.
+  Turning off **Contact icons** keeps the number clickable.
 - An optional **Languages** section (Career details › Add section) for spoken
   languages with optional proficiency. **Add test or certificate** attaches a
   certification or creates one, such as a TOEFL result. Certifications have an

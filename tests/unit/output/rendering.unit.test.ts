@@ -69,6 +69,66 @@ const fingerprint = async (document: CareerDocument, revision: number) => {
   return outputFingerprint(resolved.input!, resolved.packs, rendererLock);
 };
 
+it.each([
+  ["+1 (202) 555-0147", "12025550147"],
+  ["55 11.91234-5678", "5511912345678"],
+  ["12025550147", "12025550147"],
+])("links the formatted phone %s to WhatsApp", (phone, digits) => {
+  const document = outputFixture();
+  const field = document.profile.fields.find((field) => field.key === "phone")!;
+  field.fact = phone;
+  const [resume] = document.resumes;
+  resume.profileSelection = [field.id];
+  resume.layout.phoneWhatsApp = "on";
+  expect(renderedInput(document, resume.id).contacts).toEqual([
+    {
+      kind: "phone",
+      text: phone,
+      url: `https://api.whatsapp.com/send?phone=${digits}`,
+      icon: ["FontAwesome6Brands-Regular-400", 0xf232],
+    },
+  ]);
+});
+
+it.each([
+  "+1 (202) 555-0147 ext. 2",
+  "+1 (202) 555-0147&text=hello",
+  "0012025550147",
+  "+",
+  "1234567890123456",
+])("keeps %s as a regular phone contact", (phone) => {
+  const document = outputFixture();
+  const field = document.profile.fields.find((field) => field.key === "phone")!;
+  field.fact = phone;
+  const [resume] = document.resumes;
+  resume.profileSelection = [field.id];
+  resume.layout.phoneWhatsApp = "on";
+  expect(renderedInput(document, resume.id).contacts).toEqual([
+    { kind: "phone", text: phone },
+  ]);
+});
+
+it("defaults to regular phone output and links only selected, nonempty phones", async () => {
+  const document = outputFixture();
+  const field = document.profile.fields.find((field) => field.key === "phone")!;
+  field.fact = "+1 (202) 555-0147";
+  const [resume] = document.resumes;
+  resume.profileSelection = [field.id];
+  const original = await fingerprint(document, 1);
+  expect(renderedInput(document, resume.id).contacts).toEqual([
+    { kind: "phone", text: field.fact },
+  ]);
+  resume.layout.phoneWhatsApp = "off";
+  expect(await fingerprint(document, 1)).toBe(original);
+  resume.layout.phoneWhatsApp = "on";
+  expect(await fingerprint(document, 1)).not.toBe(original);
+  resume.profileSelection = [];
+  expect(renderedInput(document, resume.id).contacts).toEqual([]);
+  resume.profileSelection = [field.id];
+  field.fact = "";
+  expect(renderedInput(document, resume.id).contacts).toEqual([]);
+});
+
 it("selected archived content and inactive language retain exactly the same output", () => {
   const document = outputFixture();
   const source = renderedText(document, "resume");

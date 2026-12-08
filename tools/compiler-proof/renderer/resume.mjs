@@ -173,13 +173,19 @@ export function buildResume(resume, facesFor, iconFace) {
     }
   }
   const contacts = resume.contacts.map((item) => {
+    const phoneUrl =
+      item.kind === "phone" && item.url ? validLink(item.url) : undefined;
     const icon =
       resume.settings.contactIcons === "on"
-        ? command`{\color{icnclr}${job.icon(...(item.icon ?? icons[item.kind]))}}\enspace `
+        ? command`{\color{icnclr}${job.icon(...(item.icon ?? icons[item.kind]), phoneUrl ? job.link(phoneUrl) : undefined)}}\enspace `
         : "";
-    const value = item.url
-      ? link({ url: item.url, label: item.text })
-      : text(item.text, { direction: item.kind === "place" ? "auto" : "ltr" });
+    const value = phoneUrl
+      ? text(item.text, { url: phoneUrl, direction: "ltr" })
+      : item.url
+        ? link({ url: item.url, label: item.text })
+        : text(item.text, {
+            direction: item.kind === "place" ? "auto" : "ltr",
+          });
     return icon + value;
   });
   const { layout = {} } = resume;
