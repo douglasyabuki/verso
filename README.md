@@ -216,21 +216,24 @@ third-party notices must remain available with the served compiler assets; see
 
 ## Development commands
 
-| Command                         | Purpose                                                  |
-| ------------------------------- | -------------------------------------------------------- |
-| `npm run format:check`          | Check formatting                                         |
-| `npm run lint`                  | ESLint and import ordering                               |
-| `npm run typecheck`             | Generate Prisma/Next route types and check TypeScript    |
-| `npm run build` / `npm start`   | Build and serve production output                        |
-| `npm run test:unit`             | Vitest Node domain and validation tests                  |
-| `npm run test:db`               | Account/API tests against isolated PGlite                |
-| `npm run test:browser`          | Real Chromium component and IndexedDB tests              |
-| `npm run test:e2e`              | Core production guest flows in Chromium                  |
-| `npm run test:e2e:accounts`     | Core isolated account flows in Chromium                  |
-| `npm run test:e2e:all`          | Guest flows in Chromium, Firefox, and WebKit             |
-| `npm run test:e2e:accounts:all` | Account flows in Chromium, Firefox, and WebKit           |
-| `npm test`                      | Run unit, database, browser, guest E2E, then account E2E |
-| `npm run test:measure`          | Separate production performance measurements             |
+| Command                           | Purpose                                                  |
+| --------------------------------- | -------------------------------------------------------- |
+| `npm run format:check`            | Check formatting                                         |
+| `npm run lint`                    | ESLint and import ordering                               |
+| `npm run typecheck`               | Generate Prisma/Next route types and check TypeScript    |
+| `npm run build` / `npm start`     | Build and serve production output                        |
+| `npm run test:unit`               | Vitest Node domain and validation tests                  |
+| `npm run test:db`                 | Account/API tests against isolated PGlite                |
+| `npm run test:browser`            | Real Chromium component and IndexedDB tests              |
+| `npm run test:vitest`             | Unit, database, and browser tests in one run             |
+| `npm run test:related -- <files>` | Vitest tests whose imports reach the given source files  |
+| `npm run test:changed`            | Vitest tests affected by uncommitted changes             |
+| `npm run test:e2e`                | Core production guest flows in Chromium                  |
+| `npm run test:e2e:accounts`       | Core isolated account flows in Chromium                  |
+| `npm run test:e2e:all`            | Guest flows in Chromium, Firefox, and WebKit             |
+| `npm run test:e2e:accounts:all`   | Account flows in Chromium, Firefox, and WebKit           |
+| `npm test`                        | Run unit, database, browser, guest E2E, then account E2E |
+| `npm run test:measure`            | Separate production performance measurements             |
 
 Before browser tests, install the pinned engines into the shared test-browser path:
 
