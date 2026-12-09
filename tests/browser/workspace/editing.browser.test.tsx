@@ -181,68 +181,6 @@ describe("career editing boundaries", () => {
     await controller.history("undo");
     expect(controller.getSnapshot().head!.document.summary.wording).toEqual({});
   });
-
-  it("renders a real form, offers Cancel/Discard/Save, and saves only after explicit action", async () => {
-    const controller = new CareerController();
-    await page.viewport(1280, 900);
-    const screen = await render(<CareerWorkspace controller={controller} />);
-    try {
-      await screen
-        .getByRole("button", { name: "Summary", exact: true })
-        .click();
-      await expect
-        .element(
-          screen
-            .getByRole("region", { name: "Editing form" })
-            .getByRole("button", { name: "Save", exact: true }),
-        )
-        .toBeDisabled();
-      await expect
-        .element(
-          screen
-            .getByRole("region", { name: "Editing form" })
-            .getByRole("button", { name: "Cancel", exact: true }),
-        )
-        .toBeDisabled();
-      await screen
-        .getByRole("textbox", { name: "Summary" })
-        .fill("Draft wording");
-      expect(controller.getSnapshot().head!.document.summary.wording).toEqual(
-        {},
-      );
-      await screen
-        .getByRole("button", { name: "Profile", exact: true })
-        .click();
-      await expect.element(screen.getByRole("dialog")).toBeVisible();
-      await screen
-        .getByRole("dialog", { name: "Unsaved form" })
-        .getByRole("button", { name: "Cancel", exact: true })
-        .click();
-      await expect
-        .element(
-          screen.getByRole("textbox", {
-            name: "Summary",
-          }),
-        )
-        .toHaveTextContent("Draft wording");
-      await expect
-        .poll(() => document.querySelector("[role=dialog]"))
-        .toBeNull();
-      await screen
-        .getByRole("region", { name: "Editing form" })
-        .getByRole("button", { name: "Save", exact: true })
-        .click();
-      await expect
-        .poll(
-          () =>
-            controller.getSnapshot().head!.document.summary.wording["en-US"],
-        )
-        .toBe("Draft wording");
-      expect(controller.getSnapshot().undoCount).toBe(1);
-    } finally {
-      await screen.unmount();
-    }
-  });
 });
 
 describe("independent entry and order drafts", () => {

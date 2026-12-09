@@ -10,6 +10,7 @@ import {
   CareerStorage,
   openCareerStorage,
 } from "@/stores/career/persistence";
+import { deleteLocalDatabase } from "@/tests/support/browser/career";
 
 const owners: CareerStorage[] = [];
 const controllers: CareerController[] = [];
@@ -75,15 +76,6 @@ async function commitElsewhere(owner: CareerStorage, wording: string) {
   return owner.commit(id);
 }
 
-async function reset() {
-  const deletion = indexedDB.deleteDatabase("verso-local");
-  await new Promise<void>((resolve, reject) => {
-    deletion.onsuccess = () => resolve();
-    deletion.onerror = () => reject(deletion.error);
-    deletion.onblocked = () => reject(new Error("Test database still owned."));
-  });
-}
-
 afterEach(async () => {
   await cleanup();
   vi.restoreAllMocks();
@@ -95,7 +87,7 @@ afterEach(async () => {
   controllers.length = 0;
   owners.forEach((owner) => owner.close());
   owners.length = 0;
-  await reset();
+  await deleteLocalDatabase();
   window.history.replaceState(initialState, "", initialUrl);
 });
 

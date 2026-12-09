@@ -640,7 +640,8 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   expect(iconsOff.pages[0].urls).toEqual([destination]);
 });
 
-for (const language of ["en-US", "pt-BR"]) {
+// Portuguese exercises a non-default resume language; English output is covered above.
+for (const language of ["pt-BR"]) {
   test(`renders independent committed ${language} selections and custom wording in the actual PDF`, async ({
     page,
   }) => {

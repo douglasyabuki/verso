@@ -23,4 +23,17 @@ test("a deployment without account configuration stays guest-only", async ({
       .getByRole("status")
       .filter({ hasText: /^Saved locally · revision 0$/ }),
   ).toBeVisible();
+
+  // Auth pages explain the guest-only deployment and keep the guest path.
+  await page.goto("/sign-in?next=%2Fapp%2Fresumes");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Welcome back" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Accounts are not enabled on this deployment."),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Create an account" }).click();
+  await expect(page).toHaveURL(/\/sign-up\?next=%2Fapp%2Fresumes$/);
+  await page.getByRole("link", { name: "Continue as guest" }).click();
+  await expect(page).toHaveURL(/\/app\/resumes$/);
 });

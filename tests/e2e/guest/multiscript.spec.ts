@@ -8,10 +8,7 @@ import {
   installHarness,
   installPdfInspector,
 } from "@/tests/support/e2e/career-harness";
-import {
-  integrationCase,
-  integrationTags,
-} from "@/tools/compiler-proof/multiscript/app-entry";
+import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 // Every PDF here comes from the production renderer in the preview worker.
@@ -53,7 +50,9 @@ async function downloadSaved(page: Page) {
 const normalize = (value: string) =>
   value.normalize("NFC").replace(/\s+/g, " ").trim().toUpperCase();
 
-for (const tag of integrationTags) {
+// One Latin, one right-to-left, and one mixed Han/kana script cover the app path.
+// Every integration language is checked by tools/compiler-proof/multiscript/app.mjs.
+for (const tag of ["en-US", "ar-SA", "ja-JP"]) {
   test(`creates, previews, saves, and downloads a ${tag} resume`, async ({
     page,
   }) => {

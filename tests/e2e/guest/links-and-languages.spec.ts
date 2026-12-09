@@ -8,19 +8,9 @@ import {
 } from "@/tests/support/e2e/career-harness";
 import type { CareerDocument } from "@/types-and-constants/career";
 
+// One localized sample proves links, icons, and evidence reach the real PDF;
+// unit career/links-and-languages covers the per-language rules.
 const expectations = {
-  "example-resume-en-US": {
-    text: [
-      "English",
-      "Advanced",
-      "TOEFL iBT",
-      "110/120",
-      "Portuguese",
-      "Native",
-      "Live demo",
-      "Verify credential",
-    ],
-  },
   "example-resume-pt-BR": {
     text: [
       "Inglês",

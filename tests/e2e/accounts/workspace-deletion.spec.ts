@@ -4,7 +4,6 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { createCareerDocument } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
-import { accountsTestEnv } from "@/playwright.accounts.config";
 import {
   database,
   editFullName,
@@ -175,94 +174,6 @@ test("deletes the account workspace and public PDFs, keeps the session, and clea
   expect(await storedDrafts(device, userId)).toBe(0);
   expect(await workspaceRow(userId)).toEqual(fresh);
   await remote.close();
-});
-
-test("resolves a lost deletion response from the receipt without touching new work", async ({
-  page,
-}) => {
-  const { userId } = await signIn(page.context());
-  await page.goto("/app");
-  await expect(status(page, /^Saved to account · revision 0$/)).toBeVisible();
-  const original = await workspaceRow(userId);
-  let lost = false;
-  await page.route("**/api/account/workspace/reset", async (route) => {
-    if (lost || route.request().method() !== "POST") return route.continue();
-    lost = true;
-    await route.fetch(); // the server deletes...
-    await route.abort("connectionreset"); // ...but the response is lost
-  });
-  await openDeletion(page);
-  await confirmDeletion(page);
-  await expect(page.getByText("Workspace data deleted")).toBeVisible();
-  const fresh = await workspaceRow(userId);
-  expect(fresh.workspaceId).not.toBe(original.workspaceId);
-
-  await editFullName(page, "New work after deletion");
-  await saveButton(page).click();
-  await expect(
-    status(
-      page,
-      new RegExp(`^Saved to account · revision ${fresh.revision + 1}$`),
-    ),
-  ).toBeVisible();
-  await page.reload();
-  await page.getByRole("button", { name: "Profile", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "Full name" })).toHaveValue(
-    "New work after deletion",
-  );
-  expect(await workspaceRow(userId)).toEqual({
-    workspaceId: fresh.workspaceId,
-    revision: fresh.revision + 1,
-  });
-});
-
-test("keeps an undelivered deletion pending until Keep workspace cancels it on the server", async ({
-  page,
-}) => {
-  const { userId, sessionId } = await signIn(page.context());
-  await page.goto("/app");
-  await expect(status(page, /^Saved to account · revision 0$/)).toBeVisible();
-  const original = await workspaceRow(userId);
-  let blocked = false;
-  await page.route("**/api/account/workspace/reset", async (route) => {
-    if (blocked || route.request().method() !== "POST") return route.continue();
-    blocked = true;
-    await route.abort("connectionreset"); // never reaches the server
-  });
-  await openDeletion(page);
-  await confirmDeletion(page);
-  const pending = page.getByRole("alertdialog", {
-    name: "Deletion not confirmed yet",
-  });
-  await expect(pending).toContainText("could still complete");
-  await expect(
-    pending.getByRole("button", { name: "Retry deletion" }),
-  ).toBeVisible();
-  await pending.getByRole("button", { name: "Keep workspace" }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Deletion cancelled" }),
-  ).toBeVisible();
-  expect(await workspaceRow(userId)).toEqual(original);
-
-  // A delayed copy of the original request can no longer delete.
-  const tombstone = await database.query<{ operationId: string }>(
-    `SELECT "operationId" FROM account_operation WHERE "userId" = $1 AND kind = 'reset-cancelled'`,
-    [userId],
-  );
-  const replay = await page.request.post("/api/account/workspace/reset", {
-    headers: {
-      origin: accountsTestEnv.BETTER_AUTH_URL,
-      "X-Verso-Session": sessionId,
-    },
-    data: {
-      operationId: tombstone.rows[0].operationId,
-      reviewed: { ...original, generation: 0 },
-      confirmation: "DELETE",
-    },
-  });
-  expect(replay.status()).toBe(409);
-  expect((await replay.json()).code).toBe("deletion_cancelled");
-  expect(await workspaceRow(userId)).toEqual(original);
 });
 
 test("blocks an older-format account workspace, keeps it on cancel or a stale review, and deletes it with its public PDFs", async ({

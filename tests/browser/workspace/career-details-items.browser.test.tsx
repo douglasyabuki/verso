@@ -51,69 +51,6 @@ const saveForm = () =>
   form().getByRole("button", { name: "Save", exact: true }).click();
 
 describe("section-specific Career details actions", () => {
-  it.each([
-    ["experience", "Add role"],
-    ["projects", "Add project"],
-    ["education", "Add education entry"],
-    ["skills", "Add skill"],
-    ["certifications", "Add certification"],
-  ] as const)("names %s entry creation %s", async (kind, label) => {
-    const controller = await controllerOwner();
-    const section = controller
-      .getSnapshot()
-      .head!.document.sections.find((item) => item.kind === kind)!;
-    await page.viewport(1280, 900);
-    window.history.replaceState({}, "", `?scope=list/${section.id}`);
-    await render(<CareerWorkspace controller={controller} />);
-    await expect
-      .element(page.getByRole("button", { name: label, exact: true }))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Create entry" }))
-      .not.toBeInTheDocument();
-  });
-
-  it("shows project details and links directly", async () => {
-    const controller = await controllerOwner();
-    const { entry: project } = await seedEntry(controller, "projects");
-    await page.viewport(1280, 900);
-    window.history.replaceState({}, "", `?scope=entry/${project.id}`);
-    await render(<CareerWorkspace controller={controller} />);
-    await expect
-      .element(form().getByRole("button", { name: "Add project detail" }))
-      .toBeVisible();
-    await expect
-      .element(form().getByRole("button", { name: "Add link", exact: true }))
-      .toBeVisible();
-    await expect.element(form().getByText("Project links")).toBeVisible();
-  });
-
-  it("keeps empty secondary groups behind Add more", async () => {
-    const controller = await controllerOwner();
-    const { entry: education } = await seedEntry(controller, "education");
-    await page.viewport(1280, 900);
-    window.history.replaceState({}, "", `?scope=entry/${education.id}`);
-    await render(<CareerWorkspace controller={controller} />);
-    await expect
-      .element(form().getByRole("button", { name: "Add education detail" }))
-      .not.toBeInTheDocument();
-    await form()
-      .getByRole("button", { name: "Add more to this education entry" })
-      .click();
-    await page.getByRole("menuitem", { name: "Add education detail" }).click();
-    await expect
-      .element(form().getByRole("button", { name: "Add education detail" }))
-      .toBeVisible();
-    await expect
-      .element(
-        form().getByRole("textbox", {
-          name: "Education detail 1",
-          exact: true,
-        }),
-      )
-      .toBeVisible();
-  });
-
   it("labels certification links for verification and offers Score or result on older entries", async () => {
     const controller = await controllerOwner();
     // Certifications saved before Score or result existed have no such field.

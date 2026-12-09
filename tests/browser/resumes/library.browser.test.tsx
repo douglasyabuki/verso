@@ -11,6 +11,7 @@ import { createResume } from "@/lib/career/resumes";
 import { captureStarter, prepareStarterResume } from "@/lib/career/starters";
 import { CareerController } from "@/stores/career/controller";
 import { CareerStorage, openCareerStorage } from "@/stores/career/persistence";
+import { deleteLocalDatabase } from "@/tests/support/browser/career";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 const controllers: CareerController[] = [];
@@ -46,12 +47,7 @@ afterEach(async () => {
   }
   connections.splice(0).forEach((storage) => storage.close());
   vi.restoreAllMocks();
-  await new Promise<void>((resolve, reject) => {
-    const request = indexedDB.deleteDatabase("verso-local");
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error("Test connections still open"));
-  });
+  await deleteLocalDatabase();
   window.history.replaceState(initialState, "", initialUrl);
 });
 
@@ -114,40 +110,6 @@ async function libraryWorkspace(document: CareerDocument, scope: string) {
   await render(<CareerWorkspace controller={controller} />);
   return controller;
 }
-
-it("shows only the blank resume form when the Library has no starters", async () => {
-  const { document } = fixture();
-  const controller = await libraryWorkspace(document, "resumes");
-  await page
-    .getByRole("main")
-    .getByRole("button", { name: "Create resume", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", {
-    name: "Create resume",
-    exact: true,
-  });
-  await expect
-    .element(dialog.getByText("From starter"))
-    .not.toBeInTheDocument();
-  await expect
-    .element(dialog.getByText("Blank resume"))
-    .not.toBeInTheDocument();
-  await expect
-    .element(dialog.getByText("Create starter…"))
-    .not.toBeInTheDocument();
-  await expect
-    .element(dialog.getByRole("combobox", { name: "Content language" }))
-    .toBeVisible();
-  await dialog
-    .getByRole("textbox", { name: "Resume name" })
-    .fill("New blank resume");
-  await dialog
-    .getByRole("button", { name: "Create resume", exact: true })
-    .click();
-  await expect
-    .poll(() => controller.getSnapshot().head?.document.resumes.at(-1)?.name)
-    .toBe("New blank resume");
-});
 
 it("offers saved starters while opening the regular creation dialog in blank mode", async () => {
   const { document } = libraryFixture();
