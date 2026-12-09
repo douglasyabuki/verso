@@ -247,9 +247,8 @@ npx playwright install chromium firefox webkit
 
 E2E commands build fresh production servers on `127.0.0.1` ports 3100 (guest) and 3101
 (accounts). The font-only publication test builds a temporary second account app
-on port 3102 using a hash-pinned upstream font archive. Run it with outbound HTTPS
-and `VERSO_PROOF_PYTHON` pointing to Python with `fonttools==4.69.1` and
-`brotli==1.2.1`. The isolated account test database uses an OS-assigned loopback
+on port 3102 that serves the committed, hash-checked Noto Sans Arabic 2.012 pack in
+`tests/fixtures/renderer/`; it needs neither Python nor network access. The isolated account test database uses an OS-assigned loopback
 port. Tests use isolated origins and a seeded session without real OAuth credentials.
 No single E2E test may run longer than 5 minutes: a test that needs more is treated
 as a defect, not given a longer timeout. Run focused checks for the behavior being changed; documentation

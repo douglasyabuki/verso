@@ -452,13 +452,17 @@ release route and returned `413 payload_too_large`. Each attempt showed the
 exact compact PDF. If the UI rejects an upload before sending it, the test
 checks the route directly with the oversized download and release metadata.
 
-With the normal renderer prerequisites installed, set `VERSO_PROOF_PYTHON` to a
-Python environment with `fonttools==4.69.1` and `brotli==1.2.1`, then run these
-commands from the repository root. The account tests use a fresh isolated PGlite
-database and seeded Better Auth sessions.
+The alternate build serves the 2.012 pack committed in `tests/fixtures/renderer/`,
+so the test needs neither Python nor the upstream download. It rejects a fixture
+whose compressed or decoded bytes differ from the hashes above. To regenerate the
+fixture, set `VERSO_PROOF_PYTHON` to a Python environment with `fonttools==4.69.1`
+and `brotli==1.2.1` and run
+`node tools/compiler-proof/multiscript/packs.mjs arabic-2.012`.
+
+Run these commands from the repository root. The account tests use a fresh
+isolated PGlite database and seeded Better Auth sessions.
 
 ```sh
-node tools/compiler-proof/multiscript/packs.mjs arabic-2.012 .cache/arabic-2.012-proof
 npm run test:e2e -- tests/e2e/guest/content-languages.spec.ts
 npm run test:e2e:accounts -- tests/e2e/accounts/multiscript-publication.spec.ts
 ```

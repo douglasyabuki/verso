@@ -25,6 +25,8 @@ public/renderer/
 tools/compiler-proof/renderer/repertoire.json
 # Written by tools/compiler-proof/multiscript/unicode.mjs; the generator owns its bytes.
 tools/compiler-proof/renderer/linebreak-data.mjs
+# Written by tools/compiler-proof/multiscript/packs.mjs arabic-2.012; the generator owns its bytes.
+tests/fixtures/renderer/
 temp/
 output/
 !tests/**/output/

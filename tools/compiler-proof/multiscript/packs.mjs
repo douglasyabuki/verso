@@ -1,8 +1,7 @@
 /** Renderer build: the pinned pdfTeX layout engine, subset font packs, the
  * renderer asset lock, and the assets the application serves from /renderer/.
  *
- * Usage: node tools/compiler-proof/multiscript/packs.mjs [all|engine|packs|lock|archive|publish]
- *        node tools/compiler-proof/multiscript/packs.mjs arabic-2.012 <output dir>
+ * Usage: node tools/compiler-proof/multiscript/packs.mjs [all|engine|packs|lock|archive|publish|arabic-2.012]
  *
  * "all" (default), "engine", and "packs" write .cache/compiler-proof/multiscript/
  * engine/ and packs/. They need prepared compiler assets (npm run compiler:prepare),
@@ -13,12 +12,15 @@
  * "publish" (npm run renderer:build) needs prepared compiler assets and Python 3
  * (VERSO_PROOF_PYTHON, else python3 or python). When the cache is incomplete it
  * verifies and unpacks the archive from the checkout. It then verifies the cache
- * against the lock and replaces public/renderer/. "arabic-2.012"
- * builds the earlier Noto Sans Arabic pack into the given directory for the
- * alternate-renderer account test. */
+ * against the lock and replaces public/renderer/. "arabic-2.012" builds the
+ * earlier Noto Sans Arabic pack under .cache/compiler-proof/multiscript/ with
+ * VERSO_PROOF_PYTHON (fontTools and Brotli) and writes the committed
+ * alternate-renderer account test fixture tests/fixtures/renderer/arabic-2.012.*,
+ * so that test needs neither Python nor the upstream download. */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -551,10 +553,19 @@ if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   if (["all", "engine"].includes(part)) await buildEngine(directory, python);
   if (["all", "packs"].includes(part)) await buildPacks(directory, python);
   if (part === "arabic-2.012") {
-    const destination = process.argv[3];
-    if (!destination)
-      throw new Error("Provide an output directory for Noto Sans Arabic 2.012");
-    await buildArabicPack(destination, python, "2.012");
+    const build = `${directory}/arabic-2.012`;
+    const fixtures = "tests/fixtures/renderer";
+    await buildArabicPack(build, python, "2.012");
+    await mkdir(fixtures, { recursive: true });
+    await copyFile(
+      `${build}/packs/arabic.font.br`,
+      `${fixtures}/arabic-2.012.font.br`,
+    );
+    await copyFile(
+      `${build}/packs/arabic.json`,
+      `${fixtures}/arabic-2.012.json`,
+    );
+    console.log(`Wrote ${fixtures}/arabic-2.012.font.br and arabic-2.012.json`);
   }
   if (part === "lock") {
     await writeFile(

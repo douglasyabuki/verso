@@ -1,9 +1,11 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { brotliDecompressSync } from "node:zlib";
 
 import { accountsTestEnv } from "@/playwright.accounts.config";
 import type rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
@@ -13,6 +15,9 @@ type RendererManifest = typeof rendererLock;
 const run = promisify(execFile);
 const port = 3102;
 const origin = `http://127.0.0.1:${port}`;
+const fixtures = "tests/fixtures/renderer";
+const digest = (bytes: Uint8Array) =>
+  createHash("sha256").update(bytes).digest("hex");
 const projectInputs = [
   ".gitignore",
   "app",
@@ -32,10 +37,49 @@ const projectInputs = [
   "types-and-constants",
 ];
 
+/** The 2.012 pack hashes recorded in docs/compilation-proof.md. */
+const arabic2012 = {
+  sha256: "e545f61864279948db223ba111b5de4dd517ed10c2529f1c9aa616c233e03c6c",
+  fontSha256:
+    "dee8c6ec78654cd05ca29486e34bb4c7631e9cc7b0b40d8ad3f0adf8ac0ccd31",
+};
+
+/** The committed Noto Sans Arabic 2.012 pack, checked against its recorded hashes. */
+async function arabicFixture() {
+  const {
+    path: packPath,
+    sha256,
+    bytes,
+    fontBytes,
+    fontSha256,
+  } = JSON.parse(
+    await readFile(path.join(fixtures, "arabic-2.012.json"), "utf8"),
+  ) as RendererManifest["packs"]["arabic"];
+  const pack = await readFile(path.join(fixtures, "arabic-2.012.font.br"));
+  const font = brotliDecompressSync(pack);
+  if (
+    sha256 !== arabic2012.sha256 ||
+    fontSha256 !== arabic2012.fontSha256 ||
+    pack.length !== bytes ||
+    digest(pack) !== sha256 ||
+    font.length !== fontBytes ||
+    digest(font) !== fontSha256
+  )
+    throw new Error(
+      `${fixtures}/arabic-2.012.font.br does not match the 2.012 hashes in docs/compilation-proof.md; regenerate it with "node tools/compiler-proof/multiscript/packs.mjs arabic-2.012"`,
+    );
+  return {
+    entry: { path: packPath, sha256, bytes, fontBytes, fontSha256 },
+    bytes: pack,
+  };
+}
+
 /** Start a second production build from the same sources with its own assets and lock. */
 export async function alternateRenderer() {
   const connectionString = process.env.ACCOUNTS_E2E_DATABASE_URL;
   if (!connectionString) throw new Error("Account test database did not start");
+  // Verify the fixture before the slow project copy and build.
+  const pack = await arabicFixture();
   const root = process.cwd();
   const project = await mkdtemp(path.join(tmpdir(), "verso-account-renderer-"));
   const env = {
@@ -53,12 +97,6 @@ export async function alternateRenderer() {
     await rm(project, { recursive: true, force: true, maxRetries: 3 });
   };
   try {
-    const packBuild = path.join(project, ".cache", "pack-build");
-    await run(process.execPath, [
-      "tools/compiler-proof/multiscript/packs.mjs",
-      "arabic-2.012",
-      packBuild,
-    ]);
     await Promise.all(
       projectInputs.map((input) =>
         cp(path.join(root, input), path.join(project, input), {
@@ -85,25 +123,10 @@ export async function alternateRenderer() {
     const manifest = JSON.parse(
       await readFile(manifestPath, "utf8"),
     ) as RendererManifest;
-    const {
-      path: packPath,
-      sha256,
-      bytes,
-      fontBytes,
-      fontSha256,
-    } = JSON.parse(
-      await readFile(path.join(packBuild, "packs/arabic.json"), "utf8"),
-    ) as RendererManifest["packs"]["arabic"];
-    manifest.packs.arabic = {
-      path: packPath,
-      sha256,
-      bytes,
-      fontBytes,
-      fontSha256,
-    };
-    await cp(
-      path.join(packBuild, packPath),
-      path.join(project, "public/renderer", packPath),
+    manifest.packs.arabic = pack.entry;
+    await writeFile(
+      path.join(project, "public/renderer", pack.entry.path),
+      pack.bytes,
     );
     await writeFile(manifestPath, JSON.stringify(manifest));
     await writeFile(lockPath, JSON.stringify(manifest));
