@@ -32,8 +32,12 @@ import type {
   ResumeOutputTarget,
 } from "@/types-and-constants/career";
 import { SUMMARY_HEADING } from "@/types-and-constants/career";
-import { LINK_BRAND_CODEPOINTS } from "@/types-and-constants/link-icons";
+import {
+  LINK_BRAND_CODEPOINTS,
+  WHATSAPP_BRAND,
+} from "@/types-and-constants/link-icons";
 import type {
+  RendererContact,
   RendererEntry,
   RendererResume,
   RendererText,
@@ -82,13 +86,17 @@ function normalizeWording(value: RichText): RichText {
   let end = value[0]?.text.length ?? 0;
   for (const { segment, index } of graphemes.segment(content)) {
     while (index >= end) end += value[++span].text.length;
-    const { emphasis, href } = value[span];
+    const { bold, emphasis, href } = value[span];
     const text = segment.replace(/\r\n?/g, "\n").normalize("NFC");
     const last = result.at(-1);
-    if (last?.emphasis === emphasis && last.href === href) last.text += text;
-    else result.push({ text, emphasis, href });
+    if (last?.emphasis === emphasis && last.href === href && last.bold === bold)
+      last.text += text;
+    else result.push({ text, emphasis, href, ...(bold && { bold }) });
   }
-  return result.length === 1 && !result[0].emphasis && !result[0].href
+  return result.length === 1 &&
+    !result[0].bold &&
+    !result[0].emphasis &&
+    !result[0].href
     ? result[0].text
     : result;
 }
@@ -106,6 +114,21 @@ function uniqueLinks<T extends { url: string }>(links: T[]): T[] {
     seen.add(key);
     return true;
   });
+}
+
+/** Build a WhatsApp chat link from an international phone number.
+ * @param phone The saved phone text, including its country code.
+ * @returns The fixed HTTPS destination with digits only, or undefined for unsupported formats.
+ * @example whatsAppPhoneUrl("+1 (202) 555-0147") // "https://api.whatsapp.com/send?phone=12025550147"
+ */
+function whatsAppPhoneUrl(phone: string): string | undefined {
+  const digits = phone
+    .trim()
+    .replace(/^\+/, "")
+    .replace(/[\s().-]/g, "");
+  return /^[1-9][0-9]{1,14}$/.test(digits)
+    ? `https://api.whatsapp.com/send?phone=${digits}`
+    : undefined;
 }
 
 /** Resolve everything one resume shows, exactly once, for readiness and every PDF path.
@@ -212,31 +235,40 @@ export function resolveResumeOutput(
       `Add full name wording in ${tag}.`,
     );
 
-  const contacts = profileContacts(document, resume).map((item) => {
-    const target = { destination: "profile", fieldId: item.id };
-    const text = item.text.trim().normalize("NFC");
-    show(text || (item.kind === "link" ? item.url : ""), item.id, target);
-    if (item.kind === "link") {
-      const icon = resolveLinkIcon(item);
+  const contacts = profileContacts(document, resume).map<RendererContact>(
+    (item) => {
+      const target = { destination: "profile", fieldId: item.id };
+      const text = item.text.trim().normalize("NFC");
+      show(text || (item.kind === "link" ? item.url : ""), item.id, target);
+      if (item.kind === "link") {
+        const icon = resolveLinkIcon(item);
+        return {
+          kind: "link",
+          text,
+          url: link(item.url, item.id, target),
+          ...(icon === "website"
+            ? {}
+            : {
+                icon: [brandFace, parseInt(LINK_BRAND_CODEPOINTS[icon], 16)],
+              }),
+        };
+      }
+      if (item.kind === "phone" && resume.layout.phoneWhatsApp === "on") {
+        const url = whatsAppPhoneUrl(text);
+        if (url)
+          return {
+            kind: "phone",
+            text,
+            url,
+            icon: [brandFace, WHATSAPP_BRAND.codePoint],
+          };
+      }
       return {
-        kind: "link" as const,
+        kind: item.kind === "location" ? "place" : item.kind,
         text,
-        url: link(item.url, item.id, target),
-        ...(icon === "website"
-          ? {}
-          : {
-              icon: [brandFace, parseInt(LINK_BRAND_CODEPOINTS[icon], 16)] as [
-                string,
-                number,
-              ],
-            }),
       };
-    }
-    return {
-      kind: item.kind === "location" ? ("place" as const) : item.kind,
-      text,
-    };
-  });
+    },
+  );
 
   let summary: RendererResume["summary"];
   const prose = wording(document.summary.id, document.summary.wording);

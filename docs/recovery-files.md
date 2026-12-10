@@ -323,6 +323,9 @@ numbering and its warning threshold, and contact-row configuration. Contact rows
 use automatic wrapping, a fixed count from one to four, or positive custom row
 sizes up to 60 items/60 rows; row gaps allow 0-24 pt. Custom overflow forms another
 wrapping row and unused rows are ignored. Layout never selects profile records.
+The optional `phoneWhatsApp` value accepts `on` or `off`. Omission means `off`,
+so existing layouts load with ordinary phone output under the same template.
+The option is copied with appearance defaults, presets, and starters.
 Presets contain only ID, name, template, and layout. Starter sections have fresh
 structural row IDs, labels, built-in kind/custom icon, visibility, and supported
 field-key defaults. Starters also contain summary visibility and layout. They

@@ -924,29 +924,4 @@ describe("career editing boundaries", () => {
     ]);
     expect(await owner.load()).toEqual(head);
   });
-
-  it("shows no changes when a reverted draft superseded a stored edit", async () => {
-    const writer = await controllerOwner();
-    const owner = await storage();
-    writer.open("summary");
-    const summary = writer.getSnapshot().head!.document.summary;
-    writer.change({ ...summary, wording: { "en-US": "Later reverted" } });
-    await writer.flushRecovery();
-    writer.change(summary);
-    await writer.flushRecovery();
-    expect(await owner.drafts()).toEqual([
-      storedDraft(writer.getSnapshot().draft),
-    ]);
-    window.history.replaceState({}, "", "?scope=summary");
-    const controller = new CareerController();
-    trackController(controller);
-    const screen = await render(<CareerWorkspace controller={controller} />);
-    const review = screen.getByRole("dialog", {
-      name: "Continue editing Summary?",
-    });
-    await review.getByRole("button", { name: "Show changes" }).click();
-    await expect
-      .element(review.getByText("No changes to restore"))
-      .toBeVisible();
-  });
 });

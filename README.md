@@ -11,6 +11,9 @@ resumes, customize each resume, and generate PDFs in the browser.
   actions (**Add role**, **Add project**, **Add project detail**, **Add
   verification link**, …). Groups a section rarely needs sit behind **Add more**
   until they have content.
+- Summaries, achievements, and detail prose support bold, italics, and inline
+  links in career wording and resume overrides. **Clear formatting** removes
+  bold and italics from selected text and keeps its links.
 - Optional **Internal name** for achievements, details, and links, shown only in
   the editor. PDFs print the wording or display label. Profile links appear with
   the contact details in the PDF header and can show a platform icon. The icon is
@@ -18,7 +21,10 @@ resumes, customize each resume, and generate PDFs in the browser.
   Instagram, LinkedIn, Medium, TikTok, X (Twitter), and YouTube, or you can choose
   one. Entry links print as clickable labels beneath their entry. When an entry's
   saved **Website** and a selected entry link lead to the same address, the
-  labeled link prints once.
+  labeled link prints once. In a resume's **Layout → Header & contacts**, enable
+  **Link phone to WhatsApp** to make the displayed phone number and its WhatsApp
+  icon open a chat. Include the country code in the Profile phone number.
+  Turning off **Contact icons** keeps the number clickable.
 - An optional **Languages** section (Career details › Add section) for spoken
   languages with optional proficiency. **Add test or certificate** attaches a
   certification or creates one, such as a TOEFL result. Certifications have an
@@ -213,21 +219,24 @@ third-party notices must remain available with the served compiler assets; see
 
 ## Development commands
 
-| Command                         | Purpose                                                  |
-| ------------------------------- | -------------------------------------------------------- |
-| `npm run format:check`          | Check formatting                                         |
-| `npm run lint`                  | ESLint and import ordering                               |
-| `npm run typecheck`             | Generate Prisma/Next route types and check TypeScript    |
-| `npm run build` / `npm start`   | Build and serve production output                        |
-| `npm run test:unit`             | Vitest Node domain and validation tests                  |
-| `npm run test:db`               | Account/API tests against isolated PGlite                |
-| `npm run test:browser`          | Real Chromium component and IndexedDB tests              |
-| `npm run test:e2e`              | Core production guest flows in Chromium                  |
-| `npm run test:e2e:accounts`     | Core isolated account flows in Chromium                  |
-| `npm run test:e2e:all`          | Guest flows in Chromium, Firefox, and WebKit             |
-| `npm run test:e2e:accounts:all` | Account flows in Chromium, Firefox, and WebKit           |
-| `npm test`                      | Run unit, database, browser, guest E2E, then account E2E |
-| `npm run test:measure`          | Separate production performance measurements             |
+| Command                           | Purpose                                                  |
+| --------------------------------- | -------------------------------------------------------- |
+| `npm run format:check`            | Check formatting                                         |
+| `npm run lint`                    | ESLint and import ordering                               |
+| `npm run typecheck`               | Generate Prisma/Next route types and check TypeScript    |
+| `npm run build` / `npm start`     | Build and serve production output                        |
+| `npm run test:unit`               | Vitest Node domain and validation tests                  |
+| `npm run test:db`                 | Account/API tests against isolated PGlite                |
+| `npm run test:browser`            | Real Chromium component and IndexedDB tests              |
+| `npm run test:vitest`             | Unit, database, and browser tests in one run             |
+| `npm run test:related -- <files>` | Vitest tests whose imports reach the given source files  |
+| `npm run test:changed`            | Vitest tests affected by uncommitted changes             |
+| `npm run test:e2e`                | Core production guest flows in Chromium                  |
+| `npm run test:e2e:accounts`       | Core isolated account flows in Chromium                  |
+| `npm run test:e2e:all`            | Guest flows in Chromium, Firefox, and WebKit             |
+| `npm run test:e2e:accounts:all`   | Account flows in Chromium, Firefox, and WebKit           |
+| `npm test`                        | Run unit, database, browser, guest E2E, then account E2E |
+| `npm run test:measure`            | Separate production performance measurements             |
 
 Before browser tests, install the pinned engines into the shared test-browser path:
 
@@ -244,9 +253,8 @@ npx playwright install chromium firefox webkit
 
 E2E commands build fresh production servers on `127.0.0.1` ports 3100 (guest) and 3101
 (accounts). The font-only publication test builds a temporary second account app
-on port 3102 using a hash-pinned upstream font archive. Run it with outbound HTTPS
-and `VERSO_PROOF_PYTHON` pointing to Python with `fonttools==4.69.1` and
-`brotli==1.2.1`. The isolated account test database uses an OS-assigned loopback
+on port 3102 that serves the committed, hash-checked Noto Sans Arabic 2.012 pack in
+`tests/fixtures/renderer/`; it needs neither Python nor network access. The isolated account test database uses an OS-assigned loopback
 port. Tests use isolated origins and a seeded session without real OAuth credentials.
 No single E2E test may run longer than 5 minutes: a test that needs more is treated
 as a defect, not given a longer timeout. Run focused checks for the behavior being changed; documentation

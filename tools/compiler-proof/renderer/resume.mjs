@@ -83,12 +83,21 @@ export function buildResume(resume, facesFor, iconFace) {
     const plain = plainText(value);
     if (typeof value === "string") return text(value, { paragraph });
     let offset = 0;
-    const spans = value.map((span) => ({
-      start: offset,
-      end: (offset += span.text.length),
-      italic: span.emphasis,
-      url: span.href ? validLink(span.href) : undefined,
-    }));
+    let previousUrl;
+    let linkRun;
+    const spans = value.map((span) => {
+      const url = span.href ? validLink(span.href) : undefined;
+      if (url !== previousUrl) linkRun = offset;
+      previousUrl = url;
+      return {
+        start: offset,
+        end: (offset += span.text.length),
+        bold: span.bold,
+        italic: span.emphasis,
+        url,
+        linkRun,
+      };
+    });
     return text(plain, { spans, paragraph });
   };
   const link = ({ url, label }) =>
@@ -173,13 +182,19 @@ export function buildResume(resume, facesFor, iconFace) {
     }
   }
   const contacts = resume.contacts.map((item) => {
+    const phoneUrl =
+      item.kind === "phone" && item.url ? validLink(item.url) : undefined;
     const icon =
       resume.settings.contactIcons === "on"
-        ? command`{\color{icnclr}${job.icon(...(item.icon ?? icons[item.kind]))}}\enspace `
+        ? command`{\color{icnclr}${job.icon(...(item.icon ?? icons[item.kind]), phoneUrl ? job.link(phoneUrl) : undefined)}}\enspace `
         : "";
-    const value = item.url
-      ? link({ url: item.url, label: item.text })
-      : text(item.text, { direction: item.kind === "place" ? "auto" : "ltr" });
+    const value = phoneUrl
+      ? text(item.text, { url: phoneUrl, direction: "ltr" })
+      : item.url
+        ? link({ url: item.url, label: item.text })
+        : text(item.text, {
+            direction: item.kind === "place" ? "auto" : "ltr",
+          });
     return icon + value;
   });
   const { layout = {} } = resume;

@@ -11,15 +11,14 @@ import {
   status,
 } from "@/tests/support/e2e/accounts";
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
-import {
-  integrationCase,
-  integrationTags,
-} from "@/tools/compiler-proof/multiscript/app-entry";
+import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 
 setupAccountTests();
 test.describe.configure({ timeout: 180_000 });
 
-for (const tag of integrationTags) {
+// Publication does not depend on the script; these cover right-to-left and Han/kana.
+// Every integration language is checked by tools/compiler-proof/multiscript/app.mjs.
+for (const tag of ["ar-SA", "ja-JP"]) {
   test(`reviews and publishes the downloaded saved ${tag} PDF`, async ({
     page,
     request,

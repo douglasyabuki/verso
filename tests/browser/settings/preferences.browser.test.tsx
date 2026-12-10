@@ -6,6 +6,7 @@ import { CareerWorkspace } from "@/components/career/career-workspace";
 import { createCareerDocument } from "@/lib/career/model";
 import { CareerController } from "@/stores/career/controller";
 import { CareerStorage, openCareerStorage } from "@/stores/career/persistence";
+import { deleteLocalDatabase } from "@/tests/support/browser/career";
 
 const controllers: CareerController[] = [];
 const connections: CareerStorage[] = [];
@@ -30,13 +31,7 @@ afterEach(async () => {
   connections.forEach((connection) => connection.close());
   connections.length = 0;
   vi.restoreAllMocks();
-  await new Promise<void>((resolve, reject) => {
-    const request = indexedDB.deleteDatabase("verso-local");
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-    request.onblocked = () =>
-      reject(new Error("Settings test database still owned."));
-  });
+  await deleteLocalDatabase();
   window.history.replaceState(initialState, "", initialUrl);
 });
 

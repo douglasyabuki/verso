@@ -1,4 +1,4 @@
-import { Extension } from "@tiptap/core";
+import { Extension, Mark } from "@tiptap/core";
 import Document from "@tiptap/extension-document";
 import HardBreak from "@tiptap/extension-hard-break";
 import Italic from "@tiptap/extension-italic";
@@ -16,14 +16,23 @@ import { urlError } from "@/lib/url-validation";
 export const textAction = "verso.textAction";
 export const textBoundary = "verso.textBoundary";
 
+const Bold = Mark.create({
+  name: "bold",
+  parseHTML: () => [{ tag: "strong" }],
+  renderHTML: () => ["strong", 0],
+});
+
 /** Create the restricted editor schema and a pre-application limit guard.
  * @param onRejected Announce a rejected transaction without editing document or history.
+ * @param maxCharacters Maximum accepted UTF-16 length.
+ * @param extendedFormatting Enables bold in career and resume wording.
  * @returns Per-editor extensions; rejected transactions never reach history plugin state.
  * @example createTextEditorExtensions(() => announce("Formatting limit reached"));
  */
 export function createTextEditorExtensions(
   onRejected: () => void,
   maxCharacters = 2_000_000,
+  extendedFormatting = false,
 ) {
   const boundaryKey = new PluginKey<boolean>("versoTextBoundary");
   const guard = Extension.create({
@@ -114,6 +123,7 @@ export function createTextEditorExtensions(
         };
       },
     }),
+    ...(extendedFormatting ? [Bold] : []),
     Italic,
     Link.extend({
       renderHTML({ HTMLAttributes }) {

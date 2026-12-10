@@ -1,8 +1,8 @@
+import type { RichText } from "@/lib/career/wording";
 import type { TemplateSettings } from "@/types-and-constants/output";
 
 /** Literal text, optionally formatted, exactly as the renderer receives it. */
-export type RendererRich =
-  string | { text: string; emphasis: boolean; href: string }[];
+export type RendererRich = RichText;
 
 /** One run of a detail line. Direction "auto" follows its first strong character. */
 export type RendererText = {

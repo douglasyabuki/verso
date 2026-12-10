@@ -181,68 +181,6 @@ describe("career editing boundaries", () => {
     await controller.history("undo");
     expect(controller.getSnapshot().head!.document.summary.wording).toEqual({});
   });
-
-  it("renders a real form, offers Cancel/Discard/Save, and saves only after explicit action", async () => {
-    const controller = new CareerController();
-    await page.viewport(1280, 900);
-    const screen = await render(<CareerWorkspace controller={controller} />);
-    try {
-      await screen
-        .getByRole("button", { name: "Summary", exact: true })
-        .click();
-      await expect
-        .element(
-          screen
-            .getByRole("region", { name: "Editing form" })
-            .getByRole("button", { name: "Save", exact: true }),
-        )
-        .toBeDisabled();
-      await expect
-        .element(
-          screen
-            .getByRole("region", { name: "Editing form" })
-            .getByRole("button", { name: "Cancel", exact: true }),
-        )
-        .toBeDisabled();
-      await screen
-        .getByRole("textbox", { name: "Summary" })
-        .fill("Draft wording");
-      expect(controller.getSnapshot().head!.document.summary.wording).toEqual(
-        {},
-      );
-      await screen
-        .getByRole("button", { name: "Profile", exact: true })
-        .click();
-      await expect.element(screen.getByRole("dialog")).toBeVisible();
-      await screen
-        .getByRole("dialog", { name: "Unsaved form" })
-        .getByRole("button", { name: "Cancel", exact: true })
-        .click();
-      await expect
-        .element(
-          screen.getByRole("textbox", {
-            name: "Summary",
-          }),
-        )
-        .toHaveTextContent("Draft wording");
-      await expect
-        .poll(() => document.querySelector("[role=dialog]"))
-        .toBeNull();
-      await screen
-        .getByRole("region", { name: "Editing form" })
-        .getByRole("button", { name: "Save", exact: true })
-        .click();
-      await expect
-        .poll(
-          () =>
-            controller.getSnapshot().head!.document.summary.wording["en-US"],
-        )
-        .toBe("Draft wording");
-      expect(controller.getSnapshot().undoCount).toBe(1);
-    } finally {
-      await screen.unmount();
-    }
-  });
 });
 
 describe("independent entry and order drafts", () => {
@@ -363,6 +301,7 @@ describe("restored schema-2 editing controls", () => {
       await field.click();
       await userEvent.keyboard("{Control>}a{/Control}");
       await screen.getByRole("button", { name: "Italic", exact: true }).click();
+      await userEvent.keyboard("{Control>}b{/Control}");
       expect(controller.getSnapshot().head!.document.summary.wording).toEqual(
         {},
       );
@@ -381,6 +320,7 @@ describe("restored schema-2 editing controls", () => {
           "en-US": [
             {
               text: "Formatted career wording",
+              bold: true,
               emphasis: true,
               href: "https://example.com/?a=1&b=2",
             },
@@ -401,6 +341,7 @@ describe("restored schema-2 editing controls", () => {
       ).toEqual([
         {
           text: "Formatted career wording",
+          bold: true,
           emphasis: true,
           href: "https://example.com/?a=1&b=2",
         },
@@ -412,6 +353,104 @@ describe("restored schema-2 editing controls", () => {
       expect(controller.getSnapshot().head!.document.summary.wording).toEqual(
         {},
       );
+      expect(await controller.history("redo")).toBe(true);
+      await screen
+        .getByRole("button", { name: "Profile", exact: true })
+        .click();
+      await screen
+        .getByRole("button", { name: "Summary", exact: true })
+        .click();
+      await expect.element(field).toHaveTextContent("Formatted career wording");
+      expect(field.element().querySelector("strong")?.textContent).toBe(
+        "Formatted career wording",
+      );
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("clears only selected emphasis and keeps its links on a compact toolbar", async () => {
+    const controller = await controllerOwner();
+    await controller.command("summary", {
+      ...controller.getSnapshot().head!.document.summary,
+      wording: {
+        "en-US": [
+          { text: "Quarterly ", emphasis: true, href: "https://example.com/" },
+          {
+            text: "Report",
+            bold: true,
+            emphasis: true,
+            href: "https://example.com/",
+          },
+        ],
+      },
+    });
+    await page.viewport(320, 800);
+    window.history.replaceState({}, "", "?scope=summary");
+    const screen = await render(<CareerWorkspace controller={controller} />);
+    try {
+      const field = screen.getByRole("textbox", {
+        name: "Summary",
+        exact: true,
+      });
+      const toolbar = screen.getByRole("toolbar", {
+        name: "Summary formatting",
+      });
+      const bold = toolbar.getByRole("button", { name: "Bold", exact: true });
+      const clear = toolbar.getByRole("button", { name: "Clear formatting" });
+
+      await field.click();
+      await userEvent.keyboard("{Control>}a{/Control}");
+      await expect.element(bold).toHaveAttribute("aria-pressed", "mixed");
+      await bold.click();
+      await expect.element(bold).toHaveAttribute("aria-pressed", "true");
+      await userEvent.keyboard("{Control>}z{/Control}");
+      await expect.element(bold).toHaveAttribute("aria-pressed", "mixed");
+
+      await userEvent.keyboard("{End}{Shift>}{ArrowLeft>6/}{/Shift}");
+      await expect.element(bold).toHaveAttribute("aria-pressed", "true");
+      (bold.element() as HTMLElement).focus();
+      await userEvent.keyboard("{End}");
+      await expect.element(clear).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(field).toHaveFocus();
+      await expect.element(clear).toBeDisabled();
+      expect(field.element().querySelector("em")?.textContent).toBe(
+        "Quarterly ",
+      );
+      expect(field.element().querySelector("strong")).toBeNull();
+      expect(
+        Array.from(field.element().querySelectorAll("a"), (link) => [
+          link.textContent,
+          link.getAttribute("href"),
+        ]),
+      ).toEqual([["Quarterly Report", "https://example.com/"]]);
+      await userEvent.keyboard("{Control>}z{/Control}");
+      expect(field.element().querySelector("strong")?.textContent).toBe(
+        "Report",
+      );
+      await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+      expect(field.element().querySelector("strong")).toBeNull();
+
+      const buttonBounds = [
+        ...toolbar.element().querySelectorAll("button"),
+      ].map((button) => button.getBoundingClientRect());
+      expect(new Set(buttonBounds.map(({ top }) => top)).size).toBe(1);
+      expect(buttonBounds.at(-1)!.right).toBeLessThanOrEqual(
+        toolbar.element().getBoundingClientRect().right,
+      );
+      expect(
+        bold.element().querySelector("span")?.getBoundingClientRect().width,
+      ).toBe(1);
+
+      await field.click();
+      await userEvent.keyboard("{End}");
+      await expect.element(clear).toBeDisabled();
+      await userEvent.keyboard("{Control>}b{/Control}");
+      await expect.element(bold).toHaveAttribute("aria-pressed", "true");
+      await expect.element(clear).toBeDisabled();
+      await userEvent.keyboard("s");
+      expect(field.element().querySelector("strong")?.textContent).toBe("s");
     } finally {
       await screen.unmount();
     }

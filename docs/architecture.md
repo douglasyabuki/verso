@@ -192,7 +192,10 @@ Content & order owns profile inclusion and sequence. Layout owns positional cont
 row sizes, alignment, icons, separators, spacing, and optional `contactLocation`.
 Omitted location grouping means separate items without load-time writes. Combined
 city/country uses their selected sequence and sits at the first selected location
-position. Empty values produce no empty rows.
+position. Empty values produce no empty rows. **Link phone to WhatsApp** uses
+the selected Profile number as both visible text and the source for a digits-only
+chat URL. The renderer adds an annotation for the WhatsApp glyph when contact
+icons are enabled and for the number whenever the chat URL is available.
 
 Library is a permanent sidebar group between Career details and Resumes. Its
 `/app/library` overview and collections have guarded parent links. Views use full

@@ -20,6 +20,7 @@ export const richSpanSchema = z.strictObject({
   text: z.string().max(20_000),
   emphasis: z.boolean(),
   href: safeLink,
+  bold: z.literal(true).optional(),
 });
 
 export const richTextSchema = z.union([
@@ -70,6 +71,7 @@ export function renderWording(value: RichText): string {
     .map((span) => {
       let text = span.text.split("\n").map(escapeLatex).join("\\newline{} ");
       if (span.emphasis) text = `\\textit{${text}}`;
+      if (span.bold) text = `\\textbf{${text}}`;
       if (span.href) text = `\\href{${escapeLatexUrl(span.href)}}{${text}}`;
       return text;
     })

@@ -12,6 +12,7 @@ import {
 import { createResume, type ResumeContent } from "@/lib/career/resumes";
 import { CareerController } from "@/stores/career/controller";
 import { openCareerStorage } from "@/stores/career/persistence";
+import { deleteLocalDatabase } from "@/tests/support/browser/career";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 const controllers: CareerController[] = [];
@@ -51,11 +52,7 @@ afterEach(async () => {
   }
   controllers.length = 0;
   vi.restoreAllMocks();
-  await new Promise<void>((resolve, reject) => {
-    const deletion = indexedDB.deleteDatabase("verso-local");
-    deletion.onsuccess = () => resolve();
-    deletion.onerror = () => reject(deletion.error);
-  });
+  await deleteLocalDatabase();
   window.history.replaceState({}, "", initialUrl);
 });
 

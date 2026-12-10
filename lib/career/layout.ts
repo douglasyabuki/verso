@@ -71,12 +71,17 @@ export function layoutAppearance(layout: CareerResume["layout"]) {
  * @returns Appearance with explicit optional values, so comparisons ignore omission.
  * @example withResolvedOptions(preset.layout).contactLocation
  */
-function withResolvedOptions<T extends { contactLocation?: string }>({
+function withResolvedOptions({
   contactLocation,
+  phoneWhatsApp,
   ...layout
-}: T) {
-  // Re-append so key order is stable whether the value was stored or omitted.
-  return { ...layout, contactLocation: contactLocation ?? "separate" };
+}: Omit<CareerResume["layout"], "defaults">) {
+  // Re-append so key order is stable whether the options were stored or omitted.
+  return {
+    ...layout,
+    contactLocation: contactLocation ?? "separate",
+    phoneWhatsApp: phoneWhatsApp ?? "off",
+  };
 }
 
 /** Copy appearance as both the current layout and its frozen reset baseline.

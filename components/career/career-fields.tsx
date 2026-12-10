@@ -177,13 +177,14 @@ export function CareerRichField({
           {contentLanguageName(language)}
         </span>
         <InfoHint label={label}>
-          Reusable career wording. Inline links and italic emphasis are retained
+          Reusable career wording. Bold, italics, and inline links are retained
           in saved content and PDFs.
         </InfoHint>
       </div>
       <TextEditorCore
         disabled={disabled}
         error={error}
+        extendedFormatting
         id={id}
         fieldKey={id}
         label={label}
@@ -192,7 +193,7 @@ export function CareerRichField({
         maxLength={20_000}
         onChange={(spans) =>
           onChange(
-            spans.every((span) => !span.emphasis && !span.href)
+            spans.every((span) => !span.bold && !span.emphasis && !span.href)
               ? spans.map((span) => span.text).join("")
               : spans,
           )

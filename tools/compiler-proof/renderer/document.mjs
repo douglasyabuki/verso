@@ -95,8 +95,8 @@ export class DocumentJob {
     return entry.id;
   }
 
-  /** Register one decorative glyph. */
-  icon(name, codePoint) {
+  /** Register one decorative glyph with an optional PDF link. */
+  icon(name, codePoint, link) {
     const text = String.fromCodePoint(codePoint);
     const id = this.atoms.length;
     const atom = {
@@ -105,6 +105,7 @@ export class DocumentJob {
       end: text.length,
       script: name,
       icon: name,
+      link,
       rtl: false,
       // Contact rows and list labels set icons in the page direction.
       reversed: false,
@@ -186,7 +187,7 @@ export class DocumentJob {
       const url = span?.url ?? options.url;
       let link;
       if (url) {
-        const key = span?.url ? part.style : "field";
+        const key = span?.url ? (span.linkRun ?? part.style) : "field";
         if (!linkStyles.has(key)) linkStyles.set(key, this.link(url));
         link = linkStyles.get(key);
       }
@@ -218,7 +219,8 @@ export class DocumentJob {
       this.atoms.push(atom);
       const box = `\\VA{${id}}{${this.metric(atom, id)}}`;
       const italic = span?.italic ?? options.italic;
-      out.push(italic ? `{\\itshape${box}}` : box);
+      const style = `${span?.bold ? "\\bfseries" : ""}${italic ? "\\itshape" : ""}`;
+      out.push(style ? `{${style}${box}}` : box);
     }
     enter(start);
     return out.join("");

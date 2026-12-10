@@ -490,6 +490,84 @@ test("defers typing, previews an unsaved override and keeps one-click downloads 
   await expect(viewer.getByText("Ana Silva", { exact: true })).toBeVisible();
 });
 
+test("previews bold in Wording and downloads it only after Save", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { document } = fixture();
+  const phrase = "Quarterly delivery milestone";
+  const resume = createResume(document, "en-US");
+  resume.summaryIncluded = true;
+  resume.overrides[document.summary.id] = phrase;
+  document.resumes = [resume];
+  await page.addInitScript(() => {
+    const previewPdfs: Blob[] = [];
+    Object.assign(window, { previewPdfs });
+    const createObjectURL = URL.createObjectURL;
+    URL.createObjectURL = (object) => {
+      if (object instanceof Blob && object.type === "application/pdf")
+        previewPdfs.push(object);
+      return createObjectURL(object);
+    };
+  });
+  await seed(page, document, `resume-wording/${resume.id}`);
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  const form = page.getByRole("region", { name: "Editing form" });
+  const summary = form.getByRole("group", { name: "Summary", exact: true });
+  const toolbar = summary.getByRole("toolbar", { name: "Summary formatting" });
+  await page.locator('[data-slot="resizable-handle"]').press("Home");
+  expect((await toolbar.boundingBox())!.width).toBeLessThan(512);
+  const bold = toolbar.getByRole("button", { name: "Bold", exact: true });
+  await expect(bold.locator("span")).toHaveCSS("position", "absolute");
+  await bold.focus();
+  await bold.press("ArrowRight");
+  await expect(
+    toolbar.getByRole("button", { name: "Italic", exact: true }),
+  ).toBeFocused();
+  const field = summary.getByRole("textbox", { name: "Summary", exact: true });
+  await field.click();
+  await field.press("ControlOrMeta+a");
+  await bold.click();
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    output.getByRole("region", { name: "PDF document pages" }),
+  ).toContainText(phrase);
+  await installPdfInspector(page);
+  const preview = await page.evaluate(() => {
+    const { previewPdfs } = window as typeof window & { previewPdfs?: Blob[] };
+    const draft = previewPdfs?.at(-1);
+    if (!draft) throw new Error("The viewer did not receive a PDF.");
+    return window.careerPdf.inspectPdf(draft);
+  });
+  const phraseFaces = (inspection: typeof preview) =>
+    inspection.pages.flatMap(({ runs }) =>
+      runs.filter(({ text }) => text.includes(phrase)).map(({ face }) => face),
+    );
+  expect(preview.info).toMatchObject({ Subject: "Verso unsaved draft" });
+  expect(phraseFaces(preview)).toEqual([
+    expect.stringMatching(/\+Inter-Bold$/),
+  ]);
+  expect(phraseFaces(await downloadSaved(page))).toEqual([
+    expect.stringMatching(/\+Inter-Regular$/),
+  ]);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  expect(phraseFaces(await downloadSaved(page))).toEqual([
+    expect.stringMatching(/\+Inter-Bold$/),
+  ]);
+});
+
 test("starts a saved download on one click when no PDF has been generated", async ({
   page,
 }) => {
@@ -570,7 +648,78 @@ test("keeps zoom through Layout Save and opens the latest saved PDF on narrow sc
   expect(paper.height).toBeCloseTo(842, 0);
 });
 
-for (const language of ["en-US", "pt-BR"]) {
+test("links the PDF phone to WhatsApp per resume and respects contact icons", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const { document } = fixture();
+  const phone = document.profile.fields.find((field) => field.key === "phone")!;
+  phone.fact = "+1 (202) 555-0147";
+  const destination = "https://api.whatsapp.com/send?phone=12025550147";
+  const english = createResume(document, "en-US");
+  const portuguese = createResume(document, "pt-BR");
+  english.profileSelection = [document.profile.fields[1].id, phone.id];
+  portuguese.profileSelection = [...english.profileSelection];
+  portuguese.summaryIncluded = true;
+  portuguese.layout.contactRows = "1";
+  document.resumes = [english, portuguese];
+  const form = page.getByRole("region", { name: "Editing form" });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const openContacts = () =>
+    form
+      .getByRole("button", { name: "Header & contacts", exact: true })
+      .click();
+  const whatsapp = form.getByRole("checkbox", {
+    name: "Link phone to WhatsApp",
+  });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+
+  await seed(page, document, `resume-layout/${english.id}`);
+  await openContacts();
+  await expect(whatsapp).not.toBeChecked();
+  await whatsapp.press("Space");
+  await expect(whatsapp).toBeChecked();
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF \u00b7 Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  await expect(output.locator(`a[href="${destination}"]`)).toHaveCount(2);
+  const committedBeforeSave = await downloadSaved(page);
+  expect(committedBeforeSave.pages[0].urls).not.toContain(destination);
+  await save.click();
+  await expect(save).toBeDisabled();
+
+  await page.reload();
+  await openContacts();
+  await expect(whatsapp).toBeChecked();
+  const linked = await downloadSaved(
+    page,
+    testInfo.outputPath("whatsapp-en.pdf"),
+  );
+  expect(linked.pages[0].text).toContain(phone.fact);
+  expect(linked.pages[0].urls).toEqual([destination, destination]);
+
+  await page.goto(`/app/resume-layout/${portuguese.id}`);
+  await openContacts();
+  await expect(whatsapp).not.toBeChecked();
+  await whatsapp.check();
+  await form
+    .getByRole("checkbox", { name: "Contact icons", exact: true })
+    .uncheck();
+  await save.click();
+  await expect(save).toBeDisabled();
+  const iconsOff = await downloadSaved(
+    page,
+    testInfo.outputPath("whatsapp-pt.pdf"),
+  );
+  expect(iconsOff.pages[0].text).toContain(phone.fact);
+  expect(iconsOff.pages[0].text).toContain("Resumo reutilizável");
+  expect(iconsOff.pages[0].urls).toEqual([destination]);
+});
+
+// Portuguese exercises a non-default resume language; English output is covered above.
+for (const language of ["pt-BR"]) {
   test(`renders independent committed ${language} selections and custom wording in the actual PDF`, async ({
     page,
   }) => {

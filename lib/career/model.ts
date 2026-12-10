@@ -200,6 +200,7 @@ export const layoutSchema = settingsSchema
     contactRowGap: z.number().min(0).max(24),
     contactSeparator: z.enum(["space", "dot", "bar"]),
     contactLocation: z.enum(["separate", "combined"]).optional(),
+    phoneWhatsApp: z.enum(["on", "off"]).optional(),
   });
 export const resumeLayoutSchema = layoutSchema.extend({
   defaults: layoutSchema.optional(),

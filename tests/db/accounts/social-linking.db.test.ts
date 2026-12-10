@@ -175,37 +175,38 @@ async function signIn(provider: AuthProvider, signUp = true) {
   };
 }
 
+// google → github linking is covered by the GitHub private email test below.
+test("github → google links the same verified resolved email and preserves workspace", async () => {
+  const original = await signIn("github");
+  await prisma.accountWorkspace.create({
+    data: {
+      userId: original.user.id,
+      document,
+      workspaceId: "oauth-test-workspace",
+      generation: 0,
+      revision: 1,
+    },
+  });
+  expect((await post("sign-out", {}, original.cookie)).status).toBe(200);
+  // Sign-in (not sign-up) with the other provider links to the existing account.
+  const linked = await signIn("google", false);
+  expect(linked.user.id).toBe(original.user.id);
+  expect(linked.user.name).toBe(original.user.name);
+  expect(await prisma.account.count()).toBe(2);
+  expect(
+    (
+      await prisma.accountWorkspace.findUnique({
+        where: { userId: linked.user.id },
+      })
+    )?.document,
+  ).toEqual(document);
+  expect((await signIn("google", false)).user.id).toBe(original.user.id);
+});
+
 for (const [first, second] of [
   ["google", "github"],
   ["github", "google"],
 ] as const) {
-  test(`${first} → ${second} links the same verified resolved email and preserves workspace`, async () => {
-    const original = await signIn(first);
-    await prisma.accountWorkspace.create({
-      data: {
-        userId: original.user.id,
-        document,
-        workspaceId: "oauth-test-workspace",
-        generation: 0,
-        revision: 1,
-      },
-    });
-    expect((await post("sign-out", {}, original.cookie)).status).toBe(200);
-    // Sign-in (not sign-up) with the other provider links to the existing account.
-    const linked = await signIn(second, false);
-    expect(linked.user.id).toBe(original.user.id);
-    expect(linked.user.name).toBe(original.user.name);
-    expect(await prisma.account.count()).toBe(2);
-    expect(
-      (
-        await prisma.accountWorkspace.findUnique({
-          where: { userId: linked.user.id },
-        })
-      )?.document,
-    ).toEqual(document);
-    expect((await signIn(second, false)).user.id).toBe(original.user.id);
-  });
-
   test(`${first} → ${second} does not match a secondary GitHub email`, async () => {
     github.emails = [
       { email: "github-primary@example.test", primary: true, verified: true },

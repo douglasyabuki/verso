@@ -1,24 +1,30 @@
-import type { Span } from "@/types-and-constants/resume";
+import type { RichSpan } from "@/lib/career/wording";
 
 /**
  * Normalize editable wording without losing text or formatting.
  * @param spans Structured wording, including legacy empty or adjacent equivalent spans.
- * @returns {Span[]} Fresh spans, merged and split at the schema's 20,000 UTF-16-unit limit; empty wording has one plain span.
+ * @returns {RichSpan[]} Fresh spans, merged and split at the schema's 20,000 UTF-16-unit limit; empty wording has one plain span.
  * @example normalizeSpans([{ text: "Hello", emphasis: false, href: "" }]);
  */
-export function normalizeSpans(spans: readonly Span[]): Span[] {
-  const runs: Span[] = [];
+export function normalizeSpans(spans: readonly RichSpan[]): RichSpan[] {
+  const runs: RichSpan[] = [];
   for (const span of spans) {
     if (!span.text) continue;
     const last = runs.at(-1);
-    if (last && last.emphasis === span.emphasis && last.href === span.href) {
+    if (
+      last &&
+      last.emphasis === span.emphasis &&
+      last.href === span.href &&
+      last.bold === span.bold
+    ) {
       last.text += span.text;
     } else {
-      runs.push({ text: span.text, emphasis: span.emphasis, href: span.href });
+      const { text, emphasis, href, bold } = span;
+      runs.push({ text, emphasis, href, ...(bold && { bold }) });
     }
   }
 
-  const result: Span[] = [];
+  const result: RichSpan[] = [];
   for (const run of runs) {
     for (let start = 0; start < run.text.length;) {
       let end = Math.min(start + 20_000, run.text.length);
@@ -40,12 +46,12 @@ export function normalizeSpans(spans: readonly Span[]): Span[] {
  * Compare wording independently of empty spans and equivalent segmentation.
  * @param left Existing wording.
  * @param right Proposed wording.
- * @returns {boolean} Whether both represent the same text, emphasis, and destinations.
+ * @returns {boolean} Whether both represent the same text, formatting, and destinations.
  * @example equivalentSpans(previous, next);
  */
 export function equivalentSpans(
-  left: readonly Span[],
-  right: readonly Span[],
+  left: readonly RichSpan[],
+  right: readonly RichSpan[],
 ): boolean {
   return (
     JSON.stringify(normalizeSpans(left)) ===

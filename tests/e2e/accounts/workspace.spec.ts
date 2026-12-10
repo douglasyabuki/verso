@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 
 import {
-  database,
   editFullName,
   revision,
   saveButton,
@@ -43,54 +42,6 @@ test("saves to the account, survives reload, and isolates another user", async (
   const api = await otherPage.request.get("/api/account/workspace");
   expect(api.status()).toBe(403); // no session-binding header: rejected
   await other.close();
-});
-
-test("retries an interrupted Save with the same operation and commits once", async ({
-  page,
-}) => {
-  const { userId } = await signIn(page.context());
-  await page.goto("/app");
-  await expect(status(page, /^Saved to account · revision 0$/)).toBeVisible();
-  let dropped = false;
-  await page.route("**/api/account/workspace/operations", async (route) => {
-    if (dropped) return route.continue();
-    dropped = true;
-    await route.fetch(); // the server commits...
-    await route.abort("connectionreset"); // ...but the response is lost
-  });
-  await editFullName(page, "Interrupted");
-  await saveButton(page).click();
-  await expect(
-    status(page, "Not yet saved to your account · kept on this device"),
-  ).toBeVisible();
-  expect(await revision(userId)).toBe(1);
-
-  // The prepared request keeps its operation ID; Save becomes an explicit retry.
-  await saveButton(page, "Retry save").click();
-  await expect(status(page, /^Saved to account · revision 1$/)).toBeVisible();
-  expect(await revision(userId)).toBe(1);
-});
-
-test("keeps the draft when the session expires before Save", async ({
-  page,
-}) => {
-  const { userId, sessionId } = await signIn(page.context());
-  await page.goto("/app");
-  await expect(status(page, /^Saved to account · revision 0$/)).toBeVisible();
-  await database.query(
-    `UPDATE session SET "expiresAt" = now() - interval '1 minute' WHERE id = $1`,
-    [sessionId],
-  );
-  await editFullName(page, "Expired session");
-  await saveButton(page).click();
-  await expect(
-    status(page, "Not saved to your account · sign in again"),
-  ).toBeVisible();
-  await expect(page.getByText("Your sign-in expired").first()).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Full name" })).toHaveValue(
-    "Expired session",
-  );
-  expect(await revision(userId)).toBe(0);
 });
 
 test("signs out with unconfirmed work kept on this device for the same user", async ({

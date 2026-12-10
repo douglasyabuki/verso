@@ -8,10 +8,7 @@ import {
   installHarness,
   installPdfInspector,
 } from "@/tests/support/e2e/career-harness";
-import {
-  integrationCase,
-  integrationTags,
-} from "@/tools/compiler-proof/multiscript/app-entry";
+import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 // Every PDF here comes from the production renderer in the preview worker.
@@ -37,12 +34,14 @@ async function seed(page: Page, document: CareerDocument, destination: string) {
   await page.goto(`/app/${destination}`);
 }
 
-async function downloadSaved(page: Page) {
+async function downloadSaved(page: Page, specimenPath?: string) {
   const downloaded = page.waitForEvent("download", { timeout: 180_000 });
   await page
     .getByRole("button", { name: "Download saved PDF", exact: true })
     .click();
-  const bytes = await readFile((await (await downloaded).path())!);
+  const file = await downloaded;
+  if (specimenPath) await file.saveAs(specimenPath);
+  const bytes = await readFile((await file.path())!);
   await installPdfInspector(page);
   return page.evaluate(
     (base64) => window.careerPdf.inspectPdf(base64),
@@ -53,7 +52,65 @@ async function downloadSaved(page: Page) {
 const normalize = (value: string) =>
   value.normalize("NFC").replace(/\s+/g, " ").trim().toUpperCase();
 
-for (const tag of integrationTags) {
+for (const [tag, bold, combined, boldFace, combinedFace] of [
+  ["en-US", "Delivery", "Milestone", "Inter-Bold", "Inter-BoldItalic"],
+  ["pt-BR", "Publicação", "Soluções", "Inter-Bold", "Inter-BoldItalic"],
+  ["ar-SA", "منصة", "النشر", "Noto-arabic-700", "Noto-arabic-900"],
+  ["zh-Hans-CN", "出版工具", "数据团队", "Noto-sc-700", "Noto-sc-900"],
+  ["zh-Hant-TW", "出版工具", "資料團隊", "Noto-tc-700", "Noto-tc-900"],
+  ["ja-JP", "出版ツール", "データチーム", "Noto-jp-700", "Noto-jp-900"],
+  ["ko-KR", "출판", "데이터", "Noto-kr-700", "Noto-kr-900"],
+]) {
+  test(`embeds the bold and combined faces in a saved ${tag} PDF`, async ({
+    page,
+  }, testInfo) => {
+    const { document, resumeId } = integrationCase(tag);
+    const href = "https://example.com/formatting";
+    document.summary.wording[tag] = [
+      { text: `${bold} `, bold: true, emphasis: false, href },
+      { text: combined, bold: true, emphasis: true, href },
+    ];
+    await seed(page, document, `resume-wording/${resumeId}`);
+    const inspection = await downloadSaved(
+      page,
+      testInfo.outputPath(`${tag}.pdf`),
+    );
+    expect((inspection.info as { Language?: string }).Language).toBe(tag);
+    for (const [phrase, faceName] of [
+      [bold, boldFace],
+      [combined, combinedFace],
+    ]) {
+      const sheet = inspection.pages.find(({ runs }) =>
+        runs.some(
+          ({ text, face }) =>
+            text.normalize("NFC").replace(/\s/g, "").includes(phrase) &&
+            face.endsWith(`+${faceName}`),
+        ),
+      );
+      expect(sheet, `${phrase} uses ${faceName}`).toBeDefined();
+      expect(sheet?.fonts).toContainEqual(
+        expect.objectContaining({
+          name: expect.stringMatching(new RegExp(`\\+${faceName}$`)),
+          missingFile: false,
+          embeddedBytes: expect.any(Number),
+        }),
+      );
+      expect(
+        sheet?.fonts.find(({ name }) => name.endsWith(`+${faceName}`))
+          ?.embeddedBytes,
+      ).toBeGreaterThan(0);
+    }
+    expect(
+      inspection.pages
+        .flatMap(({ urls }) => urls)
+        .filter((url) => url === href),
+    ).toHaveLength(1);
+  });
+}
+
+// One Latin, one right-to-left, and one mixed Han/kana script cover the app path.
+// Every integration language is checked by tools/compiler-proof/multiscript/app.mjs.
+for (const tag of ["en-US", "ar-SA", "ja-JP"]) {
   test(`creates, previews, saves, and downloads a ${tag} resume`, async ({
     page,
   }) => {

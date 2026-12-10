@@ -4,6 +4,8 @@ import { defaultSettings } from "@/types-and-constants/output";
 const { pageSize, fontFamily: _fontFamily, ...appearance } = defaultSettings;
 void _fontFamily;
 
+export const PHONE_WHATSAPP_LABEL = "Link phone to WhatsApp";
+
 export const appLayoutDefaults = {
   ...appearance,
   contactRows: "auto",

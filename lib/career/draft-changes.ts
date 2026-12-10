@@ -5,6 +5,7 @@ import { careerFieldLabel } from "@/lib/career/labels";
 import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import { richTextSchema, wordingSpans } from "@/lib/career/wording";
 import type { CareerDraft, CareerSection } from "@/types-and-constants/career";
+import { PHONE_WHATSAPP_LABEL } from "@/types-and-constants/layout";
 import { templateSettingLabels } from "@/types-and-constants/output";
 
 type ChangeKind = "Changed" | "Cleared" | "Added" | "Removed" | "Reordered";
@@ -39,6 +40,7 @@ const fieldNames: Record<string, string> = {
   icon: "Icon",
   label: "Link label",
   linkIds: "Links",
+  phoneWhatsApp: PHONE_WHATSAPP_LABEL,
   profileSelection: "Contact details",
   sectionId: "Section",
   selection: "Sections",
@@ -110,8 +112,8 @@ function valueText(value: unknown): string {
   return rich.success
     ? wordingSpans(rich.data)
         .map(
-          ({ text, emphasis, href }) =>
-            `${emphasis ? `Italic: ${text}` : text}${href ? ` [${href}]` : ""}`,
+          ({ text, bold, emphasis, href }) =>
+            `${bold ? "Bold: " : ""}${emphasis ? "Italic: " : ""}${text}${href ? ` [${href}]` : ""}`,
         )
         .join("")
     : value.map(valueText).filter(Boolean).join(", ");

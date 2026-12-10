@@ -40,6 +40,27 @@ describe("draft age", () => {
 describe("recovery changes", () => {
   const labels = { language: "en-US", sectionKind: "experience" } as const;
 
+  it("shows a bold-only change in the summary recovery review", () => {
+    const wording = { text: "Delivery", emphasis: false, href: "" };
+    expect(
+      draftChanges(
+        {
+          scope: "summary",
+          baseline: { wording: { "en-US": [wording] } },
+          values: { wording: { "en-US": [{ ...wording, bold: true }] } },
+        },
+        labels,
+      ),
+    ).toEqual([
+      {
+        label: "Summary",
+        kind: "Changed",
+        before: "Delivery",
+        after: "Bold: Delivery",
+      },
+    ]);
+  });
+
   it("shows a changed field using its editor label and a clear as an explicit value", () => {
     const baseline = createEntry("experience");
     baseline.fields[0].wording["en-US"] = "Engineer";

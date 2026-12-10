@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   layoutAppearance,
   layoutFromPreset,
+  sameAppearance,
+  sameLayout,
   templateSettings,
 } from "@/lib/career/layout";
 import {
@@ -105,6 +107,25 @@ describe("frozen layout defaults", () => {
 });
 
 describe("independent appearance and reusable structure", () => {
+  it("treats omitted WhatsApp as off and carries enabled WhatsApp into reusable layouts", () => {
+    const { document, resume } = fixture();
+    const off = { ...resume.layout, phoneWhatsApp: "off" };
+    expect(resume.layout).not.toHaveProperty("phoneWhatsApp");
+    expect(sameAppearance(resume.layout, off)).toBe(true);
+    expect(sameLayout(resume.layout, off)).toBe(true);
+    const enabled = layoutFromPreset({
+      ...document.defaults,
+      phoneWhatsApp: "on",
+    });
+    expect(sameLayout(resume.layout, enabled)).toBe(false);
+    resume.layout = enabled;
+    expect(captureStarter(document, resume).layout.phoneWhatsApp).toBe("on");
+    expect(copyResume(resume).layout.defaults?.phoneWhatsApp).toBe("on");
+    expect(validateDocument(document).resumes[0].layout.phoneWhatsApp).toBe(
+      "on",
+    );
+  });
+
   it("validates boundaries without truncating or coercing drafts", () => {
     const { resume } = fixture();
     expect(

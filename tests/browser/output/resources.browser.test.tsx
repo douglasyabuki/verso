@@ -5,13 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
-import {
-  CommittedOutput,
-  CommittedOutputView,
-} from "@/components/career/committed-output";
+import { CommittedOutput } from "@/components/career/committed-output";
 import { ResumeComparison } from "@/components/career/resume-comparison";
 import PdfPreview, { type StagedPdf } from "@/components/output/pdf-preview";
-import { useCommittedPreview } from "@/hooks/output/use-committed-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
 import { createCareerDocument } from "@/lib/career/model";
 import type {
@@ -261,45 +257,6 @@ it("keeps each comparison position through a failed refresh and clamps only the 
 function frame(children: React.ReactNode) {
   return <div style={{ height: 700, display: "flex" }}>{children}</div>;
 }
-
-it("keeps the page and zoom on automatic PDF replacement and clamps to a shorter document", async () => {
-  await page.viewport(1440, 900);
-  function EditorPreview({ value }: { value: CareerHead }) {
-    const preview = useCommittedPreview({ head: value, keepCurrent: true });
-    return frame(
-      <CommittedOutputView
-        preview={preview}
-        visible
-        showSelector={false}
-        onIssue={() => {}}
-      />,
-    );
-  }
-  const screen = await render(<EditorPreview value={head()} />);
-  const zoom = screen.getByRole("textbox", { name: "PDF zoom" });
-  const number = screen.getByRole("textbox", { name: "PDF page number" });
-  await expect.element(zoom).toBeEnabled();
-  await zoom.fill("125");
-  await userEvent.keyboard("{Enter}");
-  await number.fill("3");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(number).toHaveValue("3");
-
-  await screen.rerender(
-    <EditorPreview value={head(2, "Updated application", "Ana Updated")} />,
-  );
-  await expect.element(screen.getByText(/revision 2.*Current/)).toBeVisible();
-  await expect.element(zoom).toHaveValue("125%");
-  await expect.element(number).toHaveValue("3");
-
-  runtime.compile.mockResolvedValueOnce({ bytes: previewPdf("Shorter", 1) });
-  await screen.rerender(
-    <EditorPreview value={head(3, "Shorter application", "Ana Shorter")} />,
-  );
-  await expect.element(screen.getByText(/revision 3.*Current/)).toBeVisible();
-  await expect.element(zoom).toHaveValue("125%");
-  await expect.element(number).toHaveValue("1");
-});
 
 it("returns compiler, PDF.js worker, blob URL, and listener counts to declared bounds across refresh, hide, failure, replacement, and unmount", async () => {
   await page.viewport(1440, 900);

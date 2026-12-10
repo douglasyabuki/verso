@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/quick-actions";
 import { createResume } from "@/lib/career/resumes";
 import { CareerController } from "@/stores/career/controller";
+import { deleteLocalDatabase } from "@/tests/support/browser/career";
 
 const controllers: CareerController[] = [];
 const initialUrl = window.location.href;
@@ -26,13 +27,7 @@ afterEach(async () => {
   }
   controllers.length = 0;
   vi.restoreAllMocks();
-  await new Promise<void>((resolve, reject) => {
-    const request = indexedDB.deleteDatabase("verso-local");
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-    request.onblocked = () =>
-      reject(new Error("Quick actions test database still owned."));
-  });
+  await deleteLocalDatabase();
   window.history.replaceState(initialState, "", initialUrl);
 });
 
@@ -63,7 +58,7 @@ function Row({ actions }: { actions: QuickAction[] }) {
 }
 
 describe("Quick actions", () => {
-  it("shows the same items from the … button and right-click, with negative actions last after a divider", async () => {
+  it("shows the same items from the … button and right-click, explains disabled items, and puts negative actions last", async () => {
     const remove = vi.fn();
     const actions: QuickAction[] = [
       // Declared first, still rendered last.
@@ -75,10 +70,17 @@ describe("Quick actions", () => {
         onSelect: remove,
       },
       { key: "edit", label: "Edit", icon: Pencil, onSelect: () => {} },
-      { key: "copy", label: "Duplicate", icon: Copy, onSelect: () => {} },
+      {
+        key: "copy",
+        label: "Duplicate",
+        icon: Copy,
+        disabled: true,
+        hint: "Limit reached.",
+        onSelect: () => {},
+      },
     ];
     await render(<Row actions={actions} />);
-    const expected = ["Edit", "Duplicate", "---", "Delete row"];
+    const expected = ["Edit", "DuplicateLimit reached.", "---", "Delete row"];
 
     await page.getByRole("button", { name: "Actions for Row" }).click();
     await expect.element(page.getByRole("menu")).toBeVisible();
@@ -86,6 +88,9 @@ describe("Quick actions", () => {
     await expect
       .element(page.getByRole("menuitem", { name: "Delete row" }))
       .toHaveAttribute("data-variant", "destructive");
+    await expect
+      .element(page.getByRole("menuitem", { name: /Duplicate/ }))
+      .toHaveAttribute("aria-disabled", "true");
     await page.getByRole("menuitem", { name: "Edit" }).click();
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
 
@@ -94,30 +99,6 @@ describe("Quick actions", () => {
     expect(menuStructure()).toEqual(expected);
     await page.getByRole("menuitem", { name: "Delete row" }).click();
     expect(remove).toHaveBeenCalledOnce();
-  });
-
-  it("omits the divider without negative actions and explains disabled items", async () => {
-    await render(
-      <Row
-        actions={[
-          { key: "edit", label: "Edit", icon: Pencil, onSelect: () => {} },
-          {
-            key: "copy",
-            label: "Duplicate",
-            icon: Copy,
-            disabled: true,
-            hint: "Limit reached.",
-            onSelect: () => {},
-          },
-        ]}
-      />,
-    );
-    await page.getByText("Row", { exact: true }).click({ button: "right" });
-    await expect.element(page.getByRole("menu")).toBeVisible();
-    expect(menuStructure()).toEqual(["Edit", "DuplicateLimit reached."]);
-    await expect
-      .element(page.getByRole("menuitem", { name: /Duplicate/ }))
-      .toHaveAttribute("aria-disabled", "true");
   });
 
   it("archives and restores a career section from its sidebar context menu", async () => {

@@ -6,6 +6,7 @@ import {
   File,
   Mail,
   Palette,
+  Phone,
   RotateCcw,
   TextAlignCenter,
   TextAlignEnd,
@@ -15,6 +16,7 @@ import {
 import { useId, useState } from "react";
 
 import { LayoutColorPicker } from "@/components/career/layout-color-picker";
+import { LinkIcon } from "@/components/content/link-icon";
 import { LayoutFieldGrid } from "@/components/output/layout/layout-field-grid";
 import { MarginGuide } from "@/components/output/layout/margin-guide";
 import { Button } from "@/components/ui/button";
@@ -57,7 +59,10 @@ import {
 } from "@/lib/career/layout-display";
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
 import type { CareerResume } from "@/types-and-constants/career";
-import { appLayoutDefaults } from "@/types-and-constants/layout";
+import {
+  appLayoutDefaults,
+  PHONE_WHATSAPP_LABEL,
+} from "@/types-and-constants/layout";
 import {
   numericLayoutControls,
   templateSettingLabels,
@@ -127,6 +132,7 @@ const groups = [
       "nameContactGap",
       "headerGap",
       "contactIcons",
+      "phoneWhatsApp",
       "contactRows",
       "contactRowSizes",
       "contactRowGap",
@@ -249,6 +255,8 @@ export function LayoutFields({
     ...copiedBaseline,
     contactLocation: copiedBaseline.contactLocation ?? "separate",
   };
+  const comparisonValue = (layout: Record<string, unknown>, key: string) =>
+    key === "phoneWhatsApp" && layout[key] === undefined ? "off" : layout[key];
   const change = (key: string, value: unknown) =>
     onChange({ ...data, [key]: value });
   const guide = layoutSchema.safeParse({
@@ -271,6 +279,7 @@ export function LayoutFields({
     sectionDivider: { label: "Section divider", on: "on", off: "off" },
     pageNumbering: { label: "Show page numbers", on: "shown", off: "hidden" },
     contactIcons: { label: "Contact icons", on: "on", off: "off" },
+    phoneWhatsApp: { label: PHONE_WHATSAPP_LABEL, on: "on", off: "off" },
   };
   const renderField = (key: string) => {
     const error = issues.find((issue) => issue.path[0] === key)?.message;
@@ -482,6 +491,9 @@ export function LayoutFields({
                 : "Disabled"
               : defaultText}
             .
+            {key === "phoneWhatsApp" && (
+              <> Include the country code in the phone number in Profile.</>
+            )}
             {(data[key] === "template-default" ||
               baseline[key] === "template-default") && (
               <> {templateDimensionExplanation(key)}</>
@@ -603,8 +615,8 @@ export function LayoutFields({
                   aria-label={`Reset ${group.name} to ${resumeLayout ? "layout" : "app"} defaults`}
                   disabled={group.keys.every(
                     (key) =>
-                      JSON.stringify(data[key]) ===
-                      JSON.stringify(baseline[key]),
+                      JSON.stringify(comparisonValue(data, key)) ===
+                      JSON.stringify(comparisonValue(baseline, key)),
                   )}
                   onClick={() =>
                     onChange({
@@ -612,7 +624,7 @@ export function LayoutFields({
                       ...Object.fromEntries(
                         group.keys.map((key) => [
                           key,
-                          structuredClone(baseline[key]),
+                          structuredClone(comparisonValue(baseline, key)),
                         ]),
                       ),
                     })
@@ -675,6 +687,8 @@ export function StyleSample({ values }: { values: unknown }) {
     );
   const value = parsed.data;
   const color = (key: LayoutColor) => resolvedLayoutColor(value, key).hex;
+  const phone = "+1 (202) 555-0147";
+  const whatsApp = value.phoneWhatsApp === "on";
   return (
     <figure className="flex flex-col gap-2">
       <figcaption className="text-xs text-muted-foreground">
@@ -730,7 +744,7 @@ export function StyleSample({ values }: { values: unknown }) {
                   ? ["Example City, Country"]
                   : ["Example City", "Country"]),
                 "example.com",
-                "+1 555 0100",
+                phone,
               ],
               value,
             ).map((row, index) => (
@@ -742,26 +756,43 @@ export function StyleSample({ values }: { values: unknown }) {
                     value.headerAlignment === "left" ? "flex-start" : "center",
                 }}
               >
-                {row.map((contact, i) => (
-                  <span
-                    key={contact}
-                    className="inline-flex items-center gap-1"
-                  >
-                    {i > 0 && value.contactSeparator !== "space" && (
-                      <span>
-                        {value.contactSeparator === "bar" ? "|" : "\u00b7"}
+                {row.map((contact, i) => {
+                  const linked = contact === phone && whatsApp;
+                  const Icon = contact === phone ? Phone : Mail;
+                  return (
+                    <span
+                      key={contact}
+                      className="inline-flex items-center gap-1"
+                    >
+                      {i > 0 && value.contactSeparator !== "space" && (
+                        <span>
+                          {value.contactSeparator === "bar" ? "|" : "\u00b7"}
+                        </span>
+                      )}
+                      {value.contactIcons === "on" &&
+                        (linked ? (
+                          <LinkIcon
+                            type="whatsapp"
+                            className="size-3"
+                            style={{ color: color("iconColor") }}
+                          />
+                        ) : (
+                          <Icon
+                            aria-hidden="true"
+                            className="size-3"
+                            style={{ color: color("iconColor") }}
+                          />
+                        ))}
+                      <span
+                        style={
+                          linked ? { color: color("linkColor") } : undefined
+                        }
+                      >
+                        {contact}
                       </span>
-                    )}
-                    {value.contactIcons === "on" && (
-                      <Mail
-                        aria-hidden="true"
-                        className="size-3"
-                        style={{ color: color("iconColor") }}
-                      />
-                    )}
-                    {contact}
-                  </span>
-                ))}
+                    </span>
+                  );
+                })}
               </div>
             ))}
           </div>

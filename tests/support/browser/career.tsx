@@ -82,7 +82,8 @@ function request(
   return result;
 }
 
-async function reset() {
+/** Delete the guest database; fails fast when a test left a connection open. */
+export async function deleteLocalDatabase() {
   const deletion = indexedDB.deleteDatabase("verso-local");
   await new Promise<void>((resolve, reject) => {
     deletion.onsuccess = () => resolve();
@@ -102,7 +103,7 @@ export function setupCareerTests() {
     controllers.length = 0;
     owners.forEach((owner) => owner.close());
     owners.length = 0;
-    await reset();
+    await deleteLocalDatabase();
     window.history.replaceState(initialHistoryState, "", initialUrl);
   });
 }

@@ -8,6 +8,7 @@ import {
   sectionFieldLabel,
 } from "@/lib/career/terminology";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
+import { PHONE_WHATSAPP_LABEL } from "@/types-and-constants/layout";
 import { templateSettingLabels } from "@/types-and-constants/output";
 import {
   sectionIconIds,
@@ -23,6 +24,7 @@ const names: Record<string, string> = {
   contactRowGap: "Contact row spacing",
   contactSeparator: "Contact separator",
   contactLocation: "City & country",
+  phoneWhatsApp: PHONE_WHATSAPP_LABEL,
   defaults: "Frozen layout defaults",
   fullName: "Full name",
   fact: "Shared value",
@@ -57,7 +59,7 @@ function comparisonRows(value: unknown, prefix = ""): Map<string, string> {
           item
             .map(
               (span) =>
-                `${span.emphasis ? "Italic: " : ""}${String(span.text)}${span.href ? ` [${String(span.href)}]` : ""}`,
+                `${span.bold ? "Bold: " : ""}${span.emphasis ? "Italic: " : ""}${String(span.text)}${span.href ? ` [${String(span.href)}]` : ""}`,
             )
             .join(""),
         );

@@ -45,6 +45,7 @@ describe("career wording and recovery files", () => {
     const spans = [
       {
         text: "Ação & delivery",
+        bold: true as const,
         emphasis: true,
         href: "https://example.com/?a=1&b=2",
       },
@@ -66,8 +67,19 @@ describe("career wording and recovery files", () => {
       document,
     });
     expect(parsePortable(source, "workspace")).toMatchObject({ document });
+    const pending = {
+      ...draft(1),
+      values: { wording: { "en-US": spans } },
+    };
+    const recovery = recoveryFiles([pending], pending.workspaceId).next()
+      .value!;
+    expect(parsePortable(recovery.content, "recovery")).toMatchObject({
+      drafts: [pending],
+    });
     expect(wordingText(spans)).toBe("Ação & delivery");
-    expect(renderWording(spans)).toContain("\\textit{Ação \\& delivery}");
+    expect(renderWording(spans)).toContain(
+      "\\textbf{\\textit{Ação \\& delivery}}",
+    );
     expect(renderWording("\\input{evil}")).toContain("\\textbackslash{}");
     expect(
       richTextSchema.safeParse([{ ...spans[0], href: "javascript:alert(1)" }])
