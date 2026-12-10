@@ -112,8 +112,8 @@ function valueText(value: unknown): string {
   return rich.success
     ? wordingSpans(rich.data)
         .map(
-          ({ text, emphasis, href }) =>
-            `${emphasis ? `Italic: ${text}` : text}${href ? ` [${href}]` : ""}`,
+          ({ text, bold, emphasis, href }) =>
+            `${bold ? "Bold: " : ""}${emphasis ? "Italic: " : ""}${text}${href ? ` [${href}]` : ""}`,
         )
         .join("")
     : value.map(valueText).filter(Boolean).join(", ");

@@ -490,6 +490,84 @@ test("defers typing, previews an unsaved override and keeps one-click downloads 
   await expect(viewer.getByText("Ana Silva", { exact: true })).toBeVisible();
 });
 
+test("previews bold in Wording and downloads it only after Save", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { document } = fixture();
+  const phrase = "Quarterly delivery milestone";
+  const resume = createResume(document, "en-US");
+  resume.summaryIncluded = true;
+  resume.overrides[document.summary.id] = phrase;
+  document.resumes = [resume];
+  await page.addInitScript(() => {
+    const previewPdfs: Blob[] = [];
+    Object.assign(window, { previewPdfs });
+    const createObjectURL = URL.createObjectURL;
+    URL.createObjectURL = (object) => {
+      if (object instanceof Blob && object.type === "application/pdf")
+        previewPdfs.push(object);
+      return createObjectURL(object);
+    };
+  });
+  await seed(page, document, `resume-wording/${resume.id}`);
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  const form = page.getByRole("region", { name: "Editing form" });
+  const summary = form.getByRole("group", { name: "Summary", exact: true });
+  const toolbar = summary.getByRole("toolbar", { name: "Summary formatting" });
+  await page.locator('[data-slot="resizable-handle"]').press("Home");
+  expect((await toolbar.boundingBox())!.width).toBeLessThan(512);
+  const bold = toolbar.getByRole("button", { name: "Bold", exact: true });
+  await expect(bold.locator("span")).toHaveCSS("position", "absolute");
+  await bold.focus();
+  await bold.press("ArrowRight");
+  await expect(
+    toolbar.getByRole("button", { name: "Italic", exact: true }),
+  ).toBeFocused();
+  const field = summary.getByRole("textbox", { name: "Summary", exact: true });
+  await field.click();
+  await field.press("ControlOrMeta+a");
+  await bold.click();
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    output.getByRole("region", { name: "PDF document pages" }),
+  ).toContainText(phrase);
+  await installPdfInspector(page);
+  const preview = await page.evaluate(() => {
+    const { previewPdfs } = window as typeof window & { previewPdfs?: Blob[] };
+    const draft = previewPdfs?.at(-1);
+    if (!draft) throw new Error("The viewer did not receive a PDF.");
+    return window.careerPdf.inspectPdf(draft);
+  });
+  const phraseFaces = (inspection: typeof preview) =>
+    inspection.pages.flatMap(({ runs }) =>
+      runs.filter(({ text }) => text.includes(phrase)).map(({ face }) => face),
+    );
+  expect(preview.info).toMatchObject({ Subject: "Verso unsaved draft" });
+  expect(phraseFaces(preview)).toEqual([
+    expect.stringMatching(/\+Inter-Bold$/),
+  ]);
+  expect(phraseFaces(await downloadSaved(page))).toEqual([
+    expect.stringMatching(/\+Inter-Regular$/),
+  ]);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  expect(phraseFaces(await downloadSaved(page))).toEqual([
+    expect.stringMatching(/\+Inter-Bold$/),
+  ]);
+});
+
 test("starts a saved download on one click when no PDF has been generated", async ({
   page,
 }) => {

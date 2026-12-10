@@ -7,18 +7,19 @@ import {
   Slice,
 } from "@tiptap/pm/model";
 
+import type { RichSpan } from "@/lib/career/wording";
 import { normalizeSpans } from "@/lib/wording/spans";
-import type { Span } from "@/types-and-constants/resume";
 
 /** Convert portable spans to an editor-only document without HTML parsing.
  * @param spans Stored wording; empty legacy spans are represented without changing the stored value.
  * @returns One paragraph with text and marked hard breaks.
  * @example spansToEditorContent(record.spans);
  */
-export function spansToEditorContent(spans: readonly Span[]): JSONContent {
+export function spansToEditorContent(spans: readonly RichSpan[]): JSONContent {
   const content: JSONContent[] = [];
   for (const span of spans) {
     const marks: NonNullable<JSONContent["marks"]> = [];
+    if (span.bold) marks.push({ type: "bold" });
     if (span.emphasis) marks.push({ type: "italic" });
     if (span.href) marks.push({ type: "link", attrs: { href: span.href } });
     span.text.split("\n").forEach((text, index) => {
@@ -29,13 +30,13 @@ export function spansToEditorContent(spans: readonly Span[]): JSONContent {
   return { type: "doc", content: [{ type: "paragraph", content }] };
 }
 
-/** Read the restricted editor document as schema-1 wording.
+/** Read the restricted editor document as portable wording.
  * @param doc Editor document containing a single paragraph.
- * @returns Normalized spans, preserving whitespace, line breaks, and both supported marks.
+ * @returns Normalized spans, preserving whitespace, line breaks, and supported marks.
  * @example editorContentToSpans(editor.state.doc);
  */
-export function editorContentToSpans(doc: Node): Span[] {
-  const spans: Span[] = [];
+export function editorContentToSpans(doc: Node): RichSpan[] {
+  const spans: RichSpan[] = [];
   doc.descendants((node) => {
     if (!node.isText && node.type.name !== "hardBreak") return;
     spans.push({
@@ -43,6 +44,9 @@ export function editorContentToSpans(doc: Node): Span[] {
       emphasis: node.marks.some((mark) => mark.type.name === "italic"),
       href:
         node.marks.find((mark) => mark.type.name === "link")?.attrs.href ?? "",
+      ...(node.marks.some((mark) => mark.type.name === "bold") && {
+        bold: true,
+      }),
     });
   });
   return normalizeSpans(spans);

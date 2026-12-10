@@ -11,6 +11,9 @@ resumes, customize each resume, and generate PDFs in the browser.
   actions (**Add role**, **Add project**, **Add project detail**, **Add
   verification link**, …). Groups a section rarely needs sit behind **Add more**
   until they have content.
+- Summaries, achievements, and detail prose support bold, italics, and inline
+  links in career wording and resume overrides. **Clear formatting** removes
+  bold and italics from selected text and keeps its links.
 - Optional **Internal name** for achievements, details, and links, shown only in
   the editor. PDFs print the wording or display label. Profile links appear with
   the contact details in the PDF header and can show a platform icon. The icon is

@@ -69,6 +69,35 @@ const fingerprint = async (document: CareerDocument, revision: number) => {
   return outputFingerprint(resolved.input!, resolved.packs, rendererLock);
 };
 
+it("fingerprints a bold-only change to the same saved resume on one renderer build", async () => {
+  const document = outputFixture();
+  const resume = document.resumes[0];
+  const span = {
+    text: "Cafe\u0301",
+    emphasis: true,
+    href: "https://example.com/",
+  };
+  resume.overrides.achievement = [span];
+  const regular = resolveResumeOutput(document, resume.id, 1);
+  resume.overrides.achievement = [{ ...span, bold: true }];
+  const bold = resolveResumeOutput(document, resume.id, 1);
+
+  expect(regular.ready && bold.ready).toBe(true);
+  expect(bold.packs).toEqual(regular.packs);
+  const regularWord = { ...span, text: "Café" };
+  expect(regular.input?.sections[0].entries[0].achievements).toEqual([
+    [regularWord],
+  ]);
+  expect(bold.input?.sections[0].entries[0].achievements).toEqual([
+    [{ ...regularWord, bold: true }],
+  ]);
+  expect(
+    await outputFingerprint(bold.input!, bold.packs, rendererLock),
+  ).not.toBe(
+    await outputFingerprint(regular.input!, regular.packs, rendererLock),
+  );
+});
+
 it.each([
   ["+1 (202) 555-0147", "12025550147"],
   ["55 11.91234-5678", "5511912345678"],

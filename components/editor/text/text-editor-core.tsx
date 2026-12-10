@@ -4,7 +4,7 @@ import { getMarkRange } from "@tiptap/core";
 import { isHistoryTransaction } from "@tiptap/pm/history";
 import { EditorState, type Selection, TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
-import { Italic, Link, Unlink } from "lucide-react";
+import { Bold, Italic, Link, RemoveFormatting, Unlink } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -28,10 +28,26 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Toggle } from "@/components/ui/toggle";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import type { RichSpan } from "@/lib/career/wording";
 import { urlError } from "@/lib/url-validation";
 import { equivalentSpans } from "@/lib/wording/spans";
-import type { Span } from "@/types-and-constants/resume";
 import type { EditGroup } from "@/types-and-constants/workspace";
+
+const styles = [
+  { mark: "bold", label: "Bold", key: "B", Icon: Bold },
+  { mark: "italic", label: "Italic", key: "I", Icon: Italic },
+] as const;
+
+type TextStyle = (typeof styles)[number]["mark"];
+type TextTool = TextStyle | "link" | "unlink" | "clear";
+type Pressed = boolean | "mixed";
+
+const toolbarLabel = "sr-only @min-[32rem]/text-editor:not-sr-only";
 
 type LinkEdit = {
   selection: Selection;
@@ -53,21 +69,25 @@ export function TextEditorCore({
   resetKey = 0,
   onBoundary,
   maxLength = 2_000_000,
+  extendedFormatting = false,
 }: {
   id: string;
   fieldKey: string;
   label: string;
-  spans: Span[];
+  spans: RichSpan[];
   error?: string;
   multiline: boolean;
-  onChange: (spans: Span[], group?: EditGroup) => void;
+  onChange: (spans: RichSpan[], group?: EditGroup) => void;
   disabled?: boolean;
   resetKey?: string | number;
   onBoundary?: () => void;
   maxLength?: number;
+  extendedFormatting?: boolean;
 }) {
   const [rejections, setRejections] = useState(0);
-  const [tool, setTool] = useState(0);
+  const [tool, setTool] = useState<TextTool>(
+    extendedFormatting ? "bold" : "italic",
+  );
   const [linkEdit, setLinkEdit] = useState<LinkEdit | null>(null);
   const [linkValue, setLinkValue] = useState("");
   const [linkError, setLinkError] = useState<string>();
@@ -80,8 +100,9 @@ export function TextEditorCore({
       createTextEditorExtensions(
         () => setRejections((count) => count + 1),
         maxLength,
+        extendedFormatting,
       ),
-    [maxLength],
+    [maxLength, extendedFormatting],
   );
 
   const editor = useEditor({
@@ -102,7 +123,7 @@ export function TextEditorCore({
         "aria-invalid": String(!!error),
         "aria-describedby": error ? `${id}-error` : "",
         spellcheck: "true",
-        class: `w-full whitespace-pre-wrap break-words rounded-b-md px-3 py-2 text-sm outline-none ${multiline ? "min-h-24" : "min-h-16"} [&_em]:italic [&_a]:text-primary [&_a]:underline`,
+        class: `w-full whitespace-pre-wrap break-words rounded-b-md px-3 py-2 text-sm outline-none ${multiline ? "min-h-24" : "min-h-16"} [&_strong]:font-bold [&_em]:italic [&_a]:text-primary [&_a]:underline`,
       },
       handleKeyDown: (_view, event) => {
         if (!_view.editable) return false;
@@ -118,14 +139,14 @@ export function TextEditorCore({
             return true;
           }
           if (event.shiftKey) return false;
-          if (event.key.toLowerCase() === "k") {
+          if (key === "k") {
             event.preventDefault();
             openLink();
             return true;
           }
-          if (event.key.toLowerCase() === "i") {
+          if (key === "i" || (key === "b" && extendedFormatting)) {
             event.preventDefault();
-            emphasize();
+            toggleStyle(key === "b" ? "bold" : "italic");
             return true;
           }
         }
@@ -203,35 +224,50 @@ export function TextEditorCore({
 
   const selection = useEditorState({
     editor,
-    selector: ({ editor }) => {
+    selector: ({
+      editor,
+    }): {
+      linked: boolean;
+      canLink: boolean;
+      canClear: boolean;
+      bold: Pressed;
+      italic: Pressed;
+    } => {
       if (!editor)
         return {
           linked: false,
           canLink: false,
-          href: "",
-          emphasized: false,
-          mixed: false,
+          canClear: false,
+          bold: false,
+          italic: false,
         };
       const { from, to, empty, $from } = editor.state.selection;
       const marks = editor.state.storedMarks ?? $from.marks();
-      let emphasized =
+      let bold: Pressed =
+        empty && marks.some((mark) => mark.type.name === "bold");
+      let italic: Pressed =
         empty && marks.some((mark) => mark.type.name === "italic");
-      let plain = false;
       let linked = empty && !!getMarkRange($from, editor.schema.marks.link);
+      let first = true;
       if (!empty)
         editor.state.doc.nodesBetween(from, to, (node) => {
           if (!node.isInline) return;
-          if (node.marks.some((mark) => mark.type.name === "italic"))
-            emphasized = true;
-          else plain = true;
+          const isBold = node.marks.some((mark) => mark.type.name === "bold");
+          const isItalic = node.marks.some(
+            (mark) => mark.type.name === "italic",
+          );
+          bold = first || bold === isBold ? isBold : "mixed";
+          italic = first || italic === isItalic ? isItalic : "mixed";
           if (node.marks.some((mark) => mark.type.name === "link"))
             linked = true;
+          first = false;
         });
       return {
         linked,
         canLink: !empty || linked,
-        emphasized,
-        mixed: emphasized && plain,
+        canClear: !empty && (bold !== false || italic !== false),
+        bold,
+        italic,
       };
     },
   });
@@ -277,6 +313,26 @@ export function TextEditorCore({
   }, [editor, spans, resetKey]);
 
   const enabled = !!editor?.isEditable && !disabled;
+  const availableTools: Record<TextTool, boolean> = {
+    bold: enabled && extendedFormatting,
+    italic: enabled,
+    link: enabled && !!selection?.canLink,
+    unlink: enabled && !!selection?.linked,
+    clear: enabled && extendedFormatting && !!selection?.canClear,
+  };
+  const tabStop = availableTools[tool]
+    ? tool
+    : extendedFormatting
+      ? "bold"
+      : "italic";
+  const linkLabel = selection?.linked ? "Edit link" : "Add link";
+  const labelClassName = extendedFormatting ? toolbarLabel : undefined;
+
+  const toolProps = (name: TextTool) => ({
+    "data-text-tool": name,
+    tabIndex: tabStop === name && availableTools[name] ? 0 : -1,
+    onFocus: () => setTool(name),
+  });
 
   const currentLink = (): LinkEdit | null => {
     if (!editor) return null;
@@ -309,12 +365,12 @@ export function TextEditorCore({
     returnFocus.current = true;
   };
 
-  const emphasize = () => {
+  const toggleStyle = (style: TextStyle) => {
     if (!editor || !enabled) return;
     const previous = editor.state;
     const tr = editor.state.tr.setMeta(textAction, true);
     const { from, to, empty, $from } = editor.state.selection;
-    const mark = editor.schema.marks.italic;
+    const mark = editor.schema.marks[style];
     if (empty) {
       const active = (editor.state.storedMarks ?? $from.marks()).some(
         (item) => item.type === mark,
@@ -329,6 +385,20 @@ export function TextEditorCore({
       if (all) tr.removeMark(from, to, mark);
       else tr.addMark(from, to, mark.create());
     }
+    editor.view.dispatch(tr);
+    if (editor.state !== previous) editor.view.focus();
+  };
+
+  const clearFormatting = () => {
+    if (!editor || !enabled) return;
+    const previous = editor.state;
+    const { from, to, empty } = previous.selection;
+    if (empty) return;
+    const tr = previous.tr
+      .setMeta(textAction, true)
+      .removeMark(from, to, editor.schema.marks.bold)
+      .removeMark(from, to, editor.schema.marks.italic);
+    if (!tr.docChanged) return;
     editor.view.dispatch(tr);
     if (editor.state !== previous) editor.view.focus();
   };
@@ -366,7 +436,7 @@ export function TextEditorCore({
   return (
     <div className="flex flex-col gap-2">
       <div
-        className="form-control rounded-md"
+        className="form-control @container/text-editor rounded-md"
         data-slot="text-editor"
         data-appearance="content"
         data-empty={!spans.some((span) => span.text.length > 0)}
@@ -394,31 +464,34 @@ export function TextEditorCore({
             else if (event.key === "End") next = tools.length - 1;
             else return;
             event.preventDefault();
-            setTool(Number(tools[next].dataset.textTool));
             tools[next].focus();
           }}
         >
-          <Toggle
-            data-text-tool="0"
-            size="sm"
-            disabled={!enabled}
-            tabIndex={
-              tool === 0 ||
-              (tool === 1 && !selection?.canLink) ||
-              (tool === 2 && !selection?.linked)
-                ? 0
-                : -1
-            }
-            pressed={!!selection?.emphasized && !selection?.mixed}
-            aria-pressed={selection?.mixed ? "mixed" : !!selection?.emphasized}
-            aria-label="Italic"
-            title="Italic (Ctrl/Command+I)"
-            onFocus={() => setTool(0)}
-            onPressedChange={emphasize}
-          >
-            <Italic data-icon="inline-start" />
-            Italic
-          </Toggle>
+          {styles.map(({ mark, label, key, Icon }) =>
+            mark === "bold" && !extendedFormatting ? null : (
+              <Tooltip key={mark}>
+                <TooltipTrigger
+                  render={
+                    <Toggle
+                      size={extendedFormatting ? "default" : "sm"}
+                      disabled={!availableTools[mark]}
+                      pressed={selection?.[mark] === true}
+                      onPressedChange={() => toggleStyle(mark)}
+                    />
+                  }
+                  {...toolProps(mark)}
+                  aria-pressed={selection?.[mark] ?? false}
+                  aria-label={label}
+                >
+                  <Icon data-icon="inline-start" aria-hidden="true" />
+                  <span className={labelClassName}>{label}</span>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {label} (Ctrl/Command+{key})
+                </TooltipContent>
+              </Tooltip>
+            ),
+          )}
           <Popover
             open={!!linkEdit}
             triggerId={`${id}-link-trigger`}
@@ -430,18 +503,29 @@ export function TextEditorCore({
               }
             }}
           >
-            <PopoverTrigger
-              id={`${id}-link-trigger`}
-              render={<Button variant="ghost" size="sm" />}
-              data-text-tool="1"
-              disabled={!enabled || !selection?.canLink}
-              tabIndex={tool === 1 && selection?.canLink ? 0 : -1}
-              onFocus={() => setTool(1)}
-              title="Add or edit link (Ctrl/Command+K)"
-            >
-              <Link data-icon="inline-start" />
-              {selection?.linked ? "Edit link" : "Add link"}
-            </PopoverTrigger>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <PopoverTrigger
+                    id={`${id}-link-trigger`}
+                    disabled={!availableTools.link}
+                    render={
+                      <Button
+                        variant="ghost"
+                        size={extendedFormatting ? "default" : "sm"}
+                        className={extendedFormatting ? "ms-1" : undefined}
+                      />
+                    }
+                  />
+                }
+                {...toolProps("link")}
+                aria-label={linkLabel}
+              >
+                <Link data-icon="inline-start" aria-hidden="true" />
+                <span className={labelClassName}>{linkLabel}</span>
+              </TooltipTrigger>
+              <TooltipContent>{linkLabel} (Ctrl/Command+K)</TooltipContent>
+            </Tooltip>
             <PopoverContent
               data-preview-text-popover={id}
               initialFocus={urlInput}
@@ -515,18 +599,46 @@ export function TextEditorCore({
               </form>
             </PopoverContent>
           </Popover>
-          <Button
-            variant="ghost"
-            size="sm"
-            data-text-tool="2"
-            disabled={!enabled || !selection?.linked}
-            tabIndex={tool === 2 && selection?.linked ? 0 : -1}
-            onFocus={() => setTool(2)}
-            onClick={() => changeLink(true)}
-          >
-            <Unlink data-icon="inline-start" />
-            Remove link
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size={extendedFormatting ? "default" : "sm"}
+                  disabled={!availableTools.unlink}
+                />
+              }
+              {...toolProps("unlink")}
+              aria-label="Remove link"
+              onClick={() => changeLink(true)}
+            >
+              <Unlink data-icon="inline-start" aria-hidden="true" />
+              <span className={labelClassName}>Remove link</span>
+            </TooltipTrigger>
+            <TooltipContent>Remove link</TooltipContent>
+          </Tooltip>
+          {extendedFormatting && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    disabled={!availableTools.clear}
+                    className="ms-1"
+                  />
+                }
+                {...toolProps("clear")}
+                aria-label="Clear formatting"
+                onClick={clearFormatting}
+              >
+                <RemoveFormatting data-icon="inline-start" aria-hidden="true" />
+                <span className={toolbarLabel}>Clear formatting</span>
+              </TooltipTrigger>
+              <TooltipContent>
+                Clear bold and italics. Keeps links.
+              </TooltipContent>
+            </Tooltip>
+          )}
         </div>
         <EditorContent editor={editor} />
       </div>

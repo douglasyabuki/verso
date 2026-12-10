@@ -40,7 +40,9 @@ remain unverified and have no physical-device release gate.
 HarfBuzz shapes typed text in a worker. Pinned pdfTeX places empty measured boxes,
 and a JavaScript exporter writes the PDF from its DVI output.
 
-- **Input.** Fields are literal text with structured emphasis and links. Direction
+- **Input.** Fields are literal text with structured bold, italics, and links.
+  Latin text uses bold and bold-italic faces. Arabic and CJK use upright bold
+  (700) for either mark alone and upright heavy (900) for the two together. Direction
   (UAX #9), line breaks (UAX #14, Unicode 17), and faces are resolved across the
   whole field, so a style span never hides a break. An unlabeled URL may also wrap
   after `/ @ . ? & = _ -`, at the delimiter's UTF-16 end even after supplementary

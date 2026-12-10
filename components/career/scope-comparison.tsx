@@ -59,7 +59,7 @@ function comparisonRows(value: unknown, prefix = ""): Map<string, string> {
           item
             .map(
               (span) =>
-                `${span.emphasis ? "Italic: " : ""}${String(span.text)}${span.href ? ` [${String(span.href)}]` : ""}`,
+                `${span.bold ? "Bold: " : ""}${span.emphasis ? "Italic: " : ""}${String(span.text)}${span.href ? ` [${String(span.href)}]` : ""}`,
             )
             .join(""),
         );

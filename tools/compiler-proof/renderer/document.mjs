@@ -187,7 +187,7 @@ export class DocumentJob {
       const url = span?.url ?? options.url;
       let link;
       if (url) {
-        const key = span?.url ? part.style : "field";
+        const key = span?.url ? (span.linkRun ?? part.style) : "field";
         if (!linkStyles.has(key)) linkStyles.set(key, this.link(url));
         link = linkStyles.get(key);
       }
@@ -219,7 +219,8 @@ export class DocumentJob {
       this.atoms.push(atom);
       const box = `\\VA{${id}}{${this.metric(atom, id)}}`;
       const italic = span?.italic ?? options.italic;
-      out.push(italic ? `{\\itshape${box}}` : box);
+      const style = `${span?.bold ? "\\bfseries" : ""}${italic ? "\\itshape" : ""}`;
+      out.push(style ? `{${style}${box}}` : box);
     }
     enter(start);
     return out.join("");

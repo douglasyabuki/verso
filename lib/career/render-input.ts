@@ -86,13 +86,17 @@ function normalizeWording(value: RichText): RichText {
   let end = value[0]?.text.length ?? 0;
   for (const { segment, index } of graphemes.segment(content)) {
     while (index >= end) end += value[++span].text.length;
-    const { emphasis, href } = value[span];
+    const { bold, emphasis, href } = value[span];
     const text = segment.replace(/\r\n?/g, "\n").normalize("NFC");
     const last = result.at(-1);
-    if (last?.emphasis === emphasis && last.href === href) last.text += text;
-    else result.push({ text, emphasis, href });
+    if (last?.emphasis === emphasis && last.href === href && last.bold === bold)
+      last.text += text;
+    else result.push({ text, emphasis, href, ...(bold && { bold }) });
   }
-  return result.length === 1 && !result[0].emphasis && !result[0].href
+  return result.length === 1 &&
+    !result[0].bold &&
+    !result[0].emphasis &&
+    !result[0].href
     ? result[0].text
     : result;
 }
