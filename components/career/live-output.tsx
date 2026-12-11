@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { cn } from "cn";
 import { Download, FileText, Globe, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 
@@ -9,6 +10,10 @@ import { PdfPreviewPlaceholder } from "@/components/output/pdf-preview-placehold
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
+import {
+  type QuickAction,
+  QuickActionsMenu,
+} from "@/components/ui/quick-actions";
 import {
   Select,
   SelectContent,
@@ -77,6 +82,24 @@ export function LiveOutput({
       link.click();
       link.remove();
     });
+  const savedActions: QuickAction[] = [
+    {
+      key: "download",
+      label: "Download saved PDF",
+      icon: Download,
+      onSelect: download,
+    },
+    ...(canPublish
+      ? [
+          {
+            key: "publish",
+            label: "Publish saved PDF",
+            icon: Globe,
+            onSelect: coordinator.publishSaved,
+          },
+        ]
+      : []),
+  ];
   const stage = (output: ResumePreview | null) =>
     output
       ? {
@@ -97,7 +120,8 @@ export function LiveOutput({
         }
       : null;
   const { displayed, candidate, phase } = state;
-  const waiting = phase === "pending" || phase === "updating";
+  const updating = phase === "updating";
+  const waiting = phase === "pending" || updating;
   const current = phase === "idle";
   const status =
     phase === "paused"
@@ -108,17 +132,13 @@ export function LiveOutput({
           ? state.draft
             ? "Draft preview blocked"
             : "Saved PDF blocked"
-          : phase === "updating"
-            ? displayed?.kind === "draft" && !state.draft
-              ? "Saved PDF updating"
-              : "Updating preview…"
-            : phase === "pending"
-              ? state.draft
-                ? "Draft changes pending"
-                : "Saved PDF updating"
-              : state.matchesSaved
-                ? "Draft matches saved PDF"
-                : "";
+          : phase === "pending"
+            ? state.draft
+              ? "Draft changes pending"
+              : "Saved PDF updating"
+            : current && state.matchesSaved
+              ? "Draft matches saved PDF"
+              : "";
   // A failed or blocked refresh keeps the last readable PDF, marked out of date.
   const outdated = phase === "failed" || phase === "blocked";
   const identity =
@@ -145,41 +165,39 @@ export function LiveOutput({
       <div className="flex shrink-0 flex-col gap-2 border-b p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-medium">PDF preview</h2>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1">
             <Button
               variant="ghost"
               size="sm"
-              disabled={phase === "paused"}
+              disabled={phase === "paused" || updating}
+              focusableWhenDisabled
+              aria-busy={updating}
+              className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
               onClick={preview.commands.update}
             >
               <RefreshCw
                 aria-hidden="true"
                 data-icon="inline-start"
-                className="motion-safe:group-hover/button:animate-spin"
+                className={cn(
+                  "motion-safe:group-hover/button:animate-spin",
+                  updating && "motion-safe:animate-spin",
+                )}
               />
-              Update preview
+              {updating ? "Updating…" : "Update preview"}
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-busy={state.actions.includes("download")}
-              onClick={download}
-            >
-              <Download data-icon="inline-start" />
-              Download saved PDF
-            </Button>
-            {canPublish && (
-              <Button
-                variant="outline"
-                size="sm"
-                aria-busy={state.actions.includes("publish")}
-                data-publish-saved-pdf=""
-                onClick={coordinator.publishSaved}
-              >
-                <Globe data-icon="inline-start" />
-                Publish saved PDF
-              </Button>
-            )}
+            <QuickActionsMenu
+              actions={savedActions}
+              trigger={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Saved PDF actions"
+                  aria-busy={state.actions.length > 0}
+                  // The release dialog returns focus here after Publish.
+                  data-publish-saved-pdf=""
+                />
+              }
+            />
           </div>
         </div>
         <p role="status" className="text-xs text-muted-foreground">

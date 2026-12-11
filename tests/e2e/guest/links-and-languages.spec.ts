@@ -6,6 +6,7 @@ import {
   installHarness,
   installPdfInspector,
 } from "@/tests/support/e2e/career-harness";
+import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 // One localized sample proves links, icons, and evidence reach the real PDF;
@@ -52,9 +53,7 @@ for (const [resumeId, expected] of Object.entries(expectations))
     await page.goto(`/app/resume-overview/${resumeId}`);
 
     const downloaded = page.waitForEvent("download", { timeout: 150_000 });
-    await page
-      .getByRole("button", { name: "Download saved PDF", exact: true })
-      .click();
+    await chooseSavedPdfAction(page, "Download saved PDF");
     const bytes = await readFile((await (await downloaded).path())!);
     // Kept in test-results for owner visual/PDF review.
     await writeFile(testInfo.outputPath(`${resumeId}.pdf`), bytes);

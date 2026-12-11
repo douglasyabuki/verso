@@ -8,6 +8,7 @@ import {
   installHarness,
   installPdfInspector,
 } from "@/tests/support/e2e/career-harness";
+import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 function fixture() {
@@ -69,9 +70,7 @@ async function seed(
 
 async function downloadSaved(page: Page, specimenPath?: string) {
   const downloaded = page.waitForEvent("download", { timeout: 150_000 });
-  await page
-    .getByRole("button", { name: "Download saved PDF", exact: true })
-    .click();
+  await chooseSavedPdfAction(page, "Download saved PDF");
   const file = await downloaded;
   if (specimenPath) await file.saveAs(specimenPath);
   const bytes = await readFile((await file.path())!);
@@ -568,7 +567,7 @@ test("previews bold in Wording and downloads it only after Save", async ({
   ]);
 });
 
-test("starts a saved download on one click when no PDF has been generated", async ({
+test("starts a saved download from the actions menu when no PDF has been generated", async ({
   page,
 }) => {
   test.setTimeout(180_000);

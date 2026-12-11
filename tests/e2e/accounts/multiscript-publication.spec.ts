@@ -26,6 +26,7 @@ import {
 } from "@/tests/support/e2e/accounts";
 import { alternateRenderer } from "@/tests/support/e2e/alternate-renderer";
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
+import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
 import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 import { hanSpecimenBlocks } from "@/tools/compiler-proof/multiscript/resumes.mjs";
 import baselineLock from "@/tools/compiler-proof/renderer/assets.lock.json";
@@ -79,9 +80,7 @@ async function currentDocument(userId: string) {
 
 async function downloadPdf(page: Page) {
   const download = page.waitForEvent("download", { timeout: 150_000 });
-  await output(page)
-    .getByRole("button", { name: "Download saved PDF", exact: true })
-    .click();
+  await chooseSavedPdfAction(page, "Download saved PDF");
   return readFile((await (await download).path())!);
 }
 
@@ -104,9 +103,7 @@ async function writeEvidence(
 }
 
 async function reviewPdf(page: Page) {
-  await output(page)
-    .getByRole("button", { name: "Publish saved PDF", exact: true })
-    .click();
+  await chooseSavedPdfAction(page, "Publish saved PDF");
   const review = page.getByRole("dialog", { name: "Publish this PDF" });
   await expect(
     review.getByRole("link", { name: "Open the saved PDF being reviewed" }),

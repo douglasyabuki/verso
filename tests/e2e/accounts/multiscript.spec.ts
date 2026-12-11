@@ -11,6 +11,7 @@ import {
   status,
 } from "@/tests/support/e2e/accounts";
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
+import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
 import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 
 setupAccountTests();
@@ -49,9 +50,7 @@ for (const tag of ["ar-SA", "ja-JP"]) {
     await expect(status(page, /^Saved to account · revision 2$/)).toBeVisible();
 
     const download = page.waitForEvent("download");
-    await output
-      .getByRole("button", { name: "Download saved PDF", exact: true })
-      .click();
+    await chooseSavedPdfAction(page, "Download saved PDF");
     const downloaded = await readFile((await (await download).path())!);
     await installPdfInspector(page);
     const inspected = await page.evaluate(
@@ -63,9 +62,7 @@ for (const tag of ["ar-SA", "ja-JP"]) {
       "Edited",
     );
 
-    await output
-      .getByRole("button", { name: "Publish saved PDF", exact: true })
-      .click();
+    await chooseSavedPdfAction(page, "Publish saved PDF");
     const review = page.getByRole("dialog", { name: "Publish this PDF" });
     const reviewed = review.getByRole("link", {
       name: "Open the saved PDF being reviewed",

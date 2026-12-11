@@ -8,6 +8,7 @@ import {
   installHarness,
   installPdfInspector,
 } from "@/tests/support/e2e/career-harness";
+import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
 import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 import type { CareerDocument } from "@/types-and-constants/career";
 
@@ -36,9 +37,7 @@ async function seed(page: Page, document: CareerDocument, destination: string) {
 
 async function downloadSaved(page: Page, specimenPath?: string) {
   const downloaded = page.waitForEvent("download", { timeout: 180_000 });
-  await page
-    .getByRole("button", { name: "Download saved PDF", exact: true })
-    .click();
+  await chooseSavedPdfAction(page, "Download saved PDF");
   const file = await downloaded;
   if (specimenPath) await file.saveAs(specimenPath);
   const bytes = await readFile((await file.path())!);

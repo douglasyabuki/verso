@@ -15,6 +15,7 @@ import {
   signIn,
   status,
 } from "@/tests/support/e2e/accounts";
+import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
 import { ACCOUNT_SESSION_HEADER } from "@/types-and-constants/account";
 import type { ReleaseRequestMetadata } from "@/types-and-constants/releases";
 setupAccountTests();
@@ -78,9 +79,11 @@ test.describe("public PDF releases", () => {
     await expect(status(page, /^Saved to account · revision 1$/)).toBeVisible({
       timeout: 15_000,
     });
+    // Publish lives in this menu, which keeps focus after the dialog closes.
     const publish = page
       .getByRole("region", { name: "Resume PDF output" })
-      .getByRole("button", { name: "Publish saved PDF", exact: true });
+      .getByRole("button", { name: "Saved PDF actions" });
+    const openPublish = () => chooseSavedPdfAction(page, "Publish saved PDF");
     await expect(publish).toBeEnabled();
     const dialog = page.getByRole("dialog", { name: "Publish this PDF" });
     const publishLatest = dialog.getByRole("button", {
@@ -91,7 +94,7 @@ test.describe("public PDF releases", () => {
       name: "Publish pinned version",
     });
 
-    await publish.click();
+    await openPublish();
     await expect(dialog).toContainText("A new unlisted link is created", {
       timeout: 150_000,
     });
@@ -129,7 +132,7 @@ test.describe("public PDF releases", () => {
     await expect(
       page.getByText("Draft PDF \u00b7 Unsaved", { exact: true }),
     ).toBeVisible({ timeout: 150_000 });
-    await publish.click();
+    await openPublish();
     const reviewed = dialog.getByRole("link", {
       name: "Open the saved PDF being reviewed",
     });
@@ -167,13 +170,13 @@ test.describe("public PDF releases", () => {
       await route.abort("failed");
     };
     await page.route(releasesRoute, loseResponse);
-    await publish.click();
+    await openPublish();
     await publishPinned.click();
     await expect(dialog.getByText("Publication unconfirmed")).toBeVisible();
     expect(await releaseCount(userId)).toBe(3);
     await page.unroute(releasesRoute, loseResponse);
     await dialog.getByRole("button", { name: "Close" }).click();
-    await publish.click();
+    await openPublish();
     await dialog.getByRole("button", { name: "Retry publish" }).click();
     await copyPublishedLink(page, "Copy pinned link", `${latest}/3`);
     expect(await releaseCount(userId)).toBe(3);
@@ -184,7 +187,7 @@ test.describe("public PDF releases", () => {
       (await anonymous.get(`${latest}/3`)).headers()["content-disposition"],
     ).toContain("ana-released-en-us-v3.pdf");
 
-    await publish.click();
+    await openPublish();
     await publishLatest.click();
     await copyPublishedLink(page, "Copy latest link", latest);
     expect((await anonymous.get(`${latest}/1`)).status()).toBe(200);

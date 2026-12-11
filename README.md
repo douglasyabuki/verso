@@ -84,7 +84,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   stay signed in, and their public PDF links, including pinned versions, stop working.
 - Browser-based PDF rendering and live PDF preview in Layout, Wording, and
   Content & order. Finish an interaction or leave the text fields to preview the
-  open draft. Use **Update preview** to refresh immediately. On mobile, select
+  open draft. Use **Update preview** to refresh immediately; it reads **Updating…**
+  while the PDF is generated. On mobile, select
   **PDF preview** to see the draft. Enable **Refresh preview automatically after
   Save** in Settings › Editing & preview to refresh saved output in other views.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
@@ -106,7 +107,8 @@ resumes, customize each resume, and generate PDFs in the browser.
 Saving, draft recovery, PDF generation, backups, and publication are separate
 operations. The preview labels unsaved PDFs **Draft PDF · Unsaved** and keeps the
 last readable version visible while updating; if an update fails, that version is
-marked **Out of date** with the error and a **Retry** button. **Download saved PDF** and **Publish saved PDF** prepare
+marked **Out of date** with the error and a **Retry** button. **Download saved PDF**
+and **Publish saved PDF**, in the preview's **Saved PDF actions** (…) menu, prepare
 the committed PDF on demand. Incomplete content can be saved. The preview’s
 **Issues** list links to fields that need attention for Save or PDF generation.
 
