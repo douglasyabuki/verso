@@ -319,3 +319,38 @@ it("keeps swap work, rejects a superseded side, and revalidates retained bytes a
     preview.dispose();
   }
 });
+
+it("leaves a draft pending, not updating, when a saved job finishes while its text is edited", async () => {
+  const { preview, state, resume, name } = setup();
+  const draft = {
+    workspaceId: state.head.workspaceId,
+    generation: 1,
+    baselineRevision: 1,
+    draftId: "wording",
+    draftVersion: 1,
+    scope: `resume-wording/${resume.id}`,
+    baseline: resume.overrides,
+    values: { [name.id]: "Customized" },
+  };
+  try {
+    preview.setVisible(true);
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    expect(worker.jobs[0].draft).toBeNull();
+    expect(preview.getSnapshot().phase).toBe("updating");
+    preview.interaction(true, false);
+    preview.observe({ ...state, draft }, true);
+    finish(worker, worker.jobs[0], "saved");
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot().saved?.tag.fingerprint).toBe("saved"),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(worker.jobs).toHaveLength(1);
+    expect(preview.getSnapshot().phase).toBe("pending");
+    preview.update();
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    expect(worker.jobs[1].draft?.version).toBe(1);
+  } finally {
+    preview.dispose();
+  }
+});

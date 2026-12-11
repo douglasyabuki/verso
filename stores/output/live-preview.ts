@@ -906,6 +906,16 @@ export class LivePreview {
       if (this.active === job) {
         this.active = null;
         this.schedule();
+        // A finished job that staged nothing must not leave the pane updating,
+        // e.g. a saved job that completes after a draft opened.
+        if (
+          !this.active &&
+          !this.state.candidate &&
+          this.state.phase === "updating"
+        )
+          this.publish({
+            phase: this.draftIntent || this.savedIntent ? "pending" : "idle",
+          });
       }
     }
   }
