@@ -107,6 +107,49 @@ describe("frozen layout defaults", () => {
 });
 
 describe("independent appearance and reusable structure", () => {
+  it("loads layouts without contact spacing overrides and round-trips custom values", () => {
+    const { document, resume } = fixture();
+    const backup = () =>
+      parsePortable(
+        JSON.stringify({
+          format: "verso.workspace",
+          template: document.template,
+          schemaVersion: 2,
+          exportedAt: "2026-01-01T00:00:00.000Z",
+          workspaceId: "workspace",
+          document,
+        }),
+        "workspace",
+      );
+    const matching = {
+      ...resume.layout,
+      contactAlignment: "match-name",
+      contactItemGap: "template-default",
+    };
+    expect(backup()).toMatchObject({
+      document: { resumes: [{ layout: resume.layout }] },
+    });
+    expect(sameLayout(resume.layout, matching)).toBe(true);
+    expect(sameAppearance(resume.layout, matching)).toBe(true);
+
+    const preset = {
+      ...document.defaults,
+      headerAlignment: "right",
+      contactAlignment: "space-between",
+      contactItemGap: 3.5,
+    } as const;
+    resume.layout = layoutFromPreset(preset);
+    expect(captureStarter(document, resume).layout).toMatchObject(preset);
+    expect(backup()).toMatchObject({
+      document: { resumes: [{ layout: { ...preset, defaults: preset } }] },
+    });
+    for (const contactItemGap of [-0.1, 24.1, "12"]) {
+      expect(
+        resumeLayoutSchema.safeParse({ ...preset, contactItemGap }).success,
+      ).toBe(false);
+    }
+  });
+
   it("treats omitted WhatsApp as off and carries enabled WhatsApp into reusable layouts", () => {
     const { document, resume } = fixture();
     const off = { ...resume.layout, phoneWhatsApp: "off" };

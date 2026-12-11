@@ -69,6 +69,41 @@ const fingerprint = async (document: CareerDocument, revision: number) => {
   return outputFingerprint(resolved.input!, resolved.packs, rendererLock);
 };
 
+it("uses effective header alignment and item gap in saved output fingerprints", async () => {
+  const document = outputFixture();
+  const [resume] = document.resumes;
+  const [, email, phone] = document.profile.fields;
+  email.fact = "ana@example.com";
+  phone.fact = "+1 (202) 555-0147";
+  resume.profileSelection = [email.id, phone.id];
+  const original = await fingerprint(document, 1);
+  resume.layout.contactAlignment = "match-name";
+  resume.layout.contactItemGap = "template-default";
+  expect(await fingerprint(document, 1)).toBe(original);
+  resume.layout.contactAlignment = "center";
+  expect(await fingerprint(document, 1)).toBe(original);
+  resume.layout.headerAlignment = "right";
+  const independent = await fingerprint(document, 1);
+  expect(independent).not.toBe(original);
+  expect(renderedInput(document, resume.id)).toMatchObject({
+    settings: { headerAlignment: "right" },
+    layout: { contactAlignment: "center" },
+  });
+  resume.layout.contactAlignment = "space-between";
+  resume.layout.contactItemGap = 0;
+  expect(renderedInput(document, resume.id).layout).toMatchObject({
+    contactAlignment: "space-between",
+    contactItemGap: 0,
+  });
+  expect(await fingerprint(document, 1)).not.toBe(independent);
+
+  resume.layout.contactRows = "1";
+  const singletons = await fingerprint(document, 1);
+  resume.layout.contactAlignment = "match-name";
+  resume.layout.contactItemGap = 12;
+  expect(await fingerprint(document, 1)).toBe(singletons);
+});
+
 it("fingerprints a bold-only change to the same saved resume on one renderer build", async () => {
   const document = outputFixture();
   const resume = document.resumes[0];

@@ -5,7 +5,12 @@ import { careerFieldLabel } from "@/lib/career/labels";
 import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import { richTextSchema, wordingSpans } from "@/lib/career/wording";
 import type { CareerDraft, CareerSection } from "@/types-and-constants/career";
-import { PHONE_WHATSAPP_LABEL } from "@/types-and-constants/layout";
+import {
+  CONTACT_ALIGNMENT_LABEL,
+  CONTACT_ITEM_GAP_LABEL,
+  NAME_ALIGNMENT_LABEL,
+  PHONE_WHATSAPP_LABEL,
+} from "@/types-and-constants/layout";
 import { templateSettingLabels } from "@/types-and-constants/output";
 
 type ChangeKind = "Changed" | "Cleared" | "Added" | "Removed" | "Reordered";
@@ -26,6 +31,8 @@ type Labels = {
 const fieldNames: Record<string, string> = {
   ...templateSettingLabels,
   achievementIds: "Achievements",
+  contactAlignment: CONTACT_ALIGNMENT_LABEL,
+  contactItemGap: CONTACT_ITEM_GAP_LABEL,
   contactLocation: "City & country",
   contactRowGap: "Contact row spacing",
   contactRowSizes: "Custom row sizes",
@@ -36,6 +43,7 @@ const fieldNames: Record<string, string> = {
   fieldDefaults: "Default fields",
   fieldIds: "Fields",
   heading: "Section heading",
+  headerAlignment: NAME_ALIGNMENT_LABEL,
   hiddenEntryIds: "Hidden entries",
   icon: "Icon",
   label: "Link label",

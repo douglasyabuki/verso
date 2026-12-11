@@ -486,7 +486,8 @@ function planLine(line) {
     atom.separated =
       atom.field === next.field
         ? Boolean(atom.spaceAfter)
-        : gap > 0.12 * Math.min(atom.size, next.size);
+        : (atom.contact && next.contact) ||
+          gap > 0.12 * Math.min(atom.size, next.size);
     atom.forward = forwardGap(atom, next) > -0.05 * atom.size;
     // The painted separator: the space up to the nearest ink on the right.
     const right = atom.x + atom.extent;

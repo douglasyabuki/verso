@@ -19,6 +19,7 @@ export function renderTemplate(options: {
   pageLabel: string;
   ofLabel: string;
   contacts: string[];
+  contactAlignment?: TemplateSettings["headerAlignment"];
   contactRowGap?: number;
   body: string[];
 }): string {
@@ -37,6 +38,19 @@ export function renderTemplate(options: {
   const headingHex = pdfColorPresets[settings.headingColor].hex;
   const bodyHex = pdfColorPresets[settings.bodyColor].hex;
   const defaultValue = "template-default";
+  const alignment = {
+    left: "\\raggedright",
+    center: "\\centering",
+    right: "\\raggedleft",
+  };
+  const headerEnvironment = {
+    left: "flushleft",
+    center: "center",
+    right: "flushright",
+  }[settings.headerAlignment];
+  const contactAlignment = options.contactAlignment
+    ? alignment[options.contactAlignment]
+    : "";
 
   /**
    * Emit a dimension without approximating a template's elastic or relative value.
@@ -243,15 +257,15 @@ ${
 \normalsize
 \color{bodyclr}
 \setlength{\parskip}{${dimension(settings.paragraphGap, "0pt plus 1pt")}}
-${settings.headerGap === defaultValue ? `\\begin{${settings.headerAlignment === "center" ? "center" : "flushleft"}}` : `\\par\\begingroup${settings.headerAlignment === "center" ? "\\centering" : "\\raggedright"}`}
+${settings.headerGap === defaultValue ? `\\begin{${headerEnvironment}}` : `\\par\\begingroup${alignment[settings.headerAlignment]}`}
 {${typography(settings.nameSize, "\\fontsize{20}{22}\\selectfont", 1.1)}${weight(settings.nameWeight)} ${escapeLatex(name)}\par}
 ${
   contacts.length
     ? String.raw`\vspace{${dimension(settings.nameContactGap, "8pt")}}
-${contacts.join(options.contactRowGap === undefined ? " \\quad " : `\\par\\vspace{${options.contactRowGap}pt}\n`)}\par`
+${contactAlignment ? `{${contactAlignment}\n` : ""}${contacts.join(options.contactRowGap === undefined ? " \\quad " : `\\par\\vspace{${options.contactRowGap}pt}\n`)}\par${contactAlignment ? "}" : ""}`
     : ""
 }
-${settings.headerGap === defaultValue ? `\\end{${settings.headerAlignment === "center" ? "center" : "flushleft"}}` : `\\endgroup\\vspace{${settings.headerGap}pt}`}
+${settings.headerGap === defaultValue ? `\\end{${headerEnvironment}}` : `\\endgroup\\vspace{${settings.headerGap}pt}`}
 ${body.join("\n\n")}
 \end{document}
 `;

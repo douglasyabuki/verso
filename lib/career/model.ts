@@ -198,6 +198,12 @@ export const layoutSchema = settingsSchema
     contactRows: z.enum(["auto", "1", "2", "3", "4", "custom"]),
     contactRowSizes: z.array(z.number().int().min(1).max(60)).max(60),
     contactRowGap: z.number().min(0).max(24),
+    contactAlignment: z
+      .enum(["match-name", "left", "center", "right", "space-between"])
+      .optional(),
+    contactItemGap: z
+      .union([z.literal("template-default"), z.number().min(0).max(24)])
+      .optional(),
     contactSeparator: z.enum(["space", "dot", "bar"]),
     contactLocation: z.enum(["separate", "combined"]).optional(),
     phoneWhatsApp: z.enum(["on", "off"]).optional(),

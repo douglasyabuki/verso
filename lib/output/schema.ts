@@ -27,7 +27,7 @@ export const settingsSchema = z.strictObject({
   fontFamily: z.enum(["inter", "source-sans-3", "source-serif-4"]),
   nameSize: templateDimension(14, 36),
   nameWeight: weightSchema,
-  headerAlignment: z.enum(["left", "center"]),
+  headerAlignment: z.enum(["left", "center", "right"]),
   nameContactGap: templateDimension(0, 24),
   headerGap: templateDimension(0, 36),
   contactIcons: switchSchema,

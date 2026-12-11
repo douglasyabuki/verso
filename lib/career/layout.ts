@@ -72,6 +72,8 @@ export function layoutAppearance(layout: CareerResume["layout"]) {
  * @example withResolvedOptions(preset.layout).contactLocation
  */
 function withResolvedOptions({
+  contactAlignment,
+  contactItemGap,
   contactLocation,
   phoneWhatsApp,
   ...layout
@@ -79,9 +81,25 @@ function withResolvedOptions({
   // Re-append so key order is stable whether the options were stored or omitted.
   return {
     ...layout,
+    contactAlignment: contactAlignment ?? "match-name",
+    contactItemGap: contactItemGap ?? "template-default",
     contactLocation: contactLocation ?? "separate",
     phoneWhatsApp: phoneWhatsApp ?? "off",
   };
+}
+
+/** Resolve which alignment to apply to contact lines.
+ * @param layout Appearance supplying the name and contact alignment.
+ * @returns A physical alignment or distributed spacing.
+ * @example resolvedContactAlignment(resume.layout)
+ */
+export function resolvedContactAlignment({
+  contactAlignment,
+  headerAlignment,
+}: CareerResume["layout"]) {
+  return !contactAlignment || contactAlignment === "match-name"
+    ? headerAlignment
+    : contactAlignment;
 }
 
 /** Copy appearance as both the current layout and its frozen reset baseline.

@@ -49,8 +49,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { templateSettings } from "@/lib/career/layout";
-import { contactRows } from "@/lib/career/layout";
+import {
+  contactRows,
+  resolvedContactAlignment,
+  templateSettings,
+} from "@/lib/career/layout";
 import {
   type LayoutColor,
   resolvedLayoutColor,
@@ -61,6 +64,9 @@ import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
 import type { CareerResume } from "@/types-and-constants/career";
 import {
   appLayoutDefaults,
+  CONTACT_ALIGNMENT_LABEL,
+  CONTACT_ITEM_GAP_LABEL,
+  NAME_ALIGNMENT_LABEL,
   PHONE_WHATSAPP_LABEL,
 } from "@/types-and-constants/layout";
 import {
@@ -71,10 +77,11 @@ import {
 const choices: Record<string, readonly string[]> = {
   paper: ["a4", "letter"],
   font: ["inter", "source-sans", "source-serif"],
-  headerAlignment: ["left", "center"],
+  headerAlignment: ["left", "center", "right"],
   nameWeight: ["regular", "bold", "black"],
   contactIcons: ["on", "off"],
   contactRows: ["auto", "1", "2", "3", "4", "custom"],
+  contactAlignment: ["match-name", "left", "center", "right", "space-between"],
   contactSeparator: ["space", "dot", "bar"],
   contactLocation: ["separate", "combined"],
   sectionWeight: ["regular", "bold", "black"],
@@ -135,8 +142,10 @@ const groups = [
       "phoneWhatsApp",
       "contactRows",
       "contactRowSizes",
+      "contactAlignment",
       "contactRowGap",
       "contactSeparator",
+      "contactItemGap",
       "contactLocation",
     ],
   },
@@ -175,13 +184,16 @@ const dependentFields: Record<string, readonly string[]> = {
   sectionDivider: ["dividerThickness"],
   pageNumbering: ["pageNumberAlignment", "pageNumberFormat"],
   contactRows: ["contactRowSizes"],
-  contactRowGap: ["contactSeparator"],
+  contactSeparator: ["contactItemGap"],
 };
 const dependentKeys = Object.values(dependentFields).flat();
 
 const extraLabels: Record<string, string> = {
   paper: "Paper",
   font: "Font family",
+  headerAlignment: NAME_ALIGNMENT_LABEL,
+  contactAlignment: CONTACT_ALIGNMENT_LABEL,
+  contactItemGap: CONTACT_ITEM_GAP_LABEL,
   contactRows: "Contacts per row",
   contactRowSizes: "Custom row sizes",
   contactRowGap: "Between contact rows (pt)",
@@ -196,6 +208,8 @@ const friendly: Record<string, string> = {
   "source-serif": "Source Serif 4",
   auto: "Automatic wrapping",
   custom: "Custom rows",
+  "match-name": "Match name",
+  "space-between": "Space between",
   regular: "Regular",
   bold: "Bold",
   black: "Black",
@@ -206,6 +220,12 @@ const friendly: Record<string, string> = {
   "hollow-circle": "Hollow circle",
   separate: "Separate",
   combined: "Combined",
+};
+
+const optionalDefaults: Record<string, string> = {
+  contactAlignment: "match-name",
+  contactItemGap: "template-default",
+  phoneWhatsApp: "off",
 };
 
 /** Render draft appearance with group resets; only the caller can commit or compile it.
@@ -256,9 +276,17 @@ export function LayoutFields({
     contactLocation: copiedBaseline.contactLocation ?? "separate",
   };
   const comparisonValue = (layout: Record<string, unknown>, key: string) =>
-    key === "phoneWhatsApp" && layout[key] === undefined ? "off" : layout[key];
+    layout[key] === undefined ? optionalDefaults[key] : layout[key];
+  const changeLayout = (updates: Record<string, unknown>) => {
+    const next = { ...data, ...updates };
+    for (const key of ["contactAlignment", "contactItemGap"]) {
+      if (next[key] === optionalDefaults[key] || next[key] === undefined)
+        delete next[key];
+    }
+    onChange(next);
+  };
   const change = (key: string, value: unknown) =>
-    onChange({ ...data, [key]: value });
+    changeLayout({ [key]: value });
   const guide = layoutSchema.safeParse({
     ...appLayoutDefaults,
     ...Object.fromEntries(
@@ -316,12 +344,14 @@ export function LayoutFields({
         />
       );
     const options = choices[key];
-    const value = baseline[key];
+    const current = comparisonValue(data, key);
+    const value = comparisonValue(baseline, key);
     const shownDefault =
       value === "template-default"
         ? templateDimensionDisplay(key)
         : (friendly[String(value)] ?? display(key, value));
-    const defaultText = `${shownDefault}${numeric && (typeof value === "number" || typeof shownDefault === "number") ? ` ${numeric.unit}` : ""}`;
+    const unit = key === "contactItemGap" ? "pt" : numeric?.unit;
+    const defaultText = `${shownDefault}${unit && (typeof value === "number" || typeof shownDefault === "number") ? ` ${unit}` : ""}`;
     const AlignmentIcon = key.toLowerCase().includes("alignment")
       ? {
           left: TextAlignStart,
@@ -411,7 +441,7 @@ export function LayoutFields({
                   variant="outline"
                   size="sm"
                   aria-describedby={`${fieldId}-description`}
-                  value={[String(data[key] ?? "")]}
+                  value={[String(current ?? "")]}
                   onValueChange={(value) =>
                     value.length && change(key, value[0])
                   }
@@ -450,13 +480,13 @@ export function LayoutFields({
                   aria-invalid={!!error}
                   aria-describedby={`${fieldId}-description${error ? ` ${fieldId}-error` : ""}`}
                   inputMode={key === "contactRowSizes" ? "text" : "decimal"}
-                  value={display(key, data[key])}
+                  value={display(key, current)}
                   onFocus={(event) => {
-                    if (data[key] === "template-default")
+                    if (current === "template-default")
                       event.currentTarget.select();
                   }}
                   onClick={(event) => {
-                    if (data[key] === "template-default")
+                    if (current === "template-default")
                       event.currentTarget.select();
                   }}
                   onChange={(event) => {
@@ -494,11 +524,35 @@ export function LayoutFields({
             {key === "phoneWhatsApp" && (
               <> Include the country code in the phone number in Profile.</>
             )}
-            {(data[key] === "template-default" ||
-              baseline[key] === "template-default") && (
+            {(current === "template-default" ||
+              value === "template-default") && (
               <> {templateDimensionExplanation(key)}</>
             )}
+            {key === "contactAlignment" && current === "space-between" && (
+              <> Spreads each row across the page between the margins.</>
+            )}
+            {key === "contactItemGap" &&
+              data.contactAlignment === "space-between" && (
+                <> Minimum gap when contacts are spread across the row.</>
+              )}
           </FieldDescription>
+          {key === "contactItemGap" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="self-start"
+              disabled={current === "template-default"}
+              onClick={(event) => {
+                event.currentTarget.ownerDocument
+                  .getElementById(fieldId)
+                  ?.focus();
+                change(key, "template-default");
+              }}
+            >
+              Use template spacing
+            </Button>
+          )}
           {key === "contactLocation" && (
             <FieldDescription>
               Combined prints city and country as one location item, in their
@@ -619,15 +673,14 @@ export function LayoutFields({
                       JSON.stringify(comparisonValue(baseline, key)),
                   )}
                   onClick={() =>
-                    onChange({
-                      ...data,
-                      ...Object.fromEntries(
+                    changeLayout(
+                      Object.fromEntries(
                         group.keys.map((key) => [
                           key,
                           structuredClone(comparisonValue(baseline, key)),
                         ]),
                       ),
-                    })
+                    )
                   }
                 >
                   <RotateCcw aria-hidden="true" data-icon="inline-start" />
@@ -689,6 +742,17 @@ export function StyleSample({ values }: { values: unknown }) {
   const color = (key: LayoutColor) => resolvedLayoutColor(value, key).hex;
   const phone = "+1 (202) 555-0147";
   const whatsApp = value.phoneWhatsApp === "on";
+  const alignment = resolvedContactAlignment(value);
+  const itemGap =
+    typeof value.contactItemGap === "number" ? value.contactItemGap : 8;
+  const hasSeparator = value.contactSeparator !== "space";
+  const gutter = hasSeparator ? itemGap / 2 : itemGap;
+  const justify = {
+    left: "flex-start",
+    center: "center",
+    right: "flex-end",
+    "space-between": "space-between",
+  };
   return (
     <figure className="flex flex-col gap-2">
       <figcaption className="text-xs text-muted-foreground">
@@ -696,6 +760,7 @@ export function StyleSample({ values }: { values: unknown }) {
         differ.
       </figcaption>
       <div
+        dir="ltr"
         className="overflow-hidden rounded-lg border p-4"
         style={{
           background: "white",
@@ -750,22 +815,27 @@ export function StyleSample({ values }: { values: unknown }) {
             ).map((row, index) => (
               <div
                 key={index}
-                className="flex flex-wrap items-center justify-center gap-2"
+                className="flex flex-wrap items-center"
                 style={{
+                  columnGap: gutter,
                   justifyContent:
-                    value.headerAlignment === "left" ? "flex-start" : "center",
+                    justify[
+                      row.length === 1 && alignment === "space-between"
+                        ? value.headerAlignment
+                        : alignment
+                    ],
                 }}
               >
                 {row.map((contact, i) => {
                   const linked = contact === phone && whatsApp;
                   const Icon = contact === phone ? Phone : Mail;
                   return (
-                    <span
-                      key={contact}
-                      className="inline-flex items-center gap-1"
-                    >
-                      {i > 0 && value.contactSeparator !== "space" && (
-                        <span>
+                    <span key={contact} className="inline-flex items-center">
+                      {i > 0 && hasSeparator && (
+                        <span
+                          aria-hidden="true"
+                          style={{ marginInlineEnd: gutter }}
+                        >
                           {value.contactSeparator === "bar" ? "|" : "\u00b7"}
                         </span>
                       )}
@@ -773,13 +843,13 @@ export function StyleSample({ values }: { values: unknown }) {
                         (linked ? (
                           <LinkIcon
                             type="whatsapp"
-                            className="size-3"
+                            className="me-1 size-3"
                             style={{ color: color("iconColor") }}
                           />
                         ) : (
                           <Icon
                             aria-hidden="true"
-                            className="size-3"
+                            className="me-1 size-3"
                             style={{ color: color("iconColor") }}
                           />
                         ))}

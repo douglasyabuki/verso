@@ -28,6 +28,56 @@ const tokens = {
   of: "VERSOOFTOKEN",
 };
 
+// Measure the actual shaped boxes at the current font size and line width.
+// Keep each contact intact while it fits. An oversized contact can still break
+// at its paragraph's existing word or URL boundaries.
+const contactLineCommands = command`
+\newbox\VersoContactLine
+\newbox\VersoContactBox
+\newdimen\VersoContactSeparatorWidth
+\newcount\VersoContactCount
+\newif\ifVersoSpreadContacts
+\def\VersoContactFlush{%
+  \ifnum\VersoContactCount>0
+    \noindent
+    \ifVersoSpreadContacts
+      \ifnum\VersoContactCount>1
+        \hbox to\linewidth{\unhbox\VersoContactLine}%
+      \else\box\VersoContactLine\fi
+    \else\box\VersoContactLine\fi
+    \par
+    \VersoContactCount=0\relax
+  \fi
+}
+\def\VersoContactParagraph#1{\VersoContactFlush\noindent#1\par}
+\def\VersoContactItem#1{%
+  \setbox\VersoContactBox=\hbox{#1}%
+  \ifdim\wd\VersoContactBox>\linewidth
+    \VersoContactParagraph{#1}%
+  \else
+    \ifnum\VersoContactCount>0
+      \ifdim\dimexpr\wd\VersoContactLine+\VersoContactSeparatorWidth+\wd\VersoContactBox\relax>\linewidth
+        \VersoContactFlush
+      \fi
+    \fi
+    \setbox\VersoContactLine=\hbox{%
+      \ifnum\VersoContactCount>0
+        \unhbox\VersoContactLine\VersoContactSeparator
+      \fi
+      \box\VersoContactBox}%
+    \advance\VersoContactCount by 1\relax
+  \fi
+}
+\def\VersoContactRow#1{%
+  \begingroup
+  \parskip=0pt\relax
+  \VersoContactCount=0\relax
+  \setbox\VersoContactLine=\hbox{\VersoContactSeparator}%
+  \VersoContactSeparatorWidth=\wd\VersoContactLine
+  #1\VersoContactFlush
+  \endgroup
+}`;
+
 /** Reject anything the application's link validation rejects. */
 function validLink(url) {
   const error = url ? urlError(url) : "Enter a complete link.";
@@ -100,11 +150,12 @@ export function buildResume(resume, facesFor, iconFace) {
     });
     return text(plain, { spans, paragraph });
   };
-  const link = ({ url, label }) =>
+  const link = ({ url, label }, contact = false) =>
     text(label?.trim() || url, {
       url: validLink(url),
       breakUrl: !label?.trim() || label === url,
       direction: !label?.trim() || label === url ? "ltr" : "auto",
+      contact,
     });
   // The application cases headings with pinned Unicode data before rendering.
   const casing = (value) =>
@@ -181,6 +232,10 @@ export function buildResume(resume, facesFor, iconFace) {
       body.push(gap(section));
     }
   }
+  const { layout = {} } = resume;
+  const itemGap = layout.contactItemGap;
+  const measured =
+    layout.contactAlignment !== undefined || itemGap !== undefined;
   const contacts = resume.contacts.map((item) => {
     const phoneUrl =
       item.kind === "phone" && item.url ? validLink(item.url) : undefined;
@@ -189,21 +244,31 @@ export function buildResume(resume, facesFor, iconFace) {
         ? command`{\color{icnclr}${job.icon(...(item.icon ?? icons[item.kind]), phoneUrl ? job.link(phoneUrl) : undefined)}}\enspace `
         : "";
     const value = phoneUrl
-      ? text(item.text, { url: phoneUrl, direction: "ltr" })
+      ? text(item.text, { url: phoneUrl, direction: "ltr", contact: measured })
       : item.url
-        ? link({ url: item.url, label: item.text })
+        ? link({ url: item.url, label: item.text }, measured)
         : text(item.text, {
             direction: item.kind === "place" ? "auto" : "ltr",
+            contact: measured,
           });
     return icon + value;
   });
-  const { layout = {} } = resume;
-  const separator =
+  const mark =
     layout.contactSeparator === "dot"
-      ? command` \enspace ${text("·")} \enspace `
+      ? text("·", { contact: measured })
       : layout.contactSeparator === "bar"
-        ? command` \enspace ${text("|")} \enspace `
-        : command` \quad `;
+        ? text("|", { contact: measured })
+        : "";
+  const spread = layout.contactAlignment === "space-between";
+  const stretch = spread ? command`\hskip0pt plus1fil\relax` : "";
+  const separator =
+    itemGap === undefined
+      ? mark
+        ? command` \enspace ${stretch}${mark} \enspace ${stretch}`
+        : command` \quad ${stretch}`
+      : mark
+        ? command`\hskip${(itemGap / 2).toFixed(5)}pt\relax${stretch}${mark}\hskip${(itemGap / 2).toFixed(5)}pt\relax${stretch}`
+        : command`\hskip${itemGap.toFixed(5)}pt\relax${stretch}`;
   // Row sizes in order (the application's layout), or one size for every row.
   const sizes = Array.isArray(layout.contactRows)
     ? layout.contactRows
@@ -211,7 +276,18 @@ export function buildResume(resume, facesFor, iconFace) {
   const rows = [];
   for (let at = 0, index = 0; at < contacts.length; index++) {
     const size = sizes[Math.min(index, sizes.length - 1)] || contacts.length;
-    rows.push(contacts.slice(at, at + size).join(separator));
+    const row = contacts.slice(at, at + size);
+    rows.push(
+      measured
+        ? command`\VersoContactRow{${row
+            .map((item) =>
+              item.includes(command`\newline{}`)
+                ? command`\VersoContactParagraph{${item}}`
+                : command`\VersoContactItem{${item}}`,
+            )
+            .join("")}}`
+        : row.join(separator),
+    );
     at += size;
   }
   const flip = { left: "right", center: "center", right: "left" };
@@ -220,9 +296,11 @@ export function buildResume(resume, facesFor, iconFace) {
         ...resume.settings,
         marginLeft: resume.settings.marginRight,
         marginRight: resume.settings.marginLeft,
+        headerAlignment: flip[resume.settings.headerAlignment],
         pageNumberAlignment: flip[resume.settings.pageNumberAlignment],
       }
     : resume.settings;
+  const contactAlignment = spread ? undefined : layout.contactAlignment;
   let source = renderTemplate({
     settings,
     name: tokens.name,
@@ -233,8 +311,9 @@ export function buildResume(resume, facesFor, iconFace) {
     pageLabel: tokens.page,
     ofLabel: tokens.of,
     contacts: rows,
+    contactAlignment: rtl ? flip[contactAlignment] : contactAlignment,
     contactRowGap:
-      layout.contactRows === undefined
+      !measured && layout.contactRows === undefined
         ? undefined
         : (layout.contactRowGap ?? 0),
     body,
@@ -300,6 +379,13 @@ ${counterCommands}
 ${numbers.join("\n")}
 ${digitCommands.join("\n")}
 ${job.definitions()}
+${
+  measured
+    ? command`${contactLineCommands}
+\def\VersoContactSeparator{${separator}}
+${spread ? command`\VersoSpreadContactstrue` : ""}`
+    : ""
+}
 \begin{document}
 {\color{linkclr}\special{verso:linkcolor}}%
 \sloppy\emergencystretch=3em
@@ -352,12 +438,5 @@ ${job.definitions()}
       command`\usepackage{titlesec}`,
       command`\usepackage[largestsep]{titlesec}`,
     );
-  if (rtl && resume.settings.headerAlignment === "left")
-    source = source
-      .replaceAll("{flushleft}", "{flushright}")
-      .replace(
-        "\\par\\begingroup\\raggedright",
-        "\\par\\begingroup\\raggedleft",
-      );
   return { job, source };
 }

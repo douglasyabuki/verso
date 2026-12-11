@@ -323,6 +323,11 @@ numbering and its warning threshold, and contact-row configuration. Contact rows
 use automatic wrapping, a fixed count from one to four, or positive custom row
 sizes up to 60 items/60 rows; row gaps allow 0-24 pt. Custom overflow forms another
 wrapping row and unused rows are ignored. Layout never selects profile records.
+Name alignment accepts `left`, `center`, and `right`. Optional
+`contactAlignment` accepts those values plus `match-name` and `space-between`.
+Optional `contactItemGap` accepts `template-default` or 0–24 pt. Omission keeps
+the name alignment and template spacing. These values travel with appearance and
+frozen defaults under the same template identity.
 The optional `phoneWhatsApp` value accepts `on` or `off`. Omission means `off`,
 so existing layouts load with ordinary phone output under the same template.
 The option is copied with appearance defaults, presets, and starters.

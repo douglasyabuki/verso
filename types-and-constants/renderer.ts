@@ -42,6 +42,8 @@ export type RendererResume = {
   numbering?: "arabic";
   settings: TemplateSettings;
   layout: {
+    contactAlignment?: "left" | "center" | "right" | "space-between";
+    contactItemGap?: number;
     contactSeparator: "dot" | "bar" | "space";
     /** Contacts per row in order; the last row takes any remainder. */
     contactRows: number[];

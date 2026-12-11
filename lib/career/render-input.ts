@@ -1,4 +1,8 @@
-import { contactRows, templateSettings } from "@/lib/career/layout";
+import {
+  contactRows,
+  resolvedContactAlignment,
+  templateSettings,
+} from "@/lib/career/layout";
 import {
   destinationKey,
   resolveLinkIcon,
@@ -507,6 +511,9 @@ export function resolveResumeOutput(
     };
 
   const rows = contactRows(contacts, resume.layout).map((row) => row.length);
+  const contactAlignment = resolvedContactAlignment(resume.layout);
+  const contactItemGap = resume.layout.contactItemGap;
+  const hasMultipleOnRow = rows.some((size) => size > 1);
   return {
     ready: true,
     issues: [],
@@ -525,6 +532,14 @@ export function resolveResumeOutput(
         contactSeparator: resume.layout.contactSeparator,
         contactRows: rows,
         contactRowGap: resume.layout.contactRowGap,
+        ...(contacts.length &&
+        contactAlignment !== resume.layout.headerAlignment &&
+        (contactAlignment !== "space-between" || hasMultipleOnRow)
+          ? { contactAlignment }
+          : {}),
+        ...(hasMultipleOnRow && typeof contactItemGap === "number"
+          ? { contactItemGap }
+          : {}),
       },
       name,
       revision,

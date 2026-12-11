@@ -581,7 +581,7 @@ function choices() {
     ),
     ...pair(
       "headerAlignment",
-      ["left", "center"],
+      ["left", "center", "right"],
       (choice) => (value, layout, view) =>
         aligned[choice](view.name, area(value)),
     ),
@@ -784,7 +784,140 @@ async function layouts() {
       Math.abs(delta - 12 * pt) < 0.4,
       `measured ${delta}`,
     );
+    await contactLayouts(language);
   }
+}
+
+/** Verify the contact line geometry with asymmetric margins in both directions. */
+async function contactLayouts(language) {
+  const near = (a, b) => Math.abs(a - b) < 0.35;
+  const left = baseSettings.marginLeft * mm;
+  const right = (210 - baseSettings.marginRight) * mm;
+  const center = (left + right) / 2;
+  const source = resume(language, {
+    settings: { contactIcons: "off", headerAlignment: "right", headerGap: 12 },
+    layout: {
+      contactRows: [2, 1],
+      contactAlignment: "left",
+      contactItemGap: 12,
+      contactSeparator: "bar",
+    },
+  });
+  source.contacts.splice(1, 1);
+  const [name, first, last] = flat((await render(source)).layout);
+  const fields = first.atoms.reduce((groups, atom) => {
+    if (groups.at(-1)?.[0].field !== atom.field) groups.push([]);
+    groups.at(-1).push(atom);
+    return groups;
+  }, []);
+  const bounds = fields
+    .map((atoms) => [
+      Math.min(...atoms.map((atom) => atom.left)),
+      Math.max(...atoms.map((atom) => atom.right)),
+    ])
+    .sort(([a], [b]) => a - b);
+  report(
+    `${language} independent right name, left contacts and symmetric separator spacing`,
+    near(name.right, right) &&
+      near(first.left, left) &&
+      near(last.left, left) &&
+      bounds.length === 3 &&
+      near(bounds[1][0] - bounds[0][1], 6 * pt) &&
+      near(bounds[2][0] - bounds[1][1], 6 * pt),
+    JSON.stringify({
+      name: name.right,
+      contacts: [first.left, last.left],
+      bounds,
+    }),
+  );
+
+  source.settings.headerAlignment = "left";
+  source.layout.contactAlignment = "right";
+  const [leftName, rightContacts] = flat((await render(source)).layout);
+  report(
+    `${language} independent left name and right contacts`,
+    near(leftName.left, left) && near(rightContacts.right, right),
+  );
+
+  source.settings.headerAlignment = "center";
+  source.layout.contactAlignment = "space-between";
+  source.layout.contactItemGap = 0;
+  source.layout.contactSeparator = "space";
+  const spread = await verify(`${language}-contacts-spread`, source);
+  const [, full, single] = flat(spread.layout);
+  const rtl = source.direction === "rtl";
+  report(
+    `${language} spread to both margins with centered singleton and reading order`,
+    near(full.left, left) &&
+      near(full.right, right) &&
+      near((single.left + single.right) / 2, center) &&
+      full.text.trim() ===
+        source.contacts
+          .slice(0, 2)
+          .map(({ text }) => text)
+          .join(" ") &&
+      near(rtl ? full.atoms[0].right : full.atoms[0].left, rtl ? right : left),
+    JSON.stringify([
+      full.left,
+      full.right,
+      single.left,
+      single.right,
+      full.text,
+    ]),
+  );
+
+  source.layout.contactAlignment = "center";
+  source.settings.headerAlignment = "right";
+  const [, compact] = flat((await render(source)).layout);
+  report(
+    `${language} center override with zero horizontal space and separated text`,
+    near((compact.left + compact.right) / 2, center) &&
+      compact.text.trim() === full.text.trim(),
+    compact.text,
+  );
+
+  const url = `https://example.com/${"research-notes/".repeat(10)}archive`;
+  source.contacts[1] = { kind: "link", text: url, url };
+  source.settings.marginLeft = 35;
+  source.settings.marginRight = 35;
+  source.settings.contactIcons = "on";
+  source.layout.contactRows = [source.contacts.length];
+  source.layout.contactAlignment = "space-between";
+  source.layout.contactItemGap = 24;
+  source.layout.contactSeparator = "dot";
+  const wrapped = await verify(`${language}-contacts-wrap`, source);
+  const lines = flat(wrapped.layout);
+  const contacts = lines.slice(
+    1,
+    lines.findIndex(({ text }) => text.trim() === source.summary.heading),
+  );
+  report(
+    `${language} wraps oversized linked contact without dangling separators`,
+    contacts.length >= 4 &&
+      contacts.every(({ text }) => !text.includes("·")) &&
+      contacts[0].text.trim() === source.contacts[0].text &&
+      contacts.at(-1).text.trim() === source.contacts.at(-1).text,
+    contacts.map(({ text }) => text).join(" / "),
+  );
+
+  source.settings.contactIcons = "off";
+  source.contacts = [1, 2, 3].map((index) => ({
+    kind: "place",
+    text: `Contact item with a long label ${index}`,
+  }));
+  const [, packed, remainder] = flat((await render(source)).layout);
+  report(
+    `${language} wraps whole items when the minimum gap would exceed the row width`,
+    near(packed.left, 35 * mm) &&
+      near(packed.right, (210 - 35) * mm) &&
+      packed.text.trim() ===
+        source.contacts
+          .slice(0, 2)
+          .map(({ text }) => text)
+          .join(" · ") &&
+      remainder.text.trim() === source.contacts[2].text,
+    [packed.text, remainder.text].join(" / "),
+  );
 }
 
 /** A valid PDF above the publication limit for the follow-up's application tests. */

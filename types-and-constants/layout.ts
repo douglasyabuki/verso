@@ -5,6 +5,9 @@ const { pageSize, fontFamily: _fontFamily, ...appearance } = defaultSettings;
 void _fontFamily;
 
 export const PHONE_WHATSAPP_LABEL = "Link phone to WhatsApp";
+export const NAME_ALIGNMENT_LABEL = "Name alignment";
+export const CONTACT_ALIGNMENT_LABEL = "Contact alignment";
+export const CONTACT_ITEM_GAP_LABEL = "Between contact items (pt)";
 
 export const appLayoutDefaults = {
   ...appearance,

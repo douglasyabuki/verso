@@ -25,6 +25,10 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Link phone to WhatsApp** to make the displayed phone number and its WhatsApp
   icon open a chat. Include the country code in the Profile phone number.
   Turning off **Contact icons** keeps the number clickable.
+  Set **Name alignment** to Left, Center, or Right. **Contact alignment** can
+  follow the name, align independently, or use **Space between** to spread a row
+  across the printable width. **Between contact items** sets the horizontal gap
+  in points. It sets the minimum when a row uses **Space between**.
 - An optional **Languages** section (Career details › Add section) for spoken
   languages with optional proficiency. **Add test or certificate** attaches a
   certification or creates one, such as a TOEFL result. Certifications have an
@@ -287,7 +291,7 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   backups, incomplete layout models, and old template identities are rejected without
   conversion, silent resets, or reseeding. A stored workspace in an older format opens
   a blocked screen that offers its stored data as JSON and **Delete workspace data**. Backups that use internal names, link icon choices,
-  Languages, or test results cannot be opened by builds released before those
+  Languages, test results, or new header layout options cannot be opened by builds released before those
   features. Workspace/backup files are capped at 4 MiB; recovery
   files at 32 MiB, with an 8-MiB draft limit and separate raw-salvage export for oversized drafts.
 - Layout uses the supported single-column template and bundled fonts. A style sample

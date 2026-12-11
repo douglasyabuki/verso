@@ -208,6 +208,7 @@ export class DocumentJob {
         // TeX--XeT sets a box's contents from its right edge in an R segment.
         reversed: target % 2 !== pageParity,
         spaceAfter: Boolean(parts[index + 1]?.space),
+        contact: options.contact === true,
         link,
         color: mark
           ? `${mark[2]

@@ -189,7 +189,13 @@ color picks stay drafts. The fictional style sample does not compile or predict
 pagination. Page warnings describe the PDF being viewed, including retained PDFs.
 
 Content & order owns profile inclusion and sequence. Layout owns positional contact
-row sizes, alignment, icons, separators, spacing, and optional `contactLocation`.
+row sizes, name and contact alignment, icons, separators, spacing, and optional
+`contactLocation`. Left and right alignment refer to the physical page edges.
+`Space between` distributes each multi-item line between the margins with at
+least the chosen item gap. A line with one item follows the name alignment.
+With custom spacing or independent alignment, contacts wrap at item boundaries.
+An item wider than the printable area uses the usual text and URL line breaks.
+Only the configured row breaks add the extra **Between contact rows** space.
 Omitted location grouping means separate items without load-time writes. Combined
 city/country uses their selected sequence and sits at the first selected location
 position. Empty values produce no empty rows. **Link phone to WhatsApp** uses

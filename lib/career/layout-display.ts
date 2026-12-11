@@ -7,6 +7,7 @@ export type LayoutColor = Extract<keyof Appearance, `${string}Color`>;
 const templateDimensions: Record<string, string | number> = {
   nameSize: 20,
   nameContactGap: 8,
+  contactItemGap: "Template spacing",
   headerGap: "Automatic spacing",
   sectionSize: 12,
   sectionBelow: "Automatic section spacing",

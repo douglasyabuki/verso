@@ -648,6 +648,69 @@ test("keeps zoom through Layout Save and opens the latest saved PDF on narrow sc
   expect(paper.height).toBeCloseTo(842, 0);
 });
 
+test("previews, saves, and resets header contact layout", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const { document } = fixture();
+  const [, email, phone] = document.profile.fields;
+  phone.fact = "+1 (202) 555-0147";
+  const resume = createResume(document, "en-US");
+  resume.profileSelection = [email.id, phone.id];
+  document.resumes = [resume];
+  const form = page.getByRole("region", { name: "Editing form" });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const openContacts = () =>
+    form
+      .getByRole("button", { name: "Header & contacts", exact: true })
+      .click();
+  const nameRight = form.getByRole("button", {
+    name: "Name alignment: right",
+    exact: true,
+  });
+  const spread = form.getByRole("button", {
+    name: "Contact alignment: Space between",
+    exact: true,
+  });
+  const gap = form.getByRole("textbox", {
+    name: "Between contact items (pt)",
+    exact: true,
+  });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+
+  await seed(page, document, `resume-layout/${resume.id}`);
+  await openContacts();
+  await expect(gap).toHaveValue("Template spacing");
+  await nameRight.click();
+  await spread.click();
+  await gap.fill("25");
+  await expect(gap).toHaveAttribute("aria-invalid", "true");
+  await form.getByRole("button", { name: "Use template spacing" }).click();
+  await expect(gap).toHaveValue("Template spacing");
+  await gap.fill("6.5");
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible();
+  await save.click();
+  await expect(save).toBeDisabled();
+
+  await page.reload();
+  await openContacts();
+  await expect(nameRight).toHaveAttribute("aria-pressed", "true");
+  await expect(spread).toHaveAttribute("aria-pressed", "true");
+  await expect(gap).toHaveValue("6.5");
+  const saved = await downloadSaved(page);
+  expect(saved.pages[0].text).toContain("ana@example.com");
+  expect(saved.pages[0].text).toContain(phone.fact);
+
+  await form
+    .getByRole("button", { name: "Reset Header & contacts to layout defaults" })
+    .click();
+  await expect(nameRight).toHaveAttribute("aria-pressed", "false");
+  await expect(spread).toHaveAttribute("aria-pressed", "false");
+  await expect(gap).toHaveValue("Template spacing");
+});
+
 test("links the PDF phone to WhatsApp per resume and respects contact icons", async ({
   page,
 }, testInfo) => {
