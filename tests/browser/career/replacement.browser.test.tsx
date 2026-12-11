@@ -3,6 +3,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
+import { Toaster } from "@/components/ui/toast";
 import { createCareerDocument, createEntry } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
 import type { CareerController } from "@/stores/career/controller";
@@ -30,7 +31,11 @@ async function openData(controller: CareerController) {
     "",
     "?scope=settings/data",
   );
-  await render(<CareerWorkspace controller={controller} />);
+  await render(
+    <Toaster>
+      <CareerWorkspace controller={controller} />
+    </Toaster>,
+  );
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   await expect
     .element(settings.getByRole("region", { name: "Workspace", exact: true }))
@@ -92,7 +97,7 @@ it("keeps both imports available on fresh Data and offers a retry if the previou
     .toBeVisible();
 });
 
-it("keeps replacement gated after export failure and unlocks it when the older backup download starts", async () => {
+it("replaces without an export step, closes Settings, and undoes from the toast", async () => {
   const writer = await storage();
   const older = workspaceWithResume("Older retained resume");
   const current = workspaceWithResume("Current resume");
@@ -102,47 +107,60 @@ it("keeps replacement gated after export failure and unlocks it when the older b
   );
   await writer.replace(outgoing, current);
   const controller = await controllerOwner();
-  await openData(controller);
+  const settings = await openData(controller);
   const incoming = workspaceWithResume("Incoming resume");
   const review = await importWorkspace(incoming);
   await expect.element(review).toHaveTextContent(/Current resume/);
   await expect.element(review).toHaveTextContent(/Incoming resume/);
   await expect.element(review).toHaveTextContent(/5 sections · 1 resume/);
-  const confirm = review.getByRole("button", {
-    name: "Replace workspace",
-    exact: true,
-  });
-  const download = review.getByRole("button", {
-    name: "Download previous workspace",
-  });
-  await expect.element(confirm).toBeDisabled();
-
-  const createUrl = vi
-    .spyOn(URL, "createObjectURL")
-    .mockImplementationOnce(() => {
-      throw new Error("Download unavailable");
-    })
-    .mockReturnValue("blob:test-workspace");
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  await download.click();
+  await expect.element(review).not.toHaveTextContent(/older retained/i);
   await expect
-    .element(review.getByRole("alert"))
-    .toHaveTextContent(/Download unavailable/);
-  await expect.element(confirm).toBeDisabled();
-  expect((await writer.load()).document).toEqual(current);
-  expect((await writer.previous())?.document).toEqual(older);
-
-  await download.click();
-  await expect.element(confirm).toBeEnabled();
-  const exported = createUrl.mock.calls[1][0] as Blob;
-  expect(JSON.parse(await exported.text())).toMatchObject({ document: older });
-  await confirm.click();
+    .element(review.getByRole("button", { name: /download/i }))
+    .not.toBeInTheDocument();
+  await review
+    .getByRole("button", { name: "Replace workspace", exact: true })
+    .click();
   await expect.element(review).not.toBeInTheDocument();
+  await expect.element(settings).not.toBeInTheDocument();
   expect((await writer.load()).document).toEqual(incoming);
   expect((await writer.previous())?.document).toEqual(current);
+
+  const replaced = page.getByRole("dialog", { name: "Workspace replaced" });
+  await expect.element(replaced).toBeVisible();
+  await replaced.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect
+    .element(page.getByRole("dialog", { name: "Previous workspace restored" }))
+    .toBeVisible();
+  await expect.element(replaced).not.toBeInTheDocument();
+  expect((await writer.load()).document).toEqual(current);
+  expect((await writer.previous())?.document).toEqual(incoming);
 });
 
-it("allows explicitly continuing without a download and rejects a stale review", async () => {
+it("refuses a toast Undo once the retained copy is gone, without writing", async () => {
+  const controller = await controllerOwner();
+  const writer = await storage();
+  const first = await writer.load();
+  await openData(controller);
+  const review = await importWorkspace(workspaceWithResume("Imported"));
+  await review
+    .getByRole("button", { name: "Replace workspace", exact: true })
+    .click();
+  const replaced = page.getByRole("dialog", { name: "Workspace replaced" });
+  await expect.element(replaced).toBeVisible();
+  const imported = await writer.load();
+  // The copy disappears (for example, cleared by another tab) before Undo.
+  vi.spyOn(controller, "previous").mockResolvedValue(undefined);
+  await replaced.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect
+    .element(
+      page.getByRole("dialog", { name: "Could not undo the replacement" }),
+    )
+    .toHaveTextContent(/no longer available/);
+  expect(await writer.load()).toEqual(imported);
+  expect(await writer.previous()).toEqual(first);
+});
+
+it("rejects a stale review", async () => {
   const writer = await storage();
   const current = await writer.replace(
     await writer.load(createCareerDocument()),
@@ -155,10 +173,6 @@ it("allows explicitly continuing without a download and rejects a stale review",
     name: "Replace workspace",
     exact: true,
   });
-  await expect.element(confirm).toBeDisabled();
-  await review
-    .getByRole("button", { name: "Continue without downloading" })
-    .click();
   await expect.element(confirm).toBeEnabled();
 
   const concurrent = await writer.replace(
@@ -175,10 +189,6 @@ it("allows explicitly continuing without a download and rejects a stale review",
   await review.getByRole("button", { name: "Cancel", exact: true }).click();
 
   await importWorkspace(workspaceWithResume("Confirmed replacement"));
-  await expect.element(confirm).toBeDisabled();
-  await review
-    .getByRole("button", { name: "Continue without downloading" })
-    .click();
   await confirm.click();
   await expect.element(review).not.toBeInTheDocument();
   expect((await writer.load()).document.resumes[0].name).toBe(
@@ -201,14 +211,13 @@ it("acknowledges the replacement even if reading recovery afterward fails", asyn
     .getByRole("button", { name: "Replace workspace", exact: true })
     .click();
   await expect.element(review).not.toBeInTheDocument();
+  await expect.element(settings).not.toBeInTheDocument();
   await expect
-    .element(
-      settings.getByRole("button", { name: "Undo replacement", exact: true }),
-    )
+    .element(page.getByRole("dialog", { name: "Workspace replaced" }))
     .toBeVisible();
   await expect
-    .element(settings.getByRole("alert"))
-    .toHaveTextContent(/Unsaved drafts could not be refreshed/);
+    .element(page.getByText(/Unsaved drafts could not be refreshed/))
+    .toBeVisible();
   expect((await writer.load()).document).toEqual(incoming);
   expect(await writer.previous()).toEqual(first);
 });
@@ -283,6 +292,10 @@ it("blocks a stale restore and offers a fresh review of the available copy", asy
     .toBeVisible();
   await confirm.click();
   await expect.element(review).not.toBeInTheDocument();
+  await expect.element(settings).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("dialog", { name: "Previous workspace restored" }))
+    .toBeVisible();
   expect((await writer.load()).document).toEqual(current.document);
 });
 

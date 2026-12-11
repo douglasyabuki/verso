@@ -3,6 +3,7 @@ import { page } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
+import { Toaster } from "@/components/ui/toast";
 import { createCareerDocument } from "@/lib/career/model";
 import { CareerController } from "@/stores/career/controller";
 import {
@@ -134,7 +135,11 @@ describe("session-only saving", () => {
     const durable = await other.replace(original, createCareerDocument());
     await controller.refresh();
     expect(await saveSummary(controller, "Session content", true)).toBe(true);
-    await render(<CareerWorkspace controller={controller} />);
+    await render(
+      <Toaster>
+        <CareerWorkspace controller={controller} />
+      </Toaster>,
+    );
     const open = page.getByRole("button", {
       name: "Return to durable saving",
       exact: true,
@@ -190,22 +195,16 @@ describe("session-only saving", () => {
       "Session content",
     );
     expect((await other.previous())!.generation).toBe(1);
-    const notice = page
-      .getByRole("status")
-      .filter({ hasText: "Workspace replaced" });
+    const notice = page.getByRole("dialog", { name: "Workspace replaced" });
     await expect.element(notice).toBeVisible();
     await expect
       .element(page.getByText(/Unsaved drafts could not be refreshed/))
       .toBeVisible();
-    await notice.getByRole("button", { name: "Undo replacement" }).click();
-    const restore = page.getByRole("dialog", {
-      name: "Review workspace restore",
-    });
-    await restore
-      .getByRole("button", { name: "Restore workspace", exact: true })
-      .click();
+    await notice.getByRole("button", { name: "Undo", exact: true }).click();
     await expect
-      .element(page.getByText("Previous workspace restored", { exact: true }))
+      .element(
+        page.getByRole("dialog", { name: "Previous workspace restored" }),
+      )
       .toBeVisible();
     expect((await other.load()).document).toEqual(durable.document);
   });

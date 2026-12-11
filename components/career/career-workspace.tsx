@@ -10,6 +10,7 @@ import {
   type LucideIcon,
   Palette,
   Plus,
+  Undo2,
 } from "lucide-react";
 import {
   useCallback,
@@ -863,8 +864,6 @@ function createOwnerController(account?: {
 
 type DataActionSection = "workspace" | "drafts" | "sample";
 
-type ReplacementSurface = "data" | "account" | null;
-
 const PREVIOUS_WORKSPACE_EXPLANATION =
   "Verso kept a copy of the workspace you had before the replacement.";
 
@@ -984,18 +983,15 @@ export function CareerWorkspace({
     targets: CareerDraftTarget[];
     issueNavigation?: boolean;
   } | null>(null);
-  const [review, setReview] = useState<
-    | (WorkspaceReplacement & {
-        panel: ReplacementSurface;
-      })
-    | null
-  >(null);
-  const [replacementNotice, setReplacementNotice] = useState<{
-    panel: ReplacementSurface;
+  const [review, setReview] = useState<WorkspaceReplacement | null>(null);
+  // The open "Workspace replaced" toast; its Undo applies only to this generation.
+  const replacementToast = useRef<{
+    id: string;
     workspaceId: string;
     generation: number;
-    restored: boolean;
   } | null>(null);
+  // Counts confirmed replacements whose Settings should close onto the new Overview.
+  const [replacementLanding, setReplacementLanding] = useState(0);
   const [reviewFailure, setReviewFailure] = useState<{
     message: string;
     reason?: SaveFailureReason;
@@ -1006,17 +1002,8 @@ export function CareerWorkspace({
     error?: string;
   } | null>(null);
   const [previousRetry, setPreviousRetry] = useState(0);
-  const currentReplacementNotice =
-    replacementNotice &&
-    panel === replacementNotice.panel &&
-    state.head?.workspaceId === replacementNotice.workspaceId &&
-    state.head.generation === replacementNotice.generation
-      ? replacementNotice
-      : null;
   const previousKey =
-    (panel === "data" ||
-      currentReplacementNotice ||
-      review?.kind === "restore") &&
+    (panel === "data" || review?.kind === "restore") &&
     canReplaceWorkspace &&
     state.head
       ? JSON.stringify([
@@ -1087,9 +1074,6 @@ export function CareerWorkspace({
     object | null
   >(null);
   const [presetNotice, setPresetNotice] = useState<string | null>(null);
-  const [exportChoice, setExportChoice] = useState<
-    "downloaded" | "skipped" | null
-  >(null);
   const [rawExport, setRawExport] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [importPending, setImportPending] = useState<DataActionSection | null>(
@@ -1556,6 +1540,35 @@ export function CareerWorkspace({
     // Runs once per adopted fresh workspace; `navigate` reads current routing state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetAt, state.saving]);
+  const handledLanding = useRef(0);
+  useEffect(() => {
+    // Waits for the replacement to settle (navigation is refused while saving).
+    if (
+      !replacementLanding ||
+      state.saving ||
+      handledLanding.current === replacementLanding
+    )
+      return;
+    handledLanding.current = replacementLanding;
+    // The replaced workspace's resumes and records may not exist in the adopted one.
+    navigate("overview", undefined, undefined, true);
+    // Runs once per confirmed replacement; `navigate` reads current routing state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replacementLanding, state.saving]);
+  const replacedWorkspaceId = state.head?.workspaceId;
+  const replacedGeneration = state.head?.generation;
+  useEffect(() => {
+    // Undo applies only to the generation it announced.
+    const shown = replacementToast.current;
+    if (
+      shown &&
+      (shown.workspaceId !== replacedWorkspaceId ||
+        shown.generation !== replacedGeneration)
+    ) {
+      toast.close(shown.id);
+      replacementToast.current = null;
+    }
+  }, [replacedWorkspaceId, replacedGeneration]);
   const exportWorkspace = (head = state.head!) => {
     const content = JSON.stringify({
       format: "verso.workspace",
@@ -1683,18 +1696,15 @@ export function CareerWorkspace({
           );
         }
         if (source.kind === "restore" && previous) {
-          setReview({ panel: origin, head, kind: "restore", previous });
+          setReview({ head, kind: "restore", previous });
         } else if (source.kind !== "restore" && incoming) {
           setReview({
-            panel: origin,
             head,
             kind: source.kind,
-            previous,
             incoming,
             filename: source.kind === "replace" ? source.filename : undefined,
           });
         }
-        setExportChoice(null);
         setReviewFailure(null);
       })().catch((error: unknown) => {
         if (isCurrent())
@@ -1721,13 +1731,97 @@ export function CareerWorkspace({
       reviewFailure?.reason === "replaced" ||
       (!retryUnconfirmed && !sameWorkspaceRevision(state.head, review.head))),
   );
-  const confirmWorkspaceReview = async () => {
-    if (
-      !review ||
-      staleReview ||
-      (review.kind !== "restore" && review.previous && !exportChoice)
-    )
+  const closeReplacementToast = () => {
+    if (replacementToast.current) toast.close(replacementToast.current.id);
+    replacementToast.current = null;
+  };
+  // Restores the retained workspace straight from the toast, with the same identity
+  // and revision checks as the restore review; failures never replay the request.
+  const undoReplacement = (workspaceId: string, generation: number) => {
+    const failed = (description: string) =>
+      toast.add({
+        type: "error",
+        title: "Could not undo the replacement",
+        description: `${description} Use Undo replacement in Settings › Data to review it.`,
+      });
+    resolveTargets(controller.navigationTargets(), () => {
+      void (async () => {
+        const { head, durable, storageMode } = controller.getSnapshot();
+        if (
+          !head ||
+          head.workspaceId !== workspaceId ||
+          head.generation !== generation
+        )
+          return failed(PREVIOUS_WORKSPACE_UNAVAILABLE);
+        if (!durable || storageMode === "session")
+          return failed(
+            "Return to durable saving before restoring the workspace.",
+          );
+        const previous = await controller.previous();
+        if (
+          previous?.workspaceId !== workspaceId ||
+          previous.generation !== generation - 1 ||
+          !sameWorkspaceRevision(controller.getSnapshot().head, head)
+        ) {
+          setPreviousRetry((retry) => retry + 1);
+          void controller.refresh();
+          return failed(PREVIOUS_WORKSPACE_UNAVAILABLE);
+        }
+        const result = await controller.replace(head);
+        if (!result.ok) {
+          if (
+            result.reason === "conflict" ||
+            result.reason === "replaced" ||
+            result.reason === "invalid"
+          ) {
+            setPreviousRetry((retry) => retry + 1);
+            void controller.refresh();
+          }
+          return failed(result.message);
+        }
+        announceReplacement(workspaceId, generation + 1, true, true);
+      })().catch((error: unknown) =>
+        failed(error instanceof Error ? error.message : String(error)),
+      );
+    });
+  };
+  const announceReplacement = (
+    workspaceId: string,
+    generation: number,
+    restored: boolean,
+    leaveSettings: boolean,
+  ) => {
+    closeReplacementToast();
+    if (leaveSettings) setReplacementLanding((count) => count + 1);
+    if (restored) {
+      toast.add({ type: "success", title: "Previous workspace restored" });
       return;
+    }
+    const id = toast.add({
+      type: "success",
+      title: "Workspace replaced",
+      timeout: 15_000,
+      actionProps: {
+        children: (
+          <>
+            <Undo2 data-icon="inline-start" aria-hidden="true" />
+            Undo
+          </>
+        ),
+        onClick: () => {
+          closeReplacementToast();
+          undoReplacement(workspaceId, generation);
+        },
+      },
+      onClose: () => {
+        if (replacementToast.current?.id === id)
+          replacementToast.current = null;
+      },
+    });
+    replacementToast.current = { id, workspaceId, generation };
+  };
+  const confirmWorkspaceReview = async () => {
+    if (!review || staleReview) return;
     const restored = review.kind === "restore";
     const result = await controller.replace(
       review.head,
@@ -1746,13 +1840,13 @@ export function CareerWorkspace({
       }
       return;
     }
-    setReplacementNotice({
-      panel: review.panel,
-      workspaceId: review.head.workspaceId,
-      generation: review.head.generation + 1,
-      restored,
-    });
     setReview(null);
+    announceReplacement(
+      review.head.workspaceId,
+      review.head.generation + 1,
+      restored,
+      true,
+    );
   };
 
   const importFile = async (
@@ -2421,7 +2515,7 @@ export function CareerWorkspace({
       draft.draftId !== state.draft?.draftId &&
       draft.draftId !== state.orderDraft?.draftId,
   );
-  const undoReplacement = (
+  const undoReplacementButton = (
     <Button
       size="sm"
       variant="outline"
@@ -2437,26 +2531,6 @@ export function CareerWorkspace({
       Undo replacement
     </Button>
   );
-  const noticeOffersUndo =
-    currentReplacementNotice &&
-    !currentReplacementNotice.restored &&
-    canReplaceWorkspace &&
-    (previousAvailable || !previousAvailability || previousAvailability.error);
-  const workspaceReplacementNotice = currentReplacementNotice ? (
-    <Alert role="status">
-      <AlertTitle>
-        {currentReplacementNotice.restored
-          ? "Previous workspace restored"
-          : "Workspace replaced"}
-      </AlertTitle>
-      {noticeOffersUndo && (
-        <>
-          <AlertDescription>{PREVIOUS_WORKSPACE_EXPLANATION}</AlertDescription>
-          {undoReplacement}
-        </>
-      )}
-    </Alert>
-  ) : null;
   const dataSectionFeedback = (section: DataActionSection) => {
     const error = [
       section === "workspace" ? state.error : "",
@@ -2528,13 +2602,12 @@ export function CareerWorkspace({
           />
         </div>
         {dataSectionFeedback("workspace")}
-        {panel === "data" && workspaceReplacementNotice}
-        {previousAvailable && !noticeOffersUndo && (
+        {previousAvailable && (
           <div className="flex flex-col items-start gap-2">
             <p className="text-sm text-muted-foreground">
               {PREVIOUS_WORKSPACE_EXPLANATION}
             </p>
-            {undoReplacement}
+            {undoReplacementButton}
           </div>
         )}
         {previousAvailability?.error && (
@@ -2835,7 +2908,6 @@ export function CareerWorkspace({
                 disabled={state.saving || !canReplaceWorkspace}
                 review={() => requestWorkspaceReview({ kind: "import" })}
                 error={localError}
-                notice={workspaceReplacementNotice}
               />
             )}
           </AccountPanel>
@@ -3131,7 +3203,6 @@ export function CareerWorkspace({
                 Export raw recovery chunks
               </Button>
             )}
-            {!panel && workspaceReplacementNotice}
             {(state.storageMode === "session" || state.sessionCommits > 0) && (
               <Alert>
                 <AlertTitle>Saving in this tab only</AlertTitle>
@@ -3282,12 +3353,12 @@ export function CareerWorkspace({
                         .leaveSessionMode("replace-durable", sessionReview.head)
                         .then((done) => {
                           if (done) {
-                            setReplacementNotice({
-                              panel: null,
-                              workspaceId: sessionReview.head.workspaceId,
-                              generation: sessionReview.head.generation + 1,
-                              restored: false,
-                            });
+                            announceReplacement(
+                              sessionReview.head.workspaceId,
+                              sessionReview.head.generation + 1,
+                              false,
+                              false,
+                            );
                             setSessionReview(null);
                           } else
                             setSessionReviewError(
@@ -4008,23 +4079,7 @@ export function CareerWorkspace({
                       ? "Saved content changed since this review. Close it and review the current workspace again."
                       : (reviewFailure?.message ?? "")
               }
-              exportChoice={exportChoice}
               onClose={() => setReview(null)}
-              onDownload={(previous) => {
-                try {
-                  exportWorkspace(previous);
-                  setExportChoice("downloaded");
-                  setReviewFailure(null);
-                } catch (error) {
-                  setReviewFailure({
-                    message: `Download failed. Try again or continue without downloading. ${String(error)}`,
-                  });
-                }
-              }}
-              onContinue={() => {
-                setExportChoice("skipped");
-                setReviewFailure(null);
-              }}
               onConfirm={() => void confirmWorkspaceReview()}
             />
           </CareerWorkspaceShell>

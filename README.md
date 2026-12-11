@@ -75,9 +75,11 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Import unsaved drafts** shows the filename in the result and puts the drafts
   in recovery. In Settings › Data › Workspace, **Import workspace backup**
   shows the selected filename for review before you confirm replacement.
-  After replacement, **Undo replacement** opens a review of the previous saved
-  workspace. The action stays available in Settings › Data › Workspace after a
-  reload while Verso has that copy. **Delete workspace data** starts fresh after
+  Replacing closes Settings and shows a **Workspace replaced** notification whose
+  **Undo** restores the previous saved workspace immediately. **Undo replacement**
+  in Settings › Data › Workspace opens a review of that copy and stays available
+  after a reload while Verso has it. Verso keeps only one previous workspace, so
+  a second replacement discards the copy kept by the first. **Delete workspace data** starts fresh after
   you type `DELETE` and removes unsaved drafts, recovery, history, and the previous
   workspace. Use **Import workspace backup** to recover saved content from a file
   after deletion. Guests clear only the workspace in this browser. Signed-in users

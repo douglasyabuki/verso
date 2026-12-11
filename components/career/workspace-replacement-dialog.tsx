@@ -17,7 +17,6 @@ export type WorkspaceReplacement = { head: CareerHead } & (
   | {
       kind: "replace" | "import";
       incoming: CareerDocument;
-      previous?: CareerHead;
       filename?: string;
     }
   | { kind: "restore"; previous: CareerHead }
@@ -61,9 +60,6 @@ export function WorkspaceReplacementDialog({
   saving,
   stale,
   error,
-  exportChoice,
-  onDownload,
-  onContinue,
   onConfirm,
   onClose,
 }: {
@@ -71,16 +67,11 @@ export function WorkspaceReplacementDialog({
   saving: boolean;
   stale: boolean;
   error: string;
-  exportChoice: "downloaded" | "skipped" | null;
-  onDownload: (previous: CareerHead) => void;
-  onContinue: () => void;
   onConfirm: () => void;
   onClose: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const restoring = review?.kind === "restore";
-  const discarded = review && !restoring ? review.previous : undefined;
-  const exportRequired = Boolean(discarded && !exportChoice);
 
   return (
     <Dialog
@@ -129,37 +120,6 @@ export function WorkspaceReplacementDialog({
               }
             />
           </div>
-          {discarded && (
-            <div className="flex flex-col gap-2">
-              <p className="text-sm">
-                Replacing this workspace will discard the older retained
-                workspace (revision {discarded.revision}).
-              </p>
-              {!exportChoice && (
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    disabled={saving || stale}
-                    onClick={() => onDownload(discarded)}
-                  >
-                    Download previous workspace
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={saving || stale}
-                    onClick={onContinue}
-                  >
-                    Continue without downloading
-                  </Button>
-                </div>
-              )}
-              {exportChoice === "downloaded" && (
-                <p role="status" className="text-sm">
-                  Download started.
-                </p>
-              )}
-            </div>
-          )}
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
@@ -174,10 +134,7 @@ export function WorkspaceReplacementDialog({
             >
               Cancel
             </Button>
-            <Button
-              disabled={saving || stale || exportRequired}
-              onClick={onConfirm}
-            >
+            <Button disabled={saving || stale} onClick={onConfirm}>
               {restoring ? "Restore workspace" : "Replace workspace"}
             </Button>
           </DialogFooter>

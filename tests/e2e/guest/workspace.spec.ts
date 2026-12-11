@@ -173,6 +173,7 @@ test("undoes backup and sample replacements, including after reload", async ({
   const { document } = fixture();
   await page.goto("/app");
   await openDataSettings(page);
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const workspace = page.getByRole("region", {
     name: "Workspace",
     exact: true,
@@ -181,12 +182,12 @@ test("undoes backup and sample replacements, including after reload", async ({
     name: "Undo replacement",
     exact: true,
   });
-  const replaced = workspace
-    .getByRole("status")
-    .filter({ hasText: "Workspace replaced" });
-  const restored = workspace
-    .getByRole("status")
-    .filter({ hasText: "Previous workspace restored" });
+  const replaced = page
+    .getByRole("dialog", { name: "Workspace replaced" })
+    .last();
+  const restored = page
+    .getByRole("dialog", { name: "Previous workspace restored" })
+    .last();
   await expect(undo).toHaveCount(0);
   const original = await downloadWorkspaceBackup(page);
   const importBackup = workspace.getByRole("button", {
@@ -224,16 +225,14 @@ test("undoes backup and sample replacements, including after reload", async ({
   await expect(
     replacement.getByText("Application", { exact: true }),
   ).toBeVisible();
-  await expect(
-    replacement.getByRole("button", { name: "Continue without downloading" }),
-  ).toHaveCount(0);
   await replacement
     .getByRole("button", { name: "Replace workspace", exact: true })
     .click();
+  // A confirmed replacement closes Settings and announces itself in a toast.
   await expect(replacement).toBeHidden();
-  await expect(
-    replaced.getByRole("button", { name: "Undo replacement" }),
-  ).toBeVisible();
+  await expect(settings).toBeHidden();
+  await expect(replaced.getByRole("button", { name: "Undo" })).toBeVisible();
+  await openDataSettings(page);
   await expect(undo).toHaveCount(1);
   const backup = await downloadWorkspaceBackup(page);
   expect(backup.document).toEqual(document);
@@ -244,12 +243,6 @@ test("undoes backup and sample replacements, including after reload", async ({
     name: "Review workspace restore",
   });
   await expect(restore.getByText("Application", { exact: true })).toBeVisible();
-  await expect(
-    restore.getByRole("button", { name: "Download previous workspace" }),
-  ).toHaveCount(0);
-  await expect(
-    restore.getByRole("button", { name: "Continue without downloading" }),
-  ).toHaveCount(0);
   await restore.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(restore).toBeHidden();
   expect((await downloadWorkspaceBackup(page)).document).toEqual(document);
@@ -264,7 +257,9 @@ test("undoes backup and sample replacements, including after reload", async ({
   await restore
     .getByRole("button", { name: "Restore workspace", exact: true })
     .click();
+  await expect(settings).toBeHidden();
   await expect(restored).toBeVisible();
+  await openDataSettings(page);
   expect((await downloadWorkspaceBackup(page)).document).toEqual(
     original.document,
   );
@@ -275,30 +270,23 @@ test("undoes backup and sample replacements, including after reload", async ({
     .getByRole("button", { name: "Restore workspace", exact: true })
     .click();
   await expect(restored).toBeVisible();
+  await openDataSettings(page);
   expect((await downloadWorkspaceBackup(page)).document).toEqual(document);
 
+  // Discarding the older retained copy needs no export decision.
   await page.getByRole("button", { name: "Load sample workspace" }).click();
   await expect(
     replacement.getByText("Alex Morgan · English", { exact: true }),
   ).toBeVisible();
-  await expect(
-    replacement.getByRole("button", { name: "Replace workspace", exact: true }),
-  ).toBeDisabled();
-  await replacement
-    .getByRole("button", { name: "Continue without downloading" })
-    .click();
   await replacement
     .getByRole("button", { name: "Replace workspace", exact: true })
     .click();
-  await expect(
-    replaced.getByRole("button", { name: "Undo replacement" }),
-  ).toBeVisible();
-  await undo.click();
-  await expect(restore.getByText("Application", { exact: true })).toBeVisible();
-  await restore
-    .getByRole("button", { name: "Restore workspace", exact: true })
-    .click();
+  await expect(settings).toBeHidden();
+  // The toast restores immediately, without another review.
+  await replaced.getByRole("button", { name: "Undo" }).click();
   await expect(restored).toBeVisible();
+  await expect(restore).toBeHidden();
+  await openDataSettings(page);
   expect((await downloadWorkspaceBackup(page)).document).toEqual(document);
   await closeSettings(page);
   await page
@@ -479,6 +467,7 @@ test("deletes guest workspace data across tabs and keeps backup import working",
     .getByRole("button", { name: "Replace workspace", exact: true })
     .click();
   await expect(replacement).toBeHidden();
+  await openDataSettings(page);
   await expect(undo).toBeVisible();
 
   // A second tab holds unsaved work that recovery has stored.
@@ -554,6 +543,10 @@ test("deletes guest workspace data across tabs and keeps backup import working",
     .getByRole("button", { name: "Replace workspace", exact: true })
     .click();
   await expect(replacement).toBeHidden();
+  await expect(
+    page.getByRole("dialog", { name: "Settings", exact: true }),
+  ).toBeHidden();
+  await openDataSettings(page);
   await expect(undo).toBeVisible();
   expect((await downloadWorkspaceBackup(page)).document).toEqual(
     backup.document,

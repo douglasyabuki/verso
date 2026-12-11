@@ -270,12 +270,10 @@ export function GuestImport({
   review,
   disabled,
   error,
-  notice,
 }: {
   review: () => void;
   disabled: boolean;
   error: string;
-  notice?: React.ReactNode;
 }) {
   return (
     <>
@@ -303,7 +301,6 @@ export function GuestImport({
           Review guest workspace import
         </Button>
         {error && <p role="alert">{error}</p>}
-        {notice}
       </section>
     </>
   );

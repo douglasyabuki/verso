@@ -101,19 +101,24 @@ Validate incoming data before writes, then atomically recheck the reviewed revis
 adopt incoming content, and preserve outgoing committed content as one previous
 workspace. Failure changes neither the active workspace nor the snapshot. Rollback
 uses the same checks and swaps the active and retained workspaces. The shared
-review shows resume names and counts for both workspaces and requires explicit
-confirmation. If replacement discards an older retained workspace, require
-starting its download or explicitly continuing without it. A failed download
-leaves confirmation gated until either choice succeeds. First replacement and
-restore each require confirmation without an export decision.
+review shows resume names and counts for both workspaces and requires one
+explicit confirmation. Selecting the file already expresses the intent, so a
+replacement that discards an older retained workspace asks for no export
+decision; the review is the same as for a first replacement.
 
-After confirmed replacement, **Workspace replaced** offers **Undo replacement**.
-This opens the restore review for the generation just created. Settings › Data ›
-Workspace also offers **Undo replacement** while a retained copy exists, including
-after a reload. If the reviewed copy disappears or is superseded, Verso explains
-that it is unavailable and checks which actions are now available. Successful
-rollback shows **Previous workspace restored** and retains the workspace you just
-left as the new previous copy.
+Confirmed replacement or rollback closes Settings onto Overview, because the
+outgoing workspace's resumes and records may not exist in the adopted one, and
+announces the outcome in a notification. **Workspace replaced** offers **Undo**
+for the generation just created: it restores immediately, without another review,
+after the same draft resolution, workspace identity, generation, retained-copy,
+and revision checks. The notification closes when the generation changes, so a
+stale Undo never runs. A failed Undo writes nothing, explains why, and points to
+Settings; unknown outcomes are not replayed. Settings › Data › Workspace offers
+**Undo replacement**, which opens the restore review, while a retained copy
+exists, including after a reload. If the reviewed copy disappears or is
+superseded, Verso explains that it is unavailable and checks which actions are
+now available. Successful rollback shows **Previous workspace restored** and
+retains the workspace you just left as the new previous copy.
 
 This is **one previous workspace**, not version history. It does not expire
 automatically but remains subject to browser clearing/eviction. Recovery is separate
