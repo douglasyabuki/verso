@@ -112,10 +112,10 @@ async function inspect(name, bytes) {
   );
 }
 
-function extract(file) {
+function extract(file, ...options) {
   const result = spawnSync(
     python,
-    ["tools/compiler-proof/multiscript/extract.py", file],
+    ["tools/compiler-proof/multiscript/extract.py", ...options, file],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   if (result.status !== 0) throw new Error(result.stderr);
@@ -523,15 +523,18 @@ function controls(rtl, cjk) {
 }
 
 const hex = {
-  black: "0 0 0",
-  "dark-navy": "0.11765 0.22745 0.37255",
-  "dark-teal": "0.06667 0.36863 0.34902",
-  "dark-burgundy": "0.43922 0.10196 0.19608",
-  "dark-gray": "0.25098 0.25098 0.25098",
+  black: "#000000",
+  "dark-navy": "#1E3A5F",
+  "dark-teal": "#115E59",
+  "dark-burgundy": "#701A32",
+  "dark-gray": "#404040",
 };
 const hasColor = (color, preset) => {
   const values = color.split(" ");
-  const wanted = hex[preset].split(" ").map(Number);
+  const rgb = hex[preset] ?? preset;
+  const wanted = [1, 3, 5].map(
+    (start) => Number.parseInt(rgb.slice(start, start + 2), 16) / 255,
+  );
   return (
     values.at(-1) === "rg" &&
     wanted.every(
@@ -643,33 +646,33 @@ function choices() {
     ),
     ...pair(
       "headingColor",
-      ["dark-navy", "dark-teal"],
+      ["dark-navy", "dark-teal", "#31546d"],
       color((v) => v.heading.color),
     ),
     ...pair(
       "bodyColor",
-      ["black", "dark-gray"],
+      ["black", "dark-gray", "#252525"],
       color((v) => v.details.color),
     ),
     ...pair(
       "secondaryColor",
-      ["dark-navy", "dark-burgundy"],
+      ["dark-navy", "dark-burgundy", "#31546D"],
       color((v) => v.subtitle.color),
     ),
     ...pair(
       "linkColor",
-      ["dark-navy", "dark-teal"],
+      ["dark-navy", "dark-teal", "#225EA8"],
       color((v) => v.contacts.atoms.at(-1).color),
     ),
     ...pair(
       "dividerColor",
-      ["dark-navy", "dark-teal"],
+      ["dark-navy", "dark-teal", "#808080"],
       (choice) => (value, layout) =>
         layout[0].rules.some((rule) => hasColor(rule.color, choice)),
     ),
     ...pair(
       "iconColor",
-      ["dark-navy", "dark-teal"],
+      ["dark-navy", "dark-teal", "#525A64"],
       () => (value, layout) => layout[0].icons > 0,
     ),
     ...pair(
@@ -750,8 +753,17 @@ async function layouts() {
         entries: 5,
         settings: { ...extra, [key]: choice },
       });
-      const { layout } = await render(source);
+      const { layout, bytes } = await render(source);
       const problems = layoutProblems(source, layout);
+      if (key === "iconColor") {
+        const file = `${output}/${language}-icons-${choice.replace("#", "")}.pdf`;
+        await writeFile(file, bytes);
+        const fills = extract(file, "--fills");
+        if (!fills.includes(hex[choice] ?? choice.toUpperCase()))
+          problems.push(
+            `expected icon fill ${choice}, found ${fills.join(", ")}`,
+          );
+      }
       const passed = test(
         source,
         layout,
@@ -795,6 +807,19 @@ async function layouts() {
       `measured ${delta}`,
     );
     await contactLayouts(language);
+    let rejection = "";
+    try {
+      await render(
+        resume(language, { entries: 1, settings: { linkColor: "#1234567" } }),
+      );
+    } catch (error) {
+      rejection = error.message;
+    }
+    report(
+      `${language} rejects malformed hex`,
+      rejection.includes("Invalid PDF color for linkColor"),
+      rejection,
+    );
   }
 }
 

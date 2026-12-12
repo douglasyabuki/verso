@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { type HexColor, isHexColor } from "@/lib/output/colors";
 import { textColors } from "@/types-and-constants/output";
 
 /**
@@ -13,6 +14,12 @@ const templateDimension = (min: number, max: number) =>
   z.union([z.literal("template-default"), z.number().min(min).max(max)]);
 const weightSchema = z.enum(["regular", "bold", "black"]);
 const switchSchema = z.enum(["on", "off"]);
+const colorSchema = z.union(
+  [z.enum(textColors), z.custom<HexColor>(isHexColor)],
+  {
+    error: "Choose a preset or enter # followed by six hex digits.",
+  },
+);
 
 export const settingsSchema = z.strictObject({
   pageSize: z.enum(["a4", "letter"]),
@@ -51,12 +58,12 @@ export const settingsSchema = z.strictObject({
   bulletGap: templateDimension(0, 12),
   listAbove: templateDimension(0, 24),
   listBelow: templateDimension(0, 24),
-  headingColor: z.enum(textColors),
-  bodyColor: z.enum(textColors),
-  secondaryColor: z.enum(textColors),
-  linkColor: z.enum(textColors),
-  iconColor: z.enum(textColors),
-  dividerColor: z.enum(textColors),
+  headingColor: colorSchema,
+  bodyColor: colorSchema,
+  secondaryColor: colorSchema,
+  linkColor: colorSchema,
+  iconColor: colorSchema,
+  dividerColor: colorSchema,
   pageNumbering: z.enum(["hidden", "shown"]),
   pageNumberAlignment: z.enum(["left", "center", "right"]),
   pageNumberFormat: z.enum(["page-x", "page-x-of-y"]),

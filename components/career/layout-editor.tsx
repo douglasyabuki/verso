@@ -58,12 +58,12 @@ import {
   templateSettings,
 } from "@/lib/career/layout";
 import {
-  type LayoutColor,
   resolvedLayoutColor,
   templateDimensionDisplay,
   templateDimensionExplanation,
 } from "@/lib/career/layout-display";
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
+import { canonicalPdfColors, type PdfColorRole } from "@/lib/output/colors";
 import type {
   CareerDocument,
   CareerResume,
@@ -321,12 +321,18 @@ export function LayoutFields({
     ...copiedBaseline,
     contactLocation: copiedBaseline.contactLocation ?? "separate",
   };
+  const comparedData = canonicalPdfColors(data);
+  const comparedBaseline = canonicalPdfColors(baseline);
   const comparisonValue = (layout: Record<string, unknown>, key: string) =>
     layout[key] === undefined ? optionalDefaults[key] : layout[key];
   const changeLayout = (updates: Record<string, unknown>) => {
-    const next = { ...data, ...updates };
+    // Display fallbacks are independent of the values the user edits.
+    const next = { ...raw, ...updates };
     for (const key of ["contactAlignment", "contactItemGap"]) {
-      if (next[key] === optionalDefaults[key] || next[key] === undefined)
+      if (
+        Object.hasOwn(updates, key) &&
+        (next[key] === optionalDefaults[key] || next[key] === undefined)
+      )
         delete next[key];
     }
     onChange(next);
@@ -419,7 +425,7 @@ export function LayoutFields({
           key={key}
           id={fieldId}
           label={label}
-          setting={key as LayoutColor}
+          setting={key as PdfColorRole}
           layout={data as CareerResume["layout"]}
           defaults={baseline as CareerResume["layout"]}
           disabled={inactive}
@@ -761,8 +767,12 @@ export function LayoutFields({
                       ? entriesAtDefaults
                       : group.keys.every(
                           (key) =>
-                            JSON.stringify(comparisonValue(data, key)) ===
-                            JSON.stringify(comparisonValue(baseline, key)),
+                            JSON.stringify(
+                              comparisonValue(comparedData, key),
+                            ) ===
+                            JSON.stringify(
+                              comparisonValue(comparedBaseline, key),
+                            ),
                         )
                   }
                   onReset={() =>
@@ -852,7 +862,7 @@ export function StyleSample({ values }: { values: unknown }) {
       </p>
     );
   const value = parsed.data;
-  const color = (key: LayoutColor) => resolvedLayoutColor(value, key).hex;
+  const color = (key: PdfColorRole) => resolvedLayoutColor(value, key).hex;
   const phone = "+1 (202) 555-0147";
   const whatsApp = value.phoneWhatsApp === "on";
   const alignment = resolvedContactAlignment(value);

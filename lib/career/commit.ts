@@ -1,3 +1,4 @@
+import { layoutScopeComparison } from "@/lib/career/layout";
 import { applyScope, readScope } from "@/lib/career/model";
 import type { CareerDocument } from "@/types-and-constants/career";
 
@@ -56,6 +57,24 @@ export function sameScope(left: unknown, right: unknown): boolean {
   );
 }
 
+/** Compare scope values while ignoring hex case in appearance fields only.
+ * @param scope Exact editing scope.
+ * @param left First scope baseline or set of values.
+ * @param right Second scope baseline or set of values.
+ * @returns {boolean} True when the two scope values match, treating both hex spellings as equal in PDF colors.
+ * @example sameScopedValues("defaults", savedDefaults, draft.values)
+ */
+export function sameScopedValues(
+  scope: string,
+  left: unknown,
+  right: unknown,
+): boolean {
+  return sameScope(
+    layoutScopeComparison(scope, left),
+    layoutScopeComparison(scope, right),
+  );
+}
+
 /** Build the immutable fingerprint that binds an operation ID to its exact request content.
  * @param request Workspace identity, scope, baseline, values, and draft version.
  * @returns {string} Stable JSON fingerprint; any content change produces a different value.
@@ -110,7 +129,13 @@ export function commitScopeRequest<H extends CommittedHead>(
       reason: "replaced",
       message: "Workspace was replaced. Compare or restore this draft as new.",
     };
-  if (!sameScope(readScope(head.document, request.scope), request.baseline))
+  if (
+    !sameScopedValues(
+      request.scope,
+      readScope(head.document, request.scope),
+      request.baseline,
+    )
+  )
     return {
       ok: false,
       reason: "conflict",

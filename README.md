@@ -41,6 +41,15 @@ resumes, customize each resume, and generate PDFs in the browser.
   excluded, and re-selecting an entry keeps those choices. In **Languages**,
   choose details and links explicitly. Attached test and certificate selections
   are independent.
+- **Layout › Colors** offers print-friendly swatches and **Custom color** for
+  section headings, body text, secondary text, links, icons, and divider rules.
+  Open the **Custom color** submenu to enter a six-digit hex color or use the
+  native picker. Choose **Apply color** or press Enter in the hex field to
+  update the draft PDF. **Save** commits the layout. **Automatic** links follow
+  the section color. With black body text, the editor recommends **Link blue**
+  for color-only inline links. Text colors below 4.5:1 against the white PDF
+  page show an advisory and can still be saved. Resume defaults, presets, and
+  starters offer the same controls.
 - In a resume's **Layout › Entries**, choose how each section's entries print:
   **Standard**, a suggested arrangement such as **Company first**, or your own.
   Each entry appears as lines with a left and a right side. Drag field chips

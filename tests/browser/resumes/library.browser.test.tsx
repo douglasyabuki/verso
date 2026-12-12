@@ -111,6 +111,142 @@ async function libraryWorkspace(document: CareerDocument, scope: string) {
   return controller;
 }
 
+it("offers the recommended colors in role order and keeps current and reset colors available", async () => {
+  const { document, resume } = fixture();
+  resume.layout.headingColor = "dark-navy";
+  resume.layout.linkColor = "#31546D";
+  resume.layout.defaults = { ...document.defaults, linkColor: "dark-teal" };
+  await libraryWorkspace(document, `resume-layout/${resume.id}`);
+  await page.getByRole("button", { name: "Colors", exact: true }).click();
+  const palettes = [
+    [
+      "Section color",
+      "Black",
+      "Dark gray",
+      "Dark navy",
+      "Dark teal",
+      "Dark burgundy",
+    ],
+    ["Body text color", "Black", "Dark gray"],
+    ["Secondary text color", "Dark gray", "Black"],
+    ["Link color", "Link blue", "Dark navy", "#31546D", "Dark teal"],
+    ["Icon color", "Dark gray", "Black"],
+    ["Divider color", "Medium gray", "Dark gray"],
+  ];
+  for (const [name, ...colors] of palettes) {
+    const trigger = page.getByRole("button", { name: new RegExp(`^${name}:`) });
+    await trigger.click();
+    const panel = page.getByRole("dialog", { name, exact: true });
+    await expect.element(panel).toBeVisible();
+    expect(
+      panel
+        .getByRole("button")
+        .elements()
+        .map(({ textContent }) => textContent),
+    ).toEqual([
+      name === "Link color" ? "Automatic · Follow section color" : "Automatic",
+      ...colors,
+      "Custom color",
+    ]);
+    if (name === "Link color") {
+      await expect
+        .element(panel.getByText(/Use Link blue for inline links/))
+        .toBeVisible();
+      const automatic = panel.getByRole("button", {
+        name: "Automatic · Follow section color",
+        exact: true,
+      });
+      const swatch = automatic.element().querySelector("span[aria-hidden]")!;
+      expect(getComputedStyle(swatch).backgroundColor).toBe("rgb(30, 58, 95)");
+    }
+    await expect
+      .element(panel.getByRole("button", { name: "Custom color" }))
+      .toHaveAttribute("aria-expanded", "false");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(trigger).toHaveFocus();
+    await expect.element(panel).not.toBeInTheDocument();
+  }
+});
+
+it("applies custom hex from the submenu and updates inherited contrast on a narrow editor", async () => {
+  const { document, resume } = fixture();
+  resume.layout.headingColor = "#767676";
+  resume.layout.linkColor = "#225ea8";
+  resume.layout.defaults = {
+    ...document.defaults,
+    headingColor: "#767676",
+    linkColor: "#225ea8",
+  };
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  await page.viewport(390, 844);
+  await page.getByRole("button", { name: "Colors", exact: true }).click();
+  const save = page
+    .getByRole("region", { name: "Editing form" })
+    .getByRole("button", { name: "Save", exact: true });
+  const link = page.getByRole("button", { name: /^Link color:/ });
+  await link.click();
+  const menu = page.getByRole("dialog", { name: "Link color", exact: true });
+  const custom = menu.getByRole("button", { name: "Custom color" });
+  for (let i = 0; i < 3; i++) await userEvent.tab();
+  await expect.element(custom).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  const submenu = page.getByRole("dialog", { name: "Custom color" });
+  const hex = submenu.getByRole("textbox", { name: "Hex color" });
+  await expect.element(hex).toHaveFocus();
+  await expect.element(hex).toHaveValue("#225EA8");
+  await expect
+    .element(submenu.getByLabelText("Color picker"))
+    .toHaveValue("#225ea8");
+  await hex.fill("#123");
+  await expect.element(hex).toHaveAttribute("aria-invalid", "true");
+  await expect
+    .element(submenu.getByRole("button", { name: "Apply color" }))
+    .toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(hex).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(custom).toHaveFocus();
+  await custom.click();
+  await expect.element(hex).toHaveValue("#225EA8");
+  await hex.fill("#225ea8");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(link).toHaveFocus();
+  await expect.element(save).toBeDisabled();
+  expect(controller.getSnapshot().draft?.values).toMatchObject({
+    linkColor: "#225EA8",
+  });
+
+  await link.click();
+  await menu
+    .getByRole("button", { name: "Automatic · Follow section color" })
+    .click();
+  // Opening another menu while this one returns focus to its trigger closes it.
+  await expect.element(menu).not.toBeInTheDocument();
+  await expect.element(link).toHaveFocus();
+  const section = page.getByRole("button", { name: /^Section color:/ });
+  await section.click();
+  const sectionMenu = page.getByRole("dialog", {
+    name: "Section color",
+    exact: true,
+  });
+  await expect.element(sectionMenu).toBeVisible();
+  await sectionMenu.getByRole("button", { name: "Custom color" }).click();
+  await expect.element(hex).toHaveValue("#767676");
+  await expect
+    .element(page.getByText(/Contrast is below 4\.5:1/))
+    .not.toBeInTheDocument();
+  await hex.fill("#777777");
+  await submenu.getByRole("button", { name: "Apply color" }).click();
+  await expect.element(section).toHaveFocus();
+  await expect
+    .element(page.getByText(/Contrast is below 4\.5:1/))
+    .toHaveLength(2);
+  await expect.element(save).toBeEnabled();
+});
+
 it("offers saved starters while opening the regular creation dialog in blank mode", async () => {
   const { document } = libraryFixture();
   const controller = await libraryWorkspace(document, "resumes");

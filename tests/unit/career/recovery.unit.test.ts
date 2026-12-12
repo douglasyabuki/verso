@@ -1,11 +1,58 @@
 import { describe, expect, it } from "vitest";
 
 import { draftChanges } from "@/lib/career/draft-changes";
-import { createEntry } from "@/lib/career/model";
+import {
+  createCareerDocument,
+  createEntry,
+  parsePortable,
+  previewResumeScope,
+} from "@/lib/career/model";
 import { draftAge, newestFirst, recoveryForScope } from "@/lib/career/recovery";
+import { createResume } from "@/lib/career/resumes";
 import type { CareerDraft } from "@/types-and-constants/career";
 
 const now = Date.parse("2026-11-20T12:00:00.000Z");
+
+it("recovers malformed colors for correction and omits case-only color diffs", () => {
+  const document = createCareerDocument();
+  const resume = createResume(document, "en-US");
+  const baseline = { ...resume.layout, linkColor: "#225ea8" };
+  const values = { ...baseline, linkColor: "#225EA8", bodyColor: "#123" };
+  const saved = {
+    ...draft("color-draft", `resume-layout/${resume.id}`),
+    baseline,
+    values,
+  };
+  const recovery = parsePortable(
+    JSON.stringify({
+      format: "verso.recovery",
+      schemaVersion: 1,
+      template: document.template,
+      exportedAt: new Date(now).toISOString(),
+      sourceWorkspaceId: saved.workspaceId,
+      drafts: [saved],
+    }),
+    "recovery",
+  );
+  expect(recovery).toMatchObject({ drafts: [saved] });
+  expect(draftChanges(saved, { language: "en-US" })).toEqual([
+    {
+      label: "Body text color",
+      kind: "Changed",
+      before: "template-default",
+      after: "#123",
+    },
+  ]);
+  expect(() =>
+    previewResumeScope(document, resume, "resume-layout", values),
+  ).toThrow();
+  expect(
+    previewResumeScope(document, resume, "resume-layout", {
+      ...values,
+      bodyColor: "#252525",
+    }).layout,
+  ).toMatchObject({ bodyColor: "#252525", linkColor: "#225EA8" });
+});
 
 function draft(
   draftId: string,

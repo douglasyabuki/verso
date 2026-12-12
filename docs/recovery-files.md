@@ -345,8 +345,28 @@ when creation allocates a new career section. Duplication independently copies
 both bound defaults and overrides.
 
 Layout contains paper/font identities, bounded typography/margins/spacing/colors,
-numbering and its warning threshold, and contact-row configuration. Contact rows
-use automatic wrapping, a fixed count from one to four, or positive custom row
+numbering and its warning threshold, and contact-row configuration.
+
+The six PDF color fields (`headingColor`, `bodyColor`, `secondaryColor`,
+`linkColor`, `iconColor`, `dividerColor`) accept `template-default`, `black`,
+`dark-gray`, `dark-navy`, `dark-teal`, `dark-burgundy`, or `#` followed by exactly
+six hexadecimal digits in either case. Link blue is `#225EA8` and Medium gray is
+`#808080`. Automatic link color follows the effective section color. Entry field
+styles inherit the body or secondary text color. The contrast advisory for
+section, body, secondary, and link text uses a 4.5:1 threshold against the white
+PDF page and leaves Save available. [W3C contrast guidance](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html).
+
+The picker writes uppercase hex to the draft after confirmation. Blank-resume
+defaults, presets, starters, and frozen reset values carry these color fields
+through their usual copy paths. Dirty checks, reset comparisons, recovery diffs,
+and scope-baseline comparisons treat hex case as equivalent, including in frozen
+defaults. PDF fingerprints use uppercase hex for settings on the same renderer
+build. Named tokens, stored spelling, and the exact bytes and fingerprints of
+prepared Saves are preserved. Workspace import and Save reject malformed colors.
+Current-format recovery retains malformed color fields for correction, and the
+draft PDF preview rejects them until corrected.
+
+Contact rows use automatic wrapping, a fixed count from one to four, or positive custom row
 sizes up to 60 items/60 rows; row gaps allow 0-24 pt. Custom overflow forms another
 wrapping row and unused rows are ignored. Layout never selects profile records.
 Name alignment accepts `left`, `center`, and `right`. Optional

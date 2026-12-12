@@ -1,6 +1,7 @@
 import {
   applyCommitted,
   commitScopeRequest,
+  sameScopedValues,
   scopeFingerprint,
 } from "@/lib/career/commit";
 import { draftConflict, recoveryWordingLanguage } from "@/lib/career/conflict";
@@ -34,7 +35,6 @@ import {
   type CareerHead,
   CareerStorageError,
   openCareerStorage,
-  sameScope,
   saveFailureReason,
   type SaveRequest,
 } from "@/stores/career/persistence";
@@ -1011,7 +1011,9 @@ export class CareerController {
     const draft = this.draftFor(target);
     if (draft?.scope.startsWith("resume-layout/"))
       return !sameLayout(draft.values, draft.baseline);
-    return Boolean(draft && !sameScope(draft.values, draft.baseline));
+    return Boolean(
+      draft && !sameScopedValues(draft.scope, draft.values, draft.baseline),
+    );
   }
 
   /** Flush the captured draft version serially; announce recovery failures without false save status.
@@ -1428,7 +1430,11 @@ export class CareerController {
     if (
       reviewed !== undefined &&
       this.state.head &&
-      !sameScope(readScope(this.state.head.document, scope), reviewed)
+      !sameScopedValues(
+        scope,
+        readScope(this.state.head.document, scope),
+        reviewed,
+      )
     ) {
       this.publish({
         error: "This record changed. Review it again before continuing.",
@@ -1467,7 +1473,14 @@ export class CareerController {
         throw new Error(
           "Resolve the interrupted history operation by retrying the same Undo/Redo first.",
         );
-      if (!retry && !sameScope(readScope(head.document, step.scope), baseline))
+      if (
+        !retry &&
+        !sameScopedValues(
+          step.scope,
+          readScope(head.document, step.scope),
+          baseline,
+        )
+      )
         throw new Error(
           "History scope changed. Review current content; history cannot overwrite it.",
         );

@@ -1,5 +1,6 @@
 import { effectiveResume, resolveResumeWording } from "@/lib/career/resumes";
 import { wordingText } from "@/lib/career/wording";
+import { canonicalPdfColors } from "@/lib/output/colors";
 import {
   CAREER_TEMPLATE,
   type CareerDocument,
@@ -63,7 +64,7 @@ export function fingerprintDescription(
   packs: readonly string[],
   identity: RendererIdentity,
 ): string {
-  const { revision: _revision, ...content } = input;
+  const { revision: _revision, settings, ...content } = input;
   void _revision;
   return canonicalJson({
     format: "verso-output-fingerprint@1",
@@ -82,7 +83,7 @@ export function fingerprintDescription(
       if (!entry) throw new Error(`Unknown font pack ${pack}`);
       return { pack, font: entry.fontSha256 };
     }),
-    input: content,
+    input: { ...content, settings: canonicalPdfColors(settings) },
   });
 }
 

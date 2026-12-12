@@ -5,6 +5,7 @@ selection target. The twin's text encoding is never used as evidence.
 
 Usage: python tools/compiler-proof/multiscript/extract.py PDF
        python tools/compiler-proof/multiscript/extract.py --targets PDF
+       python tools/compiler-proof/multiscript/extract.py --fills PDF
 
 Spawned by the proof runners. Needs PyMuPDF. Prints JSON and writes
 PDF.page-N.png renders beside the PDF.
@@ -81,9 +82,22 @@ def targets(path):
     return found
 
 
+def fills(path):
+    """Return the sRGB fills of the PDF's vector paths, including icon outlines."""
+    with pymupdf.open(path) as pdf:
+        return sorted({
+            "#" + "".join(f"{round(channel * 255):02X}" for channel in drawing["fill"])
+            for page in pdf
+            for drawing in page.get_drawings()
+            if drawing.get("fill") is not None
+        })
+
+
 if __name__ == "__main__":
     # The Windows console encoding can omit code points present in a failed PDF.
     if sys.argv[1] == "--targets":
         print(json.dumps(targets(Path(sys.argv[2]))))
+    elif sys.argv[1] == "--fills":
+        print(json.dumps(fills(Path(sys.argv[2]))))
     else:
         print(json.dumps(describe(Path(sys.argv[1]))))

@@ -69,6 +69,25 @@ const fingerprint = async (document: CareerDocument, revision: number) => {
   return outputFingerprint(resolved.input!, resolved.packs, rendererLock);
 };
 
+it("fingerprints case-equivalent hex colors identically on the same renderer", async () => {
+  const document = outputFixture();
+  const { layout } = document.resumes[0];
+  layout.linkColor = "#225ea8";
+  const original = await fingerprint(document, 1);
+  const { input, packs } = resolveResumeOutput(document, "resume", 1);
+  expect(
+    await outputFingerprint(
+      { ...input!, settings: { ...input!.settings, linkColor: "#225ea8" } },
+      packs,
+      rendererLock,
+    ),
+  ).toBe(original);
+  layout.linkColor = "#225EA8";
+  expect(await fingerprint(document, 2)).toBe(original);
+  layout.linkColor = "#1E3A5F";
+  expect(await fingerprint(document, 2)).not.toBe(original);
+});
+
 it("uses effective header alignment and item gap in saved output fingerprints", async () => {
   const document = outputFixture();
   const [resume] = document.resumes;

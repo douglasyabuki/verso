@@ -1,4 +1,4 @@
-﻿import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
+﻿import { getDocument, GlobalWorkerOptions, OPS } from "pdfjs-dist";
 
 /** Extract PDF acceptance evidence without rendering or inspecting screenshots. */
 export async function inspectPdf(source: string | Blob) {
@@ -18,7 +18,26 @@ export async function inspectPdf(source: string | Blob) {
       const page = await pdf.getPage(i);
       const { width, height } = page.getViewport({ scale: 1 });
       const text = await page.getTextContent();
-      await page.getOperatorList();
+      const operators = await page.getOperatorList();
+      const paintedText: { text: string; color: string }[] = [];
+      let color = "#000000";
+      const fills: string[] = [];
+      for (const [index, operator] of operators.fnArray.entries()) {
+        if (operator === OPS.save) fills.push(color);
+        if (operator === OPS.restore) color = fills.pop() ?? "#000000";
+        if (operator === OPS.setFillRGBColor)
+          color = String(operators.argsArray[index][0]).toUpperCase();
+        if (operator === OPS.showText) {
+          const glyphs: (number | { unicode: string })[] =
+            operators.argsArray[index][0];
+          const value = glyphs
+            .map((glyph) => (typeof glyph === "number" ? "" : glyph.unicode))
+            .join("");
+          const previous = paintedText.at(-1);
+          if (previous?.color === color) previous.text += value;
+          else paintedText.push({ text: value, color });
+        }
+      }
       const fontIds = [
         ...new Set(
           text.items.flatMap((item) =>
@@ -49,17 +68,36 @@ export async function inspectPdf(source: string | Blob) {
         if (last?.face === face) last.text += value;
         else runs.push({ text: value, face });
       }
+      const links = (await page.getAnnotations()).flatMap((annotation) => {
+        if (!annotation.url) return [];
+        const [left, bottom, right, top] = annotation.rect as number[];
+        const label = text.items
+          .flatMap((item) => {
+            if (!("str" in item)) return [];
+            const [, , , , x, baseline] = item.transform;
+            return x < right &&
+              x + item.width > left &&
+              baseline >= bottom &&
+              baseline <= top
+              ? [item.str]
+              : [];
+          })
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        return [{ url: annotation.url as string, label }];
+      });
       pages.push({
         width,
         height,
         // PDF.js marks word gaps with its own space items and line ends with
         // hasEOL; joining items with spaces would split words drawn per letter.
         text: runs.map(({ text }) => text).join(""),
-        urls: (await page.getAnnotations()).flatMap((item) =>
-          item.url ? [item.url as string] : [],
-        ),
+        urls: links.map(({ url }) => url),
+        links,
         fonts,
         runs,
+        paintedText,
       });
       page.cleanup();
     }

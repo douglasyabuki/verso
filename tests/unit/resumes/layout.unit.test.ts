@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { commitScopeRequest, scopeFingerprint } from "@/lib/career/commit";
 import {
   layoutAppearance,
   layoutFromPreset,
@@ -60,6 +61,106 @@ function fixture() {
   return { document, resume, entry };
 }
 describe("frozen layout defaults", () => {
+  it("round-trips hex appearance and freezes it through existing copy paths", () => {
+    const { document, resume } = fixture();
+    document.defaults.linkColor = "#225ea8";
+    resume.layout = layoutFromPreset(document.defaults);
+    resume.layout.bodyColor = "#252525";
+    document.presets = [
+      {
+        id: "print",
+        name: "Print",
+        template: resume.template,
+        layout: layoutAppearance(resume.layout),
+      },
+    ];
+    document.starters = [captureStarter(document, resume)];
+    const backup = () =>
+      parsePortable(
+        JSON.stringify({
+          format: "verso.workspace",
+          template: document.template,
+          schemaVersion: 2,
+          exportedAt: "2026-01-01T00:00:00.000Z",
+          workspaceId: "workspace",
+          document,
+        }),
+        "workspace",
+      );
+    expect(backup()).toMatchObject({ document });
+    expect(createResume(document, "en-US").layout.defaults?.linkColor).toBe(
+      "#225ea8",
+    );
+    expect(document.starters[0].layout.bodyColor).toBe("#252525");
+    Object.assign(resume.layout.defaults!, { linkColor: "#225ea8ff" });
+    expect(backup).toThrow();
+  });
+
+  it("ignores hex case in appearance and scope comparison while binding exact Save bytes", () => {
+    const { document, resume } = fixture();
+    resume.layout = layoutFromPreset({
+      ...document.defaults,
+      linkColor: "#225ea8",
+    });
+    const baseline = structuredClone(resume.layout);
+    baseline.linkColor = "#225EA8";
+    baseline.defaults!.linkColor = "#225EA8";
+    expect(sameLayout(resume.layout, baseline)).toBe(true);
+    expect(sameAppearance(resume.layout, baseline)).toBe(true);
+    expect(
+      sameLayout(resume.layout, {
+        ...baseline,
+        defaults: { ...baseline.defaults, linkColor: "dark-navy" },
+      }),
+    ).toBe(false);
+    const request = {
+      workspaceId: "workspace",
+      generation: 0,
+      scope: `resume-layout/${resume.id}`,
+      baseline,
+      values: { ...baseline, linkColor: "#225ea8", bodyColor: "#252525" },
+    } as const;
+    const fingerprint = scopeFingerprint(request);
+    expect(
+      scopeFingerprint({
+        ...request,
+        values: { ...request.values, linkColor: "#225EA8" },
+      }),
+    ).not.toBe(fingerprint);
+    const result = commitScopeRequest(
+      { workspaceId: "workspace", generation: 0, revision: 1, document },
+      request,
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      head: {
+        document: {
+          resumes: [{ layout: { linkColor: "#225ea8", bodyColor: "#252525" } }],
+        },
+      },
+    });
+    expect(scopeFingerprint(request)).toBe(fingerprint);
+  });
+
+  it.each([
+    "#123",
+    "#225EA8FF",
+    "225EA8",
+    "#225EA8 ",
+    "#225EA8\n",
+    "#225EG8",
+    "red",
+    "constructor",
+  ])("rejects unsupported color %j on Save", (linkColor) => {
+    const { document, resume } = fixture();
+    expect(() =>
+      applyScope(document, `resume-layout/${resume.id}`, {
+        ...resume.layout,
+        linkColor,
+      }),
+    ).toThrow();
+  });
+
   it("copies preset defaults independently and captures appearance without baseline metadata", () => {
     const { document, resume } = fixture();
     const preset = { ...document.defaults, marginLeft: 18, fontSize: 9 };

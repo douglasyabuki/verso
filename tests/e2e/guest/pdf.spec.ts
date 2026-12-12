@@ -81,6 +81,256 @@ async function downloadSaved(page: Page, specimenPath?: string) {
   );
 }
 
+function capturePreviewPdfs(page: Page) {
+  return page.addInitScript(() => {
+    const previewPdfs: Blob[] = [];
+    Object.assign(window, { previewPdfs });
+    const createObjectURL = URL.createObjectURL;
+    URL.createObjectURL = (object) => {
+      if (object instanceof Blob && object.type === "application/pdf")
+        previewPdfs.push(object);
+      return createObjectURL(object);
+    };
+  });
+}
+
+async function inspectLatestPreview(page: Page) {
+  await installPdfInspector(page);
+  return page.evaluate(() => {
+    const { previewPdfs } = window as typeof window & { previewPdfs?: Blob[] };
+    const latest = previewPdfs?.at(-1);
+    if (!latest) throw new Error("The viewer did not receive a PDF.");
+    return window.careerPdf.inspectPdf(latest);
+  });
+}
+
+function textColor(
+  pdf: Awaited<ReturnType<typeof downloadSaved>>,
+  text: string,
+) {
+  return pdf.pages.flatMap(({ paintedText }) =>
+    paintedText
+      .filter((run) => run.text.includes(text))
+      .map((run) => run.color),
+  );
+}
+
+test("previews color changes and keeps saved PDF colors and link destinations through Save, Cancel and reload", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { document, entry } = fixture();
+  const inline = "https://example.com/inline";
+  const contact = "https://example.com/contact";
+  const project = "https://example.com/entry";
+  document.summary.wording["en-US"] = [
+    { text: "Black prose ", emphasis: false, href: "" },
+    { text: "Inline reference", emphasis: false, href: inline },
+    { text: " continues here.", emphasis: false, href: "" },
+  ];
+  document.profile.links.push({
+    id: "portfolio",
+    url: contact,
+    label: { "en-US": "Portfolio" },
+    archived: false,
+  });
+  entry.links.push({
+    id: "project",
+    url: project,
+    label: { "en-US": "Project site" },
+    archived: false,
+  });
+  const resume = createResume(document, "en-US");
+  resume.summaryIncluded = true;
+  resume.profileSelection = ["portfolio"];
+  resume.selection = [
+    {
+      sectionId: document.sections[0].id,
+      entryIds: [entry.id],
+      fieldIds: [entry.fields[0].id],
+      achievementIds: ["delivered"],
+      linkIds: ["project"],
+    },
+  ];
+  Object.assign(resume.layout, {
+    bodyColor: "black",
+    headingColor: "dark-navy",
+    sectionDivider: "off",
+  });
+  document.resumes = [resume];
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const form = page.getByRole("region", { name: "Editing form" });
+  const colors = form.getByRole("button", { name: "Colors", exact: true });
+  const openColors = async () => {
+    if ((await colors.getAttribute("aria-expanded")) !== "true")
+      await colors.click();
+  };
+  const check = (
+    pdf: Awaited<ReturnType<typeof downloadSaved>>,
+    link: string,
+  ) => {
+    expect(textColor(pdf, "Black prose")).toEqual(["#000000"]);
+    expect(textColor(pdf, "EXPERIENCE")).toEqual(["#1E3A5F"]);
+    for (const label of ["Inline reference", "Portfolio", "Project site"])
+      expect(textColor(pdf, label)).toEqual([link]);
+    // A long inline link can yield multiple annotations for the same destination.
+    expect([...new Set(pdf.pages.flatMap(({ urls }) => urls))].sort()).toEqual(
+      [contact, project, inline].sort(),
+    );
+    expect(pdf.pages.flatMap(({ links }) => links)).toEqual(
+      expect.arrayContaining([
+        { url: inline, label: expect.stringContaining("Inline reference") },
+        { url: contact, label: expect.stringContaining("Portfolio") },
+        { url: project, label: expect.stringContaining("Project site") },
+      ]),
+    );
+  };
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  check(
+    await downloadSaved(page, testInfo.outputPath("automatic-navy.pdf")),
+    "#1E3A5F",
+  );
+  await openColors();
+  const linkColor = form.getByRole("button", { name: /^Link color:/ });
+  const options = page.getByRole("dialog", { name: "Link color", exact: true });
+  await linkColor.click();
+  await options.getByRole("button", { name: "Link blue", exact: true }).click();
+  const refresh = output.getByRole("button", { name: "Update preview" });
+  await refresh.click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible();
+  const draft = await inspectLatestPreview(page);
+  expect(draft.info).toMatchObject({ Subject: "Verso unsaved draft" });
+  check(draft, "#225EA8");
+  check(await downloadSaved(page), "#1E3A5F");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible();
+  check(
+    await downloadSaved(page, testInfo.outputPath("link-blue.pdf")),
+    "#225EA8",
+  );
+
+  await openColors();
+  await linkColor.click();
+  await options.getByRole("button", { name: "Custom color" }).click();
+  const hex = page.getByRole("textbox", { name: "Hex color" });
+  await hex.fill("#115e59");
+  await hex.press("Enter");
+  await refresh.click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible();
+  check(await inspectLatestPreview(page), "#115E59");
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible();
+  // The preview can reuse the saved blob here, so inspect the saved download.
+  check(await downloadSaved(page), "#225EA8");
+  await page.reload();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible();
+  check(await downloadSaved(page), "#225EA8");
+  await page
+    .context()
+    .route("https://example.com/**", (route) =>
+      route.fulfill({ body: "PDF link destination" }),
+    );
+  const viewer = output.getByRole("region", { name: "PDF document pages" });
+  for (const url of [inline, contact, project]) {
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      viewer.getByRole("link", { name: url, exact: true }).click(),
+    ]);
+    await popup.waitForURL(url);
+    await expect(popup.getByText("PDF link destination")).toBeVisible();
+    await popup.close();
+  }
+});
+
+test("paints the same Experience entry using its Standard and custom field styles", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  const { document, entry } = fixture();
+  const section = document.sections[0];
+  entry.fields.find(({ key }) => key === "start")!.fact = "2021-04";
+  entry.fields.find(({ key }) => key === "end")!.fact = "2024-07";
+  const standard = createResume(document, "en-US");
+  standard.name = "Standard colors";
+  standard.layout.bodyColor = "#252525";
+  standard.layout.secondaryColor = "#31546D";
+  standard.selection = [
+    {
+      sectionId: section.id,
+      entryIds: [entry.id],
+      fieldIds: entry.fields
+        .filter(({ key }) =>
+          ["title", "organization", "start", "end"].includes(key),
+        )
+        .map(({ id }) => id),
+      achievementIds: [],
+      linkIds: [],
+    },
+  ];
+  const custom = {
+    ...structuredClone(standard),
+    id: "custom-colors",
+    name: "Custom colors",
+  };
+  custom.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        defaults: "standard",
+        rule: [
+          {
+            id: "company",
+            type: "line",
+            start: [{ fieldKey: "organization", style: "title" }],
+            end: [],
+            separator: "space",
+          },
+          {
+            id: "role-dates",
+            type: "line",
+            start: [{ fieldKey: "title", style: "subtitle" }],
+            end: [{ fieldKey: "dateRange", style: "secondary" }],
+            separator: "space",
+          },
+        ],
+      },
+    ],
+    entries: [],
+  };
+  document.resumes = [standard, custom];
+  await seed(page, document, `resume-overview/${standard.id}`);
+  const original = await downloadSaved(
+    page,
+    testInfo.outputPath("standard-entry.pdf"),
+  );
+  expect(textColor(original, "Engineer")).toEqual(["#252525"]);
+  expect(textColor(original, "2021-04")).toEqual(["#252525"]);
+  expect(textColor(original, "Acme")).toEqual(["#31546D"]);
+  await page.goto(`/app/resume-overview/${custom.id}`);
+  const arranged = await downloadSaved(
+    page,
+    testInfo.outputPath("custom-entry.pdf"),
+  );
+  expect(textColor(arranged, "Acme")).toEqual(["#252525"]);
+  expect(textColor(arranged, "2021-04")).toEqual(["#252525"]);
+  expect(textColor(arranged, "Engineer")).toEqual(["#31546D"]);
+  expect(arranged.pages[0].text).toMatch(/Engineer[^\n]*2021-04/);
+});
+
 test("keeps entry arrangement drafts separate from saved downloads on mobile", async ({
   page,
 }) => {
@@ -567,16 +817,7 @@ test("previews bold in Wording and downloads it only after Save", async ({
   resume.summaryIncluded = true;
   resume.overrides[document.summary.id] = phrase;
   document.resumes = [resume];
-  await page.addInitScript(() => {
-    const previewPdfs: Blob[] = [];
-    Object.assign(window, { previewPdfs });
-    const createObjectURL = URL.createObjectURL;
-    URL.createObjectURL = (object) => {
-      if (object instanceof Blob && object.type === "application/pdf")
-        previewPdfs.push(object);
-      return createObjectURL(object);
-    };
-  });
+  await capturePreviewPdfs(page);
   await seed(page, document, `resume-wording/${resume.id}`);
   const output = page.getByRole("region", { name: "Resume PDF output" });
   await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
@@ -607,13 +848,7 @@ test("previews bold in Wording and downloads it only after Save", async ({
   await expect(
     output.getByRole("region", { name: "PDF document pages" }),
   ).toContainText(phrase);
-  await installPdfInspector(page);
-  const preview = await page.evaluate(() => {
-    const { previewPdfs } = window as typeof window & { previewPdfs?: Blob[] };
-    const draft = previewPdfs?.at(-1);
-    if (!draft) throw new Error("The viewer did not receive a PDF.");
-    return window.careerPdf.inspectPdf(draft);
-  });
+  const preview = await inspectLatestPreview(page);
   const phraseFaces = (inspection: typeof preview) =>
     inspection.pages.flatMap(({ runs }) =>
       runs.filter(({ text }) => text.includes(phrase)).map(({ face }) => face),
@@ -759,6 +994,9 @@ test("previews, saves, and resets header contact layout", async ({ page }) => {
   ).toBeVisible();
   await save.click();
   await expect(save).toBeDisabled();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
 
   await page.reload();
   await openContacts();

@@ -1,28 +1,62 @@
 "use client";
 
-import { Check } from "lucide-react";
+import { cn } from "cn";
+import { Check, ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Field,
   FieldDescription,
   FieldError,
+  FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import {
   Popover,
   PopoverContent,
   PopoverDescription,
+  PopoverHeader,
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import {
-  type LayoutColor,
+  contrastAgainstWhite,
+  printSwatchColors,
   resolvedLayoutColor,
 } from "@/lib/career/layout-display";
+import {
+  canonicalPdfColor,
+  type HexColor,
+  isHexColor,
+  pdfColorHex,
+  type PdfColorRole,
+} from "@/lib/output/colors";
 import type { CareerResume } from "@/types-and-constants/career";
-import { pdfColorPresets, textColors } from "@/types-and-constants/output";
+import { pdfColorPresets } from "@/types-and-constants/output";
+
+type Color = CareerResume["layout"][PdfColorRole];
+
+const recommended: Record<PdfColorRole, readonly Color[]> = {
+  headingColor: [
+    "black",
+    "dark-gray",
+    "dark-navy",
+    "dark-teal",
+    "dark-burgundy",
+  ],
+  bodyColor: ["black", "dark-gray"],
+  secondaryColor: ["dark-gray", "black"],
+  linkColor: [printSwatchColors.linkBlue, "dark-navy"],
+  iconColor: ["dark-gray", "black"],
+  dividerColor: [printSwatchColors.mediumGray, "dark-gray"],
+};
+
+const choiceRowClassName =
+  "flex min-h-7 w-full cursor-default rounded-md px-1.5 py-1 text-start text-sm outline-hidden select-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
 /** Select one draft color without committing the enclosing form.
  * @param props Color role, current appearance, frozen defaults, validation, and draft callback.
@@ -41,21 +75,94 @@ export function LayoutColorPicker({
 }: {
   id: string;
   label: string;
-  setting: LayoutColor;
+  setting: PdfColorRole;
   layout: CareerResume["layout"];
   defaults: CareerResume["layout"];
   disabled: boolean;
   error?: string;
-  change: (value: string) => void;
+  change: (value: Color) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [openPanel, setOpenPanel] = useState<"swatches" | "custom" | null>(
+    null,
+  );
+  const [customInput, setCustomInput] = useState<{
+    text: string;
+    picker: HexColor;
+  }>({
+    text: "",
+    picker: pdfColorPresets.black.hex,
+  });
   const trigger = useRef<HTMLButtonElement>(null);
+  const hexInput = useRef<HTMLInputElement>(null);
   const selected = resolvedLayoutColor(layout, setting);
   const baseline = resolvedLayoutColor(defaults, setting);
-  const automatic = resolvedLayoutColor(
-    { ...layout, [setting]: "template-default" },
-    setting,
-  );
+  const automatic = resolvedLayoutColor(layout, setting, "template-default");
+  const current = canonicalPdfColor(layout[setting]);
+  const reset = canonicalPdfColor(defaults[setting]);
+  const swatches = [
+    ...new Set([...recommended[setting], current, reset]),
+  ].filter((value) => !!pdfColorHex(value));
+  const suggestLinkBlue =
+    setting === "linkColor" &&
+    resolvedLayoutColor(layout, "bodyColor").hex === pdfColorPresets.black.hex;
+  const lowContrast =
+    setting !== "iconColor" &&
+    setting !== "dividerColor" &&
+    selected.hex &&
+    contrastAgainstWhite(selected.hex) < 4.5;
+  const description = [
+    `${id}-description`,
+    ...(error ? [`${id}-error`] : []),
+    ...(lowContrast ? [`${id}-contrast`] : []),
+  ].join(" ");
+  const validHex = isHexColor(customInput.text)
+    ? canonicalPdfColor(customInput.text)
+    : null;
+
+  const changeCustomOpen = (next: boolean) => {
+    if (next) {
+      const hex = selected.hex ?? automatic.hex ?? pdfColorPresets.black.hex;
+      setCustomInput({ text: hex, picker: hex });
+    }
+    const panel = next ? "custom" : "swatches";
+    setOpenPanel((current) => (current === null ? null : panel));
+  };
+  const select = (value: Color) => {
+    if (layout[setting] !== value) change(value);
+    setOpenPanel(null);
+  };
+  const editHex = (text: string) =>
+    setCustomInput((input) => ({
+      text,
+      picker: isHexColor(text) ? canonicalPdfColor(text) : input.picker,
+    }));
+  const applyHex = () => {
+    if (validHex) select(validHex);
+  };
+  const swatch = (value: Color, label?: string) => {
+    const option = resolvedLayoutColor(layout, setting, value);
+    const pressed = current === value;
+    return (
+      <button
+        key={value}
+        type="button"
+        className={cn(choiceRowClassName, "items-center gap-1.5")}
+        aria-pressed={pressed}
+        onClick={() => select(value)}
+      >
+        <span
+          aria-hidden="true"
+          className="size-3 shrink-0 rounded-full border"
+          style={{ backgroundColor: option.hex }}
+        />
+        <span className="min-w-0">{label ?? option.label}</span>
+        <span className="ms-auto size-4 shrink-0" aria-hidden="true">
+          {pressed && <Check className="size-4" />}
+        </span>
+      </button>
+    );
+  };
+
   return (
     <Field
       data-preview-field={setting}
@@ -64,14 +171,17 @@ export function LayoutColorPicker({
     >
       <div className="flex items-center justify-between gap-2">
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
-        <Popover open={open && !disabled} onOpenChange={setOpen}>
+        <Popover
+          open={openPanel !== null && !disabled}
+          onOpenChange={(open) => setOpenPanel(open ? "swatches" : null)}
+        >
           <PopoverTrigger
             ref={trigger}
             render={<Button type="button" variant="outline" size="icon-sm" />}
             id={id}
             aria-label={`${label}: ${selected.label}`}
             aria-invalid={!!error}
-            aria-describedby={`${id}-description${error ? ` ${id}-error` : ""}`}
+            aria-describedby={description}
             disabled={disabled}
           >
             <span
@@ -80,44 +190,126 @@ export function LayoutColorPicker({
               style={{ backgroundColor: selected.hex }}
             />
           </PopoverTrigger>
-          <PopoverContent align="end" finalFocus={trigger}>
-            <PopoverTitle>{label}</PopoverTitle>
-            <PopoverDescription>
-              Changes stay in this draft until you Save the form.
-            </PopoverDescription>
-            <div className="flex flex-col gap-1">
-              {textColors.map((value) => {
-                const option =
-                  value === "template-default"
-                    ? automatic
-                    : pdfColorPresets[value];
-                return (
-                  <Button
-                    key={value}
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-pressed={layout[setting] === value}
-                    onClick={() => {
-                      change(value);
-                      setOpen(false);
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="size-3 rounded-full border"
-                      style={{ backgroundColor: option.hex ?? undefined }}
-                    />
-                    {value === "template-default"
-                      ? `Automatic: ${option.label}`
-                      : option.label}
-                    {layout[setting] === value && (
-                      <Check aria-hidden="true" data-icon="inline-end" />
-                    )}
-                  </Button>
-                );
-              })}
+          <PopoverContent
+            align="end"
+            className="max-h-(--available-height) w-max max-w-[min(18rem,var(--available-width))] min-w-[min(12.5rem,var(--available-width))] gap-0 overflow-y-auto p-1"
+            finalFocus={trigger}
+          >
+            <PopoverHeader className="px-1.5 py-1">
+              <PopoverTitle className="text-xs text-muted-foreground">
+                {label}
+              </PopoverTitle>
+            </PopoverHeader>
+            {swatch(
+              "template-default",
+              setting === "linkColor"
+                ? "Automatic · Follow section color"
+                : "Automatic",
+            )}
+            <Separator className="-mx-1 my-1 data-horizontal:w-auto" />
+            <div role="group" aria-label={`${label} swatches`}>
+              {swatches.map((value) => swatch(value))}
             </div>
+            {suggestLinkBlue && (
+              <PopoverDescription className="px-1.5 py-1">
+                Use Link blue for inline links over black text.
+              </PopoverDescription>
+            )}
+            <Separator className="-mx-1 my-1 data-horizontal:w-auto" />
+            <Popover
+              open={openPanel === "custom" && !disabled}
+              onOpenChange={changeCustomOpen}
+            >
+              <PopoverTrigger
+                type="button"
+                className={cn(
+                  choiceRowClassName,
+                  "items-center gap-1.5 data-popup-open:bg-accent data-popup-open:text-accent-foreground",
+                )}
+                onKeyDown={(event) => {
+                  const direction = getComputedStyle(
+                    event.currentTarget,
+                  ).direction;
+                  const openKey =
+                    direction === "rtl" ? "ArrowLeft" : "ArrowRight";
+                  if (event.key === openKey) {
+                    event.preventDefault();
+                    if (openPanel !== "custom") event.currentTarget.click();
+                  }
+                }}
+              >
+                Custom color
+                <ChevronRight
+                  aria-hidden="true"
+                  className="ms-auto size-4 shrink-0 rtl:rotate-180"
+                />
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                alignOffset={-4}
+                side="inline-end"
+                sideOffset={6}
+                className="max-h-(--available-height) w-56 overflow-y-auto"
+                initialFocus={(interaction) =>
+                  interaction === "touch" ? true : hexInput.current
+                }
+                finalFocus={() => openPanel === "swatches" && !disabled}
+              >
+                <PopoverTitle className="sr-only">Custom color</PopoverTitle>
+                <FieldGroup className="shrink-0">
+                  <Field data-invalid={!validHex}>
+                    <FieldLabel htmlFor={`${id}-hex`}>Hex color</FieldLabel>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id={`${id}-picker`}
+                        type="color"
+                        aria-label="Color picker"
+                        className="w-10 shrink-0 p-1"
+                        value={customInput.picker.toLowerCase()}
+                        onChange={(event) =>
+                          editHex(canonicalPdfColor(event.currentTarget.value))
+                        }
+                      />
+                      <Input
+                        ref={hexInput}
+                        id={`${id}-hex`}
+                        type="text"
+                        className="flex-1"
+                        value={customInput.text}
+                        autoCapitalize="off"
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-invalid={!validHex}
+                        aria-describedby={
+                          validHex ? undefined : `${id}-hex-error`
+                        }
+                        onChange={(event) => editHex(event.currentTarget.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            applyHex();
+                          }
+                        }}
+                      />
+                    </div>
+                    {!validHex && (
+                      <FieldError id={`${id}-hex-error`}>
+                        Enter # followed by six hex digits.
+                      </FieldError>
+                    )}
+                  </Field>
+                </FieldGroup>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="self-end"
+                  disabled={!validHex}
+                  onClick={applyHex}
+                >
+                  Apply color
+                </Button>
+              </PopoverContent>
+            </Popover>
           </PopoverContent>
         </Popover>
       </div>
@@ -126,6 +318,13 @@ export function LayoutColorPicker({
         {disabled &&
           " Enable its related feature to use this color; the value is retained."}
       </FieldDescription>
+      {lowContrast && (
+        <Alert variant="attention" role="status" id={`${id}-contrast`}>
+          <AlertDescription>
+            Contrast is below 4.5:1 on the white PDF page.
+          </AlertDescription>
+        </Alert>
+      )}
       {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
     </Field>
   );

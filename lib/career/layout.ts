@@ -1,28 +1,73 @@
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
+import { canonicalPdfColors } from "@/lib/output/colors";
 import { settingsSchema } from "@/lib/output/schema";
 import type { CareerResume, CareerSection } from "@/types-and-constants/career";
 import type { TemplateSettings } from "@/types-and-constants/output";
 
+const scopeLayoutPaths = new Map<string, readonly string[]>([
+  ["defaults", []],
+  ["resume-layout", []],
+  ["resume", ["layout"]],
+  ["preset", ["layout"]],
+  ["starter", ["layout"]],
+  ["starter-create", ["resume", "layout"]],
+]);
+
 /** Resolve active appearance into the template's schema-independent settings.
  * @param layout Validated resume appearance.
- * @returns {TemplateSettings} All template controls with mapped paper/font identifiers.
+ * @returns {TemplateSettings} All template controls with mapped paper/font identifiers and uppercase hex colors.
  * @example templateSettings(resume.layout)
  */
 export function templateSettings(
   layout: CareerResume["layout"],
 ): TemplateSettings {
-  return settingsSchema.parse({
-    ...Object.fromEntries(
-      Object.entries(layout).filter(([key]) => key in settingsSchema.shape),
-    ),
-    pageSize: layout.paper,
-    fontFamily:
-      layout.font === "inter"
-        ? "inter"
-        : layout.font === "source-sans"
-          ? "source-sans-3"
-          : "source-serif-4",
-  });
+  return canonicalPdfColors(
+    settingsSchema.parse({
+      ...Object.fromEntries(
+        Object.entries(layout).filter(([key]) => key in settingsSchema.shape),
+      ),
+      pageSize: layout.paper,
+      fontFamily:
+        layout.font === "inter"
+          ? "inter"
+          : layout.font === "source-sans"
+            ? "source-sans-3"
+            : "source-serif-4",
+    }),
+  );
+}
+
+/** Canonicalize colors at an appearance path without parsing a draft.
+ * @param value Scope values or the next object along the path.
+ * @param path Properties leading to the appearance record.
+ * @returns {unknown} A comparison copy of the appearance and any frozen defaults, or the original value if the path is missing.
+ * @example copyLayoutColors(preset, ["layout"])
+ */
+function copyLayoutColors(value: unknown, path: readonly string[]): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  const [key, ...rest] = path;
+  if (key)
+    return Object.hasOwn(record, key)
+      ? { ...record, [key]: copyLayoutColors(record[key], rest) }
+      : value;
+  const copy = canonicalPdfColors(record);
+  const defaults = record.defaults;
+  if (defaults && typeof defaults === "object" && !Array.isArray(defaults))
+    copy.defaults = canonicalPdfColors(defaults as Record<string, unknown>);
+  return copy;
+}
+
+/** Normalize only appearance colors for a scope comparison, leaving draft bytes intact.
+ * @param scope Exact career scope.
+ * @param values Untrusted scope baseline or values.
+ * @returns {unknown} Comparison values with uppercase hex in appearance and frozen defaults, or the original values for other scopes.
+ * @example layoutScopeComparison("preset/office", draft.values)
+ */
+export function layoutScopeComparison(scope: string, values: unknown): unknown {
+  const [kind] = scope.split("/", 1);
+  const path = scopeLayoutPaths.get(kind);
+  return path ? copyLayoutColors(values, path) : values;
 }
 
 /** Group emitted nonempty contacts using portable positional row sizes.
@@ -85,9 +130,9 @@ export function layoutAppearance(
   });
 }
 
-/** Resolve optional appearance values to their prior behavior without storing them.
+/** Resolve optional appearance values and canonicalize hex for comparison.
  * @param layout Validated flat appearance.
- * @returns Appearance with explicit optional values, so comparisons ignore omission.
+ * @returns Appearance with explicit optional values and uppercase hex colors without writing either to storage.
  * @example withResolvedOptions(preset.layout).contactLocation
  */
 function withResolvedOptions({
@@ -100,7 +145,7 @@ function withResolvedOptions({
 }: Omit<CareerResume["layout"], "defaults">) {
   // Re-append so key order is stable whether the options were stored or omitted.
   return {
-    ...layout,
+    ...canonicalPdfColors(layout),
     contactAlignment: contactAlignment ?? "match-name",
     contactItemGap: contactItemGap ?? "template-default",
     contactLocation: contactLocation ?? "separate",

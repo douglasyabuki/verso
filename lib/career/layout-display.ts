@@ -1,8 +1,18 @@
+import {
+  type HexColor,
+  isHexColor,
+  pdfColorHex,
+  type PdfColorRole,
+} from "@/lib/output/colors";
 import type { CareerResume } from "@/types-and-constants/career";
 import { pdfColorPresets } from "@/types-and-constants/output";
 
-type Appearance = Omit<CareerResume["layout"], "defaults">;
-export type LayoutColor = Extract<keyof Appearance, `${string}Color`>;
+type ColorSettings = Pick<CareerResume["layout"], PdfColorRole>;
+
+export const printSwatchColors = {
+  linkBlue: "#225EA8",
+  mediumGray: "#808080",
+} as const;
 
 const templateDimensions: Record<string, string | number> = {
   nameSize: 20,
@@ -60,20 +70,31 @@ export function templateDimensionExplanation(key: string): string | undefined {
 /** Resolve a PDF color role using the pinned template's aliases and explicit colors.
  * @param layout Appearance supplying role and dependent colors.
  * @param key Color role to display.
- * @returns Named color and an RGB swatch approximation; PDF color rendering remains authoritative.
+ * @param value Override to display as a choice, defaulting to the role's selected value.
+ * @returns {{label: string, hex?: HexColor}} A readable label and effective swatch; invalid selections have no swatch.
  * @example resolvedLayoutColor(resume.layout, "linkColor")
  */
 export function resolvedLayoutColor(
-  layout: Appearance,
-  key: LayoutColor,
-): { label: string; hex: string } {
-  const selected = pdfColorPresets[layout[key]];
-  if (!selected) return { label: "Invalid color", hex: "transparent" };
-  if (selected.hex) return { label: selected.label, hex: selected.hex };
+  layout: ColorSettings,
+  key: PdfColorRole,
+  value = layout[key],
+): { label: string; hex?: HexColor } {
+  const hex = pdfColorHex(value);
+  if (hex === undefined) return { label: "Invalid color" };
+  if (hex) {
+    const label = !isHexColor(value)
+      ? pdfColorPresets[value].label
+      : hex === printSwatchColors.linkBlue
+        ? "Link blue"
+        : hex === printSwatchColors.mediumGray
+          ? "Medium gray"
+          : hex;
+    return { label, hex };
+  }
   if (key === "headingColor")
     // Pinned dvipsnam.def: Sepia CMYK 0, .83, 1, .70; xcolor RGB conversion.
     return { label: "Sepia", hex: "#4D0000" };
-  if (key === "bodyColor") return { label: "Black", hex: "#000000" };
+  if (key === "bodyColor") return pdfColorPresets.black;
   if (key === "linkColor") return resolvedLayoutColor(layout, "headingColor");
   if (
     (key === "secondaryColor" || key === "iconColor") &&
@@ -81,6 +102,22 @@ export function resolvedLayoutColor(
   )
     return resolvedLayoutColor(layout, "bodyColor");
   return key === "secondaryColor"
-    ? { label: "Dark gray", hex: "#404040" }
-    : { label: "Gray", hex: "#808080" };
+    ? pdfColorPresets["dark-gray"]
+    : { label: "Medium gray", hex: printSwatchColors.mediumGray };
+}
+
+/** Compute WCAG sRGB contrast against the white PDF page.
+ * @param hex A validated six-digit sRGB color.
+ * @returns {number} The unrounded white-to-color contrast ratio from 1 to 21.
+ * @example contrastAgainstWhite("#000000") // 21
+ */
+export function contrastAgainstWhite(hex: HexColor): number {
+  const [red, green, blue] = [1, 3, 5].map((start) => {
+    const channel = Number.parseInt(hex.slice(start, start + 2), 16) / 255;
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  return 1.05 / (luminance + 0.05);
 }

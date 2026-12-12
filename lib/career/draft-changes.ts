@@ -2,6 +2,7 @@ import { diffArrays } from "diff";
 
 import { sameScope } from "@/lib/career/commit";
 import { careerFieldLabel } from "@/lib/career/labels";
+import { layoutScopeComparison } from "@/lib/career/layout";
 import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import { richTextSchema, wordingSpans } from "@/lib/career/wording";
 import type { CareerDraft, CareerSection } from "@/types-and-constants/career";
@@ -359,10 +360,14 @@ export function draftChanges(
       : scope === "resume-wording"
         ? "overrides"
         : scope;
-  const summaryBefore =
-    scope === "summary" ? asRecord(draft.baseline)?.wording : draft.baseline;
-  const summaryAfter =
-    scope === "summary" ? asRecord(draft.values)?.wording : draft.values;
+  const before =
+    scope === "summary"
+      ? asRecord(draft.baseline)?.wording
+      : layoutScopeComparison(draft.scope, draft.baseline);
+  const after =
+    scope === "summary"
+      ? asRecord(draft.values)?.wording
+      : layoutScopeComparison(draft.scope, draft.values);
   const label =
     scope === "entries"
       ? "Entry order"
@@ -373,6 +378,6 @@ export function draftChanges(
           : scope === "selection"
             ? "Sections"
             : "";
-  walk(summaryBefore, summaryAfter, key, label);
+  walk(before, after, key, label);
   return changes;
 }

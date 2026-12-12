@@ -1,6 +1,10 @@
+import {
+  type HexColor,
+  pdfColorHex,
+  type PdfColorRole,
+} from "@/lib/output/colors";
 import { escapeLatex } from "@/lib/output/encoding";
 import type { TemplateSettings } from "@/types-and-constants/output";
-import { pdfColorPresets } from "@/types-and-constants/output";
 
 const templateIdentity = { id: "yabuki-reference", version: "2.0.0" };
 
@@ -35,8 +39,6 @@ export function renderTemplate(options: {
     contacts,
     body,
   } = options;
-  const headingHex = pdfColorPresets[settings.headingColor].hex;
-  const bodyHex = pdfColorPresets[settings.bodyColor].hex;
   const defaultValue = "template-default";
   const alignment = {
     left: "\\raggedright",
@@ -96,24 +98,31 @@ export function renderTemplate(options: {
         ? "\\bfseries"
         : "\\versoblack";
 
+  /** Validate color input even when a caller passes renderer settings directly.
+   * @param role PDF color setting to resolve.
+   * @returns {HexColor | null} Safe uppercase hex or null for Automatic. Throws for an unsupported value.
+   * @example colorHex("headingColor")
+   */
+  const colorHex = (role: PdfColorRole): HexColor | null => {
+    const hex = pdfColorHex(settings[role]);
+    if (hex === undefined) throw new Error(`Invalid PDF color for ${role}.`);
+    return hex;
+  };
+  const headingHex = colorHex("headingColor");
+  const bodyHex = colorHex("bodyColor");
+
   /**
    * Define a role color after resolving all scopes.
-   * @param role Setting containing the preset.
+   * @param hex Explicit hex or null for Automatic.
    * @param name TeX color name to define.
    * @param fallback Dependent template color used by the sentinel.
    * @returns {string} A color definition or alias preserving template dependencies.
-   * @example color("linkColor", "linkclr", "headingclr")
+   * @example color(colorHex("linkColor"), "linkclr", "headingclr")
    */
-  const color = (
-    role: "secondaryColor" | "linkColor" | "iconColor" | "dividerColor",
-    name: string,
-    fallback: string,
-  ) => {
-    const hex = pdfColorPresets[settings[role]].hex;
-    return hex
+  const color = (hex: HexColor | null, name: string, fallback: string) =>
+    hex
       ? `\\definecolor{${name}}{HTML}{${hex.slice(1)}}`
       : `\\colorlet{${name}}{${fallback}}`;
-  };
 
   const fontPrefix =
     settings.fontFamily === "source-sans-3" ? "SourceSans3" : "SourceSerif4";
@@ -188,12 +197,12 @@ ${
 
 \usepackage[xetex,dvipsnames]{xcolor}
 \definecolor{customgray}{gray}{0.25}
-${headingHex ? `\\definecolor{headingclr}{HTML}{${headingHex.slice(1)}}` : "\\colorlet{headingclr}{Sepia}"}
-${bodyHex ? `\\definecolor{bodyclr}{HTML}{${bodyHex.slice(1)}}` : "\\colorlet{bodyclr}{black}"}
-${color("secondaryColor", "roleclr", bodyHex ? "bodyclr" : "customgray")}
-${color("iconColor", "icnclr", bodyHex ? "bodyclr" : "gray")}
-${color("linkColor", "linkclr", "headingclr")}
-${color("dividerColor", "dividerclr", "gray")}
+${color(headingHex, "headingclr", "Sepia")}
+${color(bodyHex, "bodyclr", "black")}
+${color(colorHex("secondaryColor"), "roleclr", bodyHex ? "bodyclr" : "customgray")}
+${color(colorHex("iconColor"), "icnclr", bodyHex ? "bodyclr" : "gray")}
+${color(colorHex("linkColor"), "linkclr", "headingclr")}
+${color(colorHex("dividerColor"), "dividerclr", "gray")}
 \usepackage{fontawesome5}
 \newfontfamily\versobrands{FontAwesome6Brands-Regular-400.otf}
 \newcommand{\VersoBrand}[1]{{\versobrands\symbol{"#1}}}
