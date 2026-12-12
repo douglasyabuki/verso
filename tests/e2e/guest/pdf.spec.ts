@@ -81,6 +81,73 @@ async function downloadSaved(page: Page, specimenPath?: string) {
   );
 }
 
+test("keeps entry arrangement drafts separate from saved downloads on mobile", async ({
+  page,
+}) => {
+  const { document, entry } = fixture();
+  const section = document.sections[0];
+  entry.fields.find(({ key }) => key === "location")!.wording["en-US"] =
+    "Recife";
+  entry.fields.find(({ key }) => key === "start")!.fact = "2021-04";
+  entry.fields.find(({ key }) => key === "end")!.fact = "2024-07";
+  const resume = createResume(document, "en-US");
+  resume.name = "Entry arrangement";
+  resume.selection = [
+    {
+      sectionId: section.id,
+      entryIds: [entry.id],
+      fieldIds: entry.fields.map(({ id }) => id),
+      achievementIds: ["delivered"],
+      linkIds: [],
+    },
+  ];
+  document.resumes = [resume];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const editor = page.getByRole("tab", { name: "Editor", exact: true });
+  const preview = page.getByRole("tab", { name: "PDF preview", exact: true });
+  const form = page.getByRole("region", { name: "Editing form" });
+  const arrangement = form.getByRole("button", {
+    name: "Arrangement: Company first",
+    exact: true,
+  });
+  const viewer = page.getByRole("region", { name: "Resume PDF output" });
+  // Cancel and reload remount the form with the Entries group collapsed.
+  const entries = form.getByRole("button", { name: "Entries", exact: true });
+  const openEntries = async () => {
+    if ((await entries.getAttribute("aria-expanded")) !== "true")
+      await entries.click();
+  };
+  await openEntries();
+  await arrangement.click();
+  await preview.click();
+  await expect(
+    viewer.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  const original = (await downloadSaved(page)).pages[0].text;
+  expect(original.indexOf("Engineer")).toBeLessThan(original.indexOf("Acme"));
+  await editor.click();
+  await expect(arrangement).toHaveAttribute("aria-pressed", "true");
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await openEntries();
+  await expect(
+    form.getByRole("button", { name: "Arrangement: Standard", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await arrangement.click();
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByRole("button", { name: "Save", exact: true }),
+  ).toBeDisabled();
+  await page.reload();
+  await editor.click();
+  await openEntries();
+  await expect(arrangement).toHaveAttribute("aria-pressed", "true");
+  await preview.click();
+  const saved = (await downloadSaved(page)).pages[0].text;
+  expect(saved.indexOf("Acme")).toBeLessThan(saved.indexOf("Engineer"));
+  expect(saved).toContain("2021-04 – 2024-07");
+});
+
 test("compares saved layouts with independent reading positions and shared zoom", async ({
   page,
 }, testInfo) => {

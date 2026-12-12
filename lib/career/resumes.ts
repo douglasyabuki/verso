@@ -1,3 +1,4 @@
+import { credentialCaptions } from "@/lib/career/credential-captions";
 import { careerFieldLabel } from "@/lib/career/labels";
 import { layoutFromPreset } from "@/lib/career/layout";
 import { destinationKey } from "@/lib/career/link-icons";
@@ -10,7 +11,11 @@ import type {
   CareerResume,
   CareerSection,
 } from "@/types-and-constants/career";
-import { CAREER_TEMPLATE, SUMMARY_HEADING } from "@/types-and-constants/career";
+import {
+  CAREER_TEMPLATE,
+  CREDENTIAL_CAPTIONS,
+  SUMMARY_HEADING,
+} from "@/types-and-constants/career";
 import type { SectionIconId } from "@/types-and-constants/section-icons";
 
 export type ResumeContent = Pick<
@@ -81,7 +86,7 @@ export function createResume(
     profileSelection: [],
     summaryIncluded: false,
     overrides: {},
-    layout: layoutFromPreset(document.defaults),
+    layout: layoutFromPreset(document.defaults, document.sections),
   };
 }
 
@@ -134,9 +139,15 @@ export function resolveResumeWording(
  * @example effectiveResume(document, resume).selection
  */
 export function effectiveResume(
-  document: Pick<CareerDocument, "profile">,
+  document: Pick<CareerDocument, "profile"> &
+    Partial<Pick<CareerDocument, "sections">>,
   resume: CareerResume,
 ): CareerResume {
+  const languages = new Set(
+    document.sections
+      ?.filter((section) => section.kind === "languages")
+      .map((section) => section.id),
+  );
   return {
     ...resume,
     profileSelection: resume.profileSelection ?? [
@@ -152,11 +163,54 @@ export function effectiveResume(
       .filter((section) => !section.hidden)
       .map((section) => ({
         ...section,
+        ...(languages.has(section.sectionId) &&
+          !section.languageItemsExplicit && {
+            achievementIds: [],
+            linkIds: [],
+          }),
         entryIds: section.entryIds.filter(
           (id) => !section.hiddenEntryIds?.includes(id),
         ),
       })),
   };
+}
+
+/** Update a single entry’s details or links while initializing explicit language selections section-wide.
+ * @param selection Current section configuration.
+ * @param kind Owning career section kind.
+ * @param key The list being edited.
+ * @param ownIds All choice identities belonging to the edited entry.
+ * @param ids Explicit checked identities in their new order.
+ * @returns Updated section config, with both dormant lists replaced on the first explicit inclusion.
+ * @example updateEntryChoices(selection, "languages", "linkIds", ownIds, [link.id])
+ */
+export function updateEntryChoices(
+  selection: CareerResume["selection"][number],
+  kind: CareerSection["kind"],
+  key: "fieldIds" | "achievementIds" | "linkIds" | "evidenceIds",
+  ownIds: ReadonlySet<string>,
+  ids: string[],
+): CareerResume["selection"][number] {
+  if (
+    kind === "languages" &&
+    !selection.languageItemsExplicit &&
+    (key === "achievementIds" || key === "linkIds")
+  ) {
+    return ids.length
+      ? {
+          ...selection,
+          languageItemsExplicit: true,
+          achievementIds: [],
+          linkIds: [],
+          [key]: ids,
+        }
+      : selection;
+  }
+  const existing = selection[key] ?? [];
+  const first = existing.findIndex((id) => ownIds.has(id));
+  const next = existing.filter((id) => !ownIds.has(id));
+  next.splice(first < 0 ? next.length : first, 0, ...ids);
+  return { ...selection, [key]: next };
 }
 
 /** List required headings in PDF order after applying the resume's visibility.
@@ -448,6 +502,33 @@ export function resumeWordingGroups(
       entries: [],
     },
   ];
+  if (resume.layout.credentialDateCaptions === "on") {
+    const defaults = credentialCaptions(resume.language);
+    groups.splice(1, 0, {
+      id: "credential-captions",
+      owner: "resume",
+      label: "Credential date labels",
+      archived: false,
+      included: true,
+      destination: "",
+      rows: CREDENTIAL_CAPTIONS.map((id, index) => {
+        const label = index === 0 ? "Issue date label" : "Expiry date label";
+        return {
+          id,
+          label,
+          shortLabel: label,
+          groupId: "credential-captions",
+          owner: "resume",
+          included: true,
+          archived: false,
+          rich: false,
+          destination: "",
+          shared: defaults[id],
+        };
+      }),
+      entries: [],
+    });
+  }
   const sections = byOrder(
     document.sections,
     effective.selection.map((item) => item.sectionId),

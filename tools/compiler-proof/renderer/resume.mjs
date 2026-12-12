@@ -78,6 +78,105 @@ const contactLineCommands = command`
   \endgroup
 }`;
 
+// TeX measures the boxes with the same NFSS styles and spacing used to place
+// them. Coordinates stay in logical order on the mirrored DVI page.
+const entryRowCommands = command`
+\newbox\VersoEntryMeasureBox
+\newbox\VersoEntryStartBox
+\newbox\VersoEntryEndBox
+\newbox\VersoEntryPairBox
+\newdimen\VersoEntryStartWidth
+\newdimen\VersoEntryEndWidth
+\newdimen\VersoEntryLongest
+\newdimen\VersoEntryMinimum
+\newdimen\VersoEntryRoom
+\newdimen\VersoEntryNeeded
+\newdimen\VersoEntryGap
+\newcount\VersoEntrySpan
+\newcount\VersoEntryNatural
+\newcount\VersoEntryMaxSpan
+\newcount\VersoEntryStartNatural
+\newcount\VersoEntryEndNatural
+\newcount\VersoEntryLineLimit
+\newif\ifVersoEntryEmergency
+\def\VersoEntryBreak{\ifVersoEntryEmergency\penalty9000\relax\fi}
+\def\VersoEntryMeasure#1{%
+  \setbox\VersoEntryMeasureBox=\hbox{#1}%
+  \advance\VersoEntrySpan by \numexpr\number\wd\VersoEntryMeasureBox/16\relax}
+\def\VersoEntryBoundary{%
+  \advance\VersoEntryNatural by \VersoEntrySpan
+  \ifnum\VersoEntrySpan>\VersoEntryMaxSpan\VersoEntryMaxSpan=\VersoEntrySpan\fi
+  \VersoEntrySpan=0\relax}
+\def\VersoEntrySpace#1{%
+  \VersoEntryBoundary\VersoEntryMeasure{#1}%
+  \advance\VersoEntryNatural by \VersoEntrySpan
+  \VersoEntrySpan=0\relax}
+\def\VersoEntryMeasureGroup#1{%
+  \VersoEntrySpan=0 \VersoEntryNatural=0 \VersoEntryMaxSpan=0
+  #1\VersoEntryBoundary}
+\def\VersoEntryLine#1#2{%
+  \begingroup
+  \ifcase#1\raggedright\or\centering\or\raggedleft\fi
+  \noindent#2\par
+  \endgroup}
+\def\VersoEntrySingle#1#2#3{%
+  \begingroup
+  \VersoEntryMeasureGroup{#3}%
+  \ifnum\VersoEntryMaxSpan>\numexpr\number\linewidth/16\relax\VersoEntryEmergencytrue\fi
+  \VersoEntryLine{#1}{#2}%
+  \endgroup}
+\def\VersoEntryReserve#1#2#3{%
+  \VersoEntryMeasureGroup{#3}%
+  #2=\VersoEntryNatural
+  \VersoEntryLineLimit=\numexpr\number\linewidth/16\relax
+  #1=\linewidth
+  \ifnum\VersoEntryNatural<\VersoEntryLineLimit
+    #1=\dimexpr\VersoEntryNatural sp*16\relax
+  \fi
+  \VersoEntryLongest=\linewidth
+  \ifnum\VersoEntryMaxSpan<\VersoEntryLineLimit
+    \VersoEntryLongest=\dimexpr\VersoEntryMaxSpan sp*16\relax
+  \fi
+  \ifdim\VersoEntryLongest<12em\VersoEntryLongest=12em\fi
+  \ifdim#1<\VersoEntryLongest\VersoEntryLongest=#1\fi
+  \advance\VersoEntryRoom by -\VersoEntryLongest
+  \advance#1 by -\VersoEntryLongest}
+\def\VersoEntryAllocate#1#2{%
+  \VersoEntryNeeded=#1%
+  \ifdim\VersoEntryNeeded>\VersoEntryRoom\VersoEntryNeeded=\VersoEntryRoom\fi
+  \advance\VersoEntryRoom by -\VersoEntryNeeded
+  #1=\dimexpr#2-#1+\VersoEntryNeeded\relax}
+\def\VersoEntryStack#1#2#3#4{%
+  \VersoEntrySingle{0}{#1}{#2}\VersoEntrySingle{2}{#3}{#4}}
+\def\VersoEntryPair#1#2#3#4{%
+  \begingroup
+  \VersoEntryGap=1em
+  \VersoEntryRoom=\dimexpr\linewidth-\VersoEntryGap\relax
+  \VersoEntryReserve\VersoEntryStartWidth\VersoEntryStartNatural{#2}%
+  \VersoEntryMinimum=\VersoEntryLongest
+  \VersoEntryReserve\VersoEntryEndWidth\VersoEntryEndNatural{#4}%
+  \ifdim\VersoEntryRoom<0pt
+    \VersoEntryStack{#1}{#2}{#3}{#4}%
+  \else
+    \ifnum\VersoEntryStartNatural>\VersoEntryEndNatural
+      \VersoEntryAllocate\VersoEntryEndWidth{\dimexpr\VersoEntryEndWidth+\VersoEntryLongest\relax}%
+      \VersoEntryAllocate\VersoEntryStartWidth{\dimexpr\VersoEntryStartWidth+\VersoEntryMinimum\relax}%
+    \else
+      \VersoEntryAllocate\VersoEntryStartWidth{\dimexpr\VersoEntryStartWidth+\VersoEntryMinimum\relax}%
+      \VersoEntryAllocate\VersoEntryEndWidth{\dimexpr\VersoEntryEndWidth+\VersoEntryLongest\relax}%
+    \fi
+    \setbox\VersoEntryStartBox=\vtop{\hsize=\VersoEntryStartWidth\VersoEntryLine{0}{#1}}%
+    \setbox\VersoEntryEndBox=\vtop{\hsize=\VersoEntryEndWidth\VersoEntryLine{2}{#3}}%
+    \setbox\VersoEntryPairBox=\hbox to\linewidth{\box\VersoEntryStartBox\hfil\box\VersoEntryEndBox}%
+    \ifdim\dimexpr\ht\VersoEntryPairBox+\dp\VersoEntryPairBox\relax>\textheight
+      \VersoEntryStack{#1}{#2}{#3}{#4}%
+    \else
+      \noindent\box\VersoEntryPairBox\par
+    \fi
+  \fi
+  \endgroup}
+`;
+
 /** Reject anything the application's link validation rejects. */
 function validLink(url) {
   const error = url ? urlError(url) : "Enter a complete link.";
@@ -170,6 +269,77 @@ export function buildResume(resume, facesFor, iconFace) {
         ? link({ url: value.url, label: value.text })
         : text(value.text, { direction: value.direction ?? "auto" });
   const dot = ` ${text("·")} `;
+  const rowTypography = (style) => {
+    if (style === "secondary") return "";
+    const title = style === "title";
+    const size = title
+      ? resume.settings.entryTitleSize
+      : resume.settings.entrySubtitleSize;
+    const weight = title
+      ? resume.settings.entryTitleWeight
+      : resume.settings.entrySubtitleWeight;
+    return (
+      (title ? "" : command`\color{roleclr}`) +
+      (size === "template-default"
+        ? ""
+        : command`\fontsize{${size}}{${(size * 1.2).toFixed(3)}}\selectfont`) +
+      {
+        regular: command`\mdseries`,
+        bold: command`\bfseries`,
+        black: command`\versoblack`,
+      }[weight]
+    );
+  };
+  const styledGroup = (group) => {
+    const fields = [];
+    const measures = [];
+    for (const [index, field] of group.fields.entries()) {
+      if (index > 0) {
+        if (group.separator === "comma") {
+          const comma = text(",");
+          fields.push(comma);
+          measures.push(command`\VersoEntryMeasure{${comma}}`);
+        } else if (group.separator !== "space") {
+          const separator = text(group.separator === "dot" ? "·" : "|");
+          fields.push(` ${separator}`);
+          measures.push(
+            command`\VersoEntrySpace{\space{}}\VersoEntryMeasure{${separator}}`,
+          );
+        }
+        fields.push(" ");
+        measures.push(command`\VersoEntrySpace{\space{}}`);
+      }
+      const segments = [];
+      const url = field.url ? validLink(field.url) : undefined;
+      const rawUrl = url && (!field.text || field.text === field.url);
+      const typography = rowTypography(field.style);
+      const contents = text(field.text || field.url, {
+        direction: rawUrl ? "ltr" : (field.direction ?? "auto"),
+        breakUrl: rawUrl,
+        segments,
+        url,
+      });
+      fields.push(`{${typography}${contents}}`);
+      for (const segment of segments) {
+        if (segment.kind === "boundary")
+          measures.push(command`\VersoEntryBoundary{}`);
+        else {
+          const measure = segment.kind === "space" ? "Space" : "Measure";
+          measures.push(
+            command`\VersoEntry${measure}{{${typography}${segment.body}}}`,
+          );
+        }
+      }
+    }
+    return [fields.join(""), measures.join("")];
+  };
+  const detailBlock = (items) =>
+    command`\begin{achievements}${"\n"}${items
+      .map((value) => command`\item ${rich(value)}`)
+      .join("\n")}${"\n"}\end{achievements}`;
+  const evidenceLine = (note) =>
+    command`\noindent\hspace*{1em}{\small ${note.map(run).join(dot)}}\par`;
+  const linkLine = (item) => command`\noindent ${link(item)}\par`;
   const gap = (section) => {
     const { entryGap } = resume.settings;
     return command`\par\vspace{${entryGap === "template-default" ? (section.compact ? "0.3em" : "0.7em") : `${entryGap}pt`}}`;
@@ -193,9 +363,34 @@ export function buildResume(resume, facesFor, iconFace) {
       }`,
     );
   }
+  let entryRows = false;
   for (const section of resume.sections) {
     body.push(heading(section.heading));
     for (const entry of section.entries) {
+      if (entry.rows) {
+        entryRows = true;
+        for (const row of entry.rows) {
+          if (row.type === "inline") {
+            const [start, startMeasures] = styledGroup(row.start);
+            if (row.end) {
+              const [end, endMeasures] = styledGroup(row.end);
+              body.push(
+                command`\VersoEntryPair{${start}}{${startMeasures}}{${end}}{${endMeasures}}`,
+              );
+            } else {
+              const alignment = { start: 0, center: 1, end: 2 }[row.alignment];
+              body.push(
+                command`\VersoEntrySingle{${alignment}}{${start}}{${startMeasures}}`,
+              );
+            }
+          } else if (row.type === "details") body.push(detailBlock(row.items));
+          else if (row.type === "evidence")
+            body.push(...row.items.map(evidenceLine));
+          else body.push(...row.items.map(linkLine));
+        }
+        body.push(gap(section));
+        continue;
+      }
       if (entry.lead !== undefined || entry.notes) {
         // A spoken language: bold name, its level, then attached certificates.
         const lead = [
@@ -203,18 +398,14 @@ export function buildResume(resume, facesFor, iconFace) {
           ...(entry.details ?? []).map(run),
         ].filter(Boolean);
         if (lead.length) body.push(command`\noindent ${lead.join(dot)}\par`);
-        for (const note of entry.notes ?? [])
-          body.push(
-            command`\noindent\hspace*{1em}{\small ${note.map(run).join(dot)}}\par`,
-          );
-        body.push(gap(section));
-        continue;
+        body.push(...(entry.notes ?? []).map(evidenceLine));
+      } else {
+        if (entry.title) body.push(command`\subsection{${text(entry.title)}}`);
+        if (entry.subtitle)
+          body.push(command`\subsubsection{${text(entry.subtitle)}}`);
+        if (entry.details?.length)
+          body.push(command`\noindent ${entry.details.map(run).join(dot)}\par`);
       }
-      if (entry.title) body.push(command`\subsection{${text(entry.title)}}`);
-      if (entry.subtitle)
-        body.push(command`\subsubsection{${text(entry.subtitle)}}`);
-      if (entry.details?.length)
-        body.push(command`\noindent ${entry.details.map(run).join(dot)}\par`);
       const { beforeDetailsGap } = resume.settings;
       if (
         (entry.achievements?.length || entry.links?.length) &&
@@ -222,13 +413,8 @@ export function buildResume(resume, facesFor, iconFace) {
       )
         body.push(command`\vspace{${beforeDetailsGap}pt}`);
       if (entry.achievements?.length)
-        body.push(
-          command`\begin{achievements}${"\n"}${entry.achievements
-            .map((value) => command`\item ${rich(value)}`)
-            .join("\n")}${"\n"}\end{achievements}`,
-        );
-      for (const item of entry.links ?? [])
-        body.push(command`\noindent ${link(item)}\par`);
+        body.push(detailBlock(entry.achievements));
+      body.push(...(entry.links ?? []).map(linkLine));
       body.push(gap(section));
     }
   }
@@ -379,6 +565,7 @@ ${counterCommands}
 ${numbers.join("\n")}
 ${digitCommands.join("\n")}
 ${job.definitions()}
+${entryRows ? entryRowCommands : ""}
 ${
   measured
     ? command`${contactLineCommands}

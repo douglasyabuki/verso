@@ -22,7 +22,25 @@ export type RendererEntry = {
   links?: { url: string; label: string }[];
   /** Small indented lines beneath the entry, such as attached certificates. */
   notes?: RendererText[][];
+  /** Present for custom arrangements, in logical row and group order. */
+  rows?: RendererEntryRow[];
 };
+
+export type RendererEntryGroup = {
+  separator: "space" | "dot" | "bar" | "comma";
+  fields: (RendererText & { style: "title" | "subtitle" | "secondary" })[];
+};
+
+export type RendererEntryRow =
+  | {
+      type: "inline";
+      alignment: "start" | "center" | "end" | "paired";
+      start: RendererEntryGroup;
+      end?: RendererEntryGroup;
+    }
+  | { type: "details"; items: RendererRich[] }
+  | { type: "evidence"; items: RendererText[][] }
+  | { type: "links"; items: NonNullable<RendererEntry["links"]> };
 
 export type RendererContact = {
   kind: "email" | "phone" | "place" | "link";

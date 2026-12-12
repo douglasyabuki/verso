@@ -268,6 +268,16 @@ export async function projectPreview(
     }
   }
   if (scope) {
+    if (scope === "resume-layout") {
+      for (const { section, entries } of index.sections.values()) {
+        put("layoutOwner/" + section.id, {
+          id: section.id,
+          kind: section.kind,
+          entries: Array.from(entries.keys(), (id) => ({ id })),
+        });
+        await checkpoint();
+      }
+    }
     const keyed =
       values && typeof values === "object" && !Array.isArray(values);
     put("draftShape", keyed ? "record" : "raw");

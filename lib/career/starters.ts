@@ -1,3 +1,4 @@
+import { effectiveEntryRule } from "@/lib/career/entry-layout";
 import { layoutAppearance, layoutFromPreset } from "@/lib/career/layout";
 import { certificationArchived } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
@@ -35,12 +36,19 @@ export function captureStarter(
           .filter((field) => selection.fieldIds.includes(field.id))
           .map((field) => field.key),
       );
+      const entryRule = effectiveEntryRule(
+        resume.layout.entryLayouts,
+        section.id,
+      );
       return {
         id: crypto.randomUUID(),
         kind: section.kind,
         icon: section.icon,
         label: section.name || section.kind,
         hidden: selection.hidden ?? false,
+        ...(entryRule !== "standard" && {
+          entryRule: { version: 1, rule: structuredClone(entryRule) },
+        }),
         visibleFields: selection.fieldDefaults
           ? [...selection.fieldDefaults]
           : selection.entryIds.length
@@ -91,7 +99,6 @@ export function prepareStarterResume(
   const resume = createResume(document, language);
   const sections: CareerDocument["sections"] = [];
   const used = new Set<string>();
-  resume.layout = layoutFromPreset(starter.layout);
   resume.summaryIncluded = starter.summaryIncluded;
   resume.selection = starter.sections.map((definition, index) => {
     let section = document.sections.find((item) => item.id === mapping[index]);
@@ -127,6 +134,32 @@ export function prepareStarterResume(
       fieldDefaults: [...definition.visibleFields],
     };
   });
+  const allSections = [...document.sections, ...sections];
+  resume.layout = layoutFromPreset(starter.layout, allSections);
+  const rules = starter.sections.flatMap(({ entryRule }, index) =>
+    entryRule && entryRule.rule !== "standard"
+      ? [
+          {
+            sectionId: resume.selection[index].sectionId,
+            rule: structuredClone(entryRule.rule),
+            defaults: structuredClone(entryRule.rule),
+          },
+        ]
+      : [],
+  );
+  if (rules.length) {
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [
+        ...(resume.layout.entryLayouts?.sections ?? []).filter(
+          ({ sectionId }) =>
+            !rules.some((rule) => rule.sectionId === sectionId),
+        ),
+        ...rules,
+      ],
+      entries: [],
+    };
+  }
   resume.createdSectionIds = sections.map((section) => section.id);
   return {
     resume,
@@ -205,20 +238,28 @@ export function detailsForNewEntries(
           selection.fieldIds,
           added.flatMap((entry) => entry.fields.map((field) => field.id)),
         ),
-    achievementIds: append(
-      selection.achievementIds,
-      added.flatMap((entry) =>
-        entry.achievements
-          .filter((item) => !item.archived)
-          .map((item) => item.id),
-      ),
-    ),
-    linkIds: append(
-      selection.linkIds,
-      added.flatMap((entry) =>
-        entry.links.filter((item) => !item.archived).map((item) => item.id),
-      ),
-    ),
+    achievementIds:
+      section.kind === "languages"
+        ? selection.achievementIds
+        : append(
+            selection.achievementIds,
+            added.flatMap((entry) =>
+              entry.achievements
+                .filter((item) => !item.archived)
+                .map((item) => item.id),
+            ),
+          ),
+    linkIds:
+      section.kind === "languages"
+        ? selection.linkIds
+        : append(
+            selection.linkIds,
+            added.flatMap((entry) =>
+              entry.links
+                .filter((item) => !item.archived)
+                .map((item) => item.id),
+            ),
+          ),
     ...((section.kind === "languages" || selection.evidenceIds) && {
       evidenceIds: append(
         selection.evidenceIds ?? [],

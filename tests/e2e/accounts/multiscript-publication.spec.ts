@@ -210,6 +210,60 @@ async function verifyServedAssets(origin: string, lock: typeof baselineLock) {
   }
 }
 
+test("publishes a saved entry arrangement and preserves the bytes of its earlier release", async ({
+  page,
+}) => {
+  const item = integrationCase("en-US");
+  const { userId } = await signIn(page.context());
+  await seedWorkspace(userId, item.document);
+  await page.goto(`/app/resume-layout/${item.resumeId}`);
+  const publish = async () => {
+    const review = await reviewPdf(page);
+    const request = page.waitForResponse(isReleasePost);
+    await review
+      .getByRole("button", { name: "Publish PDF", exact: true })
+      .click();
+    const response = await request;
+    expect(response.ok()).toBe(true);
+    const result = (await response.json()) as CreateReleaseResponse;
+    await page
+      .getByRole("dialog", { name: "PDF published" })
+      .getByRole("button", { name: "Done" })
+      .click();
+    return result.list.links[0].releases[0];
+  };
+  const first = await publish();
+  const url = `${accountsTestEnv.BETTER_AUTH_URL}${await latestUrl(userId)}`;
+  const original = await publicBytes(url);
+  await page.getByRole("button", { name: "Entries", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Arrangement: Company first", exact: true })
+    .click();
+  await expect(
+    output(page).getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  expect((await downloadPdf(page)).equals(original)).toBe(true);
+  await saveButton(page).click();
+  await expect(status(page, /^Saved to account · revision 2$/)).toBeVisible();
+  const current = resolveResumeOutput(
+    await currentDocument(userId),
+    item.resumeId,
+    2,
+  );
+  expect(current.input?.sections[0].entries[0].rows?.length).toBeGreaterThan(0);
+  const expected = await outputFingerprint(
+    current.input!,
+    current.packs,
+    baselineLock,
+  );
+  const second = await publish();
+  expect(second).toMatchObject({ fingerprint: expected, revision: 2 });
+  expect(sha256(await publicBytes(url))).toBe(second.pdfSha256);
+  expect((await publicBytes(`${url}/${first.number}`)).equals(original)).toBe(
+    true,
+  );
+});
+
 test("publishes a font-only Arabic change only after an acknowledged account Save", async ({
   page,
   browser,

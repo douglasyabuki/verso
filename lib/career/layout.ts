@@ -1,6 +1,6 @@
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
 import { settingsSchema } from "@/lib/output/schema";
-import type { CareerResume } from "@/types-and-constants/career";
+import type { CareerResume, CareerSection } from "@/types-and-constants/career";
 import type { TemplateSettings } from "@/types-and-constants/output";
 
 /** Resolve active appearance into the template's schema-independent settings.
@@ -56,14 +56,33 @@ export function contactRows<T>(
 }
 
 /** Copy only renderable appearance, excluding resume reset metadata.
- * @param layout Valid appearance with optional resume metadata.
- * @returns Flat validated appearance suitable for presets and starters.
+ * @param layout Valid stored appearance or resume layout.
+ * @param sections Career sections to name when capturing reusable rules.
+ * @returns Validated reusable appearance without entry overrides or reset metadata.
  * @example layoutAppearance(resume.layout)
  */
-export function layoutAppearance(layout: CareerResume["layout"]) {
-  const { defaults: _defaults, ...appearance } = layout;
+export function layoutAppearance(
+  layout: CareerResume["layout"] | (typeof layoutSchema)["_output"],
+  sections: Pick<CareerSection, "id" | "kind" | "name">[] = [],
+) {
+  const {
+    defaults: _defaults,
+    entryLayouts,
+    ...appearance
+  } = layout as CareerResume["layout"];
   void _defaults;
-  return layoutSchema.parse(appearance);
+  const rules = (entryLayouts?.sections ?? []).flatMap(
+    ({ sectionId, rule }) => {
+      const section = sections.find(({ id }) => id === sectionId);
+      return section && rule !== "standard"
+        ? [{ kind: section.kind, label: section.name || section.kind, rule }]
+        : [];
+    },
+  );
+  return layoutSchema.parse({
+    ...appearance,
+    ...(rules.length > 0 && { entryRules: { version: 1, rules } }),
+  });
 }
 
 /** Resolve optional appearance values to their prior behavior without storing them.
@@ -76,6 +95,7 @@ function withResolvedOptions({
   contactItemGap,
   contactLocation,
   phoneWhatsApp,
+  credentialDateCaptions,
   ...layout
 }: Omit<CareerResume["layout"], "defaults">) {
   // Re-append so key order is stable whether the options were stored or omitted.
@@ -85,6 +105,7 @@ function withResolvedOptions({
     contactItemGap: contactItemGap ?? "template-default",
     contactLocation: contactLocation ?? "separate",
     phoneWhatsApp: phoneWhatsApp ?? "off",
+    credentialDateCaptions: credentialDateCaptions ?? "off",
   };
 }
 
@@ -102,16 +123,105 @@ export function resolvedContactAlignment({
     : contactAlignment;
 }
 
+/** Bind reusable arrangements to sections without guessing.
+ * A rule binds to the active section with its kind and name, or else to the only
+ * active section of its kind. Custom sections bind by name only.
+ * @param layout Reusable layout from a preset or workspace defaults.
+ * @param sections Available career section identities.
+ * @returns Destination IDs by reusable rule index. An empty value leaves the rule unbound.
+ * @example entryRuleMappings(preset.layout, document.sections)
+ */
+export function entryRuleMappings(
+  layout: (typeof layoutSchema)["_output"],
+  sections: CareerSection[],
+): string[] {
+  const rules = layout.entryRules?.rules ?? [];
+  const active = sections.filter((section) => !section.archived);
+  const used = new Set<string>();
+  const result = rules.map(() => "");
+  const bind = (index: number, matches: CareerSection[]) => {
+    const free = matches.filter(({ id }) => !used.has(id));
+    if (result[index] || free.length !== 1 || matches.length !== 1) return;
+    result[index] = free[0].id;
+    used.add(free[0].id);
+  };
+  for (const [index, { kind, label }] of rules.entries())
+    bind(
+      index,
+      active.filter(
+        (section) =>
+          section.kind === kind && (section.name || section.kind) === label,
+      ),
+    );
+  for (const [index, { kind }] of rules.entries())
+    if (kind !== "custom")
+      bind(
+        index,
+        active.filter((section) => section.kind === kind),
+      );
+  return result;
+}
+
+/** Name reusable arrangements that no section receives.
+ * @param layout Reusable layout from a preset or workspace defaults.
+ * @param sections Available career section identities.
+ * @returns Rule labels, in rule order, that load would skip.
+ * @example unboundEntryRules(preset.layout, document.sections)
+ */
+export function unboundEntryRules(
+  layout: (typeof layoutSchema)["_output"],
+  sections: CareerSection[],
+): string[] {
+  const mapping = entryRuleMappings(layout, sections);
+  return (layout.entryRules?.rules ?? []).flatMap(({ label }, index) =>
+    mapping[index] ? [] : [label],
+  );
+}
+
 /** Copy appearance as both the current layout and its frozen reset baseline.
  * @param layout Appearance supplied by a preset, starter, or workspace.
- * @returns Independent values and defaults with no live library reference.
+ * @param sections Sections available when binding rules.
+ * @param current Resume layout supplying independent entry overrides.
+ * @param mapping Reviewed destinations in rule order, defaulting to unique matches.
+ * @returns Independent appearance and bound defaults with entry overrides retained.
  * @example layoutFromPreset(preset.layout)
  */
 export function layoutFromPreset(
-  layout: CareerResume["layout"],
+  layout: (typeof layoutSchema)["_output"],
+  sections: CareerSection[] = [],
+  current?: Pick<CareerResume["layout"], "entryLayouts">,
+  mapping = entryRuleMappings(layout, sections),
 ): CareerResume["layout"] {
-  const appearance = layoutAppearance(layout);
-  return { ...appearance, defaults: structuredClone(appearance) };
+  const { entryRules, ...appearance } = layoutAppearance(layout);
+  const bound: NonNullable<CareerResume["layout"]["entryLayouts"]>["sections"] =
+    [];
+  for (const [index, source] of (entryRules?.rules ?? []).entries()) {
+    const sectionId = mapping[index];
+    if (!sectionId) continue;
+    if (
+      !sections.some(
+        (section) =>
+          section.id === sectionId &&
+          section.kind === source.kind &&
+          !section.archived,
+      ) ||
+      bound.some((item) => item.sectionId === sectionId)
+    )
+      throw new Error("Choose distinct active sections of the matching kind.");
+    bound.push({
+      sectionId,
+      rule: source.rule,
+      defaults: structuredClone(source.rule),
+    });
+  }
+  const entries = structuredClone(current?.entryLayouts?.entries ?? []);
+  return {
+    ...appearance,
+    defaults: structuredClone(appearance),
+    ...(bound.length || entries.length
+      ? { entryLayouts: { version: 1, sections: bound, entries } }
+      : {}),
+  };
 }
 
 /** Resolve defaults without writing or inferring them from modified draft values.
@@ -138,10 +248,12 @@ export function sameLayout(left: unknown, right: unknown): boolean {
     JSON.stringify({
       ...withResolvedOptions(layoutAppearance(a.data)),
       defaults: withResolvedOptions(layoutDefaults(a.data)),
+      entryLayouts: a.data.entryLayouts,
     }) ===
     JSON.stringify({
       ...withResolvedOptions(layoutAppearance(b.data)),
       defaults: withResolvedOptions(layoutDefaults(b.data)),
+      entryLayouts: b.data.entryLayouts,
     })
   );
 }
@@ -156,8 +268,13 @@ export function sameAppearance(left: unknown, right: unknown): boolean {
   const appearance = (value: unknown) => {
     if (!value || typeof value !== "object")
       return layoutSchema.safeParse(value);
-    const { defaults: _defaults, ...rest } = value as Record<string, unknown>;
+    const {
+      defaults: _defaults,
+      entryLayouts: _entryLayouts,
+      ...rest
+    } = value as Record<string, unknown>;
     void _defaults;
+    void _entryLayouts;
     return layoutSchema.safeParse(rest);
   };
   const a = appearance(left);

@@ -1,10 +1,19 @@
 import { z } from "zod";
 
+import {
+  checkEntryLayouts,
+  entryLayoutsSchema,
+  entryRuleError,
+  entryRuleSchema,
+  normalizeEntryLayouts,
+  reusableEntryRulesSchema,
+} from "@/lib/career/entry-layout";
 import { LANGUAGE_TAG_MAX, parseLanguageTag } from "@/lib/career/language-tag";
 import { richTextSchema } from "@/lib/career/wording";
 import { settingsSchema } from "@/lib/output/schema";
 import type {
   CareerDocument,
+  CareerDraft,
   CareerEntry,
   CareerResume,
   CareerSection,
@@ -13,6 +22,7 @@ import {
   BUILTIN_FIELDS,
   CAREER_ENTRY_LIMIT,
   CAREER_TEMPLATE,
+  CREDENTIAL_CAPTIONS,
   DRAFT_BYTES,
   EVIDENCE_LIMIT,
   FIELD_TYPES,
@@ -46,7 +56,15 @@ const language = z
     "Use a BCP 47 language tag, such as en-US, zh-Hant-TW, or x-internal.",
   );
 const wording = z.record(language, text);
-const wordingOverrideKey = z.union([id, z.literal(SUMMARY_HEADING)]);
+const wordingOverrideKey = z.union([
+  id,
+  z.literal(SUMMARY_HEADING),
+  z.enum(CREDENTIAL_CAPTIONS),
+]);
+const starterEntryRuleSchema = z.strictObject({
+  version: z.literal(1),
+  rule: entryRuleSchema,
+});
 const date = z
   .string()
   .refine(
@@ -207,10 +225,15 @@ export const layoutSchema = settingsSchema
     contactSeparator: z.enum(["space", "dot", "bar"]),
     contactLocation: z.enum(["separate", "combined"]).optional(),
     phoneWhatsApp: z.enum(["on", "off"]).optional(),
+    credentialDateCaptions: z.enum(["on", "off"]).optional(),
+    entryRules: reusableEntryRulesSchema.optional(),
   });
-export const resumeLayoutSchema = layoutSchema.extend({
-  defaults: layoutSchema.optional(),
-});
+export const resumeLayoutSchema = layoutSchema
+  .omit({ entryRules: true })
+  .extend({
+    defaults: layoutSchema.optional(),
+    entryLayouts: entryLayoutsSchema.optional(),
+  });
 
 const selectionSchema = z.strictObject({
   sectionId: id,
@@ -221,6 +244,7 @@ const selectionSchema = z.strictObject({
   fieldIds: z.array(id).max(9000),
   linkIds: z.array(id).max(9000),
   evidenceIds: z.array(id).max(9000).optional(),
+  languageItemsExplicit: z.literal(true).optional(),
   fieldDefaults: z.array(z.string().max(80)).max(30).optional(),
 });
 const resumeSchema = z.strictObject({
@@ -259,8 +283,19 @@ export const starterSectionSchema = sectionIdentitySchema
       .refine((value) => !!value.trim(), "Enter a name."),
     hidden: z.boolean(),
     visibleFields: z.array(z.string().max(80)).max(30),
+    entryRule: starterEntryRuleSchema.optional(),
   })
   .superRefine((section, ctx) => {
+    const placementError = entryRuleError(
+      section.kind,
+      section.entryRule?.rule ?? "standard",
+    );
+    if (placementError)
+      ctx.addIssue({
+        code: "custom",
+        path: ["entryRule"],
+        message: placementError,
+      });
     if (
       new Set(section.visibleFields).size !== section.visibleFields.length ||
       section.visibleFields.some(
@@ -495,6 +530,11 @@ export const careerDocumentSchema = z
       checkSelectionReferences(document, resume, (message) =>
         ctx.addIssue({ code: "custom", message }),
       );
+      checkEntryLayouts(
+        resume.layout.entryLayouts,
+        document.sections,
+        (message) => ctx.addIssue({ code: "custom", message }),
+      );
     }
   });
 
@@ -521,7 +561,9 @@ export function checkWordingReferences(
   issue: (message: string, id: string) => void,
 ) {
   for (const [id, value] of Object.entries(overrides)) {
-    const kind = target(id);
+    const kind = (CREDENTIAL_CAPTIONS as readonly string[]).includes(id)
+      ? "plain"
+      : target(id);
     if (!kind) issue(`Dangling wording customization: ${id}`, id);
     else if (kind === "plain" && typeof value !== "string")
       issue(
@@ -588,6 +630,10 @@ function checkSelectionReferences(
       issue("Dangling section selection.");
       continue;
     }
+    if (selected.languageItemsExplicit && section.kind !== "languages")
+      issue(
+        "Only Languages can explicitly include language details and links.",
+      );
     if (
       selected.fieldDefaults &&
       (new Set(selected.fieldDefaults).size !== selected.fieldDefaults.length ||
@@ -688,6 +734,12 @@ function checkSelectionArchive(
     const prior = resume.selection.find(
       (item) => item.sectionId === selection.sectionId,
     );
+    const initializingLanguageItems =
+      section?.kind === "languages" &&
+      selection.languageItemsExplicit &&
+      !prior?.languageItemsExplicit;
+    const dormantLanguageItems =
+      section?.kind === "languages" && !selection.languageItemsExplicit;
     if (section?.archived && !selection.hidden && (!prior || prior.hidden))
       throw new Error("Archived sections are unavailable for new selections.");
     if (
@@ -711,18 +763,21 @@ function checkSelectionArchive(
         throw new Error("Archived content is unavailable for new selections.");
     for (const entry of section?.entries ?? []) {
       if (
-        selection.achievementIds.some(
-          (value) =>
-            !prior?.achievementIds.includes(value) &&
-            entry.achievements.some(
-              (item) => item.id === value && item.archived,
-            ),
-        ) ||
-        selection.linkIds.some(
-          (value) =>
-            !prior?.linkIds.includes(value) &&
-            entry.links.some((item) => item.id === value && item.archived),
-        ) ||
+        (!dormantLanguageItems &&
+          (selection.achievementIds.some(
+            (value) =>
+              (initializingLanguageItems ||
+                !prior?.achievementIds.includes(value)) &&
+              entry.achievements.some(
+                (item) => item.id === value && item.archived,
+              ),
+          ) ||
+            selection.linkIds.some(
+              (value) =>
+                (initializingLanguageItems ||
+                  !prior?.linkIds.includes(value)) &&
+                entry.links.some((item) => item.id === value && item.archived),
+            ))) ||
         (selection.evidenceIds ?? []).some(
           (value) =>
             !prior?.evidenceIds?.includes(value) &&
@@ -744,6 +799,7 @@ function checkSelectionArchive(
  * @param resume Committed resume.
  * @param scope The editable resume scope.
  * @param values Raw form values.
+ * @param layoutOwners Identity projection used to validate section and entry references.
  * @returns A validated scope patch; invalid values or new archived selections throw.
  * @example previewResumeScope(document, resume, "resume-layout", values)
  */
@@ -752,15 +808,27 @@ export function previewResumeScope(
   resume: CareerResume,
   scope: PreviewResumeScope,
   values: unknown,
+  layoutOwners: Parameters<typeof checkEntryLayouts>[1] = document.sections,
 ): Partial<CareerResume> {
   if (scope === "resume-wording")
     return { overrides: resumeSchema.shape.overrides.parse(values) };
   if (scope === "resume-layout") {
     const layout = resumeLayoutSchema.parse(values);
-    const { defaults, ...appearance } = resume.layout;
+    const {
+      defaults,
+      entryLayouts: _entryLayouts,
+      ...appearance
+    } = resume.layout;
+    void _entryLayouts;
+    checkEntryLayouts(layout.entryLayouts, layoutOwners, (message) => {
+      throw new Error(message);
+    });
     return {
       layout: {
         ...layout,
+        ...(layout.entryLayouts && {
+          entryLayouts: normalizeEntryLayouts(layout.entryLayouts),
+        }),
         defaults: layout.defaults ?? defaults ?? appearance,
       },
     };
@@ -920,6 +988,7 @@ export function parsePortable(source: string, kind: "workspace" | "recovery") {
   for (const draft of result.drafts) {
     if (ids.has(draft.draftId)) throw new Error("Duplicate draft identity.");
     ids.add(draft.draftId);
+    checkRecoveryEntryRecipes(draft);
     if (
       new TextEncoder().encode(JSON.stringify(draft)).byteLength > DRAFT_BYTES
     )
@@ -928,6 +997,40 @@ export function parsePortable(source: string, kind: "workspace" | "recovery") {
       );
   }
   return result;
+}
+
+/** Reject unsupported recipe structures during portable recovery import.
+ * @param draft Parsed recovery metadata with untrusted scope values and baseline.
+ * @returns No value. Throws for an invalid recipe extension, while leaving other draft fields recoverable.
+ * @example checkRecoveryEntryRecipes(draft)
+ */
+function checkRecoveryEntryRecipes(draft: CareerDraft) {
+  const scope = draft.scope.split("/")[0];
+  const record = (value: unknown) =>
+    value && typeof value === "object"
+      ? (value as Record<string, unknown>)
+      : undefined;
+  for (const value of [draft.baseline, draft.values]) {
+    const item = record(value);
+    const layout =
+      scope === "defaults" || scope === "resume-layout"
+        ? item
+        : scope === "starter-create"
+          ? record(record(item?.resume)?.layout)
+          : ["resume", "preset", "starter"].includes(scope)
+            ? record(item?.layout)
+            : undefined;
+    if (layout) {
+      entryLayoutsSchema.optional().parse(layout.entryLayouts);
+      reusableEntryRulesSchema.optional().parse(layout.entryRules);
+      reusableEntryRulesSchema
+        .optional()
+        .parse(record(layout.defaults)?.entryRules);
+    }
+    if (scope === "starter" && Array.isArray(item?.sections))
+      for (const section of item.sections)
+        starterEntryRuleSchema.optional().parse(record(section)?.entryRule);
+  }
 }
 
 /** Editable starting headings for a new workspace's first language, when known.

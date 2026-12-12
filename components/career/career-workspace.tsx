@@ -2109,7 +2109,10 @@ export function CareerWorkspace({
         id: crypto.randomUUID(),
         name: `${current.name || "Untitled resume"} appearance`.slice(0, 500),
         template: current.template,
-        layout: layoutAppearance(current.layout),
+        layout: layoutAppearance(
+          current.layout,
+          controller.getSnapshot().head!.document.sections,
+        ),
       };
       navigate(`preset/${item.id}`, item);
     });
@@ -2129,7 +2132,10 @@ export function CareerWorkspace({
         return;
       }
       setLocalError("");
-      const appearance = layoutAppearance(resume.layout);
+      const appearance = layoutAppearance(
+        resume.layout,
+        head.document.sections,
+      );
       navigate(
         next,
         sameAppearance(appearance, head.document.defaults)
@@ -2155,18 +2161,20 @@ export function CareerWorkspace({
       const document = controller.getSnapshot().head?.document;
       const preset = document?.presets.find((item) => item.id === presetId);
       const resume = document?.resumes.find((item) => item.id === resumeId);
-      if (!preset || !resume) {
+      if (!document || !preset || !resume) {
         complete(
           "The preset or resume is unavailable. Choose an available record and try again.",
         );
         return;
       }
       const next = `resume-layout/${resume.id}`;
-      const changed = !sameLayout(
-        layoutFromPreset(preset.layout),
+      const layout = layoutFromPreset(
+        preset.layout,
+        document.sections,
         resume.layout,
       );
-      navigate(next, changed ? layoutFromPreset(preset.layout) : undefined);
+      const changed = !sameLayout(layout, resume.layout);
+      navigate(next, changed ? layout : undefined);
       setPresetNotice(changed ? next : null);
       setLibraryEditorRequest({});
       complete();
@@ -3717,6 +3725,12 @@ export function CareerWorkspace({
                               editContacts={() =>
                                 navigate(`resume-content/${activeResume.id}`)
                               }
+                              entries={{
+                                document: documentValue,
+                                resume: activeResume,
+                                onDraggingChange:
+                                  preview.coordinator.setSorting,
+                              }}
                             />
                           </>
                         ) : activeResume &&

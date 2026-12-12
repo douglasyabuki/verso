@@ -3,6 +3,7 @@ import { itemize, shapeAtom } from "./shaping.mjs";
 const command = String.raw;
 const millimeters = 72 / 25.4;
 const styles = ["r", "b", "k", "ri", "bi", "ki"];
+const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const paper = { a4: [210, 297], letter: [215.9, 279.4] };
 
 export function pageSize(name) {
@@ -164,12 +165,18 @@ export class DocumentJob {
         if (!before || !after) continue;
         if (part.newline) {
           enter(start);
-          out.push("\\newline{}");
+          out.push(options.segments ? " " : "\\newline{}");
+          options.segments?.push({ kind: "space", body: "\\space{}" });
           continue;
         }
         enter(Math.min(before.level, after.level) + shift);
         const breakable = part.breaks && !part.fixed;
         out.push(breakable ? " " : "\\VN{}");
+        options.segments?.push(
+          breakable
+            ? { kind: "space", body: "\\space{}" }
+            : { kind: "measure", body: "\\VN{}" },
+        );
         continue;
       }
       const previous = parts[index - 1];
@@ -181,6 +188,9 @@ export class DocumentJob {
             ? "\\VB{}"
             : "\\VJ{}",
         );
+        options.segments?.push({ kind: "boundary" });
+      } else if (options.segments && previous && !previous.space) {
+        out.push("\\VersoEntryBreak{}");
       }
       enter(target);
       const span = part.style >= 0 ? options.spans[part.style] : undefined;
@@ -221,7 +231,43 @@ export class DocumentJob {
       const box = `\\VA{${id}}{${this.metric(atom, id)}}`;
       const italic = span?.italic ?? options.italic;
       const style = `${span?.bold ? "\\bfseries" : ""}${italic ? "\\itshape" : ""}`;
-      out.push(style ? `{${style}${box}}` : box);
+      let body = box;
+      let measure = [box];
+      if (options.segments && part.end - part.start > 1) {
+        const width = Math.max(
+          ...["r", "b", "k"].map((style) => this.shape(atom, style).width),
+        );
+        // Ordinary breaks preserve the original shaped token. The alternate
+        // boxes are used only when its group has an oversized unbreakable span.
+        if (width > 12) {
+          const alternate = [
+            ...graphemes.segment(text.slice(part.start, part.end)),
+          ].map(({ index, segment }) => {
+            const fragment = {
+              ...atom,
+              shaped: undefined,
+              start: part.start + index,
+              end: part.start + index + segment.length,
+              spaceAfter:
+                atom.spaceAfter &&
+                part.start + index + segment.length === part.end,
+            };
+            const id = this.atoms.push(fragment) - 1;
+            return `\\VA{${id}}{${this.metric(fragment, id)}}`;
+          });
+          body = `\\ifVersoEntryEmergency ${alternate.join("\\VersoEntryBreak{}")}\\else${box}\\fi`;
+          // Measure extremely long tokens in fragments to stay inside TeX's
+          // dimension limit. These tokens already require emergency breaks.
+          if (width > 500) measure = alternate;
+        }
+      }
+      out.push(style ? `{${style}${body}}` : body);
+      if (options.segments)
+        for (const box of measure)
+          options.segments.push({
+            kind: "measure",
+            body: style ? `{${style}${box}}` : box,
+          });
     }
     enter(start);
     return out.join("");

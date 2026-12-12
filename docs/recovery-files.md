@@ -323,6 +323,27 @@ so a baseline-only Save does not stale otherwise unchanged output.
 Malformed recovered baseline metadata remains recoverable and blocks Save until
 corrected. Workspace/recovery envelope versions and template identity are unchanged.
 
+The optional `entryLayouts` extension in that scope has version 1. It stores
+current and frozen section rules by career section ID and separately arranged
+entries by owning section and entry ID. An arrangement is `standard` or an
+ordered array of items with stable editor IDs. A `line` item holds `start` and
+`end` field placements (semantic key and style), one separator, and an optional
+`centered` flag that is valid only while `end` is empty; alignment is derived
+from which sides hold fields. A `block` item stores one block key. Validation
+checks ownership, supported keys, unique placement, and centering. Preview and
+Save discard empty lines during scope normalization. Stored files with unknown
+recipe versions are rejected without adoption.
+
+Version-1 reusable `entryRules` in presets and workspace defaults carry kind,
+source label, and rule. Loading binds each rule to the active section with the
+same kind and name, or else to the only active section of its kind (custom
+sections bind by name only). Rules without a unique destination are skipped and
+named before loading. Loading freezes the bound rules and keeps separately
+arranged entries. A captured starter stores its versioned rule on its own
+structural section row, so the reviewed starter mapping applies the rule even
+when creation allocates a new career section. Duplication independently copies
+both bound defaults and overrides.
+
 Layout contains paper/font identities, bounded typography/margins/spacing/colors,
 numbering and its warning threshold, and contact-row configuration. Contact rows
 use automatic wrapping, a fixed count from one to four, or positive custom row
@@ -359,6 +380,11 @@ version change:
 - achievement `name`;
 - language-entry `evidence`;
 - selection `evidenceIds`;
+- Languages selection `languageItemsExplicit`, saved atomically with its new
+  detail and link selections on first use;
+- layout `credentialDateCaptions` and the plain-text Wording override identities
+  `@credential-issued` and `@credential-expires`;
+- optional localized field identifiers for field of study and technologies;
 - the `languages` section kind;
 - a certification `score` field. Older certifications without it remain valid.
 

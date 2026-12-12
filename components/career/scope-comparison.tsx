@@ -11,6 +11,7 @@ import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
 import {
   CONTACT_ALIGNMENT_LABEL,
   CONTACT_ITEM_GAP_LABEL,
+  CREDENTIAL_CAPTIONS_LABEL,
   NAME_ALIGNMENT_LABEL,
   PHONE_WHATSAPP_LABEL,
 } from "@/types-and-constants/layout";
@@ -33,6 +34,7 @@ const names: Record<string, string> = {
   contactSeparator: "Contact separator",
   contactLocation: "City & country",
   phoneWhatsApp: PHONE_WHATSAPP_LABEL,
+  credentialDateCaptions: CREDENTIAL_CAPTIONS_LABEL,
   defaults: "Frozen layout defaults",
   fullName: "Full name",
   fact: "Shared value",

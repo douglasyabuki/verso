@@ -38,7 +38,27 @@ resumes, customize each resume, and generate PDFs in the browser.
 - Independent resumes with their own content selection, order, wording overrides,
   and layout. Selecting an entry includes its fields (or a starter's default
   fields) and its non-archived achievements and links. Each one can then be
-  excluded, and re-selecting an entry keeps those choices. Compare saved resumes
+  excluded, and re-selecting an entry keeps those choices. In **Languages**,
+  choose details and links explicitly. Attached test and certificate selections
+  are independent.
+- In a resume's **Layout › Entries**, choose how each section's entries print:
+  **Standard**, a suggested arrangement such as **Company first**, or your own.
+  Each entry appears as lines with a left and a right side. Drag field chips
+  between lines and sides, or open a chip to change its style (Title, Subtitle,
+  or Plain) and move it with buttons. Reorder lines and the details and links
+  blocks with their handles or Move up and Move down. Fields that are not on a
+  line print on their own lines after yours. **Preview with** chooses the entry
+  shown, and **Arrange this entry separately** gives that entry its own lines.
+  **Reset group** restores each section's arrangement from creation or the last
+  loaded preset. Presets, starters, and blank-resume defaults carry section
+  arrangements. Loading binds each one to the section with the same name, or to
+  the only section of its kind, and names any that no section receives.
+- Career details supports optional localized **Field of study** (Education) and
+  **Technologies** (Projects). Choose the fields to print in **Content & order**
+  and customize their text in **Wording**. **Layout › Entries › Label credential
+  dates** prints “Issued” and “Expires” before certification dates. Customize
+  the captions in Wording, including for languages without a built-in caption.
+- Compare saved resumes
   from the Resumes collection or any resume's
   action menu. Compare highlights wording, inclusion, and order differences,
   grouped by career section with section and change-type filters and an All rows
@@ -295,7 +315,7 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   backups, incomplete layout models, and old template identities are rejected without
   conversion, silent resets, or reseeding. A stored workspace in an older format opens
   a blocked screen that offers its stored data as JSON and **Delete workspace data**. Backups that use internal names, link icon choices,
-  Languages, test results, or new header layout options cannot be opened by builds released before those
+  Languages, test results, entry arrangements, or new header layout options cannot be opened by builds released before those
   features. Workspace/backup files are capped at 4 MiB; recovery
   files at 32 MiB, with an 8-MiB draft limit and separate raw-salvage export for oversized drafts.
 - Layout uses the supported single-column template and bundled fonts. A style sample

@@ -188,6 +188,7 @@ node tools/compiler-proof/multiscript/packs.mjs     # engine, format, font packs
 node tools/compiler-proof/multiscript/packs.mjs archive   # deployment cache archive and pin
 node tools/compiler-proof/multiscript/fixture-gate.mjs verso chromium     # or firefox, webkit
 node tools/compiler-proof/multiscript/contract.mjs all chromium
+node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
 node tools/compiler-proof/multiscript/contract.mjs contents firefox   # or webkit
 node tools/compiler-proof/multiscript/repertoire.mjs
 node tools/compiler-proof/multiscript/adjacency.mjs all            # shipped reader
@@ -213,6 +214,22 @@ aimed glyph, as a mouse does; `subpixel` keeps a fractional aim, which reproduce
 Chromium's floored drag start.
 
 ### Application integration
+
+Renderer runtime `verso-dvi-proof@2` accepts ordered entry rows alongside the
+classic entry shape under the existing template pin. It measures the shaped
+field styles and inter-field separators, reserves both group minima and one body
+em of gap, then gives surplus width to the shorter natural group first.
+Minimums include the longest normally unbreakable segment and are capped by
+the group's natural width. Logical start wins ties. A pair shares its first
+baseline and stays together when it fits on a page. Groups stack in logical
+order if their reserved widths exceed the line width or the pair exceeds the
+printable page height. Oversized groups use normal word and URL breaks, with
+grapheme boundaries available for emergency wrapping. The DVI exporter emits
+start-group text before end-group text at each pair's actual coordinates.
+
+The `entryRows` contract runs through the shipped renderer and PDF.js reader, with
+independent PyMuPDF extraction and page rasterization. Its cases exercise
+natural fit, wrapping, stacking, RTL, CJK, oversized text, and link annotations.
 
 - **Build.** `npm run renderer:build` (part of `build` and `vercel-build`) runs
   `multiscript/packs.mjs publish`: it assembles the renderer assets from the prepared

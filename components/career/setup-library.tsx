@@ -54,11 +54,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  layoutAppearance,
   layoutFromPreset,
   sameAppearance,
   sameLayout,
+  unboundEntryRules,
 } from "@/lib/career/layout";
-import { presetSchema, starterSchema } from "@/lib/career/model";
+import {
+  presetSchema,
+  resumeLayoutSchema,
+  starterSchema,
+} from "@/lib/career/model";
 import type { CareerDocument } from "@/types-and-constants/career";
 import {
   BUILTIN_FIELDS,
@@ -156,11 +162,12 @@ export function SetupLibrary({
   const [useError, setUseError] = useState("");
   const [deleting, setDeleting] = useState<Setup | null>(null);
   const records = kind === "preset" ? document.presets : document.starters;
+  const using = document.presets.find((item) => item.id === usingId);
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
         {kind === "preset"
-          ? "Reuse fonts, colors, spacing, and page settings. Loading copies appearance into an unsaved Layout draft."
+          ? "Reuse fonts, colors, spacing, page settings, and section entry arrangements. Loading opens an unsaved Layout draft."
           : "Create a resume with empty sections, field defaults, and layout. Use Duplicate resume to copy selected content and custom wording."}{" "}
         Editing or deleting library items does not update existing resumes.
       </p>
@@ -244,8 +251,8 @@ export function SetupLibrary({
           <DialogHeader>
             <DialogTitle>Apply preset</DialogTitle>
             <DialogDescription>
-              Load appearance into a resume’s Layout draft, then Save to keep
-              it. Content and wording stay unchanged.
+              Load appearance and entry arrangements into a resume’s Layout
+              draft, then Save to keep it. Content and wording stay unchanged.
             </DialogDescription>
           </DialogHeader>
           {document.resumes.length ? (
@@ -278,6 +285,9 @@ export function SetupLibrary({
               Create a resume before using a preset.
             </p>
           )}
+          {using && (
+            <UnboundRulesNote layout={using.layout} document={document} />
+          )}
           {useError && <p role="alert">{useError}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setUsingId(null)}>
@@ -285,10 +295,10 @@ export function SetupLibrary({
             </Button>
             {document.resumes.length ? (
               <Button
-                disabled={disabled || !resumeId}
+                disabled={disabled || !resumeId || !using}
                 onClick={() =>
-                  usingId &&
-                  onUsePreset(usingId, resumeId, (error) => {
+                  using &&
+                  onUsePreset(using.id, resumeId, (error) => {
                     if (error) setUseError(error);
                     else setUsingId(null);
                   })
@@ -614,6 +624,24 @@ export function SetupEditor({
   );
 }
 
+/** Name preset entry arrangements that no section of this workspace receives. */
+function UnboundRulesNote({
+  layout,
+  document,
+}: {
+  layout: CareerDocument["presets"][number]["layout"];
+  document: CareerDocument;
+}) {
+  const skipped = unboundEntryRules(layout, document.sections);
+  if (!skipped.length) return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      No section matches the entry arrangements for {skipped.join(", ")}, so
+      they won’t load. Rename a section to match, or arrange it in Layout.
+    </p>
+  );
+}
+
 /** Offer optional preset reuse without requiring a preset to edit layout.
  * @param props Committed presets, current draft, guarded actions, and an optional load-announcement callback.
  * @returns A collapsed preset disclosure with a load status outside its contents.
@@ -639,9 +667,13 @@ export function PresetPicker({
   const [selected, setSelected] = useState("");
   const [loaded, setLoaded] = useState(false);
   const item = document.presets.find((item) => item.id === selected);
-  const matching = document.presets.find((item) =>
-    sameAppearance(item.layout, values),
-  );
+  const parsed = resumeLayoutSchema.safeParse(values);
+  const appearance = parsed.success
+    ? layoutAppearance(parsed.data, document.sections)
+    : null;
+  const matching =
+    appearance &&
+    document.presets.find((item) => sameAppearance(item.layout, appearance));
   return (
     <>
       <p className="text-sm text-muted-foreground">
@@ -672,9 +704,8 @@ export function PresetPicker({
                   {matching
                     ? `Current appearance matches ${matching.name || "Untitled preset"}. `
                     : ""}
-                  Loading copies appearance and sets the defaults for this
-                  layout. Save layout to keep changes. Save as preset captures
-                  saved appearance after resolving unsaved changes.
+                  Loading sets layout defaults for this resume. Save as preset
+                  captures saved appearance and section arrangements.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -690,7 +721,9 @@ export function PresetPicker({
                           label: preset.name || "Untitled preset",
                         }))}
                         value={selected || null}
-                        onValueChange={(value) => setSelected(value ?? "")}
+                        onValueChange={(value) => {
+                          setSelected(value ?? "");
+                        }}
                       >
                         <SelectTrigger id="layout-preset">
                           <SelectValue placeholder="Choose a preset to load" />
@@ -706,7 +739,15 @@ export function PresetPicker({
                         </SelectContent>
                       </Select>
                     </Field>
-                    {item && <StyleSample values={item.layout} />}
+                    {item && (
+                      <>
+                        <StyleSample values={item.layout} />
+                        <UnboundRulesNote
+                          layout={item.layout}
+                          document={document}
+                        />
+                      </>
+                    )}
                   </FieldGroup>
                 ) : (
                   <Empty>
@@ -736,14 +777,16 @@ export function PresetPicker({
                     variant="outline"
                     disabled={!item}
                     onClick={() => {
-                      if (
-                        item &&
-                        !sameLayout(layoutFromPreset(item.layout), values)
-                      ) {
-                        onChange(layoutFromPreset(item.layout));
-                        setLoaded(true);
-                        onLoaded?.();
-                      }
+                      if (!item) return;
+                      const next = layoutFromPreset(
+                        item.layout,
+                        document.sections,
+                        parsed.data,
+                      );
+                      if (sameLayout(next, values)) return;
+                      onChange(next);
+                      setLoaded(true);
+                      onLoaded?.();
                     }}
                   >
                     Load into layout

@@ -139,6 +139,39 @@ export function sectionFieldLabel(
   return careerFieldLabel(key);
 }
 
+const placementNames: Partial<
+  Record<CareerSection["kind"], Record<string, string>>
+> = {
+  experience: { title: "Role", organization: "Company" },
+  education: { institution: "School" },
+  certifications: { title: "Certificate", organization: "Issuer" },
+  projects: { title: "Project" },
+  skills: { title: "Skill" },
+};
+
+/** Name a field or block as the entry arrangement editor shows it.
+ * @param key Semantic field key, `dateRange`, or a block key.
+ * @param kind Owning section kind.
+ * @returns Short, kind-specific name such as "Role" or "Company".
+ * @example entryPlacementLabel("organization", "experience") // "Company"
+ */
+export function entryPlacementLabel(
+  key: string,
+  kind: CareerSection["kind"],
+): string {
+  const terms = CAREER_TERMS[kind];
+  return (
+    {
+      dateRange: "Dates",
+      details: terms.details,
+      links: terms.links,
+      evidence: EVIDENCE_TERMS.group,
+    }[key] ??
+    placementNames[kind]?.[key] ??
+    sectionFieldLabel(key, kind)
+  );
+}
+
 /** Shorten wording to a single-line excerpt.
  * @param value Rich or plain wording.
  * @param length Maximum characters before an ellipsis.

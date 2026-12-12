@@ -23,6 +23,10 @@ export type StarterCreationRequest = z.infer<typeof starterCreationSchema>;
 /** The one supported template and workspace content format. */
 export const CAREER_TEMPLATE = "yabuki-reference@2.0.0";
 export const SUMMARY_HEADING = "@summary-heading";
+export const CREDENTIAL_CAPTIONS = [
+  "@credential-issued",
+  "@credential-expires",
+] as const;
 
 /** A resume's Han glyph forms: automatic from its tag, or one shipped form. */
 export const HAN_FORM_SETTINGS = ["automatic", "sc", "tc", "jp", "kr"] as const;
@@ -68,6 +72,8 @@ export const CAREER_FIELD_LABELS: Readonly<Record<string, string>> = {
   issued: "Issue date",
   expires: "Expiration date",
   score: "Score or result",
+  fieldOfStudy: "Field of study",
+  technologies: "Technologies",
 };
 
 export const RESUME_COLORS = [
@@ -116,8 +122,15 @@ export const FIELD_TYPES = [
 ] as const;
 export const BUILTIN_FIELDS = {
   experience: ["title", "organization", "location", "start", "end"],
-  education: ["degree", "institution", "location", "start", "end"],
-  projects: ["title", "organization", "url", "start", "end"],
+  education: [
+    "degree",
+    "institution",
+    "location",
+    "start",
+    "end",
+    "fieldOfStudy",
+  ],
+  projects: ["title", "organization", "url", "start", "end", "technologies"],
   skills: ["title", "level"],
   certifications: [
     "title",
@@ -136,7 +149,11 @@ export const BUILTIN_FIELDS = {
  * them; editors append the field identity when a value is first entered. */
 export const LATER_FIELDS: Partial<
   Record<(typeof SECTION_KINDS)[number], readonly string[]>
-> = { certifications: ["score"] };
+> = {
+  certifications: ["score"],
+  education: ["fieldOfStudy"],
+  projects: ["technologies"],
+};
 
 /** Maximum attached tests or certificates per language entry. */
 export const EVIDENCE_LIMIT = 30;

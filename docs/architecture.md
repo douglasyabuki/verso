@@ -188,6 +188,25 @@ dependent values remain stored and invalid values remain actionable. Resets and
 color picks stay drafts. The fictional style sample does not compile or predict
 pagination. Page warnings describe the PDF being viewed, including retained PDFs.
 
+The Layout **Entries** group owns the position and style of selected entry
+content. **Standard** uses the existing title, subtitle, details, and language
+evidence treatments. A custom arrangement is a list of lines and full-width
+blocks; each line has a start and an end side, one separator, and optional
+centering while its end side is empty. Alignment follows which sides hold
+values after deselection, so a line never stores an alignment that its content
+contradicts. The canvas labels sides by physical page edge for the resume's
+direction. Drag and the chip and line buttons share one pure move operation, and
+a line emptied by a move is removed. An edit that reproduces Standard's lines
+stores `standard`. Placements stay dormant when their fields are deselected.
+Selected scalars that are not on a line follow the explicit lines in Content &
+order order, followed by unplaced details, evidence, and links. **Reset group**
+restores every section's frozen arrangement from creation or the most recent
+preset load and clears separately arranged entries. **Arrange this entry
+separately** copies the section arrangement for the previewed entry; clearing it
+returns the entry to the section. **Preview with** changes only the illustration.
+The draft PDF uses all included entries. The mobile preview switch preserves
+editor state.
+
 Content & order owns profile inclusion and sequence. Layout owns positional contact
 row sizes, name and contact alignment, icons, separators, spacing, and optional
 `contactLocation`. Left and right alignment refer to the physical page edges.
@@ -282,6 +301,18 @@ margins and explicit alignment are preserved on right-to-left pages. The nearest
 kana or Hangul supplies each Han run's form, with preceding script preferred on
 a tie. Without a neighbor, the form follows the resume's **Han forms** preference,
 the tag's regional form, or Simplified Chinese, in that order.
+
+Content & order owns language-detail and entry-link inclusion, including the
+section-wide explicit-selection marker. Dormant legacy IDs do not enter readiness
+or PDF output. The first explicit inclusion replaces both lists in the same
+draft. Standard prints explicitly selected language details and links below
+evidence. Custom arrangements use the same resolved blocks. Layout's **Label
+credential dates** prints captions from the bundled catalog and optional
+plain-text Wording overrides before each shown certification date. An
+unavailable or blank label leaves its date printable. Caption resolution
+precedes layout and applies to standalone credential entries. In custom lines a
+single date range joins the selected start and end values at their stored
+precision and prints lone endpoints as stored.
 
 Wording lists **Required headings** first: the heading of every visible section and,
 when the summary prose shows, the summary heading (Career details › Summary has a

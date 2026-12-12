@@ -1,3 +1,10 @@
+import { credentialCaptions } from "@/lib/career/credential-captions";
+import {
+  defaultEntryStyle,
+  effectiveEntryRule,
+  type EntryPlacement,
+  lineAlignment,
+} from "@/lib/career/entry-layout";
 import {
   contactRows,
   resolvedContactAlignment,
@@ -35,7 +42,10 @@ import type {
   ResumeOutputIssue,
   ResumeOutputTarget,
 } from "@/types-and-constants/career";
-import { SUMMARY_HEADING } from "@/types-and-constants/career";
+import {
+  CREDENTIAL_CAPTIONS,
+  SUMMARY_HEADING,
+} from "@/types-and-constants/career";
 import {
   LINK_BRAND_CODEPOINTS,
   WHATSAPP_BRAND,
@@ -43,6 +53,8 @@ import {
 import type {
   RendererContact,
   RendererEntry,
+  RendererEntryGroup,
+  RendererEntryRow,
   RendererResume,
   RendererText,
 } from "@/types-and-constants/renderer";
@@ -65,6 +77,83 @@ type OutputDocument = Pick<
   CareerDocument,
   "profile" | "summary" | "sections" | "resumes"
 >;
+
+type CustomRule = Exclude<ReturnType<typeof effectiveEntryRule>, "standard">;
+
+/** Place resolved content on arranged lines and append selected values that have no line.
+ * @param rule Ordered custom lines and blocks.
+ * @param values Resolved scalar values in selection order.
+ * @param entry Resolved full-width blocks in selection order.
+ * @returns Nonempty typed renderer rows with no career record identities.
+ * @example placeEntryRows([], new Map([["title", {text: "Designer"}]]), {})
+ */
+function placeEntryRows(
+  rule: CustomRule,
+  values: Map<string, RendererText>,
+  entry: RendererEntry,
+): RendererEntryRow[] {
+  const result: RendererEntryRow[] = [];
+  const remaining = new Map(values);
+  const blocks: Partial<
+    Record<"details" | "evidence" | "links", RendererEntryRow>
+  > = {
+    ...(entry.achievements?.length && {
+      details: { type: "details", items: entry.achievements },
+    }),
+    ...(entry.notes?.length && {
+      evidence: { type: "evidence", items: entry.notes },
+    }),
+    ...(entry.links?.length && {
+      links: { type: "links", items: entry.links },
+    }),
+  };
+  const take = (
+    placements: EntryPlacement[],
+    separator: RendererEntryGroup["separator"],
+  ): RendererEntryGroup => ({
+    separator,
+    fields: placements.flatMap(({ fieldKey, style }) => {
+      const value = remaining.get(fieldKey);
+      remaining.delete(fieldKey);
+      return value ? [{ ...value, style }] : [];
+    }),
+  });
+  for (const item of rule) {
+    if (item.type === "block") {
+      const block = blocks[item.block];
+      if (block) result.push(block);
+      delete blocks[item.block];
+      continue;
+    }
+    // Alignment follows the sides that still hold values after deselection.
+    const start = take(item.start, item.separator);
+    const end = take(item.end, item.separator);
+    const alignment = lineAlignment({
+      start: start.fields,
+      end: end.fields,
+      centered: item.centered,
+    });
+    if (alignment === "paired")
+      result.push({ type: "inline", alignment, start, end });
+    else if (alignment === "end")
+      result.push({ type: "inline", alignment, start: end });
+    else if (alignment) result.push({ type: "inline", alignment, start });
+  }
+  for (const [key, value] of remaining)
+    result.push({
+      type: "inline",
+      alignment: "start",
+      start: {
+        separator: "space",
+        fields: [{ ...value, style: defaultEntryStyle(key) }],
+      },
+    });
+  for (const block of ["details", "evidence", "links"] as const) {
+    const value = blocks[block];
+    if (value) result.push(value);
+  }
+  return result;
+}
 
 /** The verified repertoire manifest every readiness check uses. */
 export const REPERTOIRE_VERSION = repertoire.version;
@@ -171,6 +260,7 @@ export function resolveResumeOutput(
   const required = new Set(requiredHeadingIds(document, resume));
   const headings: ResolvedResumeOutput["headings"] = [];
   const tag = resume.language;
+  const captionDefaults = credentialCaptions(tag);
   const form = hanForm(tag, resume.hanForms);
   const wordingTarget = (fieldId: string): ResumeOutputTarget => ({
     destination: `resume-wording/${resumeId}`,
@@ -373,7 +463,37 @@ export function resolveResumeOutput(
       const title = fields.find((field) =>
         ["title", "degree"].includes(field.key),
       );
-      const titleText = title ? plain(title.id, title.wording) : "";
+      const subtitle = fields.find((field) =>
+        ["organization", "institution"].includes(field.key),
+      );
+      const scalarRuns = new Map<string, RendererText>();
+      const scalarFields = [
+        ...[title, subtitle].filter((field) => field !== undefined),
+        ...fields.filter((field) => field !== title && field !== subtitle),
+      ];
+      for (const field of scalarFields) {
+        // The selected labeled link owns a shared Website destination.
+        if (
+          field.type === "url" &&
+          links.some((value) => sameDestination(value.url, field.fact))
+        )
+          continue;
+        const run = detail(entry, field);
+        if (run) scalarRuns.set(field.key, run);
+      }
+      if (
+        section.kind === "certifications" &&
+        resume.layout.credentialDateCaptions === "on"
+      ) {
+        for (const [index, key] of ["issued", "expires"].entries()) {
+          const run = scalarRuns.get(key);
+          if (!run) continue;
+          const id = CREDENTIAL_CAPTIONS[index];
+          const caption = plain(id, { [tag]: captionDefaults[id] });
+          if (caption) scalarRuns.set(key, { text: `${caption} ${run.text}` });
+        }
+      }
+      const titleText = title ? (scalarRuns.get(title.key)?.text ?? "") : "";
       if (title && !titleText)
         missing(
           "missing-wording",
@@ -383,8 +503,7 @@ export function resolveResumeOutput(
       const item: RendererEntry = {};
       if (section.kind === "languages") {
         if (titleText) item.lead = titleText;
-        const level = fields.find((field) => field.key === "level");
-        const levelRun = level ? detail(entry, level) : null;
+        const levelRun = scalarRuns.get("level");
         if (levelRun) item.details = [levelRun];
         const notes: RendererText[][] = [];
         for (const id of selection.evidenceIds ?? []) {
@@ -394,18 +513,20 @@ export function resolveResumeOutput(
           const byKey = (key: string) =>
             record.fields.find((field) => field.key === key);
           const nameField = byKey("title");
-          if (nameField && !plain(nameField.id, nameField.wording))
+          const recordLinks = uniqueLinks(
+            record.links.filter((value) => !value.archived && value.url),
+          );
+          const website = byKey("url");
+          const testName = nameField ? detail(record, nameField) : null;
+          if (nameField && !testName)
             missing(
               "missing-wording",
               nameField.id,
               `${entryLabel}: add the attached test or certificate name in ${tag}.`,
             );
-          const recordLinks = uniqueLinks(
-            record.links.filter((value) => !value.archived && value.url),
-          );
-          const website = byKey("url");
           const parts = [
-            ...["title", "organization", "score", "issued"].map((key) => {
+            testName,
+            ...["organization", "score", "issued"].map((key) => {
               const field = byKey(key);
               return field ? detail(record, field) : null;
             }),
@@ -422,32 +543,20 @@ export function resolveResumeOutput(
         if (notes.length) item.notes = notes;
       } else {
         if (titleText) item.title = titleText;
-        const subtitle = fields.find((field) =>
-          ["organization", "institution"].includes(field.key),
-        );
-        const subtitleText = subtitle
-          ? plain(subtitle.id, subtitle.wording)
-          : "";
+        const subtitleText = subtitle ? scalarRuns.get(subtitle.key)?.text : "";
         if (subtitleText) item.subtitle = subtitleText;
         const details = fields
-          .filter(
-            (field) =>
-              field !== title &&
-              field !== subtitle &&
-              // A selected entry link to the same destination replaces the Website value.
-              !(
-                field.type === "url" &&
-                links.some((value) => sameDestination(value.url, field.fact))
-              ),
-          )
-          .map((field) => detail(entry, field))
-          .filter((value): value is RendererText => !!value);
+          .filter((field) => field !== title && field !== subtitle)
+          .flatMap((field) => {
+            const run = scalarRuns.get(field.key);
+            return run ? [run] : [];
+          });
         if (details.length) item.details = details;
       }
       const achievements = selection.achievementIds
         .map((id) => entry.achievements.find((value) => value.id === id))
         .filter((value) => value !== undefined);
-      for (const achievement of achievements) {
+      const resolvedAchievements = achievements.flatMap((achievement) => {
         const value = wording(achievement.id, achievement.wording);
         if (!wordingText(value).trim())
           missing(
@@ -459,23 +568,47 @@ export function resolveResumeOutput(
         for (const span of typeof value === "string" ? [] : value)
           if (span.href)
             link(span.href, achievement.id, wordingTarget(achievement.id));
-      }
-      if (achievements.length)
-        item.achievements = achievements.map((value) =>
-          wording(value.id, value.wording),
-        );
+        return wordingText(value).trim() ? [value] : [];
+      });
+      if (resolvedAchievements.length) item.achievements = resolvedAchievements;
       if (links.length)
         item.links = links.map((value) => {
           const run = linkRun(value);
           return { url: run.url!, label: run.text };
         });
-      entries.push(item);
+      const rule = effectiveEntryRule(
+        resume.layout.entryLayouts,
+        section.id,
+        entry.id,
+      );
+      if (rule === "standard") {
+        entries.push(item);
+      } else {
+        const selected = new Map<string, RendererText>();
+        const dateRange = ["start", "end"]
+          .flatMap((key) => {
+            const run = scalarRuns.get(key);
+            return run ? [run.text] : [];
+          })
+          .join(" – ");
+        for (const field of fields) {
+          const run = scalarRuns.get(field.key);
+          if (!run) continue;
+          if (field.key === "start" || field.key === "end") {
+            if (!selected.has("dateRange"))
+              selected.set("dateRange", { text: dateRange, direction: "ltr" });
+          } else selected.set(field.key, run);
+        }
+        const rows = placeEntryRows(rule, selected, item);
+        if (rows.length) entries.push({ rows });
+      }
     }
-    sections.push({
-      heading,
-      ...(section.kind === "languages" ? { compact: true } : {}),
-      entries,
-    });
+    if (entries.length || !resume.layout.entryLayouts)
+      sections.push({
+        heading,
+        ...(section.kind === "languages" ? { compact: true } : {}),
+        entries,
+      });
   }
 
   for (const item of visible) {

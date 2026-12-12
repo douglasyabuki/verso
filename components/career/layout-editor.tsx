@@ -8,6 +8,7 @@ import {
   Palette,
   Phone,
   RotateCcw,
+  Rows3,
   TextAlignCenter,
   TextAlignEnd,
   TextAlignStart,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { useId, useState } from "react";
 
+import { EntryArrangementFields } from "@/components/career/entry-layout-editor";
 import { LayoutColorPicker } from "@/components/career/layout-color-picker";
 import { LinkIcon } from "@/components/content/link-icon";
 import { LayoutFieldGrid } from "@/components/output/layout/layout-field-grid";
@@ -49,6 +51,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { entryLayoutsSchema } from "@/lib/career/entry-layout";
 import {
   contactRows,
   resolvedContactAlignment,
@@ -61,11 +64,15 @@ import {
   templateDimensionExplanation,
 } from "@/lib/career/layout-display";
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
-import type { CareerResume } from "@/types-and-constants/career";
+import type {
+  CareerDocument,
+  CareerResume,
+} from "@/types-and-constants/career";
 import {
   appLayoutDefaults,
   CONTACT_ALIGNMENT_LABEL,
   CONTACT_ITEM_GAP_LABEL,
+  CREDENTIAL_CAPTIONS_LABEL,
   NAME_ALIGNMENT_LABEL,
   PHONE_WHATSAPP_LABEL,
 } from "@/types-and-constants/layout";
@@ -150,6 +157,11 @@ const groups = [
     ],
   },
   {
+    name: "Entries",
+    icon: Rows3,
+    keys: ["entryLayouts", "entryRules", "credentialDateCaptions"],
+  },
+  {
     name: "Spacing & details",
     icon: ArrowDownUp,
     keys: [
@@ -226,7 +238,34 @@ const optionalDefaults: Record<string, string> = {
   contactAlignment: "match-name",
   contactItemGap: "template-default",
   phoneWhatsApp: "off",
+  credentialDateCaptions: "off",
 };
+
+export function LayoutResetButton({
+  label,
+  description,
+  disabled,
+  onReset,
+}: {
+  label: string;
+  description: string;
+  disabled: boolean;
+  onReset: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      aria-label={description}
+      disabled={disabled}
+      onClick={onReset}
+    >
+      <RotateCcw aria-hidden="true" data-icon="inline-start" />
+      {label}
+    </Button>
+  );
+}
 
 /** Render draft appearance with group resets; only the caller can commit or compile it.
  * @param props Draft values, immutable reset defaults, and optional guarded content navigation.
@@ -241,6 +280,7 @@ export function LayoutFields({
   defaults = appLayoutDefaults,
   resumeLayout = false,
   focusField,
+  entries,
 }: {
   values: unknown;
   onChange: (value: unknown) => void;
@@ -249,6 +289,12 @@ export function LayoutFields({
   defaults?: CareerResume["layout"];
   resumeLayout?: boolean;
   focusField?: string;
+  /** Resume context for the Entries group; omitted for presets and starters. */
+  entries?: {
+    document: CareerDocument;
+    resume: CareerResume;
+    onDraggingChange?: (dragging: boolean) => void;
+  };
 }) {
   const id = useId();
   const [opened, setOpened] = useState<Record<string, boolean>>({
@@ -287,6 +333,31 @@ export function LayoutFields({
   };
   const change = (key: string, value: unknown) =>
     changeLayout({ [key]: value });
+  const entryLayouts = entryLayoutsSchema
+    .optional()
+    .safeParse(data.entryLayouts).data;
+  /** Resume Entries reset: every section back to its frozen arrangement, no separate entries. */
+  const resetEntries = () => {
+    const sections = (entryLayouts?.sections ?? [])
+      .filter((item) => item.defaults !== "standard")
+      .map((item) => ({ ...item, rule: structuredClone(item.defaults) }));
+    changeLayout({
+      entryLayouts: sections.length
+        ? { version: 1, sections, entries: [] }
+        : undefined,
+      credentialDateCaptions: structuredClone(baseline.credentialDateCaptions),
+    });
+  };
+  const entriesAtDefaults =
+    !entryLayouts?.entries.length &&
+    (entryLayouts?.sections ?? []).every(
+      (item) => JSON.stringify(item.rule) === JSON.stringify(item.defaults),
+    ) &&
+    comparisonValue(data, "credentialDateCaptions") ===
+      comparisonValue(baseline, "credentialDateCaptions");
+  const reusableRules = layoutSchema.shape.entryRules.safeParse(
+    data.entryRules,
+  ).data;
   const guide = layoutSchema.safeParse({
     ...appLayoutDefaults,
     ...Object.fromEntries(
@@ -308,8 +379,21 @@ export function LayoutFields({
     pageNumbering: { label: "Show page numbers", on: "shown", off: "hidden" },
     contactIcons: { label: "Contact icons", on: "on", off: "off" },
     phoneWhatsApp: { label: PHONE_WHATSAPP_LABEL, on: "on", off: "off" },
+    credentialDateCaptions: {
+      label: CREDENTIAL_CAPTIONS_LABEL,
+      on: "on",
+      off: "off",
+    },
   };
   const renderField = (key: string) => {
+    if (key === "entryLayouts" || key === "entryRules") return null;
+    if (
+      key === "credentialDateCaptions" &&
+      entries &&
+      data[key] !== "on" &&
+      !entries.document.sections.some(({ kind }) => kind === "certifications")
+    )
+      return null;
     const error = issues.find((issue) => issue.path[0] === key)?.message;
     const numeric = numericLayoutControls.find(
       (control) => control.key === key,
@@ -524,6 +608,13 @@ export function LayoutFields({
             {key === "phoneWhatsApp" && (
               <> Include the country code in the phone number in Profile.</>
             )}
+            {key === "credentialDateCaptions" && (
+              <>
+                {" "}
+                Adds “Issued” and “Expires” before certification dates. Edit the
+                labels in Wording.
+              </>
+            )}
             {(current === "template-default" ||
               value === "template-default") && (
               <> {templateDimensionExplanation(key)}</>
@@ -662,30 +753,31 @@ export function LayoutFields({
           <CollapsibleContent keepMounted>
             <DisclosureGuide>
               <div className="mb-4 flex justify-end">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  aria-label={`Reset ${group.name} to ${resumeLayout ? "layout" : "app"} defaults`}
-                  disabled={group.keys.every(
-                    (key) =>
-                      JSON.stringify(comparisonValue(data, key)) ===
-                      JSON.stringify(comparisonValue(baseline, key)),
-                  )}
-                  onClick={() =>
-                    changeLayout(
-                      Object.fromEntries(
-                        group.keys.map((key) => [
-                          key,
-                          structuredClone(comparisonValue(baseline, key)),
-                        ]),
-                      ),
-                    )
+                <LayoutResetButton
+                  label={resumeLayout ? "Reset group" : "Reset to app defaults"}
+                  description={`Reset ${group.name} to ${resumeLayout ? "layout" : "app"} defaults`}
+                  disabled={
+                    resumeLayout && group.name === "Entries"
+                      ? entriesAtDefaults
+                      : group.keys.every(
+                          (key) =>
+                            JSON.stringify(comparisonValue(data, key)) ===
+                            JSON.stringify(comparisonValue(baseline, key)),
+                        )
                   }
-                >
-                  <RotateCcw aria-hidden="true" data-icon="inline-start" />
-                  {resumeLayout ? "Reset group" : "Reset to app defaults"}
-                </Button>
+                  onReset={() =>
+                    resumeLayout && group.name === "Entries"
+                      ? resetEntries()
+                      : changeLayout(
+                          Object.fromEntries(
+                            group.keys.map((key) => [
+                              key,
+                              structuredClone(comparisonValue(baseline, key)),
+                            ]),
+                          ),
+                        )
+                  }
+                />
               </div>
               {group.name === "Header & contacts" && (
                 <p className="mb-4 text-xs text-muted-foreground">
@@ -706,6 +798,27 @@ export function LayoutFields({
                   )}
                 </p>
               )}
+              {group.name === "Entries" &&
+                (entries ? (
+                  <div className="mb-5">
+                    <EntryArrangementFields
+                      document={entries.document}
+                      resume={entries.resume}
+                      value={data.entryLayouts}
+                      captions={data.credentialDateCaptions === "on"}
+                      onChange={(value) =>
+                        changeLayout({ entryLayouts: value })
+                      }
+                      onDraggingChange={entries.onDraggingChange}
+                    />
+                  </div>
+                ) : (
+                  <p className="mb-4 text-xs text-muted-foreground">
+                    {reusableRules?.rules.length
+                      ? `Includes entry arrangements for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change arrangements in a resume’s Layout.`
+                      : "Arrange entries in a resume’s Layout. Save as preset captures its section arrangements."}
+                  </p>
+                ))}
               <LayoutFieldGrid layout="pair">
                 {group.keys
                   .filter((key) => !dependentKeys.includes(key))

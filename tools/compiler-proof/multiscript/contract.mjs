@@ -1,6 +1,6 @@
 /** Full renderer contract: typed resumes through the application template.
  *
- * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|oversized|numericFooters] [chromium|firefox|webkit] [language tag]
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|oversized|numericFooters] [chromium|firefox|webkit] [language tag]
  *
  * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
  * VERSO_PROOF_PYTHON with PyMuPDF.
@@ -58,20 +58,30 @@ const report = (name, passed, detail = "") => {
   );
 };
 
-async function render(value, withLayout = true) {
+async function render(value, withLayout = true, layoutProbe = "") {
   const result = await compiler.evaluate(
-    async ([request, keep]) => {
+    async ([request, keep, probe]) => {
       const { Renderer, requiredPacks } = await import("/renderer/client.mjs");
       try {
         if (!globalThis.proofRenderer) {
           globalThis.proofRenderer = new Renderer();
           await globalThis.proofRenderer.initialize();
         }
-        const { bytes, pageCount, layout, timings } =
+        const { bytes, pageCount, layout, timings, source } =
           await globalThis.proofRenderer.render(
             { resume: request, passes: 2, diagnostics: keep },
             { packs: requiredPacks(request, JSON.stringify(request)) },
           );
+        if (probe) {
+          await globalThis.proofRenderer.texCall("writefile", {
+            url: "main.tex",
+            src: source.replace(
+              "\\end{document}",
+              () => probe + "\\end{document}",
+            ),
+          });
+          await globalThis.proofRenderer.texCall("compilelatex");
+        }
         let binary = "";
         for (let at = 0; at < bytes.length; at += 32_768)
           binary += String.fromCharCode(...bytes.subarray(at, at + 32_768));
@@ -86,7 +96,7 @@ async function render(value, withLayout = true) {
         return { error: error.message, log: error.log?.slice(-2000) };
       }
     },
-    [value, withLayout],
+    [value, withLayout, layoutProbe],
   );
   if (result.error) throw new Error(`${result.error}\n${result.log ?? ""}`);
   return { ...result, bytes: Buffer.from(result.bytes, "base64") };
@@ -920,6 +930,179 @@ async function contactLayouts(language) {
   );
 }
 
+/** Verify styled placement, fallback stacking, and extraction in logical order. */
+async function entryRows() {
+  const group = (text, style = "secondary") => ({
+    separator: "dot",
+    fields: [{ text, style }],
+  });
+  const pair = (start, end) => ({
+    type: "inline",
+    alignment: "paired",
+    start: group(start, "title"),
+    end: group(end),
+  });
+  const allocation = resume("en-US", { entries: 1 });
+  allocation.sections[0].entries[0] = { rows: [pair("Start", "End")] };
+  await render(
+    allocation,
+    false,
+    String.raw`
+\begingroup
+\hsize=32em \linewidth=32em
+\def\CheckVersoWidth#1{%
+  \ifdim\hsize>\dimexpr#1em+0.01pt\relax\errmessage{Allocation too wide}\fi
+  \ifdim\hsize<\dimexpr#1em-0.01pt\relax\errmessage{Allocation too narrow}\fi}
+\def\TwentyOne{\VersoEntryMeasure{\kern10em}\VersoEntryBoundary{}
+  \VersoEntryMeasure{\kern11em}}
+\def\Forty{\VersoEntryMeasure{\kern10em}\VersoEntryBoundary{}
+  \VersoEntryMeasure{\kern10em}\VersoEntryBoundary{}
+  \VersoEntryMeasure{\kern10em}\VersoEntryBoundary{}
+  \VersoEntryMeasure{\kern10em}}
+\def\VersoEntryLine#1#2{\CheckVersoWidth{#2}\hbox{}}
+\VersoEntryPair{19}{\TwentyOne}{12}{\Forty}
+\VersoEntryPair{12}{\Forty}{19}{\TwentyOne}
+\VersoEntryPair{19}{\Forty}{12}{\Forty}
+\endgroup
+`,
+  );
+  report(
+    "32 em allocation, including reversed priorities and a logical-start tie",
+    true,
+  );
+  const tokens = [
+    ["Company", "Recife", true],
+    [`Northwind ${"publishing studio ".repeat(9)}Finished`, "Salvador", true],
+    [
+      `Institute ${"technical course ".repeat(7)}Training`,
+      `Online ${"evening lessons ".repeat(18)}Format`,
+      true,
+    ],
+    ["M".repeat(36), "W".repeat(36), false],
+    ["F".repeat(144), "Oversized token fallback", false],
+  ];
+  const samples = [
+    {
+      tag: "en-US",
+      rows: tokens.map(([start, end]) => pair(start, end)),
+      pairs: tokens,
+    },
+    {
+      tag: "ar-SA",
+      rows: [pair(`الشركة ${"تطوير البرامج ".repeat(16)}النتيجة`, "المدينة")],
+      pairs: [["النتيجة", "المدينة", true]],
+    },
+    {
+      tag: "ja-JP",
+      rows: [pair(`会社概要${"研究開発と計画".repeat(21)}成果`, "東京")],
+      pairs: [["成果", "東京", true]],
+    },
+    {
+      tag: "en-US",
+      name: "tall",
+      rows: [
+        pair(
+          `Tall row ${"workshop training ".repeat(150)}Last line`,
+          "Review date",
+        ),
+        {
+          type: "details",
+          items: ["Detailed report", "Preserved item order"],
+        },
+      ],
+      pairs: [["Last line", "Review date", false]],
+    },
+  ];
+  for (const { tag, name = tag, rows, pairs } of samples) {
+    const value = resume(tag, {
+      entries: 1,
+      settings: { marginLeft: 35, marginRight: 35, entryTitleSize: 13 },
+    });
+    delete value.summary;
+    value.contacts = [];
+    value.sections = [
+      {
+        heading: value.sections[0].heading,
+        entries: [
+          {
+            rows: [
+              ...rows,
+              {
+                type: "links",
+                items: [
+                  { label: "Documentation", url: "https://example.com/docs" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    const { bytes, layout } = await render(value);
+    const file = `${output}/entry-rows-${name}.pdf`;
+    await writeFile(file, bytes);
+    const independent = extract(file);
+    const shipped = await inspect("shipped", bytes);
+    const problems = layoutProblems(
+      { ...value, summary: { heading: "" } },
+      layout,
+    );
+    const lines = flat(layout);
+    for (const [start, end, paired] of pairs) {
+      const first = lines.findIndex((line) =>
+        line.text.includes(start.split(" ")[0]),
+      );
+      const last = lines.findIndex((line) =>
+        line.text.includes(end.split(" ")[0]),
+      );
+      if (last < 0) problems.push(`No end group for ${end}`);
+      if (
+        first >= 0 &&
+        last >= 0 &&
+        !paired &&
+        lines[first].page === lines[last].page &&
+        lines[first].y <= lines[last].y
+      )
+        problems.push(`Expected ${end} to stack below the start group`);
+    }
+    if (name === "en-US") {
+      const line = (word) => lines.find((line) => line.text.includes(word));
+      if (
+        line("Company")?.y !== line("Recife")?.y ||
+        line("Northwind")?.y !== line("Salvador")?.y ||
+        line("Institute")?.y !== line("Online")?.y
+      )
+        problems.push("Paired groups must share their first baseline");
+    }
+    const texts = [
+      independent.pages.join(" "),
+      shipped.pages.map(({ text }) => text).join(" "),
+    ];
+    for (const text of texts) {
+      const compact = text.normalize("NFC").replace(/\s+/g, "");
+      for (const [start, end] of pairs) {
+        const a = compact.indexOf(start.replace(/\s+/g, ""));
+        const b = compact.indexOf(end.replace(/\s+/g, ""));
+        if (a < 0 || b <= a)
+          problems.push(
+            `Logical order for ${start.slice(0, 20)} / ${end.slice(0, 20)}: ${compact.slice(0, 350)}`,
+          );
+      }
+    }
+    if (
+      !shipped.pages.some(({ links }) =>
+        links.includes("https://example.com/docs"),
+      )
+    )
+      problems.push("Full-width link annotation was lost");
+    report(
+      `entry rows ${name}`,
+      !problems.length,
+      problems.slice(0, 5).join("; "),
+    );
+  }
+}
+
 /** A valid PDF above the publication limit for the follow-up's application tests. */
 async function oversized() {
   const value = resume("zh-Hans-CN", { entries: 1 });
@@ -975,7 +1158,14 @@ async function numericFooters() {
 }
 
 try {
-  const parts = { contents, boundaries, layouts, oversized, numericFooters };
+  const parts = {
+    contents,
+    boundaries,
+    layouts,
+    entryRows,
+    oversized,
+    numericFooters,
+  };
   for (const [name, run] of Object.entries(parts))
     if (part === "all" || part === name) await run();
 } finally {
