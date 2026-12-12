@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
+import { PreviewMode } from "@/components/career/live-output";
 import { createCareerDocument } from "@/lib/career/model";
+import { createResume } from "@/lib/career/resumes";
 import { CareerController } from "@/stores/career/controller";
 import { CareerStorage, openCareerStorage } from "@/stores/career/persistence";
 import { deleteLocalDatabase } from "@/tests/support/browser/career";
@@ -19,6 +21,18 @@ async function owner() {
   controllers.push(controller);
   await controller.initialize();
   return controller;
+}
+
+/** Store a workspace with one resume, then open its owner. */
+async function ownerWithResume() {
+  const document = createCareerDocument();
+  const resume = createResume(document, "en-US");
+  resume.name = "Application";
+  document.resumes = [resume];
+  const storage = await openCareerStorage();
+  await storage.load(document);
+  storage.close();
+  return { controller: await owner(), resume };
 }
 
 afterEach(async () => {
@@ -47,7 +61,7 @@ describe("Settings drafts and device preference persistence", () => {
       "could not be loaded",
     );
     expect(prune).not.toHaveBeenCalled();
-    await controller.changePreferences({ automaticRefresh: true });
+    await controller.changePreferences({ livePreview: false });
     controller.open("defaults");
     controller.change({
       ...controller.getSnapshot().head!.document.defaults,
@@ -108,9 +122,7 @@ describe("Settings drafts and device preference persistence", () => {
       "?scope=settings/appearance",
     );
     await render(<CareerWorkspace controller={controller} />);
-    await page
-      .getByRole("button", { name: "Editing & preview", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Data", exact: true }).click();
     expect(controller.getSnapshot().draft?.scope).toBe("summary");
     await page
       .getByRole("button", { name: "Resume defaults", exact: true })
@@ -121,37 +133,124 @@ describe("Settings drafts and device preference persistence", () => {
     });
     await expect.element(guard).toBeVisible();
     await guard.getByRole("button", { name: "Cancel", exact: true }).click();
-    expect(window.location.pathname).toContain("editing-preview");
+    expect(window.location.pathname).toContain("settings/data");
     expect(controller.getSnapshot().draft?.scope).toBe("summary");
   });
 
-  it("applies the visible refresh toggle immediately and offers retry after a write failure", async () => {
-    const controller = await owner();
+  it("turns Live preview off from PDF preview options immediately and offers retry after a write failure", async () => {
+    await page.viewport(1440, 900);
+    const { controller, resume } = await ownerWithResume();
     const write = vi
       .spyOn(CareerStorage.prototype, "writeDevicePreferences")
       .mockRejectedValueOnce(new Error("quota"));
-    window.history.replaceState({}, "", "?scope=settings/editing-preview");
+    window.history.replaceState({}, "", `?scope=resume-overview/${resume.id}`);
     await render(<CareerWorkspace controller={controller} />);
-    const toggle = page.getByRole("checkbox", {
-      name: "Refresh preview automatically after Save",
-    });
-    await expect.element(toggle).not.toBeChecked();
+    const output = page.getByRole("region", { name: "Resume PDF output" });
     await expect
-      .element(page.getByRole("button", { name: "Advanced settings" }))
-      .not.toBeInTheDocument();
-    await toggle.click();
-    await expect.element(toggle).toBeChecked();
+      .element(output.getByText("Live", { exact: true }))
+      .toBeVisible();
+    await output.getByRole("button", { name: "PDF preview options" }).click();
+    const option = page.getByRole("menuitemcheckbox", {
+      name: "Live preview",
+    });
+    await expect.element(option).toBeChecked();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Download saved PDF" }))
+      .toBeVisible();
+    await option.click();
+    await expect.element(option).not.toBeChecked();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(output.getByText("Manual", { exact: true }))
+      .toBeVisible();
     expect(controller.getSnapshot().undoCount).toBe(0);
     expect(controller.getSnapshot().head!.revision).toBe(0);
-    await page
+    await expect
+      .element(output.getByText(/Preferences apply in this tab only/))
+      .toBeVisible();
+    await output
       .getByRole("button", { name: "Retry saving preferences" })
       .click();
     await expect
-      .element(page.getByText("Browser preferences saved."))
+      .element(output.getByText("Browser preferences saved."))
       .toBeVisible();
     expect(write).toHaveBeenCalledTimes(2);
     const reloaded = await owner();
-    expect(reloaded.getSnapshot().preferences.automaticRefresh).toBe(true);
+    expect(reloaded.getSnapshot().preferences.livePreview).toBe(false);
+  });
+
+  it("labels editor previews Live by default and Manual when Live preview is off", async () => {
+    await page.viewport(1440, 900);
+    const { controller, resume } = await ownerWithResume();
+    window.history.replaceState({}, "", `?scope=resume-layout/${resume.id}`);
+    await render(<CareerWorkspace controller={controller} />);
+    const output = page.getByRole("region", { name: "Resume PDF output" });
+    await expect
+      .element(output.getByText("Live", { exact: true }))
+      .toBeVisible();
+    await output.getByRole("button", { name: "About Preview updates" }).click();
+    await expect
+      .element(page.getByText("Updates as you edit and after each Save."))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await controller.changePreferences({ livePreview: false });
+    await expect
+      .element(output.getByText("Manual", { exact: true }))
+      .toBeVisible();
+  });
+
+  it("labels saved output Live while a resume releases automatically, except for editor drafts", async () => {
+    const control = {
+      enabled: false,
+      forced: true,
+      editor: false,
+      change: () => {},
+      status: "",
+      retry: () => {},
+    };
+    const screen = await render(<PreviewMode control={control} />);
+    await expect
+      .element(screen.getByText("Live", { exact: true }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "About Preview updates" }).click();
+    await expect
+      .element(
+        page.getByText(
+          "Updates after each Save while this resume releases automatically.",
+        ),
+      )
+      .toBeVisible();
+    await screen.rerender(
+      <PreviewMode control={{ ...control, editor: true }} />,
+    );
+    await expect
+      .element(screen.getByText("Manual", { exact: true }))
+      .toBeVisible();
+  });
+
+  it("redirects the retired preview panel to Account and opens Data from the sidebar Settings entry", async () => {
+    await page.viewport(1440, 900);
+    const controller = await owner();
+    window.history.replaceState({}, "", "?scope=settings/editing-preview");
+    await render(<CareerWorkspace controller={controller} />);
+    const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+    await expect
+      .element(dialog.getByRole("heading", { name: "Account", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(
+        dialog.getByRole("button", { name: "Editing & preview", exact: true }),
+      )
+      .not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Close settings" }).click();
+    await page
+      .getByRole("navigation", { name: "Workspace navigation" })
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
+    await expect
+      .element(dialog.getByRole("heading", { name: "Data", exact: true }))
+      .toBeVisible();
+    expect(window.location.pathname).toContain("settings/data");
   });
 
   it("serializes rapid preference writes and persists the latest choice", async () => {
@@ -167,25 +266,25 @@ describe("Settings drafts and device preference persistence", () => {
         await gate;
         await original.call(this, value);
       });
-    const first = controller.changePreferences({ automaticRefresh: true });
+    const first = controller.changePreferences({ livePreview: true });
     await expect.poll(() => write.mock.calls.length).toBe(1);
-    const second = controller.changePreferences({ automaticRefresh: false });
-    expect(controller.getSnapshot().preferences.automaticRefresh).toBe(false);
+    const second = controller.changePreferences({ livePreview: false });
+    expect(controller.getSnapshot().preferences.livePreview).toBe(false);
     await Promise.resolve();
     expect(write).toHaveBeenCalledTimes(1);
     release();
     await Promise.all([first, second]);
     const reloaded = await owner();
-    expect(reloaded.getSnapshot().preferences.automaticRefresh).toBe(false);
+    expect(reloaded.getSnapshot().preferences.livePreview).toBe(false);
   });
 
-  it("loads legacy preferences without rewriting them and keeps refresh across replacement and rollback", async () => {
+  it("loads legacy preferences without rewriting them and keeps Live preview across replacement and rollback", async () => {
     const storage = await openCareerStorage();
     connections.push(storage);
     const legacy = {
       version: 1,
       values: {
-        automaticRefresh: true,
+        automaticRefresh: false,
         completedOperationDays: 0,
         completedOperationCount: 17,
         initializationTimeoutMs: 60_000,
@@ -195,7 +294,7 @@ describe("Settings drafts and device preference persistence", () => {
     await storage.writeDevicePreferences(legacy);
     const controller = await owner();
     expect(controller.getSnapshot().preferences).toEqual({
-      automaticRefresh: true,
+      livePreview: false,
     });
     const incoming = createCareerDocument("pt-BR");
     expect(
@@ -207,7 +306,7 @@ describe("Settings drafts and device preference persistence", () => {
     const prune = vi.spyOn(CareerStorage.prototype, "pruneCompleted");
     const reloaded = await owner();
     expect(prune).toHaveBeenCalledWith();
-    expect(reloaded.getSnapshot().preferences.automaticRefresh).toBe(true);
+    expect(reloaded.getSnapshot().preferences.livePreview).toBe(false);
     expect(await storage.readDevicePreferences()).toEqual(legacy);
   });
 });

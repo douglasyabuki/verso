@@ -72,10 +72,7 @@ import {
   ResumeViewTabs,
   ResumeWordingEditor,
 } from "@/components/career/resume-workspace";
-import {
-  DeviceSettings,
-  SettingsDialog,
-} from "@/components/career/settings-dialog";
+import { SettingsDialog } from "@/components/career/settings-dialog";
 import { SettingsSection } from "@/components/career/settings-section";
 import {
   LibraryOverview,
@@ -1362,7 +1359,7 @@ export function CareerWorkspace({
     controller,
     activeResume?.id ?? "",
     keepPreviewCurrent,
-    state.preferences.automaticRefresh,
+    state.preferences.livePreview,
     automaticResumeIds,
   );
   const previewResume =
@@ -2891,15 +2888,8 @@ export function CareerWorkspace({
         navigate={navigate}
         close={closeSettings}
         returnFocus={settingsReturnFocus}
-        preferenceStatus={state.preferenceStatus}
-        retryPreferences={() => void controller.changePreferences()}
       >
-        {panel === "editing-preview" ? (
-          <DeviceSettings
-            values={state.preferences}
-            change={(patch) => void controller.changePreferences(patch)}
-          />
-        ) : panel === "data" ? (
+        {panel === "data" ? (
           dataPanel
         ) : ["languages", "defaults"].includes(panel ?? "") ? (
           settingsForm
@@ -3035,6 +3025,15 @@ export function CareerWorkspace({
                   canPublish={Boolean(accountMode && releases)}
                   onIssue={openOutputIssue}
                   reading={reading}
+                  livePreview={{
+                    enabled: state.preferences.livePreview,
+                    forced: preview.automaticRelease,
+                    editor: keepPreviewCurrent,
+                    change: (livePreview) =>
+                      void controller.changePreferences({ livePreview }),
+                    status: state.preferenceStatus,
+                    retry: () => void controller.changePreferences(),
+                  }}
                 />
               ) : null
             }

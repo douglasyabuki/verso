@@ -1,18 +1,36 @@
 ﻿"use client";
 
 import { cn } from "cn";
-import { Download, FileText, Globe, RefreshCw } from "lucide-react";
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import {
+  Download,
+  FileText,
+  Globe,
+  Hand,
+  MoreHorizontal,
+  Radio,
+  RefreshCw,
+} from "lucide-react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 
 import { ResumeReadiness } from "@/components/career/resume-readiness";
 import PdfPreview from "@/components/output/lazy-pdf-preview";
 import { PdfPreviewPlaceholder } from "@/components/output/pdf-preview-placeholder";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
+import { InfoHint } from "@/components/ui/info-hint";
 import {
   type QuickAction,
-  QuickActionsMenu,
+  QuickActionItems,
 } from "@/components/ui/quick-actions";
 import {
   Select,
@@ -37,6 +55,101 @@ function savedFile(output: SavedPreview) {
   return `verso-${output.tag.resumeId}-${output.language}-${output.revision}.pdf`;
 }
 
+/** The Live preview preference as the preview header presents and changes it. */
+export type LivePreviewControl = {
+  /** The browser preference: drafts update as edited, saved output after each Save. */
+  enabled: boolean;
+  /** Saved output updates after each Save regardless, because the resume releases automatically. */
+  forced: boolean;
+  /** The destination edits a draft that the preview can show (Layout, Wording, Content & order). */
+  editor: boolean;
+  change: (next: boolean) => void;
+  /** Latest preference persistence message from the workspace owner. */
+  status: string;
+  retry: () => void;
+};
+
+/** Describe whether this view updates on its own.
+ * @param control The preference, any forced automatic release, and the destination kind.
+ * @returns The mode label and its explanation.
+ * @example previewMode({ enabled: true, forced: false, editor: true, ... })
+ */
+function previewMode(control: LivePreviewControl) {
+  if (control.enabled)
+    return {
+      live: true,
+      hint: control.editor
+        ? "Updates as you edit and after each Save."
+        : "Updates after each Save.",
+    };
+  if (control.forced && !control.editor)
+    return {
+      live: true,
+      hint: "Updates after each Save while this resume releases automatically.",
+    };
+  return {
+    live: false,
+    hint: "Use Update preview to see changes. Turn on Live preview in PDF preview options.",
+  };
+}
+
+/** Label next to the preview title saying whether this view updates on its own.
+ * @param props The Live preview control.
+ * @returns A Live or Manual badge with an explanation.
+ * @example <PreviewMode control={control} />
+ */
+export function PreviewMode({ control }: { control: LivePreviewControl }) {
+  const mode = previewMode(control);
+  return (
+    <span className="flex items-center gap-1">
+      <Badge variant={mode.live ? "success" : "outline"}>
+        {mode.live ? (
+          <Radio aria-hidden="true" data-icon="inline-start" />
+        ) : (
+          <Hand aria-hidden="true" data-icon="inline-start" />
+        )}
+        {mode.live ? "Live" : "Manual"}
+      </Badge>
+      <InfoHint label="Preview updates" size="sm">
+        {mode.hint}
+      </InfoHint>
+    </span>
+  );
+}
+
+/** Disclose a preference that could not be stored, with the owner's retry.
+ * @param props The Live preview control carrying status and retry.
+ * @returns Failure status with retry, the outcome after a retry, or nothing.
+ * @example <PreferenceStatus control={control} />
+ */
+function PreferenceStatus({ control }: { control: LivePreviewControl }) {
+  const [retried, setRetried] = useState(false);
+  const failed =
+    control.status.includes("tab only") ||
+    control.status.includes("could not be loaded");
+  if (!failed && !(retried && control.status)) return null;
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+    >
+      <p className="wrap-anywhere">{control.status}</p>
+      {failed && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setRetried(true);
+            control.retry();
+          }}
+        >
+          Retry saving preferences
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** Render a workspace's saved and draft lanes, including its staged viewer. */
 export function LiveOutput({
   preview,
@@ -47,6 +160,7 @@ export function LiveOutput({
   canPublish,
   onIssue,
   reading,
+  livePreview,
 }: {
   preview: ReturnType<typeof useLivePreview>;
   head: CareerHead;
@@ -56,6 +170,7 @@ export function LiveOutput({
   canPublish: boolean;
   onIssue: (target: ResumeOutputTarget) => void;
   reading: ReadingPosition;
+  livePreview: LivePreviewControl;
 }) {
   const { coordinator } = preview;
   const state = useSyncExternalStore(
@@ -135,7 +250,9 @@ export function LiveOutput({
           : phase === "pending"
             ? state.draft
               ? "Draft changes pending"
-              : "Saved PDF updating"
+              : previewMode(livePreview).live
+                ? "Saved PDF updating"
+                : "Saved changes pending"
             : current && state.matchesSaved
               ? "Draft matches saved PDF"
               : "";
@@ -164,7 +281,10 @@ export function LiveOutput({
     >
       <div className="flex shrink-0 flex-col gap-2 border-b p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-medium">PDF preview</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-medium">PDF preview</h2>
+            <PreviewMode control={livePreview} />
+          </div>
           <div className="flex items-center gap-1">
             <Button
               variant="ghost"
@@ -185,21 +305,38 @@ export function LiveOutput({
               />
               {updating ? "Updating…" : "Update preview"}
             </Button>
-            <QuickActionsMenu
-              actions={savedActions}
-              trigger={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Saved PDF actions"
-                  aria-busy={state.actions.length > 0}
-                  // The release dialog returns focus here after Publish.
-                  data-publish-saved-pdf=""
-                />
-              }
-            />
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="PDF preview options"
+                    aria-busy={state.actions.length > 0}
+                    // The release dialog returns focus here after Publish.
+                    data-publish-saved-pdf=""
+                  />
+                }
+              >
+                <MoreHorizontal aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-52">
+                <DropdownMenuGroup>
+                  <DropdownMenuCheckboxItem
+                    checked={livePreview.enabled}
+                    onCheckedChange={(checked) => livePreview.change(checked)}
+                  >
+                    <Radio aria-hidden="true" />
+                    Live preview
+                  </DropdownMenuCheckboxItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <QuickActionItems actions={savedActions} />
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
+        <PreferenceStatus control={livePreview} />
         <p role="status" className="text-xs text-muted-foreground">
           {[
             version,

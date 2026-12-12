@@ -52,8 +52,9 @@ function setup() {
   const state = { ...controller.getSnapshot(), head };
   vi.spyOn(controller, "getSnapshot").mockReturnValue(state);
   const preview = new LivePreview();
-  preview.configure(resume.id, true, false, controller);
-  return { preview, state, name, resume };
+  // An editor with Live preview on, as the workspace configures it by default.
+  preview.configure(resume.id, true, true, controller, true);
+  return { preview, state, name, resume, controller };
 }
 
 function finish(
@@ -350,6 +351,46 @@ it("leaves a draft pending, not updating, when a saved job finishes while its te
     preview.update();
     await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
     expect(worker.jobs[1].draft?.version).toBe(1);
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("waits for Update preview while Live preview is off and resumes pending output when it is turned on", async () => {
+  const { preview, state, resume, name, controller } = setup();
+  const draft = {
+    workspaceId: state.head.workspaceId,
+    generation: 1,
+    baselineRevision: 1,
+    draftId: "layout-off",
+    draftVersion: 1,
+    scope: `resume-wording/${resume.id}`,
+    baseline: resume.overrides,
+    values: { [name.id]: "Manual" },
+  };
+  PreviewWorker.instance = undefined!;
+  try {
+    preview.configure(resume.id, true, false, controller, false);
+    preview.setVisible(true);
+    preview.observe({ ...state, draft }, true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(PreviewWorker.instance).toBeUndefined();
+    expect(preview.getSnapshot().phase).toBe("pending");
+    preview.update();
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    expect(worker.jobs[0].draft?.version).toBe(1);
+    finish(worker, worker.jobs[0], "draft");
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot().candidate?.kind).toBe("draft"),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    // The saved PDF behind the draft also waits while Live preview is off.
+    expect(worker.jobs).toHaveLength(1);
+    vi.mocked(controller.getSnapshot).mockReturnValue({ ...state, draft });
+    preview.configure(resume.id, true, true, controller, true);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    expect(worker.jobs[1].draft).toBeNull();
   } finally {
     preview.dispose();
   }

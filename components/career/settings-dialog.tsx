@@ -6,7 +6,6 @@ import {
   Languages,
   Palette,
   Settings2,
-  SlidersHorizontal,
   UserRound,
   X,
 } from "lucide-react";
@@ -14,19 +13,13 @@ import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 
 import { ThemeSelector } from "@/components/theme-selector";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldLabel,
-} from "@/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import {
   Sidebar,
   SidebarContent,
@@ -39,7 +32,6 @@ import {
 } from "@/components/ui/sidebar";
 import { SidebarSelection } from "@/components/ui/sidebar-selection";
 import {
-  type DevicePreferences,
   type SettingsPanel,
   settingsPanels,
 } from "@/types-and-constants/settings";
@@ -50,7 +42,6 @@ const icons = {
   data: Database,
   defaults: Settings2,
   languages: Languages,
-  "editing-preview": SlidersHorizontal,
   releases: Globe,
 } satisfies Record<SettingsPanel, unknown>;
 
@@ -62,44 +53,8 @@ const panelDescriptions: Partial<Record<SettingsPanel, string>> = {
     "Appearance copied into new blank resumes. Existing resumes, presets, and starters keep their own. Changes require Save.",
   languages:
     "Languages your career content is written in. Changes require Save.",
-  "editing-preview":
-    "Preview behavior in this browser. Applies immediately and is excluded from backups.",
   releases: "Unlisted public links to released PDFs, stored in your account.",
 };
-
-/** Render the browser's automatic preview refresh preference.
- * @param props Current preference and the owning persistence command.
- * @returns An immediately applied toggle for committed PDF refreshes.
- * @example <DeviceSettings values={preferences} change={changePreferences} />
- */
-export function DeviceSettings({
-  values,
-  change,
-}: {
-  values: DevicePreferences;
-  change: (patch: Partial<DevicePreferences>) => void;
-}) {
-  return (
-    <Field orientation="horizontal">
-      <Checkbox
-        id="automatic-refresh"
-        checked={values.automaticRefresh}
-        onCheckedChange={(checked) =>
-          change({ automaticRefresh: Boolean(checked) })
-        }
-      />
-      <FieldContent>
-        <FieldLabel htmlFor="automatic-refresh">
-          Refresh preview automatically after Save
-        </FieldLabel>
-        <FieldDescription>
-          Layout, Wording, and Content &amp; order refresh automatically. Enable
-          this to refresh after an output-changing Save in other views, too.
-        </FieldDescription>
-      </FieldContent>
-    </Field>
-  );
-}
 
 /** Present durable Settings panels while keeping the underlying workspace mounted.
  * @param props Validated panel, guarded navigation/close actions, and active panel content.
@@ -112,8 +67,6 @@ export function SettingsDialog({
   close,
   returnFocus,
   children,
-  preferenceStatus,
-  retryPreferences,
   historyKey,
 }: {
   panel: SettingsPanel | null;
@@ -121,8 +74,6 @@ export function SettingsDialog({
   close: () => void;
   returnFocus: RefObject<HTMLElement | null>;
   children: ReactNode;
-  preferenceStatus: string;
-  retryPreferences: () => void;
   historyKey: number;
 }) {
   const description = panel ? panelDescriptions[panel] : undefined;
@@ -179,8 +130,8 @@ export function SettingsDialog({
           </Button>
         </header>
         <DialogDescription className="sr-only">
-          Manage browser preferences, content languages, backups, new-resume
-          defaults, and your account.
+          Manage appearance, content languages, backups, new-resume defaults,
+          public PDFs, and your account.
         </DialogDescription>
         <SidebarProvider
           keyboardShortcut={false}
@@ -275,24 +226,6 @@ export function SettingsDialog({
                 </Field>
               ) : (
                 children
-              )}
-              {preferenceStatus && panel === "editing-preview" && (
-                <div
-                  role="status"
-                  className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-                >
-                  <p>{preferenceStatus}</p>
-                  {(preferenceStatus.includes("tab only") ||
-                    preferenceStatus.includes("could not be loaded")) && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={retryPreferences}
-                    >
-                      Retry saving preferences
-                    </Button>
-                  )}
-                </div>
               )}
             </div>
           </section>

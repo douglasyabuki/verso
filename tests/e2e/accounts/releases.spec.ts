@@ -82,7 +82,7 @@ test.describe("public PDF releases", () => {
     // Publish lives in this menu, which keeps focus after the dialog closes.
     const publish = page
       .getByRole("region", { name: "Resume PDF output" })
-      .getByRole("button", { name: "Saved PDF actions" });
+      .getByRole("button", { name: "PDF preview options" });
     const openPublish = () => chooseSavedPdfAction(page, "Publish saved PDF");
     await expect(publish).toBeEnabled();
     const dialog = page.getByRole("dialog", { name: "Publish this PDF" });

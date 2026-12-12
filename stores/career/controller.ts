@@ -247,7 +247,7 @@ export class CareerController {
   /** Apply immediate browser preferences, serializing durable writes without workspace history.
    * @param patch Valid preference changes, or no changes to retry persistence.
    * @returns Completion; failures retain current-tab values with retry feedback.
-   * @example await controller.changePreferences({ automaticRefresh: true })
+   * @example await controller.changePreferences({ livePreview: false })
    */
   async changePreferences(
     patch: Partial<DevicePreferences> = {},

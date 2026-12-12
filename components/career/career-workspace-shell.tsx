@@ -560,11 +560,7 @@ function CareerSidebar({
       <SidebarSeparator className="mx-5 shrink-0" />
       <SidebarFooter ref={footerRef} className="shrink-0 px-3 py-2">
         <SidebarMenu>
-          {item(
-            "settings/editing-preview",
-            "Settings",
-            <Settings aria-hidden="true" />,
-          )}
+          {item("settings/data", "Settings", <Settings aria-hidden="true" />)}
         </SidebarMenu>
         {isMobile && (
           <div className="flex items-center gap-2">

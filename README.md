@@ -104,12 +104,14 @@ resumes, customize each resume, and generate PDFs in the browser.
   workspace. Use **Import workspace backup** to recover saved content from a file
   after deletion. Guests clear only the workspace in this browser. Signed-in users
   stay signed in, and their public PDF links, including pinned versions, stop working.
-- Browser-based PDF rendering and live PDF preview in Layout, Wording, and
-  Content & order. Finish an interaction or leave the text fields to preview the
-  open draft. Use **Update preview** to refresh immediately; it reads **Updating…**
-  while the PDF is generated. On mobile, select
-  **PDF preview** to see the draft. Enable **Refresh preview automatically after
-  Save** in Settings › Editing & preview to refresh saved output in other views.
+- Browser-based PDF rendering and live PDF preview. In Layout, Wording, and
+  Content & order, finish an interaction or leave the text fields to preview the
+  open draft; other views refresh the saved PDF after each Save. Use **Update
+  preview** to refresh immediately; it reads **Updating…** while the PDF is
+  generated. On mobile, select **PDF preview** to see the draft. The preview title
+  is labelled **Live** or **Manual**; turn **Live preview** off in the preview's
+  **PDF preview options** (…) menu to update only with **Update preview**. The
+  choice applies to this browser.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
   a navbar Appearance control.
   An interactive fictional example shows which parts of one career record two
@@ -130,7 +132,7 @@ Saving, draft recovery, PDF generation, backups, and publication are separate
 operations. The preview labels unsaved PDFs **Draft PDF · Unsaved** and keeps the
 last readable version visible while updating; if an update fails, that version is
 marked **Out of date** with the error and a **Retry** button. **Download saved PDF**
-and **Publish saved PDF**, in the preview's **Saved PDF actions** (…) menu, prepare
+and **Publish saved PDF**, in the preview's **PDF preview options** (…) menu, prepare
 the committed PDF on demand. Incomplete content can be saved. The preview’s
 **Issues** list links to fields that need attention for Save or PDF generation.
 

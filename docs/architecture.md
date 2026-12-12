@@ -147,11 +147,13 @@ Cancel and failed Save retain the draft. Disable form actions while unchanged or
 saving. Preserve narrow-screen Editor/PDF switching without closing drafts.
 
 Settings is a durable dialog over the mounted workspace, defaulting to Account,
-with Appearance, Data, Resume defaults, Content languages, Editing & preview, and
-Public PDFs panels at `settings/<panel>`. Old `languages`/`backups`
-links remain usable. Preserve the underlying destination, history metadata,
-focus/scroll, and drafts. The account menu and Appearance shortcut live in the
-utility rail; OAuth sign-in/sign-up stays in Settings, with shared guarded sign-out.
+with Appearance, Data, Resume defaults, Content languages, and Public PDFs panels
+at `settings/<panel>`. Old `languages`/`backups`/`settings/editing-preview` links
+remain usable; the retired preview panel opens Account. Preserve the underlying
+destination, history metadata, focus/scroll, and drafts. The account menu (Account)
+and Appearance shortcut live in the utility rail; the sidebar footer's Settings
+entry opens Data. OAuth sign-in/sign-up stays in Settings, with shared guarded
+sign-out.
 
 Device/data panels preserve career drafts. Resolve occupied drafts before language
 or workspace-default forms; guard dirty Settings-form departure, closure, and
@@ -163,10 +165,17 @@ first: it deletes open drafts with the workspace. On success every tab of the
 owner opens the fresh Overview with no resume selected (see
 [workspace data deletion](recovery-files.md#workspace-data-deletion)).
 
-Device theme and automatic preview refresh apply immediately outside workspace
-history and portable exports. The preview preference uses a versioned IndexedDB
-record separate from cleanup intents. Writes are serialized and tab-only failures
-offer a retry. On load, legacy records preserve the automatic refresh choice.
+Device theme and the Live preview preference apply immediately outside workspace
+history and portable exports. Live preview (on by default) is a checkbox in the PDF
+preview's **PDF preview options** (…) menu, and a **Live**/**Manual** badge beside
+the preview title reports the current view. On, Layout, Wording, and Content &
+order render drafts as they change and every view renders saved output after each
+Save. Off, drafts and saved output wait for **Update preview**; a resume that
+releases automatically still renders saved output after Save. The preference uses
+a versioned IndexedDB record separate from cleanup intents, stored under the
+version-1 `automaticRefresh` key that older builds read. Writes are serialized;
+load failures and tab-only failures are shown in the preview header with a retry.
+On load, legacy records preserve the stored choice.
 The editor uses a 120-second compiler initialization timeout and a 30-second
 compilation timeout. Receipt maintenance uses fixed defaults and skips pruning
 after a preference read fails until a preference write succeeds.

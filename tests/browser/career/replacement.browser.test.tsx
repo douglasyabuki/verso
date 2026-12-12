@@ -332,7 +332,6 @@ it("reports a removed copy during restore and refreshes the available actions", 
   await review.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.element(settings).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await settings.getByRole("button", { name: "Data", exact: true }).click();
   await expect
     .element(settings.getByRole("button", { name: "Import workspace backup" }))
     .toBeVisible();

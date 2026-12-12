@@ -312,7 +312,7 @@ it("forces automatic refresh for a resume that releases automatically, even when
     <Preview
       value={value}
       ids={ids}
-      preferences={{ ...devicePreferenceDefaults }}
+      preferences={{ ...devicePreferenceDefaults, livePreview: false }}
     />
   );
   const committed = head();

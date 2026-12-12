@@ -7,15 +7,14 @@ import {
 } from "@/types-and-constants/settings";
 
 export const devicePreferencesSchema = z.strictObject({
-  automaticRefresh: z.boolean(),
+  livePreview: z.boolean(),
 });
 
+// Version-1 records keep the choice under `automaticRefresh`, the key older builds read.
 const storedDevicePreferencesSchema = z.strictObject({
   version: z.literal(1),
   values: z.object({
-    automaticRefresh: z
-      .boolean()
-      .default(devicePreferenceDefaults.automaticRefresh),
+    automaticRefresh: z.boolean().default(devicePreferenceDefaults.livePreview),
   }),
 });
 
@@ -26,13 +25,15 @@ const storedDevicePreferencesSchema = z.strictObject({
  */
 export function readDevicePreferences(value: unknown): DevicePreferences {
   const parsed = storedDevicePreferencesSchema.safeParse(value);
-  return parsed.success ? parsed.data.values : { ...devicePreferenceDefaults };
+  return parsed.success
+    ? { livePreview: parsed.data.values.automaticRefresh }
+    : { ...devicePreferenceDefaults };
 }
 
 /** Encode the preview preference in the shape older builds can read.
  * @param preferences Current preview preference.
  * @returns Version-1 record with the legacy numeric fields set to defaults.
- * @example writeDevicePreferences({ automaticRefresh: true })
+ * @example writeDevicePreferences({ livePreview: true })
  */
 export function writeDevicePreferences(preferences: DevicePreferences) {
   return {
@@ -41,7 +42,7 @@ export function writeDevicePreferences(preferences: DevicePreferences) {
       ...compilerTimeouts,
       completedOperationDays: 30,
       completedOperationCount: 1000,
-      automaticRefresh: preferences.automaticRefresh,
+      automaticRefresh: preferences.livePreview,
     },
   };
 }

@@ -103,6 +103,8 @@ export class LivePreview {
   private selected = "";
   private editor = false;
   private automaticSaved = false;
+  /** Live preview preference: when off, drafts render only on an explicit Update. */
+  private live = true;
   private visible = false;
   private text = false;
   private gesture = false;
@@ -212,18 +214,23 @@ export class LivePreview {
   }
 
   /** Set destination policy without copying or subscribing React to PDF status.
-   * @example preview.configure(id, true, false, controller)
+   * `automaticSaved` lets committed output render without an explicit Update;
+   * `live` lets drafts render as they change.
+   * @example preview.configure(id, true, true, controller, true)
    */
   configure(
     resumeId: string,
     editor: boolean,
     automaticSaved: boolean,
     controller: CareerController,
+    live = true,
   ) {
     const opened = editor && !this.editor;
+    const resumed = (automaticSaved && !this.automaticSaved) || (live && !this.live);
     this.selected = resumeId;
     this.editor = editor;
     this.automaticSaved = automaticSaved;
+    this.live = live;
     const state = controller.getSnapshot();
     this.observe(state, controller.hasPreviewDraft(state.draft));
     if (
@@ -234,7 +241,7 @@ export class LivePreview {
     ) {
       this.savedIntent = true;
       this.schedule();
-    }
+    } else if (resumed) this.schedule();
   }
 
   /** Invalidate immediately using committed and form identity. @example preview.observe(state, true) */
@@ -708,16 +715,16 @@ export class LivePreview {
     if (!this.target) return;
     const draft = this.draftIntent;
     const manual = draft === "manual";
+    const idle =
+      this.visible && !this.text && !this.gesture && !this.sorting;
     const draftEligible =
-      draft &&
-      !this.conflict &&
-      (manual ||
-        (this.visible && !this.text && !this.gesture && !this.sorting));
+      draft && !this.conflict && (manual || (this.live && idle));
+    // Without automatic saved output, only readiness inspection runs on its own.
     const savedEligible =
       (this.savedIntent || this.inspectSaved) &&
       (priority ||
         immediate ||
-        (this.visible && !this.text && !this.gesture && !this.sorting));
+        ((this.automaticSaved || !this.savedIntent) && idle));
     const lane =
       priority && savedEligible
         ? "saved"

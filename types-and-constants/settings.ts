@@ -4,19 +4,19 @@ export const settingsPanels = [
   { id: "data", label: "Data" },
   { id: "defaults", label: "Resume defaults" },
   { id: "languages", label: "Content languages" },
-  { id: "editing-preview", label: "Editing & preview" },
   { id: "releases", label: "Public PDFs" },
 ] as const;
 
 export type SettingsPanel = (typeof settingsPanels)[number]["id"];
 
 export type DevicePreferences = {
-  /** Automatic preview refresh after committed output changes; off by default. */
-  automaticRefresh: boolean;
+  /** Live PDF preview: editors update as you edit, other views after each Save.
+   * Off means every view waits for Update preview. On by default. */
+  livePreview: boolean;
 };
 
 export const devicePreferenceDefaults: DevicePreferences = {
-  automaticRefresh: false,
+  livePreview: true,
 };
 
 export const compilerTimeouts = {

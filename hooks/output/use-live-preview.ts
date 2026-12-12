@@ -24,16 +24,16 @@ const sliderKeys = new Set([
  * @param controller Active workspace owner.
  * @param resumeId Resume chosen by the current destination, or empty for the pane selector.
  * @param editor Whether the destination supports draft preview.
- * @param automaticSaved Whether a committed change can refresh outside the editors.
- * @param automaticResumeIds Resumes with opted-in automatic publication.
- * @returns Stable coordinator and preview selector and completion commands.
- * @example useLivePreview(controller, resume.id, true, false, [])
+ * @param live The Live preview preference: drafts update as edited, saved output after each Save.
+ * @param automaticResumeIds Resumes with opted-in automatic publication; their saved output always updates.
+ * @returns Stable coordinator, preview selector, completion commands, and whether saved output is forced live.
+ * @example useLivePreview(controller, resume.id, true, true, [])
  */
 export function useLivePreview(
   controller: CareerController,
   resumeId: string,
   editor: boolean,
-  automaticSaved: boolean,
+  live: boolean,
   automaticResumeIds: readonly string[],
 ) {
   const [coordinator] = useState(() => new LivePreview());
@@ -51,15 +51,16 @@ export function useLivePreview(
     coordinator.configure(
       selected,
       editor,
-      automaticSaved || Boolean(id && automaticResumeIds.includes(id)),
+      live || Boolean(id && automaticResumeIds.includes(id)),
       controller,
+      live,
     );
   }, [
     controller,
     coordinator,
     selected,
     editor,
-    automaticSaved,
+    live,
     automaticResumeIds,
   ]);
   useLayoutEffect(() => {
@@ -191,5 +192,10 @@ export function useLivePreview(
       coordinator.interaction(false, false);
     };
   }, [coordinator, selected, editor]);
-  return { coordinator, selected, selectResume, commands };
+  const releaseId =
+    selected || controller.getSnapshot().head?.document.resumes[0]?.id;
+  const automaticRelease = Boolean(
+    releaseId && automaticResumeIds.includes(releaseId),
+  );
+  return { coordinator, selected, selectResume, commands, automaticRelease };
 }

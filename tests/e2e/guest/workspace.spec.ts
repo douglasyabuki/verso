@@ -4,13 +4,14 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { createCareerDocument, createEntry } from "@/lib/career/model";
 
-/** Open Settings › Data from the workspace sidebar (desktop or drawer). */
+/** Open Settings › Data, the sidebar Settings entry (desktop or drawer). */
 async function openDataSettings(page: Page) {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page
-    .getByRole("dialog", { name: "Settings", exact: true })
-    .getByRole("button", { name: "Data", exact: true })
-    .click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Settings", exact: true })
+      .getByRole("heading", { name: "Data", exact: true }),
+  ).toBeVisible();
 }
 
 /** Close the durable Settings dialog before interacting with its underlying workspace. */
