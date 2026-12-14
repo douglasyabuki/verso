@@ -22,6 +22,19 @@ export type StarterCreationRequest = z.infer<typeof starterCreationSchema>;
 
 /** The one supported template and workspace content format. */
 export const CAREER_TEMPLATE = "yabuki-reference@2.0.0";
+export const EVIDENCE_DETAIL_KEYS = [
+  "organization",
+  "score",
+  "issued",
+  "links",
+] as const;
+export type EvidenceDetailKey = (typeof EVIDENCE_DETAIL_KEYS)[number];
+export const EVIDENCE_DETAIL_LABELS: Record<EvidenceDetailKey, string> = {
+  organization: "Issuer",
+  score: "Score or result",
+  issued: "Issue date",
+  links: "Verification links",
+};
 export const SUMMARY_HEADING = "@summary-heading";
 export const CREDENTIAL_CAPTIONS = [
   "@credential-issued",

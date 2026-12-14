@@ -107,6 +107,17 @@ can render under Languages, Certifications, or both. Newly selecting a language
 includes its active attachments. Newly selecting a detached attachment, or one
 whose certification is archived, is rejected. Existing selections keep rendering.
 
+The same Languages selection stores `hiddenEvidenceDetails` by attachment ID
+for issuer, score or result, issue date, and verification links (including
+Website). Only omitted details are stored. Including all four removes the
+attachment's customization and removes the map when it is empty. An absent map
+means all details are included. Hiding the attachment, language, or section
+preserves omissions. Removing the language from the configuration clears its
+attachment IDs and omissions together. References must belong to configured
+language entries. **Show changes** lists each changed detail as language ·
+attachment · field with its before and after inclusion. **Continue editing**
+restores the same unsaved Content & order draft.
+
 Creating a test from a language form first resolves that draft. A language that
 was never saved stops the flow. The flow then opens the composite
 `language-evidence/<certificationId>` scope, whose Save creates the
@@ -351,6 +362,15 @@ with `MM/YYYY` at month precision or when the day is hidden. All formats print
 while preserving shared date facts. A custom date range joins the formatted
 endpoints, omitting blanks and printing a lone endpoint on its own. The range
 prints as one LTR run in start-to-end order.
+
+The attachment name always comes from the shared certification. The shared
+output resolver applies detail choices before collecting text and links for
+readiness, then applies the same order, date formatting, and destination
+deduplication in draft preview, saved PDFs, PDF comparison, and publication.
+Standalone Certifications uses its own field and link selections. Wording
+keeps the shared override and link-label IDs and marks a row included when a
+visible occurrence uses it. The Compare resumes content view shows detail
+inclusion under the owning language independently of standalone inclusion.
 
 Layout's **Label credential dates** prints captions from the bundled catalog
 and optional plain-text Wording overrides before each shown standalone

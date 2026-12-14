@@ -86,6 +86,15 @@ resumes, customize each resume, and generate PDFs in the browser.
   and customize their text in **Wording**. **Layout › Entries › Label credential
   dates** prints “Issued” and “Expires” before certification dates. Customize
   the captions in Wording, including for languages without a built-in caption.
+- In **Content & order › Languages**, open **Details to show** on an included
+  test or certificate to choose its issuer, score or result, issue date, and
+  verification links (including Website). The name always prints with the
+  attachment. Each resume starts with all four details included. Use **Save**
+  to commit your choices. Hiding the attachment or language keeps the choices
+  for when you include it again. Standalone Certifications has its own choices.
+  Compare resumes shows attachment details under their language. If you recover
+  an unsaved edit, **Show changes** names the language, attachment, and detail.
+  **Continue editing** restores the draft for review and Save.
 - Compare saved resumes
   from the Resumes collection or any resume's
   action menu. Compare highlights wording, inclusion, and order differences,

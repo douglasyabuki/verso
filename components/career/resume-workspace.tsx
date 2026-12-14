@@ -79,6 +79,8 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
+  FieldLegend,
+  FieldSet,
 } from "@/components/ui/field";
 import {
   NativeSelect,
@@ -97,6 +99,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ResumeColorPicker } from "@/components/variants/resume-color-picker";
 import { useListEntrance } from "@/hooks/use-list-entrance";
+import { setEvidenceDetail } from "@/lib/career/evidence-details";
 import { resolveLinkIcon } from "@/lib/career/link-icons";
 import { certificationArchived } from "@/lib/career/model";
 import { HAN_FORM_LABELS } from "@/lib/career/output-text";
@@ -131,6 +134,11 @@ import type {
   CareerDocument,
   CareerEntry,
   CareerResume,
+} from "@/types-and-constants/career";
+import {
+  EVIDENCE_DETAIL_KEYS,
+  EVIDENCE_DETAIL_LABELS,
+  type EvidenceDetailKey,
 } from "@/types-and-constants/career";
 import {
   CAREER_FIELD_LABELS,
@@ -931,6 +939,57 @@ type Choice = {
   issue?: string;
 };
 
+function EvidenceDetails({
+  label,
+  hidden,
+  onChange,
+}: {
+  label: string;
+  hidden: Partial<Record<EvidenceDetailKey, true>> | undefined;
+  onChange: (key: EvidenceDetailKey, included: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <Collapsible>
+      <CollapsibleTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className={disclosureTriggerClassName}
+          />
+        }
+      >
+        <DisclosureChevron />
+        <DisclosureLabel>
+          Details to show<span className="sr-only"> for {label}</span>
+        </DisclosureLabel>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <DisclosureGuide>
+          <FieldSet className="gap-2">
+            <FieldLegend className="sr-only">
+              Details to show for {label}
+            </FieldLegend>
+            {EVIDENCE_DETAIL_KEYS.map((key) => (
+              <Field key={key} orientation="horizontal">
+                <Checkbox
+                  id={`${id}-${key}`}
+                  checked={!hidden?.[key]}
+                  onCheckedChange={(checked) => onChange(key, checked === true)}
+                />
+                <FieldLabel htmlFor={`${id}-${key}`}>
+                  {EVIDENCE_DETAIL_LABELS[key]}
+                </FieldLabel>
+              </Field>
+            ))}
+          </FieldSet>
+        </DisclosureGuide>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 function Choices({
   label,
   scope,
@@ -1120,7 +1179,10 @@ export function ResumeContentEditor({
   const wording = (id: string, shared: Record<string, RichText>) =>
     wordingText(resolveResumeWording(resume, id, shared));
   /** Attached tests or certificates, described by their shared certification. */
-  const evidenceChoices = (entry: CareerEntry): Choice[] =>
+  const evidenceChoices = (
+    entry: CareerEntry,
+    config: CareerResume["selection"][number] | undefined,
+  ): Choice[] =>
     (entry.evidence ?? []).map((item, index) => {
       const record = document.sections
         .flatMap((section) => section.entries)
@@ -1132,19 +1194,31 @@ export function ResumeContentEditor({
           ? wording(field.id, field.wording)
           : field.fact;
       };
+      const label = record
+        ? record.name || value("title") || `${EVIDENCE_TERMS.item} ${index + 1}`
+        : "Unavailable certification";
       return {
         id: item.id,
         issue: selectionIssue(item.id),
-        label: record
-          ? record.name ||
-            value("title") ||
-            `${EVIDENCE_TERMS.item} ${index + 1}`
-          : "Unavailable certification",
+        label,
         value: [value("organization"), value("score")]
           .filter(Boolean)
           .join(" · "),
         archived:
           item.archived || certificationArchived(document, item.entryId),
+        children: config?.evidenceIds?.includes(item.id) &&
+          !config.hidden &&
+          !config.hiddenEntryIds?.includes(entry.id) && (
+            <EvidenceDetails
+              label={label}
+              hidden={config.hiddenEvidenceDetails?.[item.id]}
+              onChange={(key, included) =>
+                changeSection(config.sectionId, (current) =>
+                  setEvidenceDetail(current, item.id, key, included),
+                )
+              }
+            />
+          ),
       };
     });
   const changeSection = (
@@ -1433,7 +1507,7 @@ export function ResumeContentEditor({
                                           : field.fact,
                                     }))
                                   : key === "evidenceIds"
-                                    ? evidenceChoices(entry)
+                                    ? evidenceChoices(entry, configured)
                                     : key === "achievementIds"
                                       ? entry.achievements.map(
                                           (item, index) => {

@@ -7,15 +7,16 @@ import {
   hasEntryArrangements,
   lineAlignment,
 } from "@/lib/career/entry-layout";
+import { resolveEvidenceDetails } from "@/lib/career/evidence-details";
 import {
   contactRows,
   resolvedContactAlignment,
   templateSettings,
 } from "@/lib/career/layout";
 import {
-  destinationKey,
   resolveLinkIcon,
   sameDestination,
+  uniqueLinks,
 } from "@/lib/career/link-icons";
 import {
   HAN_FORM_LABELS,
@@ -222,21 +223,6 @@ function normalizeWording(value: RichText): RichText {
     !result[0].href
     ? result[0].text
     : result;
-}
-
-/** Keep the first selected link to each destination, in the selected order.
- * @param links Selected nonempty link destinations.
- * @returns A list of links that will occupy separate positions in output.
- * @example uniqueLinks([home, other, home]) // [home, other]
- */
-function uniqueLinks<T extends { url: string }>(links: T[]): T[] {
-  const seen = new Set<string>();
-  return links.filter(({ url }) => {
-    const key = destinationKey(url);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 /** Build a WhatsApp chat link from an international phone number.
@@ -564,13 +550,14 @@ export function resolveResumeOutput(
           const attachment = entry.evidence?.find((value) => value.id === id);
           const record = attachment && entryOf(attachment.entryId);
           if (!record) continue;
-          const byKey = (key: string) =>
-            record.fields.find((field) => field.key === key);
-          const nameField = byKey("title");
-          const recordLinks = uniqueLinks(
-            record.links.filter((value) => !value.archived && value.url),
+          const {
+            name: nameField,
+            fields: recordFields,
+            links: recordLinks,
+          } = resolveEvidenceDetails(
+            record,
+            selection.hiddenEvidenceDetails?.[id],
           );
-          const website = byKey("url");
           const testName = nameField ? detail(record, nameField) : null;
           if (nameField && !testName)
             missing(
@@ -580,16 +567,7 @@ export function resolveResumeOutput(
             );
           const parts = [
             testName,
-            ...["organization", "score", "issued"].map((key) => {
-              const field = byKey(key);
-              return field ? detail(record, field) : null;
-            }),
-            website?.fact &&
-            !recordLinks.some((value) =>
-              sameDestination(value.url, website.fact),
-            )
-              ? detail(record, website)
-              : null,
+            ...recordFields.map((field) => detail(record, field)),
             ...recordLinks.map(linkRun),
           ].filter((part): part is RendererText => !!part?.text || !!part?.url);
           if (parts.length) notes.push(parts);

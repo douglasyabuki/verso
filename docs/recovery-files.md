@@ -420,7 +420,7 @@ version change:
 - link `name` and `icon`;
 - achievement `name`;
 - language-entry `evidence`;
-- selection `evidenceIds`;
+- selection `evidenceIds` and `hiddenEvidenceDetails`;
 - Languages selection `languageItemsExplicit`, saved atomically with its new
   detail and link selections on first use;
 - layout `credentialDateCaptions` and the plain-text Wording override identities

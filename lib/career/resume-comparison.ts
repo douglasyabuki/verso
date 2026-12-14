@@ -1,8 +1,10 @@
 import { diffArrays } from "diff";
 
+import { resolveEvidenceDetails } from "@/lib/career/evidence-details";
 import { careerFieldLabel } from "@/lib/career/labels";
 import {
   effectiveResume,
+  resolveResumeWording,
   type ResumeFieldOwner,
   resumeSelectedIds,
   resumeWordingFields,
@@ -16,6 +18,10 @@ import { wordingText } from "@/lib/career/wording";
 import type {
   CareerDocument,
   CareerResume,
+} from "@/types-and-constants/career";
+import {
+  EVIDENCE_DETAIL_KEYS,
+  EVIDENCE_DETAIL_LABELS,
 } from "@/types-and-constants/career";
 import type { SectionIconId } from "@/types-and-constants/section-icons";
 
@@ -166,7 +172,7 @@ function factRows(
 /** Describe a language entry's attached tests or certificates by their shared record.
  * @param document Saved workspace containing the certifications.
  * @param entry Language entry.
- * @returns Attachment identity, label, and the certification's internal name.
+ * @returns Attachment identity, label, and the certification record and internal name.
  * @example evidenceRows(document, entry)
  */
 function evidenceRows(
@@ -178,7 +184,7 @@ function evidenceRows(
       .flatMap((section) => section.entries)
       .find((candidate) => candidate.id === item.entryId);
     const value = record?.name || `${EVIDENCE_TERMS.item} ${index + 1}`;
-    return { id: item.id, label: EVIDENCE_TERMS.item, value };
+    return { id: item.id, label: EVIDENCE_TERMS.item, value, record };
   });
 }
 
@@ -389,18 +395,56 @@ export function buildResumeComparison(
   profile.rows.push(
     ...factRows(document.profile.fields, document.profile.links, selected),
   );
-  for (const section of document.sections)
-    for (const entry of section.entries)
-      entryGroups
-        .get(entry.id)!
-        .rows.push(
-          ...factRows(
-            entry.fields,
-            entry.links,
-            selected,
-            evidenceRows(document, entry),
-          ),
-        );
+  for (const section of document.sections) {
+    for (const entry of section.entries) {
+      const attachments = evidenceRows(document, entry);
+      const { rows } = entryGroups.get(entry.id)!;
+      rows.push(...factRows(entry.fields, entry.links, selected, attachments));
+      for (const { id, value, record } of attachments) {
+        if (!record) continue;
+        const { fields, links } = resolveEvidenceDetails(record, undefined);
+        const website = fields.find(({ key }) => key === "url")?.fact;
+        const urls = [
+          ...(website ? [website] : []),
+          ...links.map(({ url }) => url),
+        ].join(", ");
+        for (const key of EVIDENCE_DETAIL_KEYS) {
+          const field = fields.find((item) => item.key === key);
+          rows.push(
+            comparisonRow(
+              `${id}:${key}`,
+              `${value} · ${EVIDENCE_DETAIL_LABELS[key]}`,
+              {
+                kind: "fact",
+                cells: mapPair(
+                  states,
+                  ({ effective, selected, selections }) => ({
+                    value:
+                      key === "links"
+                        ? urls
+                        : field?.type === "text"
+                          ? wordingText(
+                              resolveResumeWording(
+                                effective,
+                                field.id,
+                                field.wording,
+                              ),
+                            )
+                          : (field?.fact ?? ""),
+                    included:
+                      selected.has(id) &&
+                      !selections.get(section.id)?.hiddenEvidenceDetails?.[
+                        id
+                      ]?.[key],
+                  }),
+                ),
+              },
+            ),
+          );
+        }
+      }
+    }
+  }
 
   const resumeOrder: ComparisonGroup = {
     id: "resume-order",

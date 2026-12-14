@@ -207,6 +207,7 @@ export function DraftChanges({
       ),
     ),
   );
+  const evidenceOwners = new Map<string, string>();
   for (const owner of document.sections) {
     names.set(
       owner.id,
@@ -231,6 +232,7 @@ export function DraftChanges({
       for (const evidence of entry.evidence ?? []) {
         const name = entryNames.get(evidence.entryId);
         if (name) names.set(evidence.id, name);
+        evidenceOwners.set(evidence.id, entryNames.get(entry.id)!);
       }
     }
   }
@@ -238,6 +240,7 @@ export function DraftChanges({
     sectionKind: section?.kind,
     language,
     reference: (id) => names.get(id),
+    evidenceOwner: (id) => evidenceOwners.get(id),
   });
   return (
     <section aria-label="Draft changes" className="min-w-0">

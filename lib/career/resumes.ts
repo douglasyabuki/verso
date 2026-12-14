@@ -1,4 +1,5 @@
 import { credentialCaptions } from "@/lib/career/credential-captions";
+import { resolveEvidenceDetails } from "@/lib/career/evidence-details";
 import { careerFieldLabel } from "@/lib/career/labels";
 import { layoutFromPreset } from "@/lib/career/layout";
 import { destinationKey } from "@/lib/career/link-icons";
@@ -7,6 +8,7 @@ import type { RichText } from "@/lib/career/wording";
 import { wordingText } from "@/lib/career/wording";
 import type {
   CareerDocument,
+  CareerEntry,
   CareerLink,
   CareerResume,
   CareerSection,
@@ -211,6 +213,47 @@ export function updateEntryChoices(
   const next = existing.filter((id) => !ownIds.has(id));
   next.splice(first < 0 ? next.length : first, 0, ...ids);
   return { ...selection, [key]: next };
+}
+
+/** Remove an entry and its detail selections from a resume's section configuration.
+ * @param selection Section configuration before removing the entry.
+ * @param entryId Entry being removed, even if the shared record is unavailable.
+ * @param entry Shared record whose field, achievement, link, and attachment IDs are removed.
+ * @returns {CareerResume["selection"][number]} Section configuration with those attachment IDs removed.
+ * @example removeEntryChoices(selection, entry.id, entry)
+ */
+export function removeEntryChoices(
+  selection: CareerResume["selection"][number],
+  entryId: string,
+  entry: CareerEntry | undefined,
+): CareerResume["selection"][number] {
+  const ids = new Set(entry?.evidence?.map(({ id }) => id));
+  const { hiddenEvidenceDetails, evidenceIds, ...rest } = selection;
+  const retained = Object.entries(hiddenEvidenceDetails ?? {}).filter(
+    ([id]) => !ids.has(id),
+  );
+  return {
+    ...rest,
+    entryIds: rest.entryIds.filter((id) => id !== entryId),
+    ...(rest.hiddenEntryIds && {
+      hiddenEntryIds: rest.hiddenEntryIds.filter((id) => id !== entryId),
+    }),
+    achievementIds: rest.achievementIds.filter(
+      (id) => !entry?.achievements.some((item) => item.id === id),
+    ),
+    fieldIds: rest.fieldIds.filter(
+      (id) => !entry?.fields.some((item) => item.id === id),
+    ),
+    linkIds: rest.linkIds.filter(
+      (id) => !entry?.links.some((item) => item.id === id),
+    ),
+    ...(evidenceIds && {
+      evidenceIds: evidenceIds.filter((id) => !ids.has(id)),
+    }),
+    ...(retained.length && {
+      hiddenEvidenceDetails: Object.fromEntries(retained),
+    }),
+  };
 }
 
 /** List required headings in PDF order after applying the resume's visibility.
@@ -421,6 +464,13 @@ export function resumeWordingGroups(
   const selected = resumeSelectedIds(document, resume);
   // Certifications shown beneath a language render their own wording, so Wording
   // lists them as included even when the Certifications section is not selected.
+  const certifications = new Map(
+    document.sections
+      .filter(({ kind }) => kind === "certifications")
+      .flatMap(({ entries }) =>
+        entries.map((record) => [record.id, record] as const),
+      ),
+  );
   for (const config of effective.selection)
     for (const evidenceId of config.evidenceIds ?? []) {
       const attachment = document.sections
@@ -428,20 +478,15 @@ export function resumeWordingGroups(
         ?.entries.filter((entry) => config.entryIds.includes(entry.id))
         .flatMap((entry) => entry.evidence ?? [])
         .find((item) => item.id === evidenceId);
-      const owner = document.sections.find((section) =>
-        section.entries.some((entry) => entry.id === attachment?.entryId),
+      const record = attachment && certifications.get(attachment.entryId);
+      if (!record) continue;
+      const { name, fields, links } = resolveEvidenceDetails(
+        record,
+        config.hiddenEvidenceDetails?.[evidenceId],
       );
-      const record = owner?.entries.find(
-        (entry) => entry.id === attachment?.entryId,
-      );
-      if (!owner || !record) continue;
-      for (const id of [
-        owner.id,
-        record.id,
-        ...record.fields.map((field) => field.id),
-        ...record.links.filter((link) => !link.archived).map((link) => link.id),
-      ])
-        selected.add(id);
+      selected.add(record.id);
+      if (name) selected.add(name.id);
+      for (const { id } of [...fields, ...links]) selected.add(id);
     }
   const byOrder = <T extends { id: string }>(items: T[], order: string[]) => {
     const rank = (id: string) => {
@@ -546,7 +591,9 @@ export function resumeWordingGroups(
       icon: section.icon,
       label: section.name || section.kind,
       archived: section.archived,
-      included: selected.has(section.id),
+      included:
+        selected.has(section.id) ||
+        section.entries.some(({ id }) => selected.has(id)),
       destination: `list/${section.id}`,
       rows: groupRows(section.id),
       entries: byOrder(section.entries, config?.entryIds ?? []).map((entry) => {

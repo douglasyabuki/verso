@@ -7,6 +7,10 @@ import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import { richTextSchema, wordingSpans } from "@/lib/career/wording";
 import type { CareerDraft, CareerSection } from "@/types-and-constants/career";
 import {
+  EVIDENCE_DETAIL_KEYS,
+  EVIDENCE_DETAIL_LABELS,
+} from "@/types-and-constants/career";
+import {
   CONTACT_ALIGNMENT_LABEL,
   CONTACT_ITEM_GAP_LABEL,
   CREDENTIAL_CAPTIONS_LABEL,
@@ -30,6 +34,7 @@ type Labels = {
   sectionKind?: CareerSection["kind"];
   language: string;
   reference?: (id: string) => string | undefined;
+  evidenceOwner?: (id: string) => string | undefined;
 };
 
 const fieldNames: Record<string, string> = {
@@ -89,6 +94,7 @@ const metadata = new Set([
   "operationId",
   "fingerprint",
   "updatedAt",
+  "hiddenEvidenceDetails",
 ]);
 
 const references = new Set([
@@ -122,6 +128,25 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+/** Collect attachment omissions across a selection scope or a scope containing a selection.
+ * @param value Unknown baseline or draft values.
+ * @returns {Map<string, Record<string, unknown>>} Omitted details keyed by attachment ID.
+ * @example evidenceOmissions({ selection: [] }).size // 0
+ */
+function evidenceOmissions(value: unknown) {
+  const selection = Array.isArray(value) ? value : asRecord(value)?.selection;
+  const omissions = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(selection))
+    for (const section of selection)
+      for (const [id, hidden] of Object.entries(
+        asRecord(asRecord(section)?.hiddenEvidenceDetails) ?? {},
+      )) {
+        const details = asRecord(hidden);
+        if (details) omissions.set(id, details);
+      }
+  return omissions;
 }
 
 /** Render editable values as text, preserving supported rich text marks in the comparison.
@@ -386,5 +411,22 @@ export function draftChanges(
             ? "Sections"
             : "";
   walk(before, after, key, label);
+  const oldDetails = evidenceOmissions(before);
+  const newDetails = evidenceOmissions(after);
+  for (const id of new Set([...oldDetails.keys(), ...newDetails.keys()])) {
+    const owner = labels.evidenceOwner?.(id) ?? "Language entry";
+    const attachment = labels.reference?.(id) ?? "Test or certificate";
+    for (const key of EVIDENCE_DETAIL_KEYS) {
+      const wasHidden = oldDetails.get(id)?.[key] === true;
+      const isHidden = newDetails.get(id)?.[key] === true;
+      if (wasHidden !== isHidden)
+        add(
+          append(append(owner, attachment), EVIDENCE_DETAIL_LABELS[key]),
+          "Changed",
+          wasHidden ? "Excluded" : "Included",
+          isHidden ? "Excluded" : "Included",
+        );
+    }
+  }
   return changes;
 }

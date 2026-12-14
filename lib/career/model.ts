@@ -27,6 +27,7 @@ import {
   CAREER_TEMPLATE,
   CREDENTIAL_CAPTIONS,
   DRAFT_BYTES,
+  EVIDENCE_DETAIL_KEYS,
   EVIDENCE_LIMIT,
   FIELD_TYPES,
   HAN_FORM_SETTINGS,
@@ -226,6 +227,29 @@ export const resumeLayoutSchema = layoutSchema
     entryLayouts: entryLayoutsSchema.optional(),
   });
 
+const evidenceOmissionsSchema = z
+  .partialRecord(z.enum(EVIDENCE_DETAIL_KEYS), z.literal(true))
+  .refine(
+    (fields) => Object.keys(fields).length > 0,
+    "Choose at least one detail to hide.",
+  );
+
+// Validate entries as tuples because IDs such as __proto__ are valid attachment IDs.
+const hiddenEvidenceDetailsSchema = z
+  .custom<Record<string, unknown>>((value) => {
+    if (typeof value !== "object" || value === null) return false;
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  }, "Expected attachment IDs mapped to hidden details.")
+  .transform((value) => Object.entries(value))
+  .pipe(
+    z
+      .array(z.tuple([id, evidenceOmissionsSchema]))
+      .min(1)
+      .max(9000),
+  )
+  .transform((entries) => Object.fromEntries(entries));
+
 const selectionSchema = z.strictObject({
   sectionId: id,
   hidden: z.boolean().optional(),
@@ -235,6 +259,7 @@ const selectionSchema = z.strictObject({
   fieldIds: z.array(id).max(9000),
   linkIds: z.array(id).max(9000),
   evidenceIds: z.array(id).max(9000).optional(),
+  hiddenEvidenceDetails: hiddenEvidenceDetailsSchema.optional(),
   languageItemsExplicit: z.literal(true).optional(),
   fieldDefaults: z.array(z.string().max(80)).max(30).optional(),
 });
@@ -654,6 +679,16 @@ function checkSelectionReferences(
       entries.flatMap((item) => item.links.map((value) => value.id)),
       entries.flatMap((item) => (item.evidence ?? []).map((value) => value.id)),
     ];
+    if (
+      selected.hiddenEvidenceDetails &&
+      (section.kind !== "languages" ||
+        Object.keys(selected.hiddenEvidenceDetails).some(
+          (value) => !pools[4].includes(value),
+        ))
+    )
+      issue(
+        "Hidden attachment details must reference attachments owned by configured language entries.",
+      );
     [
       selected.entryIds,
       selected.achievementIds,
@@ -1499,7 +1534,8 @@ function applyStarterCreation(
         selection.fieldIds.length ||
         selection.achievementIds.length ||
         selection.linkIds.length ||
-        selection.evidenceIds?.length,
+        selection.evidenceIds?.length ||
+        selection.hiddenEvidenceDetails,
     ) ||
     (input.resume.profileSelection?.length ?? 0) > 0 ||
     Object.keys(input.resume.overrides).length

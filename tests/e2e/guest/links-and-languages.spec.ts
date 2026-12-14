@@ -261,3 +261,158 @@ test("formats shared certification dates independently in each resume and in dra
   }, certificates.id);
   expect(facts).toEqual(["2024-04-09", "2024-04", "2024"]);
 });
+
+test("uses independent attachment choices in draft and downloaded PDFs for both resumes", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const { document } = integrationCase("en-US");
+  const [first] = document.resumes;
+  const certificates = document.sections.find(
+    ({ kind }) => kind === "certifications",
+  )!;
+  const languages = document.sections.find(({ kind }) => kind === "languages")!;
+  const [spoken] = languages.entries;
+  const credential = createEntry("certifications");
+  credential.name = "TOEFL";
+  const website = "https://example.com/toefl";
+  const verify = "https://example.com/verify-toefl";
+  for (const field of credential.fields) {
+    if (field.key === "title") field.wording["en-US"] = "TOEFL iBT";
+    if (field.key === "organization")
+      field.wording["en-US"] = "Testing Service";
+    if (field.key === "score") field.fact = "110/120";
+    if (field.key === "issued") field.fact = "2024-04-09";
+    if (field.key === "url") field.fact = website;
+  }
+  credential.links.push({
+    id: "verify-toefl",
+    archived: false,
+    url: verify,
+    label: { "en-US": "Verify result" },
+  });
+  certificates.entries = [credential];
+  spoken.name = "English";
+  spoken.evidence = [
+    { id: "english-toefl", entryId: credential.id, archived: false },
+  ];
+  first.summaryIncluded = false;
+  first.profileSelection = [];
+  first.layout.dateFormat = "year-first";
+  first.layout.showDateDay = "on";
+  first.selection = [
+    {
+      sectionId: certificates.id,
+      entryIds: [credential.id],
+      achievementIds: [],
+      linkIds: ["verify-toefl"],
+      fieldIds: credential.fields
+        .filter(({ key }) => ["title", "organization", "issued"].includes(key))
+        .map(({ id }) => id),
+    },
+    {
+      ...first.selection.find(({ sectionId }) => sectionId === languages.id)!,
+      evidenceIds: ["english-toefl"],
+    },
+  ];
+  const second = copyResume(first);
+  second.layout.dateFormat = "day-first";
+  second.selection[1].hiddenEvidenceDetails = {
+    "english-toefl": { score: true, issued: true },
+  };
+  document.resumes.push(second);
+
+  const assertPdf = (
+    pdf: Awaited<ReturnType<typeof inspectSaved>>,
+    date: string,
+    shown: { issuer: boolean; score: boolean; date: boolean; links: boolean },
+  ) => {
+    const text = pdf.pages.map(({ text }) => text).join("\n");
+    const certificationStart = text.search(/\bCertifications\b/i);
+    const languageStart = text.search(/\bLanguages\b/i);
+    expect(certificationStart).toBeGreaterThanOrEqual(0);
+    expect(languageStart).toBeGreaterThan(certificationStart);
+    const standalone = text.slice(certificationStart, languageStart);
+    const attached = text.slice(languageStart);
+    for (const value of ["TOEFL iBT", "Testing Service", date, "Verify result"])
+      expect(standalone).toContain(value);
+    expect(standalone).not.toContain("110/120");
+    expect(standalone).not.toContain(website);
+    expect(attached).toContain("TOEFL iBT");
+    for (const [value, included] of [
+      ["Testing Service", shown.issuer],
+      ["110/120", shown.score],
+      [date, shown.date],
+      ["Verify result", shown.links],
+      [website, shown.links],
+    ] as const) {
+      if (included) expect(attached).toContain(value);
+      else expect(attached).not.toContain(value);
+    }
+    const urls = pdf.pages.flatMap((item) => item.urls);
+    expect(urls.filter((url) => url === verify)).toHaveLength(
+      shown.links ? 2 : 1,
+    );
+    expect(urls.filter((url) => url === website)).toHaveLength(
+      shown.links ? 1 : 0,
+    );
+  };
+
+  const form = page.getByRole("region", { name: "Editing form" });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const pdfPages = output.getByRole("region", { name: "PDF document pages" });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+  const openDetails = async () => {
+    await form
+      .getByRole("button", { name: "Languages entries", exact: true })
+      .click();
+    await form
+      .getByRole("button", { name: /^Fields, tests, details, and links/ })
+      .click();
+    await form
+      .getByRole("button", { name: "Details to show for TOEFL", exact: true })
+      .click();
+  };
+  const updateDraft = async () => {
+    await output.getByRole("button", { name: "Update preview" }).click();
+    await expect(
+      output.getByText("Draft PDF · Unsaved", { exact: true }),
+    ).toBeVisible({ timeout: 120_000 });
+    await expect(pdfPages).toContainText("TOEFL iBT");
+    return inspectLatestPreview(page);
+  };
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-content/${first.id}`);
+  const firstSaved = { issuer: true, score: true, date: true, links: true };
+  const firstDraft = { ...firstSaved, issuer: false, links: false };
+  await openDetails();
+  await form.getByRole("checkbox", { name: "Issuer", exact: true }).click();
+  await form
+    .getByRole("checkbox", { name: "Verification links", exact: true })
+    .click();
+  assertPdf(await updateDraft(), "2024-04-09", firstDraft);
+  assertPdf(await inspectSaved(page), "2024-04-09", firstSaved);
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(output.getByRole("status").first()).toContainText(
+    "Saved PDF · Revision",
+    { timeout: 120_000 },
+  );
+  assertPdf(
+    await inspectSaved(page, testInfo.outputPath("year-first-attachment.pdf")),
+    "2024-04-09",
+    firstDraft,
+  );
+
+  await page.goto(`/app/resume-content/${second.id}`);
+  const secondSaved = { issuer: true, score: false, date: false, links: true };
+  const secondDraft = { ...secondSaved, date: true };
+  await openDetails();
+  await form.getByRole("checkbox", { name: "Issue date", exact: true }).click();
+  assertPdf(await updateDraft(), "09/04/2024", secondDraft);
+  assertPdf(
+    await inspectSaved(page, testInfo.outputPath("day-first-attachment.pdf")),
+    "09/04/2024",
+    secondSaved,
+  );
+});

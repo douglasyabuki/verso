@@ -80,3 +80,18 @@ export function sameDestination(first: string, second: string): boolean {
     destinationKey(first) === destinationKey(second)
   );
 }
+
+/** Keep the first selected link to each destination, in the selected order.
+ * @param links Selected nonempty link destinations.
+ * @returns {T[]} Links that occupy separate positions in output.
+ * @example uniqueLinks([home, other, home]) // [home, other]
+ */
+export function uniqueLinks<T extends { url: string }>(links: T[]): T[] {
+  const seen = new Set<string>();
+  return links.filter(({ url }) => {
+    const key = destinationKey(url);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}

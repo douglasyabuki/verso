@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { draftChanges } from "@/lib/career/draft-changes";
+import { setEvidenceDetail } from "@/lib/career/evidence-details";
 import { detectLinkIcon, resolveLinkIcon } from "@/lib/career/link-icons";
 import {
   applyScope,
@@ -10,7 +12,13 @@ import {
   validateDocument,
 } from "@/lib/career/model";
 import { assessResumeOutput } from "@/lib/career/readiness";
-import { resumeWordingFields, resumeWordingGroups } from "@/lib/career/resumes";
+import { buildResumeComparison } from "@/lib/career/resume-comparison";
+import {
+  copyResume,
+  removeEntryChoices,
+  resumeWordingFields,
+  resumeWordingGroups,
+} from "@/lib/career/resumes";
 import { detailsForNewEntries } from "@/lib/career/starters";
 import { detailRowLabel, linkRowLabel } from "@/lib/career/terminology";
 import { renderedInput, renderedText } from "@/tests/support/output";
@@ -483,6 +491,322 @@ describe("spoken languages and attached tests", () => {
     expect(
       detailsForNewEntries(section, empty, [english.id], archived).evidenceIds,
     ).toEqual([]);
+  });
+});
+
+describe("per-resume attachment details", () => {
+  const attachment = "english-toefl";
+  const scope = "resume-content/resume";
+  const notes = (document: CareerDocument, resumeId = "resume") =>
+    renderedInput(document, resumeId).sections.find(
+      (section) => section.compact,
+    )?.entries[0]?.notes?.[0];
+
+  function withLinks() {
+    const { document, toefl, english } = fixture();
+    const owner = document.sections.find(
+      ({ kind }) => kind === "certifications",
+    )!;
+    const record = owner.entries[0];
+    record.fields.find(({ key }) => key === "issued")!.fact = "2024-04-09";
+    record.fields.find(({ key }) => key === "url")!.fact =
+      "https://example.com/website";
+    record.links.push({
+      id: "verification",
+      archived: false,
+      url: "https://example.com/verify",
+      label: { "en-US": "Verify test" },
+    });
+    return {
+      document: validateDocument(document),
+      owner,
+      record,
+      english,
+      toefl,
+    };
+  }
+
+  it("keeps legacy defaults and resolves each resume's choices and wording independently", () => {
+    const { document, record } = withLinks();
+    const original = document.resumes[0];
+    const other = copyResume(original);
+    document.resumes.push(other);
+    const issuer = record.fields.find(({ key }) => key === "organization")!;
+    original.overrides[issuer.id] = "Custom issuer";
+    original.overrides.verification = "Custom verification";
+    expect(notes(document)?.map(({ text }) => text)).toEqual([
+      "TOEFL iBT",
+      "Custom issuer",
+      "110/120",
+      "2024-04-09",
+      "https://example.com/website",
+      "Custom verification",
+    ]);
+    const next = applyScope(document, scope, {
+      selection: [
+        original.selection[0],
+        {
+          ...original.selection[1],
+          hiddenEvidenceDetails: {
+            [attachment]: { organization: true, issued: true, links: true },
+          },
+        },
+      ],
+      profileSelection: [],
+    });
+    expect(notes(next)?.map(({ text }) => text)).toEqual([
+      "TOEFL iBT",
+      "110/120",
+    ]);
+    expect(notes(next, other.id)?.map(({ text, url }) => url ?? text)).toEqual([
+      "TOEFL iBT",
+      "ETS",
+      "110/120",
+      "2024-04-09",
+      "https://example.com/website",
+      "https://example.com/verify",
+    ]);
+    expect(next.resumes[0].overrides).toEqual(original.overrides);
+  });
+
+  it("retains omissions when hiding the attachment or language and removes them with the entry", () => {
+    const { document, english } = fixture();
+    const [projects, languages] = document.resumes[0].selection;
+    const customized = setEvidenceDetail(languages, attachment, "score", false);
+    const apply = (selection: typeof languages) =>
+      applyScope(document, scope, {
+        selection: [projects, selection],
+        profileSelection: [],
+      });
+    for (const selection of [
+      { ...customized, evidenceIds: [] },
+      { ...customized, hiddenEntryIds: [english.id] },
+      { ...customized, hidden: true },
+    ]) {
+      const hidden = apply(selection);
+      expect(notes(hidden)).toBeUndefined();
+      expect(hidden.resumes[0].selection[1].hiddenEvidenceDetails).toEqual({
+        [attachment]: { score: true },
+      });
+    }
+    expect(notes(apply(customized))?.map(({ text }) => text)).toEqual([
+      "TOEFL iBT",
+      "ETS",
+    ]);
+    const removed = apply(
+      removeEntryChoices(
+        { ...customized, hiddenEntryIds: [english.id] },
+        english.id,
+        english,
+      ),
+    );
+    expect(removed.resumes[0].selection[1]).toMatchObject({
+      entryIds: [],
+      evidenceIds: [],
+    });
+    expect(
+      removed.resumes[0].selection[1].hiddenEvidenceDetails,
+    ).toBeUndefined();
+  });
+
+  it("rejects unknown, foreign, and unconfigured attachment references and empty omission records", () => {
+    const { document, english, toefl } = fixture();
+    const [projects, languages] = document.resumes[0].selection;
+    const section = document.sections.find(({ kind }) => kind === "languages")!;
+    const foreign = createEntry("languages");
+    foreign.evidence = [
+      { id: "another-attachment", entryId: toefl.id, archived: false },
+    ];
+    section.entries.push(foreign);
+    for (const selection of [
+      setEvidenceDetail(languages, "unknown", "score", false),
+      setEvidenceDetail(languages, "another-attachment", "score", false),
+      setEvidenceDetail(projects, attachment, "score", false),
+      {
+        ...setEvidenceDetail(languages, attachment, "score", false),
+        entryIds: languages.entryIds.filter((id) => id !== english.id),
+        fieldIds: [],
+        evidenceIds: [],
+      },
+      { ...languages, hiddenEvidenceDetails: { [attachment]: {} } },
+      { ...languages, hiddenEvidenceDetails: {} },
+    ]) {
+      expect(() =>
+        applyScope(document, scope, {
+          selection: [selection],
+          profileSelection: [],
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("preserves a valid attachment ID that is also an object property name", () => {
+    const { document } = fixture();
+    const english = document.sections.find(({ kind }) => kind === "languages")!
+      .entries[0];
+    english.evidence![0].id = "__proto__";
+    const [projects, languages] = document.resumes[0].selection;
+    languages.evidenceIds = ["__proto__"];
+    const customized = setEvidenceDetail(
+      languages,
+      "__proto__",
+      "organization",
+      false,
+    );
+    const saved = applyScope(document, scope, {
+      selection: [projects, customized],
+      profileSelection: [],
+    });
+    expect(
+      Object.keys(saved.resumes[0].selection[1].hiddenEvidenceDetails!),
+    ).toEqual(["__proto__"]);
+    expect(notes(saved)?.map(({ text }) => text)).toEqual([
+      "TOEFL iBT",
+      "110/120",
+    ]);
+  });
+
+  it("restores the sparse default and reports only the changed details in recovery", () => {
+    const { document } = fixture();
+    const baseline = readScope(document, scope);
+    const [projects, languages] = document.resumes[0].selection;
+    const omitIssuer = setEvidenceDetail(
+      languages,
+      attachment,
+      "organization",
+      false,
+    );
+    const customized = setEvidenceDetail(
+      omitIssuer,
+      attachment,
+      "score",
+      false,
+    );
+    const values = { selection: [projects, customized], profileSelection: [] };
+    const saved = applyScope(document, scope, values);
+    const reset = setEvidenceDetail(
+      setEvidenceDetail(
+        saved.resumes[0].selection[1],
+        attachment,
+        "score",
+        true,
+      ),
+      attachment,
+      "organization",
+      true,
+    );
+    expect(reset).toEqual(languages);
+    expect(reset).not.toHaveProperty("hiddenEvidenceDetails");
+    expect(
+      draftChanges(
+        { scope, baseline, values },
+        {
+          language: "en-US",
+          reference: (id) => (id === attachment ? "TOEFL" : "Languages"),
+          evidenceOwner: () => "English",
+        },
+      ),
+    ).toEqual(
+      ["Issuer", "Score or result"].map((label) => ({
+        label: `English · TOEFL · ${label}`,
+        kind: "Changed",
+        before: "Included",
+        after: "Excluded",
+      })),
+    );
+  });
+
+  it("combines Wording inclusion across occurrences and compares details under the owning language", () => {
+    const { document, owner, record, english } = withLinks();
+    const first = document.resumes[0];
+    const issuer = record.fields.find(({ key }) => key === "organization")!;
+    const name = record.fields.find(({ key }) => key === "title")!;
+    first.selection[1] = setEvidenceDetail(
+      setEvidenceDetail(first.selection[1], attachment, "organization", false),
+      attachment,
+      "links",
+      false,
+    );
+    const included = (id: string) =>
+      resumeWordingGroups(document, first)
+        .flatMap((group) => [
+          ...group.rows,
+          ...group.entries.flatMap(({ rows }) => rows),
+        ])
+        .find((row) => row.id === id)?.included;
+    expect(included(name.id)).toBe(true);
+    expect(included(issuer.id)).toBe(false);
+    expect(included("verification")).toBe(false);
+    const standalone = {
+      sectionId: owner.id,
+      entryIds: [record.id],
+      fieldIds: [name.id, issuer.id],
+      achievementIds: [],
+      linkIds: ["verification"],
+    };
+    first.selection.push(standalone);
+    expect(included(issuer.id)).toBe(true);
+    expect(included("verification")).toBe(true);
+    const other = copyResume(first);
+    other.selection[1] = setEvidenceDetail(
+      other.selection[1],
+      attachment,
+      "organization",
+      true,
+    );
+    const groups = buildResumeComparison(document, [first, other]);
+    const languageRows = groups
+      .find(({ owner }) => owner === "languages")!
+      .entries.find(({ id }) => id === english.id)!.rows;
+    const issuerRow = languageRows.find(
+      ({ id }) => id === `${attachment}:organization`,
+    )!;
+    expect(issuerRow.cells.map(({ included }) => included)).toEqual([
+      false,
+      true,
+    ]);
+    expect(issuerRow.changes).toEqual(["inclusion"]);
+    const standaloneRow = groups
+      .find(({ owner }) => owner === "certifications")!
+      .entries[0].rows.find(({ id }) => id === issuer.id)!;
+    expect(standaloneRow.cells.map(({ included }) => included)).toEqual([
+      true,
+      true,
+    ]);
+  });
+
+  it("checks unsupported issuer text only where the issuer is selected for output", () => {
+    const { document, owner, record } = withLinks();
+    const issuer = record.fields.find(({ key }) => key === "organization")!;
+    const [resume] = document.resumes;
+    resume.overrides[issuer.id] = "Unsupported 🚀";
+    const issues = () => assessResumeOutput(document, resume.id).issues;
+    expect(issues()).toEqual([
+      expect.objectContaining({
+        code: "unsupported-text",
+        target: expect.objectContaining({ fieldId: issuer.id }),
+      }),
+    ]);
+    resume.selection[1] = setEvidenceDetail(
+      resume.selection[1],
+      attachment,
+      "organization",
+      false,
+    );
+    expect(issues()).toEqual([]);
+    resume.selection.push({
+      sectionId: owner.id,
+      entryIds: [record.id],
+      fieldIds: [issuer.id],
+      achievementIds: [],
+      linkIds: [],
+    });
+    expect(issues()).toEqual([
+      expect.objectContaining({
+        code: "unsupported-text",
+        target: expect.objectContaining({ fieldId: issuer.id }),
+      }),
+    ]);
   });
 });
 

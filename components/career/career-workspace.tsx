@@ -174,7 +174,11 @@ import {
 import { importPortable } from "@/lib/career/portable-import";
 import { matchesDraftVersion, recoveryForScope } from "@/lib/career/recovery";
 import { oversizedRecovery, recoveryFiles } from "@/lib/career/recovery-export";
-import { profileContactLabels, type ResumeContent } from "@/lib/career/resumes";
+import {
+  profileContactLabels,
+  removeEntryChoices,
+  type ResumeContent,
+} from "@/lib/career/resumes";
 import { captureStarter } from "@/lib/career/starters";
 import { CAREER_TERMS } from "@/lib/career/terminology";
 import type {
@@ -458,38 +462,7 @@ function DraftEditor({
                     onChange(
                       selection.map((item) =>
                         item.sectionId === selected.sectionId
-                          ? {
-                              ...item,
-                              entryIds: item.entryIds.filter(
-                                (value) => value !== id,
-                              ),
-                              achievementIds: item.achievementIds.filter(
-                                (value) =>
-                                  !entry?.achievements.some(
-                                    (achievement) => achievement.id === value,
-                                  ),
-                              ),
-                              fieldIds: item.fieldIds.filter(
-                                (value) =>
-                                  !entry?.fields.some(
-                                    (field) => field.id === value,
-                                  ),
-                              ),
-                              linkIds: item.linkIds.filter(
-                                (value) =>
-                                  !entry?.links.some(
-                                    (link) => link.id === value,
-                                  ),
-                              ),
-                              ...(item.evidenceIds && {
-                                evidenceIds: item.evidenceIds.filter(
-                                  (value) =>
-                                    !entry?.evidence?.some(
-                                      (attachment) => attachment.id === value,
-                                    ),
-                                ),
-                              }),
-                            }
+                          ? removeEntryChoices(item, id, entry)
                           : item,
                       ),
                     )
