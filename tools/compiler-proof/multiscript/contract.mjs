@@ -1,6 +1,6 @@
 /** Full renderer contract: typed resumes through the application template.
  *
- * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|oversized|numericFooters] [chromium|firefox|webkit] [language tag]
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|fieldColors|oversized|numericFooters] [chromium|firefox|webkit] [language tag]
  *
  * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
  * VERSO_PROOF_PYTHON with PyMuPDF.
@@ -1128,6 +1128,174 @@ async function entryRows() {
   }
 }
 
+/** Verify per-field colors: each colored field's glyphs take its fill, while
+ * neighbors, separators, and the following line keep theirs, and geometry is
+ * identical to the uncolored render. */
+async function fieldColors() {
+  const navy = "#1E3A5F";
+  const teal = "#115E59";
+  const burgundy = "#701A32";
+  const field = (text, style, color) => ({
+    text,
+    style,
+    ...(color && { color }),
+  });
+  const standard = {
+    title: "Product Manager",
+    titleColor: burgundy,
+    subtitle: "Northwind Group",
+    subtitleColor: teal,
+    details: [
+      { text: "2021-04", direction: "ltr" },
+      { text: "Porto", color: navy },
+      { text: "2024-07", direction: "ltr" },
+    ],
+    achievements: ["Following line keeps the body color"],
+  };
+  const wrapping = `Harbor ${"evening workshop ".repeat(14)}Wrapped`;
+  const custom = {
+    rows: [
+      {
+        type: "inline",
+        alignment: "paired",
+        start: {
+          separator: "dot",
+          fields: [
+            field("Analyst", "title"),
+            field("Contoso Works", "subtitle", navy),
+            field("Remote", "secondary"),
+          ],
+        },
+        end: {
+          separator: "bar",
+          // A colored field with spaces must keep its measured width.
+          fields: [
+            field("2019 – 2023", "secondary", teal),
+            field("Hybrid", "secondary"),
+          ],
+        },
+      },
+      {
+        type: "inline",
+        alignment: "start",
+        start: {
+          separator: "dot",
+          fields: [
+            field(wrapping, "secondary", burgundy),
+            field("Trailing", "subtitle"),
+          ],
+        },
+      },
+      { type: "details", items: ["Following line keeps the body color"] },
+    ],
+  };
+  const colored = [
+    [standard.title, burgundy],
+    [standard.subtitle, teal],
+    ["Porto", navy],
+    ["Contoso Works", navy],
+    ["2019 – 2023", teal],
+    [wrapping, burgundy],
+  ];
+  const strip = (value) =>
+    JSON.parse(
+      JSON.stringify(value, (key, item) =>
+        ["color", "titleColor", "subtitleColor", "leadColor"].includes(key)
+          ? undefined
+          : item,
+      ),
+    );
+  const value = resume("en-US", {
+    entries: 1,
+    settings: { marginLeft: 30, marginRight: 30 },
+  });
+  delete value.summary;
+  value.contacts = [];
+  value.sections = [
+    { heading: value.sections[0].heading, entries: [standard, custom] },
+  ];
+  const glyphs = async (name, input) => {
+    const { bytes } = await render(input);
+    const file = `${output}/field-colors-${name}.pdf`;
+    await writeFile(file, bytes);
+    return extract(file, "--glyphs");
+  };
+  const plain = await glyphs("plain", strip(value));
+  const painted = await glyphs("colored", value);
+  const problems = [];
+  if (painted.length !== plain.length)
+    problems.push(`${painted.length} glyphs, expected ${plain.length}`);
+  const lines = (list) => new Set(list.map((glyph) => glyph.baseline)).size;
+  if (lines(painted) !== lines(plain))
+    problems.push(`${lines(painted)} lines, expected ${lines(plain)}`);
+  for (const [index, glyph] of plain.entries()) {
+    const other = painted[index];
+    if (
+      other &&
+      (other.char !== glyph.char ||
+        other.page !== glyph.page ||
+        Math.abs(other.x - glyph.x) > 0.01 ||
+        Math.abs(other.baseline - glyph.baseline) > 0.01)
+    ) {
+      problems.push(`Glyph ${index} ${glyph.char} moved`);
+      break;
+    }
+  }
+  // Every glyph whose fill changed must belong, in order, to a colored field.
+  const expected = colored.flatMap(([text, hex]) =>
+    [...text.replace(/\s+/g, "")].map((char) => ({ char, hex })),
+  );
+  const changed = painted.filter(
+    (glyph, index) => glyph.fill !== plain[index]?.fill && glyph.char.trim(),
+  );
+  const found = changed.map(({ char }) => char).join("");
+  if (found !== expected.map(({ char }) => char).join(""))
+    problems.push(`Changed fills on ${JSON.stringify(found.slice(0, 120))}`);
+  for (const [index, glyph] of changed.entries())
+    if (expected[index] && glyph.fill !== expected[index].hex) {
+      problems.push(`${glyph.char} filled ${glyph.fill}`);
+      break;
+    }
+  const separators = painted.filter(({ char }) => char === "·" || char === "|");
+  if (separators.length < 3) problems.push("Separators were not extracted");
+  // The paired row stays paired: its end group shares the start baseline.
+  for (const [name, list] of [
+    ["plain", plain],
+    ["colored", painted],
+  ]) {
+    const chars = list.map(({ char }) => char).join("");
+    const word = (text) => list[chars.indexOf(text)]?.baseline;
+    if (word("Analyst") === undefined || word("Analyst") !== word("Hybrid"))
+      problems.push(`The ${name} paired row did not pair`);
+  }
+  // The wrapped field spans more than one line and keeps its color on each.
+  const wrapped = changed.filter(({ fill }) => fill === burgundy);
+  if (new Set(wrapped.map(({ baseline }) => baseline)).size < 3)
+    problems.push(
+      "The wrapped colored field did not wrap in the narrow column",
+    );
+  try {
+    await render({
+      ...value,
+      sections: [
+        {
+          ...value.sections[0],
+          entries: [{ ...standard, titleColor: "#701a32" }],
+        },
+      ],
+    });
+    problems.push("Lowercase hex was accepted");
+  } catch (error) {
+    if (!/Invalid field color/.test(error.message))
+      problems.push(`Unexpected rejection: ${error.message.slice(0, 120)}`);
+  }
+  report(
+    "field colors stay on their own glyphs without moving any line",
+    !problems.length,
+    problems.slice(0, 5).join("; "),
+  );
+}
+
 /** A valid PDF above the publication limit for the follow-up's application tests. */
 async function oversized() {
   const value = resume("zh-Hans-CN", { entries: 1 });
@@ -1188,6 +1356,7 @@ try {
     boundaries,
     layouts,
     entryRows,
+    fieldColors,
     oversized,
     numericFooters,
   };

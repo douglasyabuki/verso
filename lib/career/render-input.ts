@@ -2,7 +2,9 @@ import { credentialCaptions } from "@/lib/career/credential-captions";
 import {
   defaultEntryStyle,
   effectiveEntryRule,
+  effectiveFieldColor,
   type EntryPlacement,
+  hasEntryArrangements,
   lineAlignment,
 } from "@/lib/career/entry-layout";
 import {
@@ -28,6 +30,7 @@ import {
   resolveResumeWording,
 } from "@/lib/career/resumes";
 import { type RichText, wordingText } from "@/lib/career/wording";
+import { pdfColorHex } from "@/lib/output/colors";
 import { urlError } from "@/lib/url-validation";
 import repertoire from "@/tools/compiler-proof/renderer/repertoire.json";
 import {
@@ -493,6 +496,22 @@ export function resolveResumeOutput(
           if (caption) scalarRuns.set(key, { text: `${caption} ${run.text}` });
         }
       }
+      /** The uppercase override a field prints with, if any. */
+      const fieldColor = (key: string) => {
+        const color = effectiveFieldColor(
+          resume.layout.entryLayouts,
+          section.id,
+          entry.id,
+          key === "start" || key === "end" ? "dateRange" : key,
+        );
+        return color ? (pdfColorHex(color.value) ?? undefined) : undefined;
+      };
+      for (const [key, run] of scalarRuns) {
+        // Clickable text stays under Link color.
+        if (run.url) continue;
+        const color = fieldColor(key);
+        if (color) scalarRuns.set(key, { ...run, color });
+      }
       const titleText = title ? (scalarRuns.get(title.key)?.text ?? "") : "";
       if (title && !titleText)
         missing(
@@ -503,6 +522,8 @@ export function resolveResumeOutput(
       const item: RendererEntry = {};
       if (section.kind === "languages") {
         if (titleText) item.lead = titleText;
+        const leadColor = title && titleText && fieldColor(title.key);
+        if (leadColor) item.leadColor = leadColor;
         const levelRun = scalarRuns.get("level");
         if (levelRun) item.details = [levelRun];
         const notes: RendererText[][] = [];
@@ -543,8 +564,13 @@ export function resolveResumeOutput(
         if (notes.length) item.notes = notes;
       } else {
         if (titleText) item.title = titleText;
+        const titleColor = title && titleText && fieldColor(title.key);
+        if (titleColor) item.titleColor = titleColor;
         const subtitleText = subtitle ? scalarRuns.get(subtitle.key)?.text : "";
         if (subtitleText) item.subtitle = subtitleText;
+        const subtitleColor =
+          subtitle && subtitleText && fieldColor(subtitle.key);
+        if (subtitleColor) item.subtitleColor = subtitleColor;
         const details = fields
           .filter((field) => field !== title && field !== subtitle)
           .flatMap((field) => {
@@ -595,15 +621,21 @@ export function resolveResumeOutput(
           const run = scalarRuns.get(field.key);
           if (!run) continue;
           if (field.key === "start" || field.key === "end") {
-            if (!selected.has("dateRange"))
-              selected.set("dateRange", { text: dateRange, direction: "ltr" });
+            if (!selected.has("dateRange")) {
+              const color = fieldColor("dateRange");
+              selected.set("dateRange", {
+                text: dateRange,
+                direction: "ltr",
+                ...(color && { color }),
+              });
+            }
           } else selected.set(field.key, run);
         }
         const rows = placeEntryRows(rule, selected, item);
         if (rows.length) entries.push({ rows });
       }
     }
-    if (entries.length || !resume.layout.entryLayouts)
+    if (entries.length || !hasEntryArrangements(resume.layout.entryLayouts))
       sections.push({
         heading,
         ...(section.kind === "languages" ? { compact: true } : {}),

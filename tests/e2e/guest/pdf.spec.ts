@@ -255,14 +255,16 @@ test("previews color changes and keeps saved PDF colors and link destinations th
   }
 });
 
-test("paints the same Experience entry using its Standard and custom field styles", async ({
+test("paints the same Experience entry using its Standard and custom field styles and field colors", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   const { document, entry } = fixture();
   const section = document.sections[0];
   entry.fields.find(({ key }) => key === "start")!.fact = "2021-04";
   entry.fields.find(({ key }) => key === "end")!.fact = "2024-07";
+  entry.fields.find(({ key }) => key === "location")!.wording["en-US"] =
+    "Porto";
   const standard = createResume(document, "en-US");
   standard.name = "Standard colors";
   standard.layout.bodyColor = "#252525";
@@ -271,11 +273,10 @@ test("paints the same Experience entry using its Standard and custom field style
     {
       sectionId: section.id,
       entryIds: [entry.id],
-      fieldIds: entry.fields
-        .filter(({ key }) =>
-          ["title", "organization", "start", "end"].includes(key),
-        )
-        .map(({ id }) => id),
+      // Details print in selection order: Location sits between the dates.
+      fieldIds: ["title", "organization", "start", "location", "end"].map(
+        (key) => entry.fields.find((field) => field.key === key)!.id,
+      ),
       achievementIds: [],
       linkIds: [],
     },
@@ -311,7 +312,48 @@ test("paints the same Experience entry using its Standard and custom field style
     ],
     entries: [],
   };
-  document.resumes = [standard, custom];
+  // Standard stays Standard: a section color on the middle detail and an
+  // entry color on the title.
+  const standardColored = {
+    ...structuredClone(standard),
+    id: "standard-field-colors",
+    name: "Standard field colors",
+  };
+  standardColored.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        rule: "standard",
+        defaults: "standard",
+        colors: { location: "dark-navy" },
+      },
+    ],
+    entries: [],
+    entryColors: [
+      {
+        sectionId: section.id,
+        entryId: entry.id,
+        colors: { title: "#115e59" },
+      },
+    ],
+  };
+  const customColored = {
+    ...structuredClone(custom),
+    id: "custom-field-colors",
+    name: "Custom field colors",
+  };
+  customColored.layout.entryLayouts!.sections[0].colors = {
+    dateRange: "dark-burgundy",
+  };
+  customColored.layout.entryLayouts!.entryColors = [
+    {
+      sectionId: section.id,
+      entryId: entry.id,
+      colors: { organization: "black" },
+    },
+  ];
+  document.resumes = [standard, custom, standardColored, customColored];
   await seed(page, document, `resume-overview/${standard.id}`);
   const original = await downloadSaved(
     page,
@@ -319,6 +361,7 @@ test("paints the same Experience entry using its Standard and custom field style
   );
   expect(textColor(original, "Engineer")).toEqual(["#252525"]);
   expect(textColor(original, "2021-04")).toEqual(["#252525"]);
+  expect(textColor(original, "Porto")).toEqual(["#252525"]);
   expect(textColor(original, "Acme")).toEqual(["#31546D"]);
   await page.goto(`/app/resume-overview/${custom.id}`);
   const arranged = await downloadSaved(
@@ -329,6 +372,30 @@ test("paints the same Experience entry using its Standard and custom field style
   expect(textColor(arranged, "2021-04")).toEqual(["#252525"]);
   expect(textColor(arranged, "Engineer")).toEqual(["#31546D"]);
   expect(arranged.pages[0].text).toMatch(/Engineer[^\n]*2021-04/);
+
+  await page.goto(`/app/resume-overview/${standardColored.id}`);
+  const standardPainted = await downloadSaved(
+    page,
+    testInfo.outputPath("standard-field-colors.pdf"),
+  );
+  expect(textColor(standardPainted, "Engineer")).toEqual(["#115E59"]);
+  expect(textColor(standardPainted, "Porto")).toEqual(["#1E3A5F"]);
+  expect(textColor(standardPainted, "2021-04")).toEqual(["#252525"]);
+  expect(textColor(standardPainted, "2024-07")).toEqual(["#252525"]);
+  // Both detail separators stay outside the colored field.
+  expect(textColor(standardPainted, "·")).toEqual(["#252525", "#252525"]);
+  expect(textColor(standardPainted, "Acme")).toEqual(["#31546D"]);
+  expect(standardPainted.pages[0].text).toBe(original.pages[0].text);
+
+  await page.goto(`/app/resume-overview/${customColored.id}`);
+  const customPainted = await downloadSaved(
+    page,
+    testInfo.outputPath("custom-field-colors.pdf"),
+  );
+  expect(textColor(customPainted, "Acme")).toEqual(["#000000"]);
+  expect(textColor(customPainted, "2021-04")).toEqual(["#701A32"]);
+  expect(textColor(customPainted, "Engineer")).toEqual(["#31546D"]);
+  expect(customPainted.pages[0].text).toBe(arranged.pages[0].text);
 });
 
 test("keeps entry arrangement drafts separate from saved downloads on mobile", async ({

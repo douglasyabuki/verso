@@ -7,6 +7,7 @@ import {
 } from "@/lib/career/model";
 import { outputFingerprint } from "@/lib/career/output";
 import { resolveResumeOutput } from "@/lib/career/render-input";
+import { coloredField as colored } from "@/lib/output/field-color";
 import { renderedInput, renderedText } from "@/tests/support/output";
 import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
 import type { CareerDocument } from "@/types-and-constants/career";
@@ -86,6 +87,19 @@ it("fingerprints case-equivalent hex colors identically on the same renderer", a
   expect(await fingerprint(document, 2)).toBe(original);
   layout.linkColor = "#1E3A5F";
   expect(await fingerprint(document, 2)).not.toBe(original);
+});
+
+it("colors exactly one field's text in its own group and rejects malformed hex", () => {
+  expect(colored(undefined, "Northwind")).toBe("Northwind");
+  expect(colored("#1E3A5F", "Northwind")).toBe(
+    String.raw`{\color[HTML]{1E3A5F}Northwind}`,
+  );
+  const line = ["Recife", "2021"]
+    .map((text, index) => colored(index ? undefined : "#115E59", text))
+    .join(" · ");
+  expect(line).toBe(String.raw`{\color[HTML]{115E59}Recife} · 2021`);
+  for (const hex of ["#1e3a5f", "#123", "1E3A5F", "dark-navy", "#1E3A5F}"])
+    expect(() => colored(hex, "Northwind")).toThrow(/Invalid field color/);
 });
 
 it("uses effective header alignment and item gap in saved output fingerprints", async () => {

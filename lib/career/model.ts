@@ -5,6 +5,8 @@ import {
   entryLayoutsSchema,
   entryRuleError,
   entryRuleSchema,
+  fieldColorsError,
+  fieldColorsSchema,
   normalizeEntryLayouts,
   reusableEntryRulesSchema,
 } from "@/lib/career/entry-layout";
@@ -64,6 +66,7 @@ const wordingOverrideKey = z.union([
 const starterEntryRuleSchema = z.strictObject({
   version: z.literal(1),
   rule: entryRuleSchema,
+  colors: fieldColorsSchema.optional(),
 });
 const date = z
   .string()
@@ -295,6 +298,16 @@ export const starterSectionSchema = sectionIdentitySchema
         code: "custom",
         path: ["entryRule"],
         message: placementError,
+      });
+    const colorError = fieldColorsError(
+      section.kind,
+      section.entryRule?.colors,
+    );
+    if (colorError)
+      ctx.addIssue({
+        code: "custom",
+        path: ["entryRule", "colors"],
+        message: colorError,
       });
     if (
       new Set(section.visibleFields).size !== section.visibleFields.length ||
@@ -1028,8 +1041,15 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
         .parse(record(layout.defaults)?.entryRules);
     }
     if (scope === "starter" && Array.isArray(item?.sections))
-      for (const section of item.sections)
-        starterEntryRuleSchema.optional().parse(record(section)?.entryRule);
+      for (const section of item.sections) {
+        const entryRule = starterEntryRuleSchema
+          .optional()
+          .parse(record(section)?.entryRule);
+        const kind = z.enum(SECTION_KINDS).safeParse(record(section)?.kind);
+        const error =
+          kind.success && fieldColorsError(kind.data, entryRule?.colors);
+        if (error) throw new Error(error);
+      }
   }
 }
 

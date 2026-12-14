@@ -189,6 +189,7 @@ node tools/compiler-proof/multiscript/packs.mjs archive   # deployment cache arc
 node tools/compiler-proof/multiscript/fixture-gate.mjs verso chromium     # or firefox, webkit
 node tools/compiler-proof/multiscript/contract.mjs all chromium
 node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
+node tools/compiler-proof/multiscript/contract.mjs fieldColors chromium
 node tools/compiler-proof/multiscript/contract.mjs contents firefox   # or webkit
 node tools/compiler-proof/multiscript/repertoire.mjs
 node tools/compiler-proof/multiscript/adjacency.mjs all            # shipped reader
@@ -230,6 +231,15 @@ start-group text before end-group text at each pair's actual coordinates.
 The `entryRows` contract runs through the shipped renderer and PDF.js reader, with
 independent PyMuPDF extraction and page rasterization. Its cases exercise
 natural fit, wrapping, stacking, RTL, CJK, oversized text, and link annotations.
+The `fieldColors` contract renders a Standard entry and a custom-row entry with
+and without per-field colors. With `extract.py --glyphs`, it requires that only the
+colored fields' glyphs change fill, each to its own color, including a field that
+wraps in a narrow column and a subtitle over `roleclr`. Separators, neighbors,
+and following lines keep their fills, every glyph keeps its position, a paired row
+whose colored end field contains spaces stays paired, and lowercase hex is
+rejected. Entry-row measures omit the color command: `\color` ends with
+`\ignorespaces`, which would drop a measured space segment and narrow the
+allocation.
 
 - **Build.** `npm run renderer:build` (part of `build` and `vercel-build`) runs
   `multiscript/packs.mjs publish`: it assembles the renderer assets from the prepared

@@ -4,6 +4,7 @@ import { commitScopeRequest, scopeFingerprint } from "@/lib/career/commit";
 import {
   layoutAppearance,
   layoutFromPreset,
+  layoutScopeComparison,
   sameAppearance,
   sameLayout,
   templateSettings,
@@ -12,9 +13,11 @@ import {
   applyScope,
   createCareerDocument,
   createEntry,
+  layoutSchema,
   parsePortable,
   readScope,
   resumeLayoutSchema,
+  starterSectionSchema,
   validateDocument,
 } from "@/lib/career/model";
 import { copyResume, createResume } from "@/lib/career/resumes";
@@ -589,4 +592,306 @@ it("rejects content-bearing composite requests without changing committed record
   ).toThrow(/cannot copy content/);
   expect(document.resumes).toEqual([]);
   expect(document.sections).toHaveLength(5);
+});
+
+describe("field colors in reusable layouts", () => {
+  const backup = (document: ReturnType<typeof fixture>["document"]) =>
+    parsePortable(
+      JSON.stringify({
+        format: "verso.workspace",
+        template: document.template,
+        schemaVersion: 2,
+        exportedAt: "2026-01-01T00:00:00.000Z",
+        workspaceId: "workspace",
+        document,
+      }),
+      "workspace",
+    );
+  const recovery = (
+    document: ReturnType<typeof fixture>["document"],
+    scope: string,
+    values: unknown,
+  ) =>
+    parsePortable(
+      JSON.stringify({
+        format: "verso.recovery",
+        schemaVersion: 1,
+        template: document.template,
+        exportedAt: "2026-12-11T00:00:00.000Z",
+        sourceWorkspaceId: "workspace",
+        drafts: [
+          {
+            draftId: "draft",
+            draftVersion: 1,
+            workspaceId: "workspace",
+            generation: 0,
+            baselineRevision: 1,
+            scope,
+            baseline: null,
+            values,
+          },
+        ],
+      }),
+      "recovery",
+    );
+
+  it("carries Standard section colors through presets, defaults and starters with frozen default colors", () => {
+    const { document, resume, entry } = fixture();
+    const section = document.sections[0];
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [
+        {
+          sectionId: section.id,
+          rule: "standard",
+          defaults: "standard",
+          colors: { organization: "dark-navy" },
+        },
+      ],
+      entries: [],
+      entryColors: [
+        {
+          sectionId: section.id,
+          entryId: entry.id,
+          colors: { title: "black" },
+        },
+      ],
+    };
+    const preset = layoutAppearance(resume.layout, document.sections);
+    expect(preset.entryRules?.rules).toEqual([
+      {
+        kind: section.kind,
+        label: section.name || section.kind,
+        rule: "standard",
+        colors: { organization: "dark-navy" },
+      },
+    ]);
+    const loaded = layoutFromPreset(preset, document.sections, resume.layout);
+    expect(loaded.entryLayouts).toEqual({
+      version: 1,
+      sections: [
+        {
+          sectionId: section.id,
+          rule: "standard",
+          defaults: "standard",
+          colors: { organization: "dark-navy" },
+          defaultColors: { organization: "dark-navy" },
+        },
+      ],
+      entries: [],
+      entryColors: resume.layout.entryLayouts.entryColors,
+    });
+    loaded.entryLayouts!.sections[0].colors!.organization = "black";
+    expect(loaded.entryLayouts!.sections[0].defaultColors).toEqual({
+      organization: "dark-navy",
+    });
+    // Workspace defaults reuse the same reusable rules.
+    document.defaults = preset;
+    expect(
+      layoutFromPreset(document.defaults, document.sections).entryLayouts
+        ?.sections[0].defaultColors,
+    ).toEqual({ organization: "dark-navy" });
+    const copy = copyResume({ ...resume, layout: loaded });
+    expect(copy.layout.entryLayouts?.entryColors).toEqual(
+      resume.layout.entryLayouts.entryColors,
+    );
+    copy.layout.entryLayouts!.entryColors![0].colors.title = "dark-teal";
+    expect(loaded.entryLayouts?.entryColors?.[0].colors.title).toBe("black");
+    const starter = captureStarter(document, resume);
+    expect(starter.sections[0].entryRule).toEqual({
+      version: 1,
+      rule: "standard",
+      colors: { organization: "dark-navy" },
+    });
+    const prepared = prepareStarterResume(
+      document,
+      starter,
+      [section.id],
+      "en-US",
+    );
+    expect(prepared.resume.layout.entryLayouts?.sections).toEqual([
+      {
+        sectionId: section.id,
+        rule: "standard",
+        defaults: "standard",
+        colors: { organization: "dark-navy" },
+        defaultColors: { organization: "dark-navy" },
+      },
+    ]);
+    document.presets = [
+      {
+        id: "colors",
+        name: "Colors",
+        template: resume.template,
+        layout: preset,
+      },
+    ];
+    document.starters = [starter];
+    resume.layout = loaded;
+    expect(backup(document)).toMatchObject({ document });
+  });
+
+  it("ignores hex case in field colors when comparing layouts and scopes", () => {
+    const { document, resume } = fixture();
+    const section = document.sections[0];
+    const colored = (hex: string) => ({
+      ...resume.layout,
+      entryLayouts: {
+        version: 1 as const,
+        sections: [
+          {
+            sectionId: section.id,
+            rule: "standard" as const,
+            defaults: "standard" as const,
+            colors: { organization: hex },
+            defaultColors: { organization: hex },
+          },
+        ],
+        entries: [],
+        entryColors: [
+          {
+            sectionId: section.id,
+            entryId: section.entries[0].id,
+            colors: { title: hex },
+          },
+        ],
+      },
+    });
+    expect(sameLayout(colored("#1e3a5f"), colored("#1E3A5F"))).toBe(true);
+    expect(sameLayout(colored("#1e3a5f"), colored("#115E59"))).toBe(false);
+    const scope = `resume-layout/${resume.id}`;
+    expect(layoutScopeComparison(scope, colored("#1e3a5f"))).toEqual(
+      layoutScopeComparison(scope, colored("#1E3A5F")),
+    );
+    const rules = (hex: string) => ({
+      layout: {
+        ...document.defaults,
+        entryRules: {
+          version: 1,
+          rules: [
+            {
+              kind: "experience",
+              label: "Experience",
+              rule: "standard",
+              colors: { title: hex },
+            },
+          ],
+        },
+      },
+    });
+    expect(layoutScopeComparison("preset/office", rules("#1e3a5f"))).toEqual(
+      layoutScopeComparison("preset/office", rules("#1E3A5F")),
+    );
+    const starter = (hex: string) => ({
+      layout: document.defaults,
+      sections: [
+        {
+          kind: "experience",
+          entryRule: { version: 1, rule: "standard", colors: { title: hex } },
+        },
+      ],
+    });
+    expect(layoutScopeComparison("starter/office", starter("#1e3a5f"))).toEqual(
+      layoutScopeComparison("starter/office", starter("#1E3A5F")),
+    );
+    // Draft bytes stay as entered.
+    expect(starter("#1e3a5f").sections[0].entryRule.colors.title).toBe(
+      "#1e3a5f",
+    );
+  });
+
+  it.each([
+    ["a link", { url: "black" as const }],
+    ["an unknown field", { details: "black" as const }],
+  ])(
+    "rejects reusable and starter colors for %s on Save and import",
+    (_name, colors) => {
+      const { document, resume } = fixture();
+      const reusable = {
+        ...document.defaults,
+        entryRules: {
+          version: 1,
+          rules: [
+            {
+              kind: "experience",
+              label: "Experience",
+              rule: "standard",
+              colors,
+            },
+          ],
+        },
+      };
+      const saved = layoutSchema.safeParse(reusable);
+      expect(saved.success).toBe(false);
+      expect(saved.error?.issues[0].path).toEqual([
+        "entryRules",
+        "rules",
+        0,
+        "colors",
+      ]);
+      expect(() =>
+        recovery(document, "preset/office", {
+          name: "Office",
+          template: resume.template,
+          layout: reusable,
+        }),
+      ).toThrow();
+      const starter = captureStarter(document, resume);
+      const section = {
+        ...starter.sections[0],
+        entryRule: { version: 1 as const, rule: "standard" as const, colors },
+      };
+      const parsed = starterSectionSchema.safeParse(section);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues[0].path).toEqual(["entryRule", "colors"]);
+      document.starters = [{ ...starter, sections: [section] }];
+      expect(() => backup(document)).toThrow();
+      expect(() =>
+        recovery(document, `starter/${starter.id}`, {
+          ...starter,
+          sections: [section],
+        }),
+      ).toThrow();
+    },
+  );
+
+  it("accepts a supported reusable color map on Save and recovery import", () => {
+    const { document, resume } = fixture();
+    const layout = {
+      ...document.defaults,
+      entryRules: {
+        version: 1,
+        rules: [
+          {
+            kind: "experience",
+            label: "Experience",
+            rule: "standard",
+            colors: { organization: "#1e3a5f", dateRange: "dark-teal" },
+          },
+        ],
+      },
+    };
+    expect(layoutSchema.safeParse(layout).success).toBe(true);
+    expect(() =>
+      recovery(document, "preset/office", {
+        name: "Office",
+        template: resume.template,
+        layout,
+      }),
+    ).not.toThrow();
+    const starter = captureStarter(document, resume);
+    const sections = [
+      {
+        ...starter.sections[0],
+        entryRule: {
+          version: 1,
+          rule: "standard",
+          colors: { organization: "black" },
+        },
+      },
+    ];
+    expect(() =>
+      recovery(document, `starter/${starter.id}`, { ...starter, sections }),
+    ).not.toThrow();
+  });
 });

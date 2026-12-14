@@ -208,9 +208,22 @@ direction. Drag and the chip and line buttons share one pure move operation, and
 a line emptied by a move is removed. An edit that reproduces Standard's lines
 stores `standard`. Placements stay dormant when their fields are deselected.
 Selected scalars that are not on a line follow the explicit lines in Content &
-order order, followed by unplaced details, evidence, and links. **Reset group**
-restores every section's frozen arrangement from creation or the most recent
-preset load and clears separately arranged entries. **Arrange this entry
+order order, followed by unplaced details, evidence, and links.
+
+A field can carry its own color, keyed by its semantic field key (dates are one
+`dateRange` key), so it follows moves, style changes, and switches between
+Standard and custom arrangements without converting the section. A field prints
+with the previewed entry's own color, else its section's color, else its style
+color: Subtitle uses Secondary text color and Title and Plain use Body text
+color. Links stay under Link color and cannot be colored per field. Entry colors
+are independent of **Arrange this entry separately**. Colors of deselected
+fields stay dormant, and a colored field that is off every line keeps a chip in
+the tray so its color can be cleared. The renderer closes each color group
+around the field's own text, so separators and neighbors keep their colors and
+line breaks do not change. **Reset group** restores every section's frozen
+arrangement, frozen field colors, and Label credential dates from creation or
+the most recent preset load, and clears separately arranged entries and all entry
+colors. **Arrange this entry
 separately** copies the section arrangement for the previewed entry; clearing it
 returns the entry to the section. **Preview with** changes only the illustration.
 The draft PDF uses all included entries. The mobile preview switch preserves

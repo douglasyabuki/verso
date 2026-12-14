@@ -2,13 +2,19 @@ import { describe, expect, it } from "vitest";
 
 import {
   effectiveEntryRule,
+  effectiveFieldColor,
   entryArrangements,
   type EntryItem,
+  type EntryLayouts,
   type EntryLine,
+  type EntryRule,
   entryRuleError,
   findPlacement,
+  hasEntryArrangements,
   moveEntryField,
   moveEntryItem,
+  scopeFieldColor,
+  setFieldColor,
 } from "@/lib/career/entry-layout";
 import {
   entryRuleMappings,
@@ -523,5 +529,321 @@ describe("entry arrangements", () => {
         { ...centered, end: [{ fieldKey: "dateRange", style: "secondary" }] },
       ]),
     ).toMatch(/centered/);
+  });
+});
+
+describe("field colors", () => {
+  /** An experience entry with every scalar field filled, and a second entry. */
+  function colorFixture() {
+    const base = fixture("experience");
+    base.field("organization", "Northwind");
+    base.field("location", "Recife");
+    base.field("start", "2021-04");
+    base.field("end", "2024-07");
+    const second = createEntry("experience");
+    second.fields[0].wording["en-US"] = "Second role";
+    base.section.entries.push(second);
+    base.resume.selection[0].entryIds.push(second.id);
+    base.resume.selection[0].fieldIds.push(second.fields[0].id);
+    return { ...base, second };
+  }
+
+  const strip = (value: unknown): unknown =>
+    JSON.parse(
+      JSON.stringify(value, (key, item) =>
+        ["color", "titleColor", "subtitleColor", "leadColor"].includes(key)
+          ? undefined
+          : item,
+      ),
+    );
+
+  it("resolves the entry color before the section color and clears each scope independently", () => {
+    const section = { sectionId: "work" };
+    const entry = { sectionId: "work", entryId: "acme" };
+    let layouts = setFieldColor(
+      undefined,
+      section,
+      "organization",
+      "dark-navy",
+    );
+    layouts = setFieldColor(layouts, entry, "organization", "#115e59");
+    expect(
+      effectiveFieldColor(layouts, "work", "acme", "organization"),
+    ).toEqual({ value: "#115e59", source: "entry" });
+    expect(
+      effectiveFieldColor(layouts, "work", "other", "organization"),
+    ).toEqual({ value: "dark-navy", source: "section" });
+    expect(scopeFieldColor(layouts, entry, "location")).toBeUndefined();
+    layouts = setFieldColor(layouts, entry, "organization", undefined);
+    expect(layouts).toEqual({
+      version: 1,
+      sections: [
+        {
+          sectionId: "work",
+          rule: "standard",
+          defaults: "standard",
+          colors: { organization: "dark-navy" },
+        },
+      ],
+      entries: [],
+    });
+    expect(
+      setFieldColor(layouts, section, "organization", undefined),
+    ).toBeUndefined();
+    // A section item with a custom rule or frozen colors survives its last color.
+    const custom = entryArrangements("experience").choices[0].rule;
+    const arranged = setFieldColor(
+      {
+        version: 1,
+        sections: [{ sectionId: "work", rule: custom, defaults: "standard" }],
+        entries: [],
+      },
+      section,
+      "title",
+      "black",
+    );
+    expect(setFieldColor(arranged, section, "title", undefined)).toEqual({
+      version: 1,
+      sections: [{ sectionId: "work", rule: custom, defaults: "standard" }],
+      entries: [],
+    });
+    const frozen = setFieldColor(
+      {
+        version: 1,
+        sections: [
+          {
+            sectionId: "work",
+            rule: "standard",
+            defaults: "standard",
+            colors: { title: "black" },
+            defaultColors: { title: "black" },
+          },
+        ],
+        entries: [],
+      },
+      section,
+      "title",
+      undefined,
+    );
+    expect(frozen?.sections[0]).not.toHaveProperty("colors");
+    expect(frozen?.sections[0].defaultColors).toEqual({ title: "black" });
+  });
+
+  it("rejects link, unknown, foreign, duplicate and malformed colors without adopting them", () => {
+    const { document, resume, section, entry } = colorFixture();
+    const attempt = (entryLayouts: unknown) => () =>
+      previewResumeScope(document, resume, "resume-layout", {
+        ...resume.layout,
+        entryLayouts,
+      });
+    const sectionColors = (colors: Record<string, string>) => ({
+      version: 1,
+      sections: [
+        {
+          sectionId: section.id,
+          rule: "standard",
+          defaults: "standard",
+          colors,
+        },
+      ],
+      entries: [],
+    });
+    expect(attempt(sectionColors({ url: "black" }))).toThrow(/Link color/);
+    expect(attempt(sectionColors({ details: "black" }))).toThrow(
+      /can't color details/,
+    );
+    expect(attempt(sectionColors({ title: "#12345" }))).toThrow();
+    expect(attempt(sectionColors({ title: "template-default" }))).toThrow();
+    const entryColors = (items: { entryId: string }[]) => ({
+      version: 1,
+      sections: [],
+      entries: [],
+      entryColors: items.map(({ entryId }) => ({
+        sectionId: section.id,
+        entryId,
+        colors: { title: "black" },
+      })),
+    });
+    expect(attempt(entryColors([{ entryId: "foreign" }]))).toThrow(
+      /owning section/,
+    );
+    expect(
+      attempt(entryColors([{ entryId: entry.id }, { entryId: entry.id }])),
+    ).toThrow(/distinct entries/);
+    expect(resume.layout.entryLayouts).toBeUndefined();
+    expect(
+      attempt(entryColors([{ entryId: entry.id }]))().layout?.entryLayouts
+        ?.entryColors,
+    ).toHaveLength(1);
+  });
+
+  it("colors Standard headings and single detail runs without changing the Standard structure", () => {
+    const { document, resume, section, entry, second } = colorFixture();
+    const uncolored = output(document);
+    expect(JSON.stringify(uncolored)).not.toMatch(/[cC]olor/);
+    let layouts = setFieldColor(
+      undefined,
+      { sectionId: section.id },
+      "organization",
+      "dark-navy",
+    );
+    layouts = setFieldColor(
+      layouts,
+      { sectionId: section.id },
+      "location",
+      "#115e59",
+    );
+    layouts = setFieldColor(
+      layouts,
+      { sectionId: section.id, entryId: entry.id },
+      "title",
+      "dark-burgundy",
+    );
+    resume.layout.entryLayouts = layouts;
+    const colored = output(document);
+    expect(strip(colored)).toEqual(uncolored);
+    expect(colored[0]).toMatchObject({
+      title: "Example title",
+      titleColor: "#701A32",
+      subtitle: "Northwind",
+      subtitleColor: "#1E3A5F",
+      details: [
+        { text: "Recife", color: "#115E59" },
+        { text: "2021-04", direction: "ltr" },
+        { text: "2024-07", direction: "ltr" },
+      ],
+    });
+    expect(colored[0].details?.[1]).not.toHaveProperty("color");
+    // The second entry inherits only the section colors.
+    expect(colored[1]).toEqual({ title: "Second role" });
+    expect(second.id).not.toBe(entry.id);
+  });
+
+  it("colors custom rows and the date range, and keeps deselected colors dormant", () => {
+    const { document, resume, section, entry } = colorFixture();
+    const rule = entryArrangements("experience").choices[0].rule;
+    let layouts: EntryLayouts | undefined = {
+      version: 1,
+      sections: [{ sectionId: section.id, rule, defaults: "standard" }],
+      entries: [],
+    };
+    layouts = setFieldColor(
+      layouts,
+      { sectionId: section.id },
+      "dateRange",
+      "dark-teal",
+    );
+    layouts = setFieldColor(
+      layouts,
+      { sectionId: section.id, entryId: entry.id },
+      "organization",
+      "black",
+    );
+    resume.layout.entryLayouts = layouts;
+    const fields = output(document)[0].rows!.flatMap((row) =>
+      row.type === "inline"
+        ? [...row.start.fields, ...(row.end?.fields ?? [])]
+        : [],
+    );
+    expect(fields).toContainEqual({
+      text: "2021-04 – 2024-07",
+      direction: "ltr",
+      style: "secondary",
+      color: "#115E59",
+    });
+    expect(fields).toContainEqual({
+      text: "Northwind",
+      style: "subtitle",
+      color: "#000000",
+    });
+    expect(fields.find((item) => item.text === "Recife")).not.toHaveProperty(
+      "color",
+    );
+    // Deselecting the dates keeps their color stored but prints nothing.
+    const dates = entry.fields
+      .filter((item) => item.key === "start" || item.key === "end")
+      .map((item) => item.id);
+    resume.selection[0].fieldIds = resume.selection[0].fieldIds.filter(
+      (id) => !dates.includes(id),
+    );
+    expect(JSON.stringify(output(document))).not.toMatch(/115E59/);
+    expect(
+      scopeFieldColor(
+        resume.layout.entryLayouts,
+        { sectionId: section.id },
+        "dateRange",
+      ),
+    ).toBe("dark-teal");
+  });
+
+  it("keeps colors on their key through moves, style changes and arrangement switches", () => {
+    const { document, resume, section } = colorFixture();
+    const custom = entryArrangements("experience").choices[1].rule;
+    const colors = { location: "dark-navy" } as const;
+    const printed = (rule: EntryRule) => {
+      resume.layout.entryLayouts = {
+        version: 1,
+        sections: [
+          { sectionId: section.id, rule, defaults: "standard", colors },
+        ],
+        entries: [],
+      };
+      return JSON.stringify(output(document));
+    };
+    expect(printed("standard")).toMatch(/"Recife","color":"#1E3A5F"/);
+    expect(printed(custom)).toMatch(
+      /"Recife","color":"#1E3A5F","style":"secondary"/,
+    );
+    const moved = moveEntryField(custom, "location", { type: "tray" });
+    expect(printed(moved)).toMatch(/"Recife","color":"#1E3A5F"/);
+    const restyled = structuredClone(custom);
+    const at = findPlacement(restyled, "location")!;
+    (restyled[at.itemIndex] as EntryLine)[at.side][at.index].style = "title";
+    expect(printed(restyled)).toMatch(
+      /"Recife","color":"#1E3A5F","style":"title"/,
+    );
+  });
+
+  it("counts arrangements, not colors, when deciding whether output is Standard", () => {
+    const { section, entry } = colorFixture();
+    const colored = setFieldColor(
+      undefined,
+      { sectionId: section.id, entryId: entry.id },
+      "title",
+      "black",
+    );
+    expect(colored).toEqual({
+      version: 1,
+      sections: [],
+      entries: [],
+      entryColors: [
+        {
+          sectionId: section.id,
+          entryId: entry.id,
+          colors: { title: "black" },
+        },
+      ],
+    });
+    expect(hasEntryArrangements(colored)).toBe(false);
+    expect(
+      hasEntryArrangements(
+        setFieldColor(undefined, { sectionId: section.id }, "title", "black"),
+      ),
+    ).toBe(false);
+    expect(
+      hasEntryArrangements({
+        version: 1,
+        sections: [{ sectionId: section.id, rule: "standard", defaults: [] }],
+        entries: [],
+      }),
+    ).toBe(true);
+    expect(
+      hasEntryArrangements({
+        ...colored!,
+        entries: [
+          { sectionId: section.id, entryId: entry.id, rule: "standard" },
+        ],
+      }),
+    ).toBe(true);
   });
 });

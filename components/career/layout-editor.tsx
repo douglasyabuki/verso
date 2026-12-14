@@ -51,7 +51,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { entryLayoutsSchema } from "@/lib/career/entry-layout";
+import {
+  canonicalFieldColors,
+  entryLayoutsSchema,
+} from "@/lib/career/entry-layout";
 import {
   contactRows,
   resolvedContactAlignment,
@@ -342,11 +345,22 @@ export function LayoutFields({
   const entryLayouts = entryLayoutsSchema
     .optional()
     .safeParse(data.entryLayouts).data;
-  /** Resume Entries reset: every section back to its frozen arrangement, no separate entries. */
+  /** Resume Entries reset: every section back to its frozen arrangement and
+   * field colors; no separate entries and no entry colors. */
   const resetEntries = () => {
-    const sections = (entryLayouts?.sections ?? [])
-      .filter((item) => item.defaults !== "standard")
-      .map((item) => ({ ...item, rule: structuredClone(item.defaults) }));
+    const sections = (entryLayouts?.sections ?? []).flatMap(
+      ({ colors: _colors, ...item }) => {
+        void _colors;
+        const restored = {
+          ...item,
+          rule: structuredClone(item.defaults),
+          ...(item.defaultColors && { colors: { ...item.defaultColors } }),
+        };
+        return restored.defaults !== "standard" || restored.defaultColors
+          ? [restored]
+          : [];
+      },
+    );
     changeLayout({
       entryLayouts: sections.length
         ? { version: 1, sections, entries: [] }
@@ -354,10 +368,17 @@ export function LayoutFields({
       credentialDateCaptions: structuredClone(baseline.credentialDateCaptions),
     });
   };
+  const sortedColors = (colors: object | undefined) =>
+    JSON.stringify(
+      Object.entries(canonicalFieldColors(colors ?? {}) as object).sort(),
+    );
   const entriesAtDefaults =
     !entryLayouts?.entries.length &&
+    !entryLayouts?.entryColors?.length &&
     (entryLayouts?.sections ?? []).every(
-      (item) => JSON.stringify(item.rule) === JSON.stringify(item.defaults),
+      (item) =>
+        JSON.stringify(item.rule) === JSON.stringify(item.defaults) &&
+        sortedColors(item.colors) === sortedColors(item.defaultColors),
     ) &&
     comparisonValue(data, "credentialDateCaptions") ===
       comparisonValue(baseline, "credentialDateCaptions");
@@ -815,6 +836,7 @@ export function LayoutFields({
                       document={entries.document}
                       resume={entries.resume}
                       value={data.entryLayouts}
+                      colors={data as CareerResume["layout"]}
                       captions={data.credentialDateCaptions === "on"}
                       onChange={(value) =>
                         changeLayout({ entryLayouts: value })

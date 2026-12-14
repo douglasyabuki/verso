@@ -1,5 +1,6 @@
 import bidiFactory from "bidi-js";
 
+import { coloredField, fieldColorCommand } from "@/lib/output/field-color";
 import { renderTemplate } from "@/lib/output/template";
 import { urlError } from "@/lib/url-validation";
 
@@ -267,7 +268,10 @@ export function buildResume(resume, facesFor, iconFace) {
       ? text(value)
       : value.url
         ? link({ url: value.url, label: value.text })
-        : text(value.text, { direction: value.direction ?? "auto" });
+        : coloredField(
+            value.color,
+            text(value.text, { direction: value.direction ?? "auto" }),
+          );
   const dot = ` ${text("·")} `;
   const rowTypography = (style) => {
     if (style === "secondary") return "";
@@ -312,7 +316,15 @@ export function buildResume(resume, facesFor, iconFace) {
       const segments = [];
       const url = field.url ? validLink(field.url) : undefined;
       const rawUrl = url && (!field.text || field.text === field.url);
-      const typography = rowTypography(field.style);
+      const style = rowTypography(field.style);
+      // A field color follows the style's own color so it overrides roleclr.
+      // Measures omit it: color has no width, and \color ends with
+      // \ignorespaces, which would drop a measured space segment.
+      const typography =
+        style +
+        (field.color === undefined || url
+          ? ""
+          : fieldColorCommand(field.color));
       const contents = text(field.text || field.url, {
         direction: rawUrl ? "ltr" : (field.direction ?? "auto"),
         breakUrl: rawUrl,
@@ -326,7 +338,7 @@ export function buildResume(resume, facesFor, iconFace) {
         else {
           const measure = segment.kind === "space" ? "Space" : "Measure";
           measures.push(
-            command`\VersoEntry${measure}{{${typography}${segment.body}}}`,
+            command`\VersoEntry${measure}{{${style}${segment.body}}}`,
           );
         }
       }
@@ -394,15 +406,21 @@ export function buildResume(resume, facesFor, iconFace) {
       if (entry.lead !== undefined || entry.notes) {
         // A spoken language: bold name, its level, then attached certificates.
         const lead = [
-          entry.lead && command`\textbf{${text(entry.lead)}}`,
+          entry.lead &&
+            command`\textbf{${coloredField(entry.leadColor, text(entry.lead))}}`,
           ...(entry.details ?? []).map(run),
         ].filter(Boolean);
         if (lead.length) body.push(command`\noindent ${lead.join(dot)}\par`);
         body.push(...(entry.notes ?? []).map(evidenceLine));
       } else {
-        if (entry.title) body.push(command`\subsection{${text(entry.title)}}`);
+        if (entry.title)
+          body.push(
+            command`\subsection{${coloredField(entry.titleColor, text(entry.title))}}`,
+          );
         if (entry.subtitle)
-          body.push(command`\subsubsection{${text(entry.subtitle)}}`);
+          body.push(
+            command`\subsubsection{${coloredField(entry.subtitleColor, text(entry.subtitle))}}`,
+          );
         if (entry.details?.length)
           body.push(command`\noindent ${entry.details.map(run).join(dot)}\par`);
       }

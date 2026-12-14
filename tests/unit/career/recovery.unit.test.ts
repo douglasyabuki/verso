@@ -54,6 +54,45 @@ it("recovers malformed colors for correction and omits case-only color diffs", (
   ).toMatchObject({ bodyColor: "#252525", linkColor: "#225EA8" });
 });
 
+it("omits field color diffs that differ only in letter case", () => {
+  const document = createCareerDocument();
+  const resume = createResume(document, "en-US");
+  const section = document.sections[0];
+  const layout = (hex: string) => ({
+    ...resume.layout,
+    entryLayouts: {
+      version: 1,
+      sections: [
+        {
+          sectionId: section.id,
+          rule: "standard",
+          defaults: "standard",
+          colors: { organization: hex },
+          defaultColors: { organization: hex },
+        },
+      ],
+      entries: [],
+      entryColors: [
+        { sectionId: section.id, entryId: "entry", colors: { title: hex } },
+      ],
+    },
+  });
+  const saved = {
+    ...draft("field-colors", `resume-layout/${resume.id}`),
+    baseline: layout("#1e3a5f"),
+    values: layout("#1E3A5F"),
+  };
+  expect(draftChanges(saved, { language: "en-US" })).toEqual([]);
+  expect(
+    draftChanges({ ...saved, values: layout("#115E59") }, { language: "en-US" })
+      .length,
+  ).toBeGreaterThan(0);
+  // Draft bytes are compared, never rewritten.
+  expect(saved.baseline.entryLayouts.sections[0].colors.organization).toBe(
+    "#1e3a5f",
+  );
+});
+
 function draft(
   draftId: string,
   scope: string,

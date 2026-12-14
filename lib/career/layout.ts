@@ -1,3 +1,7 @@
+import {
+  canonicalEntryLayoutColors,
+  canonicalFieldColors,
+} from "@/lib/career/entry-layout";
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
 import { canonicalPdfColors } from "@/lib/output/colors";
 import { settingsSchema } from "@/lib/output/schema";
@@ -37,6 +41,61 @@ export function templateSettings(
   );
 }
 
+/** Copy an untrusted record's list items with one property replaced.
+ * @param list Untrusted array, or any other value.
+ * @param key Property to transform in each record item.
+ * @param change Transformation for that property's value.
+ * @returns {unknown} A copied array with changed record items, or the original value when it is not an array.
+ * @example mapItemProperty(rules, "colors", canonicalFieldColors)
+ */
+function mapItemProperty(
+  list: unknown,
+  key: string,
+  change: (value: unknown) => unknown,
+): unknown {
+  if (!Array.isArray(list)) return list;
+  return list.map((item) =>
+    item &&
+    typeof item === "object" &&
+    !Array.isArray(item) &&
+    Object.hasOwn(item, key)
+      ? { ...item, [key]: change((item as Record<string, unknown>)[key]) }
+      : item,
+  );
+}
+
+/** Canonicalize the field colors of reusable entry rules without parsing them.
+ * @param value Untrusted reusable rules record.
+ * @returns {unknown} A comparison copy with uppercase hex in each rule's colors, or the original value when it is not a record.
+ * @example copyEntryRuleColors(layout.entryRules)
+ */
+function copyEntryRuleColors(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  return Object.hasOwn(record, "rules")
+    ? {
+        ...record,
+        rules: mapItemProperty(record.rules, "colors", canonicalFieldColors),
+      }
+    : value;
+}
+
+/** Canonicalize one flat appearance record's PDF and field colors.
+ * @param record Untrusted appearance or frozen defaults.
+ * @returns {Record<string, unknown>} A comparison copy with uppercase hex in roles, entry layouts, and reusable rules.
+ * @example copyAppearanceColors(layout.defaults)
+ */
+function copyAppearanceColors(
+  record: Record<string, unknown>,
+): Record<string, unknown> {
+  const copy = canonicalPdfColors(record);
+  if (Object.hasOwn(copy, "entryLayouts"))
+    copy.entryLayouts = canonicalEntryLayoutColors(copy.entryLayouts);
+  if (Object.hasOwn(copy, "entryRules"))
+    copy.entryRules = copyEntryRuleColors(copy.entryRules);
+  return copy;
+}
+
 /** Canonicalize colors at an appearance path without parsing a draft.
  * @param value Scope values or the next object along the path.
  * @param path Properties leading to the appearance record.
@@ -51,10 +110,10 @@ function copyLayoutColors(value: unknown, path: readonly string[]): unknown {
     return Object.hasOwn(record, key)
       ? { ...record, [key]: copyLayoutColors(record[key], rest) }
       : value;
-  const copy = canonicalPdfColors(record);
+  const copy = copyAppearanceColors(record);
   const defaults = record.defaults;
   if (defaults && typeof defaults === "object" && !Array.isArray(defaults))
-    copy.defaults = canonicalPdfColors(defaults as Record<string, unknown>);
+    copy.defaults = copyAppearanceColors(defaults as Record<string, unknown>);
   return copy;
 }
 
@@ -67,7 +126,33 @@ function copyLayoutColors(value: unknown, path: readonly string[]): unknown {
 export function layoutScopeComparison(scope: string, values: unknown): unknown {
   const [kind] = scope.split("/", 1);
   const path = scopeLayoutPaths.get(kind);
-  return path ? copyLayoutColors(values, path) : values;
+  if (!path) return values;
+  const copy = copyLayoutColors(values, path);
+  if (
+    kind !== "starter" ||
+    !copy ||
+    typeof copy !== "object" ||
+    Array.isArray(copy) ||
+    !Object.hasOwn(copy, "sections")
+  )
+    return copy;
+  // Starter rows carry their own reusable arrangement and its field colors.
+  const record = copy as Record<string, unknown>;
+  return {
+    ...record,
+    sections: mapItemProperty(
+      record.sections,
+      "entryRule",
+      (entryRule) =>
+        (
+          mapItemProperty(
+            [entryRule],
+            "colors",
+            canonicalFieldColors,
+          ) as unknown[]
+        )[0],
+    ),
+  };
 }
 
 /** Group emitted nonempty contacts using portable positional row sizes.
@@ -103,7 +188,7 @@ export function contactRows<T>(
 /** Copy only renderable appearance, excluding resume reset metadata.
  * @param layout Valid stored appearance or resume layout.
  * @param sections Career sections to name when capturing reusable rules.
- * @returns Validated reusable appearance without entry overrides or reset metadata.
+ * @returns Validated reusable appearance with section arrangements and field colors, without entry overrides or reset metadata.
  * @example layoutAppearance(resume.layout)
  */
 export function layoutAppearance(
@@ -117,10 +202,18 @@ export function layoutAppearance(
   } = layout as CareerResume["layout"];
   void _defaults;
   const rules = (entryLayouts?.sections ?? []).flatMap(
-    ({ sectionId, rule }) => {
+    ({ sectionId, rule, colors }) => {
       const section = sections.find(({ id }) => id === sectionId);
-      return section && rule !== "standard"
-        ? [{ kind: section.kind, label: section.name || section.kind, rule }]
+      // A Standard rule is still reusable when the section colors its fields.
+      return section && (rule !== "standard" || colors)
+        ? [
+            {
+              kind: section.kind,
+              label: section.name || section.kind,
+              rule,
+              ...(colors && { colors: { ...colors } }),
+            },
+          ]
         : [];
     },
   );
@@ -146,6 +239,12 @@ function withResolvedOptions({
   // Re-append so key order is stable whether the options were stored or omitted.
   return {
     ...canonicalPdfColors(layout),
+    // Reusable appearance may carry entry rules with field colors.
+    ...(Object.hasOwn(layout, "entryRules") && {
+      entryRules: copyEntryRuleColors(
+        (layout as Record<string, unknown>).entryRules,
+      ),
+    }),
     contactAlignment: contactAlignment ?? "match-name",
     contactItemGap: contactItemGap ?? "template-default",
     contactLocation: contactLocation ?? "separate",
@@ -228,7 +327,7 @@ export function unboundEntryRules(
  * @param sections Sections available when binding rules.
  * @param current Resume layout supplying independent entry overrides.
  * @param mapping Reviewed destinations in rule order, defaulting to unique matches.
- * @returns Independent appearance and bound defaults with entry overrides retained.
+ * @returns Independent appearance and bound defaults (rules and field colors) with entry arrangements and entry colors retained.
  * @example layoutFromPreset(preset.layout)
  */
 export function layoutFromPreset(
@@ -257,14 +356,27 @@ export function layoutFromPreset(
       sectionId,
       rule: source.rule,
       defaults: structuredClone(source.rule),
+      ...(source.colors && {
+        colors: source.colors,
+        defaultColors: structuredClone(source.colors),
+      }),
     });
   }
+  // Entry arrangements and entry colors are resume-local and survive a load.
   const entries = structuredClone(current?.entryLayouts?.entries ?? []);
+  const entryColors = structuredClone(current?.entryLayouts?.entryColors);
   return {
     ...appearance,
     defaults: structuredClone(appearance),
-    ...(bound.length || entries.length
-      ? { entryLayouts: { version: 1, sections: bound, entries } }
+    ...(bound.length || entries.length || entryColors?.length
+      ? {
+          entryLayouts: {
+            version: 1,
+            sections: bound,
+            entries,
+            ...(entryColors?.length && { entryColors }),
+          },
+        }
       : {}),
   };
 }
@@ -293,12 +405,12 @@ export function sameLayout(left: unknown, right: unknown): boolean {
     JSON.stringify({
       ...withResolvedOptions(layoutAppearance(a.data)),
       defaults: withResolvedOptions(layoutDefaults(a.data)),
-      entryLayouts: a.data.entryLayouts,
+      entryLayouts: canonicalEntryLayoutColors(a.data.entryLayouts),
     }) ===
     JSON.stringify({
       ...withResolvedOptions(layoutAppearance(b.data)),
       defaults: withResolvedOptions(layoutDefaults(b.data)),
-      entryLayouts: b.data.entryLayouts,
+      entryLayouts: canonicalEntryLayoutColors(b.data.entryLayouts),
     })
   );
 }

@@ -40,14 +40,21 @@ export function captureStarter(
         resume.layout.entryLayouts,
         section.id,
       );
+      const colors = resume.layout.entryLayouts?.sections.find(
+        (item) => item.sectionId === section.id,
+      )?.colors;
       return {
         id: crypto.randomUUID(),
         kind: section.kind,
         icon: section.icon,
         label: section.name || section.kind,
         hidden: selection.hidden ?? false,
-        ...(entryRule !== "standard" && {
-          entryRule: { version: 1, rule: structuredClone(entryRule) },
+        ...((entryRule !== "standard" || colors) && {
+          entryRule: {
+            version: 1,
+            rule: structuredClone(entryRule),
+            ...(colors && { colors: { ...colors } }),
+          },
         }),
         visibleFields: selection.fieldDefaults
           ? [...selection.fieldDefaults]
@@ -137,17 +144,22 @@ export function prepareStarterResume(
   const allSections = [...document.sections, ...sections];
   resume.layout = layoutFromPreset(starter.layout, allSections);
   const rules = starter.sections.flatMap(({ entryRule }, index) =>
-    entryRule && entryRule.rule !== "standard"
+    entryRule && (entryRule.rule !== "standard" || entryRule.colors)
       ? [
           {
             sectionId: resume.selection[index].sectionId,
             rule: structuredClone(entryRule.rule),
             defaults: structuredClone(entryRule.rule),
+            ...(entryRule.colors && {
+              colors: { ...entryRule.colors },
+              defaultColors: { ...entryRule.colors },
+            }),
           },
         ]
       : [],
   );
   if (rules.length) {
+    const entryColors = resume.layout.entryLayouts?.entryColors;
     resume.layout.entryLayouts = {
       version: 1,
       sections: [
@@ -158,6 +170,7 @@ export function prepareStarterResume(
         ...rules,
       ],
       entries: [],
+      ...(entryColors && { entryColors }),
     };
   }
   resume.createdSectionIds = sections.map((section) => section.id);

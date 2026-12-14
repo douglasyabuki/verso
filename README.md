@@ -58,9 +58,12 @@ resumes, customize each resume, and generate PDFs in the browser.
   blocks with their handles or Move up and Move down. Fields that are not on a
   line print on their own lines after yours. **Preview with** chooses the entry
   shown, and **Arrange this entry separately** gives that entry its own lines.
-  **Reset group** restores each section's arrangement from creation or the last
-  loaded preset. Presets, starters, and blank-resume defaults carry section
-  arrangements. Loading binds each one to the section with the same name, or to
+  A chip's **Color** colors that field for every entry in the section or only
+  for the previewed entry, in Standard or any arrangement, and the color stays
+  with the field when you move or restyle it. Links keep Link color.
+  **Reset group** restores each section's arrangement and field colors from
+  creation or the last loaded preset and clears entry colors. Presets, starters,
+  and blank-resume defaults carry section arrangements and field colors. Loading binds each one to the section with the same name, or to
   the only section of its kind, and names any that no section receives.
 - Career details supports optional localized **Field of study** (Education) and
   **Technologies** (Projects). Choose the fields to print in **Content & order**

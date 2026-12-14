@@ -1,3 +1,4 @@
+import type { EntryStyle } from "@/lib/career/entry-layout";
 import {
   type HexColor,
   isHexColor,
@@ -67,6 +68,42 @@ export function templateDimensionExplanation(key: string): string | undefined {
   return explanations[key];
 }
 
+/** Name and swatch an explicit color without resolving any inheritance.
+ * @param value An untrusted preset token or hex literal.
+ * @returns {{label: string, hex?: HexColor}} The preset name, Link blue or Medium gray for those print swatches, otherwise uppercase hex; "Automatic" with no swatch for template-default, or "Invalid color" with no swatch.
+ * @example explicitColorDisplay("dark-teal") // { label: "Dark teal", hex: "#115E59" }
+ */
+export function explicitColorDisplay(value: unknown): {
+  label: string;
+  hex?: HexColor;
+} {
+  const hex = pdfColorHex(value);
+  if (hex === undefined) return { label: "Invalid color" };
+  if (hex === null) return { label: "Automatic" };
+  const label = !isHexColor(value)
+    ? pdfColorPresets[value as keyof typeof pdfColorPresets].label
+    : hex === printSwatchColors.linkBlue
+      ? "Link blue"
+      : hex === printSwatchColors.mediumGray
+        ? "Medium gray"
+        : hex;
+  return { label, hex };
+}
+
+/** Resolve the color an entry field takes from its style when it has no override.
+ * @param layout Appearance supplying the body and secondary colors.
+ * @param style The field's line style; Subtitle uses Secondary text color.
+ * @returns {{role: PdfColorRole, label: string, hex?: HexColor}} The PDF color role the style follows and that role's resolved label and swatch.
+ * @example entryStyleColor(resume.layout, "subtitle").role // "secondaryColor"
+ */
+export function entryStyleColor(
+  layout: ColorSettings,
+  style: EntryStyle,
+): { role: PdfColorRole; label: string; hex?: HexColor } {
+  const role = style === "subtitle" ? "secondaryColor" : "bodyColor";
+  return { role, ...resolvedLayoutColor(layout, role) };
+}
+
 /** Resolve a PDF color role using the pinned template's aliases and explicit colors.
  * @param layout Appearance supplying role and dependent colors.
  * @param key Color role to display.
@@ -80,17 +117,7 @@ export function resolvedLayoutColor(
   value = layout[key],
 ): { label: string; hex?: HexColor } {
   const hex = pdfColorHex(value);
-  if (hex === undefined) return { label: "Invalid color" };
-  if (hex) {
-    const label = !isHexColor(value)
-      ? pdfColorPresets[value].label
-      : hex === printSwatchColors.linkBlue
-        ? "Link blue"
-        : hex === printSwatchColors.mediumGray
-          ? "Medium gray"
-          : hex;
-    return { label, hex };
-  }
+  if (hex !== null) return explicitColorDisplay(value);
   if (key === "headingColor")
     // Pinned dvipsnam.def: Sepia CMYK 0, .83, 1, .70; xcolor RGB conversion.
     return { label: "Sepia", hex: "#4D0000" };

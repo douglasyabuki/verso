@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { type HexColor, isHexColor } from "@/lib/output/colors";
 import { BUILTIN_FIELDS, SECTION_KINDS } from "@/types-and-constants/career";
 
 const identity = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);
@@ -28,6 +29,24 @@ export const entryRuleSchema = z.union([
   z.literal("standard"),
   z.array(z.discriminatedUnion("type", [lineSchema, blockSchema])).max(60),
 ]);
+/** Dark text presets a field may use; an absent key inherits its style color. */
+export const FIELD_COLOR_TOKENS = [
+  "black",
+  "dark-gray",
+  "dark-navy",
+  "dark-teal",
+  "dark-burgundy",
+] as const;
+export const fieldColorSchema = z.union(
+  [z.enum(FIELD_COLOR_TOKENS), z.custom<HexColor>(isHexColor)],
+  { error: "Choose a dark preset or enter # followed by six hex digits." },
+);
+export const fieldColorsSchema = z
+  .record(key, fieldColorSchema)
+  .refine(
+    (colors) => Object.keys(colors).length <= 30,
+    "Color at most 30 fields.",
+  );
 export const reusableEntryRulesSchema = z
   .strictObject({
     version: z.literal(1),
@@ -37,18 +56,26 @@ export const reusableEntryRulesSchema = z
           kind: z.enum(SECTION_KINDS),
           label: z.string().max(500),
           rule: entryRuleSchema,
+          colors: fieldColorsSchema.optional(),
         }),
       )
       .max(100),
   })
   .superRefine(({ rules }, ctx) => {
-    for (const [index, { kind, rule }] of rules.entries()) {
+    for (const [index, { kind, rule, colors }] of rules.entries()) {
       const error = entryRuleError(kind, rule);
       if (error)
         ctx.addIssue({
           code: "custom",
           path: ["rules", index],
           message: error,
+        });
+      const colorError = fieldColorsError(kind, colors);
+      if (colorError)
+        ctx.addIssue({
+          code: "custom",
+          path: ["rules", index, "colors"],
+          message: colorError,
         });
     }
   });
@@ -61,6 +88,8 @@ export const entryLayoutsSchema = z.strictObject({
         sectionId: identity,
         rule: entryRuleSchema,
         defaults: entryRuleSchema,
+        colors: fieldColorsSchema.optional(),
+        defaultColors: fieldColorsSchema.optional(),
       }),
     )
     .max(100),
@@ -73,6 +102,16 @@ export const entryLayoutsSchema = z.strictObject({
       }),
     )
     .max(2000),
+  entryColors: z
+    .array(
+      z.strictObject({
+        sectionId: identity,
+        entryId: identity,
+        colors: fieldColorsSchema,
+      }),
+    )
+    .max(2000)
+    .optional(),
 });
 
 type Kind = (typeof SECTION_KINDS)[number];
@@ -89,6 +128,10 @@ export type EntryPlacement = z.infer<typeof placementSchema>;
 export type EntryStyle = EntryPlacement["style"];
 export type EntrySide = "start" | "end";
 export type EntryLayouts = z.infer<typeof entryLayoutsSchema>;
+export type FieldColor = z.infer<typeof fieldColorSchema>;
+export type FieldColors = z.infer<typeof fieldColorsSchema>;
+/** Where a field color is stored: every entry of a section, or one entry. */
+export type FieldColorScope = { sectionId: string; entryId?: string };
 /** Where a moved field goes: a position on a line, a new line, or off every line. */
 export type EntryFieldTarget =
   | { type: "line"; lineId: string; side: EntrySide; index?: number }
@@ -223,19 +266,41 @@ export function checkEntryLayouts(
       const error = entryRuleError(section.kind, rule);
       if (error) issue(error);
     }
+    if ("defaults" in item)
+      for (const colors of [item.colors, item.defaultColors]) {
+        const error = fieldColorsError(section.kind, colors);
+        if (error) issue(error);
+      }
+  }
+  const colored = new Set<string>();
+  for (const item of layouts.entryColors ?? []) {
+    const section = byId.get(item.sectionId);
+    if (
+      !section ||
+      !section.entries.some(({ id }) => id === item.entryId) ||
+      colored.has(item.entryId)
+    ) {
+      issue(
+        "Entry colors must reference distinct entries in their owning section.",
+      );
+      continue;
+    }
+    colored.add(item.entryId);
+    const error = fieldColorsError(section.kind, item.colors);
+    if (error) issue(error);
   }
 }
 
 /** Strip lines with no placements before preview or commit.
  * @param layouts Parsed and ownership-checked resume-local layouts.
- * @returns Independent extension with empty lines removed.
+ * @returns Extension with empty lines removed; field colors are kept as stored.
  * @example normalizeEntryLayouts(resume.layout.entryLayouts)
  */
 export function normalizeEntryLayouts(layouts: EntryLayouts): EntryLayouts {
   const clean = (rule: EntryRule) =>
     rule === "standard" ? rule : rule.filter((item) => itemKeys(item).length);
   return {
-    version: 1,
+    ...layouts,
     sections: layouts.sections.map((item) => ({
       ...item,
       rule: clean(item.rule),
@@ -267,6 +332,215 @@ export function effectiveEntryRule(
     layouts?.sections.find((item) => item.sectionId === sectionId)?.rule ??
     "standard"
   );
+}
+
+/** List semantic keys a field color can apply to.
+ * Clickable website text stays under Link color, so `url` is excluded.
+ * @param kind Career section kind.
+ * @returns Field keys in catalog order, with the date range as one key.
+ * @example colorableFieldKeys("projects").includes("url") // false
+ */
+export function colorableFieldKeys(kind: Kind): string[] {
+  return entryFieldKeys(kind).filter((fieldKey) => fieldKey !== "url");
+}
+
+/** Validate a field color map against its section catalog.
+ * @param kind Owning section kind.
+ * @param colors Parsed color map, if stored.
+ * @returns The first unsupported key as a message, or undefined when every key can be colored.
+ * @example fieldColorsError("experience", { url: "black" }) // "Links use Link color..."
+ */
+export function fieldColorsError(
+  kind: Kind,
+  colors: FieldColors | undefined,
+): string | undefined {
+  if (!colors) return;
+  const supported = new Set(colorableFieldKeys(kind));
+  for (const fieldKey of Object.keys(colors)) {
+    if (fieldKey === "url")
+      return "Links use Link color in Layout › Colors; a field color can't apply to url.";
+    if (!supported.has(fieldKey))
+      return `This section can't color ${fieldKey}.`;
+  }
+}
+
+/** Read the color stored at exactly one scope, without inheriting.
+ * @param layouts Resume-local extension, if stored.
+ * @param scope Section, or one entry of it.
+ * @param fieldKey Semantic field key.
+ * @returns {FieldColor | undefined} The stored token or hex, or undefined when the scope has no override.
+ * @example scopeFieldColor(layouts, { sectionId: "work" }, "organization") // "dark-navy"
+ */
+export function scopeFieldColor(
+  layouts: EntryLayouts | undefined,
+  scope: FieldColorScope,
+  fieldKey: string,
+): FieldColor | undefined {
+  const colors = scope.entryId
+    ? layouts?.entryColors?.find(
+        (item) =>
+          item.sectionId === scope.sectionId && item.entryId === scope.entryId,
+      )?.colors
+    : layouts?.sections.find((item) => item.sectionId === scope.sectionId)
+        ?.colors;
+  return colors && Object.hasOwn(colors, fieldKey)
+    ? colors[fieldKey]
+    : undefined;
+}
+
+/** Resolve the color a field prints with: the entry's own, then its section's.
+ * @param layouts Resume-local extension, if stored.
+ * @param sectionId Owning career section.
+ * @param entryId Entry being printed, if any.
+ * @param fieldKey Semantic field key.
+ * @returns {{value: FieldColor, source: "entry" | "section"} | undefined} The override and where it is stored, or undefined when the field uses its style color.
+ * @example effectiveFieldColor(layouts, "work", "acme", "organization")?.source
+ */
+export function effectiveFieldColor(
+  layouts: EntryLayouts | undefined,
+  sectionId: string,
+  entryId: string | undefined,
+  fieldKey: string,
+): { value: FieldColor; source: "entry" | "section" } | undefined {
+  const own = entryId
+    ? scopeFieldColor(layouts, { sectionId, entryId }, fieldKey)
+    : undefined;
+  if (own) return { value: own, source: "entry" };
+  const shared = scopeFieldColor(layouts, { sectionId }, fieldKey);
+  if (shared) return { value: shared, source: "section" };
+}
+
+/** Set or clear one field color, pruning records that become empty.
+ * A section item is removed only when its rule and defaults are both Standard
+ * and it holds no colors or frozen default colors.
+ * @param layouts Current resume-local extension, if stored.
+ * @param scope Section, or one entry of it.
+ * @param fieldKey Semantic field key.
+ * @param value Token or hex to store, or undefined to inherit again.
+ * @returns {EntryLayouts | undefined} An independent next extension, or undefined when nothing remains to store.
+ * @example setFieldColor(undefined, { sectionId: "work" }, "location", "dark-teal")
+ */
+export function setFieldColor(
+  layouts: EntryLayouts | undefined,
+  scope: FieldColorScope,
+  fieldKey: string,
+  value: FieldColor | undefined,
+): EntryLayouts | undefined {
+  const next: EntryLayouts = layouts
+    ? structuredClone(layouts)
+    : { version: 1, sections: [], entries: [] };
+  const update = (colors: FieldColors | undefined) => {
+    const result = { ...colors };
+    if (value) result[fieldKey] = value;
+    else delete result[fieldKey];
+    return Object.keys(result).length ? result : undefined;
+  };
+  if (scope.entryId) {
+    const list = next.entryColors ?? [];
+    const index = list.findIndex(
+      (item) =>
+        item.sectionId === scope.sectionId && item.entryId === scope.entryId,
+    );
+    const colors = update(list[index]?.colors);
+    if (index >= 0) {
+      if (colors) list[index] = { ...list[index], colors };
+      else list.splice(index, 1);
+    } else if (colors)
+      list.push({
+        sectionId: scope.sectionId,
+        entryId: scope.entryId,
+        colors,
+      });
+    if (list.length) next.entryColors = list;
+    else delete next.entryColors;
+  } else {
+    const index = next.sections.findIndex(
+      (item) => item.sectionId === scope.sectionId,
+    );
+    const item = next.sections[index] ?? {
+      sectionId: scope.sectionId,
+      rule: "standard" as const,
+      defaults: "standard" as const,
+    };
+    const colors = update(item.colors);
+    const changed = { ...item };
+    if (colors) changed.colors = colors;
+    else delete changed.colors;
+    const empty =
+      changed.rule === "standard" &&
+      changed.defaults === "standard" &&
+      !changed.colors &&
+      !changed.defaultColors;
+    if (index >= 0) {
+      if (empty) next.sections.splice(index, 1);
+      else next.sections[index] = changed;
+    } else if (!empty) next.sections.push(changed);
+  }
+  return next.sections.length || next.entries.length || next.entryColors
+    ? next
+    : undefined;
+}
+
+/** Report whether any section or entry uses an arrangement other than Standard.
+ * Field colors alone do not count, so Standard output keeps its empty sections.
+ * @param layouts Resume-local extension, if stored.
+ * @returns {boolean} True when a section rule or frozen default is custom, or any entry is arranged separately; otherwise false.
+ * @example hasEntryArrangements({ version: 1, sections: [], entries: [] }) // false
+ */
+export function hasEntryArrangements(
+  layouts: EntryLayouts | undefined,
+): boolean {
+  return (
+    !!layouts &&
+    (layouts.entries.length > 0 ||
+      layouts.sections.some(
+        (item) => item.rule !== "standard" || item.defaults !== "standard",
+      ))
+  );
+}
+
+/** Copy an untrusted color map with uppercase hex for comparison.
+ * @param colors A parsed or draft color map.
+ * @returns {unknown} A copy with valid hex uppercased, or the original value when it is not a record.
+ * @example canonicalFieldColors({ title: "#1e3a5f" }) // { title: "#1E3A5F" }
+ */
+export function canonicalFieldColors(colors: unknown): unknown {
+  if (!colors || typeof colors !== "object" || Array.isArray(colors))
+    return colors;
+  return Object.fromEntries(
+    Object.entries(colors).map(([fieldKey, value]) => [
+      fieldKey,
+      isHexColor(value) ? value.toUpperCase() : value,
+    ]),
+  );
+}
+
+/** Copy entry layouts with uppercase hex in every field color map, for comparison only.
+ * @param layouts A parsed extension or an untrusted draft value.
+ * @returns {T} A copy whose section, default, and entry colors use uppercase hex; other values, including malformed input, are returned unchanged.
+ * @example canonicalEntryLayoutColors(draft.entryLayouts)
+ */
+export function canonicalEntryLayoutColors<T>(layouts: T): T {
+  if (!layouts || typeof layouts !== "object" || Array.isArray(layouts))
+    return layouts;
+  const record = { ...(layouts as Record<string, unknown>) };
+  const mapItems = (list: unknown, keys: readonly string[]) =>
+    Array.isArray(list)
+      ? list.map((item) => {
+          if (!item || typeof item !== "object" || Array.isArray(item))
+            return item;
+          const copy = { ...(item as Record<string, unknown>) };
+          for (const name of keys)
+            if (Object.hasOwn(copy, name))
+              copy[name] = canonicalFieldColors(copy[name]);
+          return copy;
+        })
+      : list;
+  if (Object.hasOwn(record, "sections"))
+    record.sections = mapItems(record.sections, ["colors", "defaultColors"]);
+  if (Object.hasOwn(record, "entryColors"))
+    record.entryColors = mapItems(record.entryColors, ["colors"]);
+  return record as T;
 }
 
 /** Compare arrangements by content, ignoring line identities.

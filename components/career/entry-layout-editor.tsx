@@ -19,8 +19,10 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import { ColorChoicePopover } from "@/components/career/layout-color-picker";
 import { OrderButtons } from "@/components/editor/order-buttons";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -55,7 +57,10 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { credentialCaptions } from "@/lib/career/credential-captions";
 import {
+  colorableFieldKeys,
+  defaultEntryStyle,
   effectiveEntryRule,
+  effectiveFieldColor,
   emptyLine,
   entryArrangements,
   type EntryBlock,
@@ -70,17 +75,32 @@ import {
   entryRuleError,
   type EntrySide,
   type EntryStyle,
+  FIELD_COLOR_TOKENS,
+  type FieldColor,
   findPlacement,
   itemKeys,
   moveEntryField,
   moveEntryItem,
   sameEntryRule,
+  scopeFieldColor,
+  setFieldColor,
 } from "@/lib/career/entry-layout";
+import {
+  contrastAgainstWhite,
+  entryStyleColor,
+  explicitColorDisplay,
+} from "@/lib/career/layout-display";
 import { sameDestination } from "@/lib/career/link-icons";
 import { pageDirection } from "@/lib/career/output-text";
 import { effectiveResume, resolveResumeWording } from "@/lib/career/resumes";
 import { entryPlacementLabel } from "@/lib/career/terminology";
 import { wordingText } from "@/lib/career/wording";
+import {
+  canonicalPdfColor,
+  type HexColor,
+  isHexColor,
+  type PdfColorRole,
+} from "@/lib/output/colors";
 import type {
   CareerDocument,
   CareerEntry,
@@ -88,8 +108,22 @@ import type {
   CareerSection,
 } from "@/types-and-constants/career";
 import { CREDENTIAL_CAPTIONS } from "@/types-and-constants/career";
+import { templateSettingLabels } from "@/types-and-constants/output";
 
 type Values = Record<string, string>;
+/** One field's color at both scopes, for its chip and color control. */
+type ChipColor = {
+  sectionName: string;
+  /** The previewed entry's name; undefined offers section scope only. */
+  entryName?: string;
+  section?: FieldColor;
+  entry?: FieldColor;
+  /** What the previewed entry prints, when it is not the style color. */
+  effective?: { value: FieldColor; source: "entry" | "section" };
+  style: { role: PdfColorRole; label: string; hex?: HexColor };
+  onSet: (scope: "section" | "entry", value: FieldColor | undefined) => void;
+};
+type ColorOf = (fieldKey: string, style: EntryStyle) => ChipColor | undefined;
 
 const styleNames: Record<EntryStyle, string> = {
   title: "Title",
@@ -248,14 +282,15 @@ type Drop =
   { type: "field"; target: EntryFieldTarget } | { type: "item"; index: number };
 
 /** Edit how entries in one section print, as lines with two sides.
- * @param props Draft entry arrangements, their owners, and the draft caption setting.
- * @returns Section and preview pickers, Standard and suggested arrangements, and the line canvas.
- * @example <EntryArrangementFields document={document} resume={resume} value={draft.entryLayouts} onChange={set} captions={false} />
+ * @param props Draft entry arrangements, their owners, the draft caption setting, and the draft PDF colors that fields inherit.
+ * @returns Section and preview pickers, Standard and suggested arrangements, and the line canvas with per-field colors.
+ * @example <EntryArrangementFields document={document} resume={resume} value={draft.entryLayouts} colors={draft} onChange={set} captions={false} />
  */
 export function EntryArrangementFields({
   document,
   resume,
   value,
+  colors,
   captions,
   onChange,
   onDraggingChange,
@@ -263,6 +298,7 @@ export function EntryArrangementFields({
   document: CareerDocument;
   resume: CareerResume;
   value: unknown;
+  colors: Pick<CareerResume["layout"], PdfColorRole>;
   captions: boolean;
   onChange: (value: EntryLayouts | undefined) => void;
   onDraggingChange?: (dragging: boolean) => void;
@@ -359,7 +395,11 @@ export function EntryArrangementFields({
       : (choices.find((choice) => sameEntryRule(choice.rule, candidate))
           ?.label ?? "Custom");
   const emit = (next: EntryLayouts) =>
-    onChange(next.sections.length || next.entries.length ? next : undefined);
+    onChange(
+      next.sections.length || next.entries.length || next.entryColors?.length
+        ? next
+        : undefined,
+    );
   const write = (next: EntryRule) => {
     if (separate && preview) {
       emit({
@@ -373,11 +413,20 @@ export function EntryArrangementFields({
       return;
     }
     const defaults = sectionItem?.defaults ?? "standard";
-    const updated = { sectionId: section.id, rule: next, defaults };
+    // Field colors share the section item and survive arrangement changes.
+    const updated = {
+      ...sectionItem,
+      sectionId: section.id,
+      rule: next,
+      defaults,
+    };
     emit({
       ...layouts,
       sections:
-        next === "standard" && defaults === "standard"
+        next === "standard" &&
+        defaults === "standard" &&
+        !sectionItem?.colors &&
+        !sectionItem?.defaultColors
           ? layouts.sections.filter((item) => item !== sectionItem)
           : sectionItem
             ? layouts.sections.map((item) =>
@@ -404,7 +453,64 @@ export function EntryArrangementFields({
       )
         ? " · Arranged separately"
         : ""
+    }${
+      layouts.entryColors?.some(
+        (item) => item.sectionId === section.id && item.entryId === entry.id,
+      )
+        ? " · Custom colors"
+        : ""
     }`;
+  const colorable = new Set(colorableFieldKeys(section.kind));
+  const colorOf: ColorOf = (fieldKey, style) =>
+    colorable.has(fieldKey)
+      ? {
+          sectionName: section.name || section.kind,
+          entryName: preview ? preview.name || "this entry" : undefined,
+          section: scopeFieldColor(
+            layouts,
+            { sectionId: section.id },
+            fieldKey,
+          ),
+          entry: preview
+            ? scopeFieldColor(
+                layouts,
+                { sectionId: section.id, entryId: preview.id },
+                fieldKey,
+              )
+            : undefined,
+          effective: effectiveFieldColor(
+            layouts,
+            section.id,
+            preview?.id,
+            fieldKey,
+          ),
+          style: entryStyleColor(colors, style),
+          onSet: (scope, next) =>
+            onChange(
+              setFieldColor(
+                layouts,
+                scope === "entry" && preview
+                  ? { sectionId: section.id, entryId: preview.id }
+                  : { sectionId: section.id },
+                fieldKey,
+                next,
+              ),
+            ),
+        }
+      : undefined;
+  // Fields with an override keep a chip even when they are off every line.
+  const colored = new Set(
+    [...colorable].filter(
+      (fieldKey) =>
+        scopeFieldColor(layouts, { sectionId: section.id }, fieldKey) ||
+        (preview &&
+          scopeFieldColor(
+            layouts,
+            { sectionId: section.id, entryId: preview.id },
+            fieldKey,
+          )),
+    ),
+  );
   return (
     <FieldGroup className="gap-5">
       <div className="grid min-w-0 gap-4 @lg:grid-cols-2">
@@ -518,6 +624,8 @@ export function EntryArrangementFields({
         items={items}
         values={values}
         selectedFields={selectedFields}
+        colored={colored}
+        colorOf={colorOf}
         rtl={rtl}
         sideName={sideName}
         label={label}
@@ -657,6 +765,8 @@ function LineCanvas({
   items,
   values,
   selectedFields,
+  colored,
+  colorOf,
   rtl,
   sideName,
   label,
@@ -667,6 +777,8 @@ function LineCanvas({
   items: EntryItem[];
   values: Values;
   selectedFields: Set<string>;
+  colored: Set<string>;
+  colorOf: ColorOf;
   rtl: boolean;
   sideName: (side: EntrySide) => "left" | "right";
   label: (key: string) => string;
@@ -689,7 +801,9 @@ function LineCanvas({
   const lineNumber = (lineId: string) =>
     lines.findIndex((line) => line.id === lineId) + 1;
   const placed = new Set(items.flatMap(itemKeys));
-  const tray = [...selectedFields].filter((key) => !placed.has(key));
+  const tray = entryFieldKeys(kind).filter(
+    (key) => (selectedFields.has(key) || colored.has(key)) && !placed.has(key),
+  );
   const missingBlocks = entryBlocks(kind).filter(
     (block) => !placed.has(block) && values[block],
   );
@@ -735,6 +849,7 @@ function LineCanvas({
       lines={lines}
       value={values[fieldKey]}
       selected={selectedFields.has(fieldKey)}
+      colorOf={colorOf}
       label={label}
       sideName={sideName}
       lineNumber={lineNumber}
@@ -1118,6 +1233,7 @@ function PlacementChip({
   lines,
   value,
   selected,
+  colorOf,
   label,
   sideName,
   lineNumber,
@@ -1129,6 +1245,7 @@ function PlacementChip({
   lines: EntryLine[];
   value: string | undefined;
   selected: boolean;
+  colorOf: ColorOf;
   label: (key: string) => string;
   sideName: (side: EntrySide) => "left" | "right";
   lineNumber: (lineId: string) => number;
@@ -1136,9 +1253,17 @@ function PlacementChip({
   onStyle: (style: EntryStyle) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [scope, setScope] = useState<"section" | "entry">("section");
   const name = label(fieldKey);
   const at = findPlacement(items, fieldKey);
   const style = at?.slot.style;
+  const color = colorOf(fieldKey, style ?? defaultEntryStyle(fieldKey));
+  const marker = color?.effective && {
+    ...explicitColorDisplay(color.effective.value),
+    source:
+      color.effective.source === "entry" ? "Entry color" : "Section color",
+  };
+  const dormant = !selected && !at && !!(color?.section || color?.entry);
   const act = (target: EntryFieldTarget) => {
     setOpen(false);
     onMove(target);
@@ -1202,13 +1327,20 @@ function PlacementChip({
           )}
         >
           {handle}
-          <Popover open={open} onOpenChange={setOpen}>
+          <Popover
+            open={open}
+            onOpenChange={(next) => {
+              // Each opening starts with the section scope.
+              if (next) setScope("section");
+              setOpen(next);
+            }}
+          >
             <PopoverTrigger
               render={
                 <button
                   type="button"
                   data-entry-focus={`chip/${fieldKey}`}
-                  aria-label={`${name}: ${value || "empty"}${style ? `, ${styleNames[style]}` : ""}${selected ? "" : ", not selected"}`}
+                  aria-label={`${name}: ${value || "empty"}${style ? `, ${styleNames[style]}` : ""}${marker ? `, ${marker.label}, ${marker.source.toLowerCase()}` : ""}${selected ? "" : ", not selected"}`}
                   className="flex min-w-0 flex-col items-start rounded-e-md py-0.5 pe-1.5 text-start outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                 />
               }
@@ -1221,10 +1353,21 @@ function PlacementChip({
               >
                 {value || name}
               </span>
-              <span className="text-[0.65rem] leading-tight text-muted-foreground">
-                {name}
-                {style && style !== "secondary" && ` · ${styleNames[style]}`}
-                {!selected && " · Not selected"}
+              <span className="flex items-center gap-1 text-[0.65rem] leading-tight text-muted-foreground">
+                {marker && (
+                  <span
+                    aria-hidden="true"
+                    data-field-color={marker.hex}
+                    className="size-2 shrink-0 rounded-full border"
+                    style={{ backgroundColor: marker.hex }}
+                  />
+                )}
+                <span>
+                  {name}
+                  {style && style !== "secondary" && ` · ${styleNames[style]}`}
+                  {marker && ` · ${marker.source}`}
+                  {!selected && " · Not selected"}
+                </span>
               </span>
             </PopoverTrigger>
             <PopoverContent align="start">
@@ -1232,8 +1375,9 @@ function PlacementChip({
                 <PopoverTitle>{name}</PopoverTitle>
                 {!selected && (
                   <PopoverDescription>
-                    Not selected in Content &amp; order. It keeps this place and
-                    prints when you select it.
+                    {dormant
+                      ? "Not selected in Content & order. Its color is kept and applies when you select it."
+                      : "Not selected in Content & order. It keeps this place and prints when you select it."}
                   </PopoverDescription>
                 )}
               </PopoverHeader>
@@ -1267,6 +1411,20 @@ function PlacementChip({
                   </FieldDescription>
                 </Field>
               )}
+              {fieldKey === "url" ? (
+                <p className="text-xs text-muted-foreground">
+                  Links use Link color in Layout › Colors.
+                </p>
+              ) : (
+                color && (
+                  <FieldColorField
+                    name={name}
+                    color={color}
+                    scope={scope}
+                    onScope={setScope}
+                  />
+                )
+              )}
               <div className="flex flex-col gap-1">
                 <p className="text-xs font-medium">{at ? "Move" : "Place"}</p>
                 <div className="grid grid-cols-2 gap-1">
@@ -1298,5 +1456,102 @@ function PlacementChip({
         </span>
       )}
     </DragHandle>
+  );
+}
+
+/** Color one field for its section or for the previewed entry only. */
+function FieldColorField({
+  name,
+  color,
+  scope,
+  onScope,
+}: {
+  name: string;
+  color: ChipColor;
+  scope: "section" | "entry";
+  onScope: (scope: "section" | "entry") => void;
+}) {
+  const id = useId();
+  const entryScope = scope === "entry" && color.entryName !== undefined;
+  const stored = entryScope ? color.entry : color.section;
+  const styleText = `Using style color (${templateSettingLabels[color.style.role]})`;
+  const sectionShown = color.section
+    ? explicitColorDisplay(color.section)
+    : color.style;
+  const inherited = entryScope ? sectionShown : color.style;
+  const shown = stored ? explicitColorDisplay(stored) : inherited;
+  const current = stored && canonicalPdfColor(stored);
+  const swatches = [
+    ...new Set<FieldColor>([
+      ...FIELD_COLOR_TOKENS,
+      ...(current && isHexColor(current) ? [current] : []),
+    ]),
+  ];
+  const lowContrast = !!shown.hex && contrastAgainstWhite(shown.hex) < 4.5;
+  const own =
+    !entryScope && color.entry ? explicitColorDisplay(color.entry) : undefined;
+  const description = entryScope
+    ? color.entry
+      ? `${color.entryName} color: ${shown.label}.`
+      : color.section
+        ? `Using section color: ${sectionShown.label}.`
+        : `${styleText}.`
+    : color.section
+      ? `Section color: ${shown.label}.`
+      : `${styleText}.`;
+  return (
+    <Field>
+      <div className="flex items-center justify-between gap-2">
+        <FieldLabel htmlFor={`${id}-color`}>Color</FieldLabel>
+        <ColorChoicePopover<FieldColor>
+          id={`${id}-color`}
+          label={`${name} color`}
+          display={shown}
+          inheritLabel={entryScope ? "Use section color" : "Use style color"}
+          inheritHex={inherited.hex}
+          current={current}
+          swatches={swatches}
+          describe={explicitColorDisplay}
+          customStart={shown.hex ?? "#000000"}
+          describedBy={`${id}-description${lowContrast ? ` ${id}-contrast` : ""}`}
+          onSelect={(next) => {
+            if ((next && canonicalPdfColor(next)) !== current)
+              color.onSet(entryScope ? "entry" : "section", next);
+          }}
+        />
+      </div>
+      <ToggleGroup
+        multiple={false}
+        aria-label={`${name} color applies to`}
+        variant="outline"
+        size="sm"
+        className="max-w-full flex-wrap"
+        value={[entryScope ? "entry" : "section"]}
+        onValueChange={(next) => {
+          const chosen = next[0] as "section" | "entry" | undefined;
+          if (chosen) onScope(chosen);
+        }}
+      >
+        <ToggleGroupItem value="section">
+          All entries in {color.sectionName}
+        </ToggleGroupItem>
+        {color.entryName !== undefined && (
+          <ToggleGroupItem value="entry">
+            Only {color.entryName}
+          </ToggleGroupItem>
+        )}
+      </ToggleGroup>
+      <FieldDescription id={`${id}-description`}>
+        {description}
+        {own && ` ${color.entryName} prints ${own.label} (its own color).`}
+      </FieldDescription>
+      {lowContrast && (
+        <Alert variant="attention" role="status" id={`${id}-contrast`}>
+          <AlertDescription>
+            Contrast is below 4.5:1 on the white PDF page.
+          </AlertDescription>
+        </Alert>
+      )}
+    </Field>
   );
 }
