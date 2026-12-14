@@ -13,7 +13,18 @@ import { cn } from "cn";
 import {
   AlignCenter,
   AlignLeft,
+  ArrowDown,
+  ArrowLeft,
+  ArrowLeftToLine,
+  ArrowRight,
+  ArrowRightToLine,
+  ArrowUp,
+  CircleMinus,
+  CornerDownLeft,
+  CornerDownRight,
   GripVertical,
+  type LucideIcon,
+  PenLine,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -54,6 +65,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { credentialCaptions } from "@/lib/career/credential-captions";
 import {
@@ -142,6 +154,13 @@ const styleClasses: Record<EntryStyle, string> = {
   subtitle: "font-medium text-muted-foreground",
   secondary: "",
 };
+/** Hover and open state of a draggable surface, as on sortable list rows:
+ * the border highlights; controls inside keep their own focus rings. */
+const draggableSurfaceClassName =
+  "transition-[border-color,box-shadow] duration-150 hover:border-ring hover:inset-shadow-[0_0_0_1px_color-mix(in_oklab,var(--ring)_30%,transparent)] motion-reduce:transition-none";
+/** Rows of the field popover's Move list, like the color popover's rows. */
+const actionRowClassName =
+  "flex min-h-7 w-full cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-start text-sm outline-hidden select-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&_svg]:size-4 [&_svg]:shrink-0";
 const samples: Record<CareerSection["kind"], Values> = {
   experience: {
     title: "Product Designer",
@@ -313,6 +332,9 @@ export function EntryArrangementFields({
   const effective = effectiveResume(document, resume);
   const [sectionId, setSectionId] = useState("");
   const [previewIds, setPreviewIds] = useState<Record<string, string>>({});
+  // The last custom arrangement per scope, so Custom can bring it back after
+  // a preset replaces it. Kept only while this editor stays mounted.
+  const [customs, setCustoms] = useState<Record<string, EntryItem[]>>({});
   const sections = document.sections;
   const configOf = (section: CareerSection) =>
     effective.selection.find((item) => item.sectionId === section.id);
@@ -443,6 +465,22 @@ export function EntryArrangementFields({
     rule === "standard"
       ? "standard"
       : choices.find((choice) => sameEntryRule(choice.rule, rule))?.id;
+  const scopeKey = `${section.id}/${separate ? preview?.id : ""}`;
+  const remembered = customs[scopeKey];
+  const chooseArrangement = (choice: string | undefined) => {
+    if (!choice || choice === (pressed ?? "custom")) return;
+    if (choice === "custom") {
+      if (remembered) write(structuredClone(remembered));
+      return;
+    }
+    if (!pressed && rule !== "standard")
+      setCustoms({ ...customs, [scopeKey]: rule });
+    if (choice === "standard") write("standard");
+    else {
+      const found = choices.find((item) => item.id === choice);
+      if (found) write(structuredClone(found.rule));
+    }
+  };
   const error = entryRuleError(section.kind, rule);
   const sectionName = (item: CareerSection) =>
     `${item.name || item.kind}${item.archived ? " (Archived)" : configOf(item) ? "" : " (Excluded)"}`;
@@ -581,15 +619,8 @@ export function EntryArrangementFields({
           variant="outline"
           size="sm"
           className="max-w-full flex-wrap"
-          value={pressed ? [pressed] : []}
-          onValueChange={(next) => {
-            const choice = next[0];
-            if (choice === "standard") write("standard");
-            else {
-              const found = choices.find((item) => item.id === choice);
-              if (found) write(structuredClone(found.rule));
-            }
-          }}
+          value={[pressed ?? "custom"]}
+          onValueChange={(next) => chooseArrangement(next[0])}
         >
           <ToggleGroupItem value="standard" aria-label="Arrangement: Standard">
             Standard
@@ -603,13 +634,22 @@ export function EntryArrangementFields({
               {choice.label}
             </ToggleGroupItem>
           ))}
+          <ToggleGroupItem
+            value="custom"
+            aria-label="Arrangement: Custom"
+            disabled={!!pressed && !remembered}
+          >
+            <PenLine aria-hidden="true" data-icon="inline-start" />
+            Custom
+          </ToggleGroupItem>
         </ToggleGroup>
         <FieldDescription id={`${id}-arrangement-description`}>
+          {pressed
+            ? `${arrangementName(rule)} preset. Drag fields between lines and sides, or open a field, to make it Custom.`
+            : "Custom arrangement. If you choose a preset, Custom brings this one back while you stay on this page."}{" "}
           {separate
             ? `Section arrangement: ${arrangementName(sectionItem?.rule ?? "standard")}.`
             : `Default: ${arrangementName(sectionItem?.defaults ?? "standard")}.`}
-          {!pressed && " Custom arrangement."} Drag fields between lines and
-          sides, or open a field to move it.
         </FieldDescription>
       </Field>
       {preview && !included(preview) && (
@@ -931,7 +971,12 @@ function LineCanvas({
                   focusKey={`item/${item.id}`}
                 >
                   {(handle) => (
-                    <div className="min-w-0 rounded-md border bg-background py-1.5 shadow-xs">
+                    <div
+                      className={cn(
+                        "min-w-0 rounded-md border bg-background py-1.5 shadow-xs",
+                        draggableSurfaceClassName,
+                      )}
+                    >
                       <SortableItemLayout
                         dragHandle={handle}
                         contentClassName="gap-1"
@@ -1252,6 +1297,7 @@ function PlacementChip({
   onMove: (target: EntryFieldTarget) => void;
   onStyle: (style: EntryStyle) => void;
 }) {
+  const id = useId();
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState<"section" | "entry">("section");
   const name = label(fieldKey);
@@ -1268,7 +1314,13 @@ function PlacementChip({
     setOpen(false);
     onMove(target);
   };
-  const actions: { label: string; target: EntryFieldTarget }[] = [];
+  // Icons point where the field goes on the canvas, which may run right to left.
+  const rtl = sideName("start") === "right";
+  const actions: {
+    label: string;
+    icon: LucideIcon;
+    target: EntryFieldTarget;
+  }[] = [];
   if (at) {
     const group = at.line[at.side];
     const other = at.side === "start" ? "end" : "start";
@@ -1278,25 +1330,39 @@ function PlacementChip({
     if (at.index > 0)
       actions.push({
         label: `Before ${label(group[at.index - 1].fieldKey)}`,
+        icon: rtl ? ArrowRight : ArrowLeft,
         target: { ...lineTarget(at.line)!, index: at.index - 1 },
       });
     if (at.index < group.length - 1)
       actions.push({
         label: `After ${label(group[at.index + 1].fieldKey)}`,
+        icon: rtl ? ArrowLeft : ArrowRight,
         target: { ...lineTarget(at.line)!, index: at.index + 1 },
       });
     if (!at.line.centered)
       actions.push({
         label: `To the ${sideName(other)} side`,
+        icon: sideName(other) === "right" ? ArrowRightToLine : ArrowLeftToLine,
         target: { type: "line", lineId: at.line.id, side: other },
       });
     const above = lineTarget(lines[lineIndex - 1]);
-    if (above) actions.push({ label: "To the line above", target: above });
+    if (above)
+      actions.push({
+        label: "To the line above",
+        icon: ArrowUp,
+        target: above,
+      });
     const below = lineTarget(lines[lineIndex + 1]);
-    if (below) actions.push({ label: "To the line below", target: below });
+    if (below)
+      actions.push({
+        label: "To the line below",
+        icon: ArrowDown,
+        target: below,
+      });
     if (group.length + at.line[other].length > 1)
       actions.push({
         label: "To a new line below",
+        icon: rtl ? CornerDownLeft : CornerDownRight,
         target: {
           type: "new-line",
           lineId: crypto.randomUUID(),
@@ -1304,16 +1370,22 @@ function PlacementChip({
         },
       });
   } else {
+    // The tray sits below the lines.
     for (const line of lines)
       actions.push({
         label: `To line ${lineNumber(line.id)}`,
+        icon: ArrowUp,
         target: { type: "line", lineId: line.id, side: "start" },
       });
     actions.push({
       label: "To a new line",
+      icon: Plus,
       target: { type: "new-line", lineId: crypto.randomUUID() },
     });
   }
+  const placement = at
+    ? `Line ${lineNumber(at.line.id)} · ${at.line.centered ? "Centered" : `${sideName(at.side) === "left" ? "Left" : "Right"} side`}`
+    : "Not on a line · Prints on its own line after yours";
   return (
     <DragHandle
       drag={{ type: "field", fieldKey, label: name }}
@@ -1322,7 +1394,8 @@ function PlacementChip({
       {(handle) => (
         <span
           className={cn(
-            "inline-flex max-w-full min-w-0 items-center rounded-md border bg-card shadow-xs",
+            "inline-flex max-w-full min-w-0 items-center rounded-md border bg-card shadow-xs has-data-popup-open:border-ring",
+            draggableSurfaceClassName,
             !selected && "border-dashed opacity-70",
           )}
         >
@@ -1341,7 +1414,7 @@ function PlacementChip({
                   type="button"
                   data-entry-focus={`chip/${fieldKey}`}
                   aria-label={`${name}: ${value || "empty"}${style ? `, ${styleNames[style]}` : ""}${marker ? `, ${marker.label}, ${marker.source.toLowerCase()}` : ""}${selected ? "" : ", not selected"}`}
-                  className="flex min-w-0 flex-col items-start rounded-e-md py-0.5 pe-1.5 text-start outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex min-w-0 cursor-pointer flex-col items-start rounded-e-md py-0.5 pe-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               }
             >
@@ -1370,15 +1443,19 @@ function PlacementChip({
                 </span>
               </span>
             </PopoverTrigger>
-            <PopoverContent align="start">
+            <PopoverContent
+              align="start"
+              className="max-h-(--available-height) overflow-y-auto"
+            >
               <PopoverHeader>
                 <PopoverTitle>{name}</PopoverTitle>
+                <PopoverDescription>{placement}</PopoverDescription>
                 {!selected && (
-                  <PopoverDescription>
+                  <p className="text-xs leading-normal text-muted-foreground">
                     {dormant
                       ? "Not selected in Content & order. Its color is kept and applies when you select it."
                       : "Not selected in Content & order. It keeps this place and prints when you select it."}
-                  </PopoverDescription>
+                  </p>
                 )}
               </PopoverHeader>
               {style && (
@@ -1425,32 +1502,49 @@ function PlacementChip({
                   />
                 )
               )}
-              <div className="flex flex-col gap-1">
-                <p className="text-xs font-medium">{at ? "Move" : "Place"}</p>
-                <div className="grid grid-cols-2 gap-1">
-                  {actions.map((action) => (
-                    <Button
-                      key={action.label}
-                      variant="outline"
-                      size="xs"
-                      className="justify-start"
-                      onClick={() => act(action.target)}
-                    >
-                      {action.label}
-                    </Button>
-                  ))}
-                </div>
-                {at && (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="self-start"
+              <Separator className="-mx-2.5 data-horizontal:w-auto" />
+              <div
+                role="group"
+                aria-labelledby={`${id}-move`}
+                className="-mx-1 flex flex-col"
+              >
+                <p
+                  id={`${id}-move`}
+                  className="px-1.5 pb-1 text-sm leading-snug font-medium"
+                >
+                  {at ? "Move" : "Place"}
+                </p>
+                {actions.map((action) => (
+                  <button
+                    key={action.label}
+                    type="button"
+                    className={cn(
+                      actionRowClassName,
+                      "[&_svg]:text-muted-foreground",
+                    )}
+                    onClick={() => act(action.target)}
+                  >
+                    <action.icon aria-hidden="true" />
+                    <span className="min-w-0 truncate">{action.label}</span>
+                  </button>
+                ))}
+              </div>
+              {at && (
+                <>
+                  <Separator className="-mx-2.5 data-horizontal:w-auto" />
+                  <button
+                    type="button"
+                    className={cn(
+                      actionRowClassName,
+                      "-mx-1 w-auto text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive dark:hover:bg-destructive/20 dark:focus-visible:bg-destructive/20",
+                    )}
                     onClick={() => act({ type: "tray" })}
                   >
+                    <CircleMinus aria-hidden="true" />
                     Take off this line
-                  </Button>
-                )}
-              </div>
+                  </button>
+                </>
+              )}
             </PopoverContent>
           </Popover>
         </span>

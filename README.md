@@ -51,7 +51,9 @@ resumes, customize each resume, and generate PDFs in the browser.
   page show an advisory and can still be saved. Resume defaults, presets, and
   starters offer the same controls.
 - In a resume's **Layout › Entries**, choose how each section's entries print:
-  **Standard**, a suggested arrangement such as **Company first**, or your own.
+  **Standard**, a suggested arrangement such as **Company first**, or your own,
+  shown as **Custom** once you change a preset. Choosing a preset replaces a
+  custom arrangement; until you leave the page, **Custom** brings it back.
   Each entry appears as lines with a left and a right side. Drag field chips
   between lines and sides, or open a chip to change its style (Title, Subtitle,
   or Plain) and move it with buttons. Reorder lines and the details and links

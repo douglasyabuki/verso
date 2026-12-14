@@ -60,11 +60,16 @@ it("arranges entries with suggestions, chip moves, the tray, a separately arrang
   const company = screen.getByRole("button", {
     name: "Arrangement: Company first",
   });
+  const custom = screen.getByRole("button", { name: "Arrangement: Custom" });
+  await expect.element(custom).toBeDisabled();
   await company.click();
   await expect.element(company).toHaveAttribute("aria-pressed", "true");
   expect((rule() as EntryLine[])[0].start[0].fieldKey).toBe("organization");
 
   await screen.getByRole("button", { name: /^Dates:/ }).click();
+  await expect
+    .element(page.getByText("Line 2 · Right side", { exact: true }))
+    .toBeVisible();
   await page.getByRole("button", { name: "To the line above" }).click();
   await expect
     .element(screen.getByRole("button", { name: /^Dates:/ }))
@@ -76,6 +81,17 @@ it("arranges entries with suggestions, chip moves, the tray, a separately arrang
     (rule() as EntryLine[])[0].end.map(({ fieldKey }) => fieldKey),
   ).toEqual(["location", "dateRange"]);
   await expect.element(company).toHaveAttribute("aria-pressed", "false");
+  await expect.element(custom).toHaveAttribute("aria-pressed", "true");
+
+  // A preset replaces the custom arrangement; Custom brings it back.
+  const customized = structuredClone(rule());
+  await company.click();
+  await expect.element(company).toHaveAttribute("aria-pressed", "true");
+  expect(rule()).not.toEqual(customized);
+  await expect.element(custom).toBeEnabled();
+  await custom.click();
+  await expect.element(custom).toHaveAttribute("aria-pressed", "true");
+  expect(rule()).toEqual(customized);
 
   const changes = edited.length;
   await userEvent.dragAndDrop(
