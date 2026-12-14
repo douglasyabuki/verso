@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { careerDateIssue } from "@/lib/career/date";
 import {
   checkEntryLayouts,
   entryLayoutsSchema,
@@ -37,7 +38,7 @@ import {
   SUMMARY_HEADING,
   WORKSPACE_BYTES,
 } from "@/types-and-constants/career";
-import { appLayoutDefaults } from "@/types-and-constants/layout";
+import { appLayoutDefaults, DATE_FORMATS } from "@/types-and-constants/layout";
 import { LINK_ICON_IDS } from "@/types-and-constants/link-icons";
 import {
   defaultSectionIcons,
@@ -71,8 +72,7 @@ const starterEntryRuleSchema = z.strictObject({
 const date = z
   .string()
   .refine(
-    (value) =>
-      !value || (/^\d{4}(-\d{2}(-\d{2})?)?$/.test(value) && validDate(value)),
+    (value) => careerDateIssue(value) === undefined,
     "Use a valid YYYY, YYYY-MM, or YYYY-MM-DD date.",
   );
 const url = z
@@ -88,20 +88,6 @@ const url = z
       return false;
     }
   }, "Use an http, https, mailto, or tel link.");
-
-/** Check calendar components without permitting date rollover.
- * @param value Entered partial ISO date.
- * @returns {boolean} Whether all entered components describe a calendar date.
- * @example validDate("2024-02-29") // true
- */
-function validDate(value: string): boolean {
-  const [year, month = 1, day = 1] = value.split("-").map(Number);
-  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
-  return (
-    day <=
-    new Date(Date.UTC(year < 100 ? year + 400 : year, month, 0)).getUTCDate()
-  );
-}
 
 export const fieldSchema = z
   .strictObject({
@@ -229,6 +215,8 @@ export const layoutSchema = settingsSchema
     contactLocation: z.enum(["separate", "combined"]).optional(),
     phoneWhatsApp: z.enum(["on", "off"]).optional(),
     credentialDateCaptions: z.enum(["on", "off"]).optional(),
+    dateFormat: z.enum(DATE_FORMATS).optional(),
+    showDateDay: z.enum(["on", "off"]).optional(),
     entryRules: reusableEntryRulesSchema.optional(),
   });
 export const resumeLayoutSchema = layoutSchema

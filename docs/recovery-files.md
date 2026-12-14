@@ -323,6 +323,13 @@ so a baseline-only Save does not stale otherwise unchanged output.
 Malformed recovered baseline metadata remains recoverable and blocks Save until
 corrected. Workspace/recovery envelope versions and template identity are unchanged.
 
+Optional `dateFormat` accepts `year-first`, `day-first`, or `month-first`.
+Optional `showDateDay` accepts `on` or `off`. Omission resolves to
+`year-first` and `on`. These settings travel with appearance and frozen defaults,
+including presets, starters, and workspace resume defaults. The Entries reset
+uses the frozen values. Saving either setting updates the resume's appearance
+scope while preserving its shared dates.
+
 The optional `entryLayouts` extension in that scope has version 1. It stores
 current and frozen section rules by career section ID and separately arranged
 entries by owning section and entry ID. An arrangement is `standard` or an
@@ -418,6 +425,7 @@ version change:
   detail and link selections on first use;
 - layout `credentialDateCaptions` and the plain-text Wording override identities
   `@credential-issued` and `@credential-expires`;
+- layout `dateFormat` and `showDateDay`;
 - optional localized field identifiers for field of study and technologies;
 - the `languages` section kind;
 - a certification `score` field. Older certifications without it remain valid.
@@ -432,6 +440,14 @@ certifications section, then creates both records together. Retries keep the sam
 IDs. Undo archives the certification and its attachment. Redo restores them only
 if the certification is unchanged. Recovery keeps the request uncommitted, like
 other drafts.
+
+Career entry drafts, including `language-evidence/<certificationId>`, use the
+existing date field's `fact` string. Incomplete drafts retain empty or incomplete
+components in their original positions, such as `-04-09`, `20-04-09`, and
+`2024--09`. The editor derives errors from those values when recovery opens,
+checking Year before Month and Day. Save requires a blank or valid Gregorian date
+in `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` form and preserves the committed date
+when validation fails.
 
 `starter-create/<resumeId>` holds one prepared composite request: the new resume,
 missing empty sections with preallocated IDs, and reviewed metadata for reused

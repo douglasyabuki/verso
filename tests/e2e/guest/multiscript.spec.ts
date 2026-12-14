@@ -51,6 +51,176 @@ async function downloadSaved(page: Page, specimenPath?: string) {
 const normalize = (value: string) =>
   value.normalize("NFC").replace(/\s+/g, " ").trim().toUpperCase();
 
+test("positions captioned dates and a custom date range in an Arabic PDF", async ({
+  page,
+}, testInfo) => {
+  const tag = "ar-SA";
+  const { document, resumeId } = integrationCase(tag);
+  const [resume] = document.resumes;
+  const certificates = document.sections.find(
+    ({ kind }) => kind === "certifications",
+  )!;
+  certificates.heading[tag] = "الشهادات";
+  const [standard] = certificates.entries;
+  standard.fields.find(({ key }) => key === "issued")!.fact = "2024-04-09";
+  const paired = createEntry("certifications");
+  paired.fields.find(({ key }) => key === "title")!.wording[tag] =
+    "شهادة متقدمة";
+  paired.fields.find(({ key }) => key === "organization")!.wording[tag] =
+    Array.from({ length: 18 }, () => "التحرير").join(" ");
+  paired.fields.find(({ key }) => key === "issued")!.fact = "2025-06-13";
+  certificates.entries.push(paired);
+  const experience = document.sections.find(
+    ({ kind }) => kind === "experience",
+  )!;
+  const [job] = experience.entries;
+  job.fields.find(({ key }) => key === "start")!.fact = "2021-02-03";
+  job.fields.find(({ key }) => key === "end")!.fact = "2024-10-27";
+  resume.selection = [
+    {
+      sectionId: certificates.id,
+      entryIds: [standard.id, paired.id],
+      fieldIds: [standard, paired].flatMap(({ fields }) =>
+        fields
+          .filter(({ key }) =>
+            ["title", "organization", "issued"].includes(key),
+          )
+          .map(({ id }) => id),
+      ),
+      achievementIds: [],
+      linkIds: [],
+    },
+    {
+      sectionId: experience.id,
+      entryIds: [job.id],
+      fieldIds: job.fields
+        .filter(({ key }) => ["title", "start", "end"].includes(key))
+        .map(({ id }) => id),
+      achievementIds: [],
+      linkIds: [],
+    },
+  ];
+  resume.summaryIncluded = false;
+  resume.layout.dateFormat = "day-first";
+  resume.layout.credentialDateCaptions = "on";
+  resume.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: experience.id,
+        defaults: "standard",
+        rule: [
+          {
+            id: "dates",
+            type: "line",
+            separator: "space",
+            start: [{ fieldKey: "title", style: "title" }],
+            end: [{ fieldKey: "dateRange", style: "secondary" }],
+          },
+        ],
+      },
+    ],
+    entries: [
+      {
+        sectionId: certificates.id,
+        entryId: paired.id,
+        rule: [
+          {
+            id: "paired-credential",
+            type: "line",
+            separator: "space",
+            start: [{ fieldKey: "organization", style: "secondary" }],
+            end: [{ fieldKey: "issued", style: "secondary" }],
+          },
+        ],
+      },
+    ],
+  };
+
+  await seed(page, document, `resume-overview/${resumeId}`);
+  const pdf = await downloadSaved(
+    page,
+    testInfo.outputPath("arabic-dates.pdf"),
+  );
+  expect(pdf.pageCount).toBe(1);
+  const [{ positions, text }] = pdf.pages;
+  const compact = (value: string) => value.replace(/\s/g, "");
+  const item = (value: string) => {
+    const matches = positions.filter(({ text }) => text.trim() === value);
+    expect(matches, value).toHaveLength(1);
+    return matches[0];
+  };
+  const date = (value: string) => {
+    expect(text).toContain(value);
+    const number = item(value);
+    const line = positions.filter(
+      ({ baseline }) => Math.abs(baseline - number.baseline) < 0.1,
+    );
+    const numberIndex = line.indexOf(number);
+    // The pinned reader emits the RTL caption as several positioned text items.
+    const expectedCaption = compact("صدر في");
+    let captionStart = numberIndex;
+    let caption = "";
+    while (captionStart > 0 && caption.length < expectedCaption.length) {
+      caption = compact(line[--captionStart].text) + caption;
+    }
+    expect(caption, `caption aligned with ${value}`).toBe(expectedCaption);
+    const captionRuns = line.slice(captionStart, numberIndex);
+    const captionLeft = Math.min(...captionRuns.map(({ left }) => left));
+    const captionRight = Math.max(...captionRuns.map(({ right }) => right));
+    const gap = captionLeft - number.right;
+    expect(gap, `caption gap for ${value}`).toBeGreaterThan(1);
+    return {
+      number,
+      captionLeft,
+      captionRight,
+      gap,
+      neighbor: line.slice(0, captionStart),
+    };
+  };
+  const standardDate = date("09/04/2024");
+  const { neighbor, ...pairedDate } = date("13/06/2025");
+  const joined = (runs: typeof positions) =>
+    compact(runs.map(({ text }) => text).join(""));
+  expect(joined(neighbor)).toMatch(/^(?:التحرير)+$/u);
+  const baselines = [...new Set(positions.map(({ baseline }) => baseline))];
+  const wrapped = baselines
+    .filter((baseline) => baseline < pairedDate.number.baseline - 1)
+    .map((baseline) => positions.filter((run) => run.baseline === baseline))
+    .filter((line) => /^(?:التحرير)+$/u.test(joined(line)));
+  expect(wrapped.length).toBeGreaterThan(0);
+  expect(joined([...neighbor, ...wrapped.flat()])).toBe("التحرير".repeat(18));
+  const neighborGap =
+    Math.min(...[...neighbor, ...wrapped.flat()].map(({ left }) => left)) -
+    pairedDate.captionRight;
+  expect(neighborGap).toBeGreaterThan(1);
+
+  expect(text).toContain("03/02/2021 – 27/10/2024");
+  const start = item("03/02/2021");
+  const dash = item("–");
+  const end = item("27/10/2024");
+  expect(start.baseline).toBeCloseTo(dash.baseline, 1);
+  expect(end.baseline).toBeCloseTo(dash.baseline, 1);
+  expect(start.right).toBeLessThan(dash.left);
+  expect(dash.right).toBeLessThan(end.left);
+  await testInfo.attach("Arabic PDF text coordinates", {
+    body: JSON.stringify(
+      {
+        standard: { ...standardDate, neighbor: undefined },
+        paired: {
+          ...pairedDate,
+          neighborGap,
+          neighborLines: 1 + wrapped.length,
+        },
+        range: { start, dash, end },
+      },
+      null,
+      2,
+    ),
+    contentType: "application/json",
+  });
+});
+
 for (const [tag, bold, combined, boldFace, combinedFace] of [
   ["en-US", "Delivery", "Milestone", "Inter-Bold", "Inter-BoldItalic"],
   ["pt-BR", "Publicação", "Soluções", "Inter-Bold", "Inter-BoldItalic"],

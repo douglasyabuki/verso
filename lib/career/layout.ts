@@ -6,6 +6,7 @@ import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
 import { canonicalPdfColors } from "@/lib/output/colors";
 import { settingsSchema } from "@/lib/output/schema";
 import type { CareerResume, CareerSection } from "@/types-and-constants/career";
+import { dateAppearanceDefaults } from "@/types-and-constants/layout";
 import type { TemplateSettings } from "@/types-and-constants/output";
 
 const scopeLayoutPaths = new Map<string, readonly string[]>([
@@ -234,6 +235,8 @@ function withResolvedOptions({
   contactLocation,
   phoneWhatsApp,
   credentialDateCaptions,
+  dateFormat,
+  showDateDay,
   ...layout
 }: Omit<CareerResume["layout"], "defaults">) {
   // Re-append so key order is stable whether the options were stored or omitted.
@@ -250,6 +253,8 @@ function withResolvedOptions({
     contactLocation: contactLocation ?? "separate",
     phoneWhatsApp: phoneWhatsApp ?? "off",
     credentialDateCaptions: credentialDateCaptions ?? "off",
+    dateFormat: dateFormat ?? dateAppearanceDefaults.dateFormat,
+    showDateDay: showDateDay ?? dateAppearanceDefaults.showDateDay,
   };
 }
 

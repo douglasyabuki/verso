@@ -5,10 +5,14 @@ import type { TemplateSettings } from "@/types-and-constants/output";
 /** Literal text, optionally formatted, exactly as the renderer receives it. */
 export type RendererRich = RichText;
 
-/** One run of a detail line. Direction "auto" follows its first strong character. */
+/** One detail value. Direction "auto" follows its first strong character. */
 export type RendererText = {
   text: string;
   direction?: "auto" | "ltr";
+  /** Natural-direction wording before the value, using the same style and color. */
+  caption?: string;
+  /** Keep the value together on one line, including the dash in a date range. */
+  keepTogether?: true;
   /** Destination for a clickable value; a blank label shows the URL. */
   url?: string;
   /** Uppercase field color; present only when the field overrides its style color. */

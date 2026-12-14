@@ -6,12 +6,21 @@ void _fontFamily;
 
 export const PHONE_WHATSAPP_LABEL = "Link phone to WhatsApp";
 export const CREDENTIAL_CAPTIONS_LABEL = "Label credential dates";
+export const DATE_FORMAT_LABEL = "Date format";
+export const SHOW_DATE_DAY_LABEL = "Show day when available";
 export const NAME_ALIGNMENT_LABEL = "Name alignment";
 export const CONTACT_ALIGNMENT_LABEL = "Contact alignment";
 export const CONTACT_ITEM_GAP_LABEL = "Between contact items (pt)";
 
+export const DATE_FORMATS = ["year-first", "day-first", "month-first"] as const;
+export const dateAppearanceDefaults = {
+  dateFormat: "year-first",
+  showDateDay: "on",
+} as const;
+
 export const appLayoutDefaults = {
   ...appearance,
+  ...dateAppearanceDefaults,
   contactRows: "auto",
   contactRowSizes: [],
   contactRowGap: 0,

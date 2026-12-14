@@ -211,6 +211,57 @@ describe("frozen layout defaults", () => {
 });
 
 describe("independent appearance and reusable structure", () => {
+  it("accepts omitted date options and freezes reused settings for each resume", () => {
+    const { document, resume } = fixture();
+    delete resume.layout.dateFormat;
+    delete resume.layout.showDateDay;
+    const stored = validateDocument(document).resumes[0].layout;
+    expect(stored).not.toHaveProperty("dateFormat");
+    expect(stored).not.toHaveProperty("showDateDay");
+    expect(
+      sameAppearance(stored, {
+        ...stored,
+        dateFormat: "year-first",
+        showDateDay: "on",
+      }),
+    ).toBe(true);
+    expect(
+      resumeLayoutSchema.safeParse({ ...stored, dateFormat: "locale" }).success,
+    ).toBe(false);
+    expect(
+      resumeLayoutSchema.safeParse({ ...stored, showDateDay: false }).success,
+    ).toBe(false);
+
+    const settings = { dateFormat: "day-first", showDateDay: "off" } as const;
+    Object.assign(resume.layout, settings);
+    const appearance = layoutAppearance(resume.layout);
+    expect(appearance).toMatchObject(settings);
+    expect(layoutFromPreset(appearance)).toMatchObject({
+      ...settings,
+      defaults: settings,
+    });
+    const starter = captureStarter(document, resume);
+    expect(starter.layout).toMatchObject(settings);
+    const started = prepareStarterResume(
+      document,
+      starter,
+      starterMappings(document, starter),
+      "en-US",
+    );
+    expect(started.resume.layout).toMatchObject({
+      ...settings,
+      defaults: settings,
+    });
+    document.defaults = appearance;
+    const next = createResume(document, "en-US");
+    document.defaults = {
+      ...appearance,
+      dateFormat: "month-first",
+      showDateDay: "on",
+    };
+    expect(next.layout).toMatchObject({ ...settings, defaults: settings });
+  });
+
   it("loads layouts without contact spacing overrides and round-trips custom values", () => {
     const { document, resume } = fixture();
     const backup = () =>

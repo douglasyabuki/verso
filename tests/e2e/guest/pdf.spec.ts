@@ -8,7 +8,11 @@ import {
   installHarness,
   installPdfInspector,
 } from "@/tests/support/e2e/career-harness";
-import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
+import {
+  capturePreviewPdfs,
+  chooseSavedPdfAction,
+  inspectLatestPreview,
+} from "@/tests/support/e2e/pdf-actions";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 function fixture() {
@@ -79,29 +83,6 @@ async function downloadSaved(page: Page, specimenPath?: string) {
     (base64) => window.careerPdf.inspectPdf(base64),
     bytes.toString("base64"),
   );
-}
-
-function capturePreviewPdfs(page: Page) {
-  return page.addInitScript(() => {
-    const previewPdfs: Blob[] = [];
-    Object.assign(window, { previewPdfs });
-    const createObjectURL = URL.createObjectURL;
-    URL.createObjectURL = (object) => {
-      if (object instanceof Blob && object.type === "application/pdf")
-        previewPdfs.push(object);
-      return createObjectURL(object);
-    };
-  });
-}
-
-async function inspectLatestPreview(page: Page) {
-  await installPdfInspector(page);
-  return page.evaluate(() => {
-    const { previewPdfs } = window as typeof window & { previewPdfs?: Blob[] };
-    const latest = previewPdfs?.at(-1);
-    if (!latest) throw new Error("The viewer did not receive a PDF.");
-    return window.careerPdf.inspectPdf(latest);
-  });
 }
 
 function textColor(

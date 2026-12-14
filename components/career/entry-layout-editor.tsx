@@ -104,6 +104,7 @@ import {
 } from "@/lib/career/layout-display";
 import { sameDestination } from "@/lib/career/link-icons";
 import { pageDirection } from "@/lib/career/output-text";
+import { formatResumeDate } from "@/lib/career/render-input";
 import { effectiveResume, resolveResumeWording } from "@/lib/career/resumes";
 import { entryPlacementLabel } from "@/lib/career/terminology";
 import { wordingText } from "@/lib/career/wording";
@@ -123,6 +124,12 @@ import { CREDENTIAL_CAPTIONS } from "@/types-and-constants/career";
 import { templateSettingLabels } from "@/types-and-constants/output";
 
 type Values = Record<string, string>;
+type DateCaptions = Partial<Record<string, string>>;
+type EntrySampleLayout = Pick<
+  CareerResume["layout"],
+  PdfColorRole | "credentialDateCaptions" | "dateFormat" | "showDateDay"
+>;
+
 /** One field's color at both scopes, for its chip and color control. */
 type ChipColor = {
   sectionName: string;
@@ -166,21 +173,23 @@ const samples: Record<CareerSection["kind"], Values> = {
     title: "Product Designer",
     organization: "Northwind",
     location: "Recife",
-    dateRange: "2021-04 – 2024-07",
+    start: "2021-04-09",
+    end: "2024-07",
     details: "Redesigned the onboarding flow",
   },
   education: {
     degree: "BSc",
     institution: "Coastal University",
     location: "Salvador",
-    dateRange: "2017 – 2021",
+    start: "2017",
+    end: "2021",
     fieldOfStudy: "Computer Science",
     details: "Research and coursework",
   },
   certifications: {
     title: "Data Analysis Foundations",
     organization: "Atlas Institute",
-    issued: "2025-06",
+    issued: "2025-06-09",
     expires: "2028-06",
     score: "94/100",
     credential: "AT-4821",
@@ -190,7 +199,8 @@ const samples: Record<CareerSection["kind"], Values> = {
     title: "Transit Planner",
     organization: "Civic Lab",
     technologies: "TypeScript",
-    dateRange: "2023 – 2024",
+    start: "2023",
+    end: "2024",
     details: "Mapped accessible routes",
     links: "Project website",
   },
@@ -209,7 +219,8 @@ const samples: Record<CareerSection["kind"], Values> = {
     title: "Workshop mentor",
     organization: "Community Lab",
     location: "São Paulo",
-    dateRange: "2022 – 2024",
+    start: "2022",
+    end: "2024",
     details: "Led beginner workshops",
     links: "Program website",
   },
@@ -220,8 +231,6 @@ function illustration(
   entry: CareerEntry,
   selection: CareerResume["selection"][number] | undefined,
   resume: CareerResume,
-  kind: CareerSection["kind"],
-  captions: boolean,
 ): Values {
   const chosen = (ids: string[] | undefined, id: string) =>
     !selection || ids?.includes(id);
@@ -245,20 +254,8 @@ function illustration(
           : field.fact,
       ]),
   );
-  if (kind === "certifications" && captions) {
-    const defaults = credentialCaptions(resume.language);
-    for (const [index, key] of ["issued", "expires"].entries()) {
-      if (!values[key]) continue;
-      const id = CREDENTIAL_CAPTIONS[index];
-      const caption = wordingText(
-        resolveResumeWording(resume, id, { [resume.language]: defaults[id] }),
-      ).trim();
-      if (caption) values[key] = `${caption} ${values[key]}`;
-    }
-  }
   return {
     ...values,
-    dateRange: [values.start, values.end].filter(Boolean).join(" – "),
     details: entry.achievements
       .filter((item) => chosen(selection?.achievementIds, item.id))
       .map((item) =>
@@ -281,6 +278,34 @@ function illustration(
   };
 }
 
+/** Apply the viewing resume's draft date settings to the arrangement sample. */
+function formatSampleDates(
+  values: Values,
+  kind: CareerSection["kind"],
+  resume: CareerResume,
+  layout: EntrySampleLayout,
+): { values: Values; captions: DateCaptions } {
+  const formatted = { ...values };
+  const captions: DateCaptions = {};
+  for (const key of ["start", "end", "issued", "expires"])
+    formatted[key] = formatResumeDate(values[key] ?? "", layout);
+  formatted.dateRange = [formatted.start, formatted.end]
+    .filter(Boolean)
+    .join(" – ");
+  if (kind === "certifications" && layout.credentialDateCaptions === "on") {
+    const defaults = credentialCaptions(resume.language);
+    for (const [index, key] of ["issued", "expires"].entries()) {
+      if (!formatted[key]) continue;
+      const id = CREDENTIAL_CAPTIONS[index];
+      const caption = wordingText(
+        resolveResumeWording(resume, id, { [resume.language]: defaults[id] }),
+      ).trim();
+      if (caption) captions[key] = caption;
+    }
+  }
+  return { values: formatted, captions };
+}
+
 const accessibility = Accessibility.configure({
   screenReaderInstructions: {
     draggable:
@@ -301,24 +326,22 @@ type Drop =
   { type: "field"; target: EntryFieldTarget } | { type: "item"; index: number };
 
 /** Edit how entries in one section print, as lines with two sides.
- * @param props Draft entry arrangements, their owners, the draft caption setting, and the draft PDF colors that fields inherit.
+ * @param props Draft entry arrangements, their owners, and draft appearance for samples and field colors.
  * @returns Section and preview pickers, Standard and suggested arrangements, and the line canvas with per-field colors.
- * @example <EntryArrangementFields document={document} resume={resume} value={draft.entryLayouts} colors={draft} onChange={set} captions={false} />
+ * @example <EntryArrangementFields document={document} resume={resume} value={draft.entryLayouts} layout={draft} onChange={set} />
  */
 export function EntryArrangementFields({
   document,
   resume,
   value,
-  colors,
-  captions,
+  layout,
   onChange,
   onDraggingChange,
 }: {
   document: CareerDocument;
   resume: CareerResume;
   value: unknown;
-  colors: Pick<CareerResume["layout"], PdfColorRole>;
-  captions: boolean;
+  layout: EntrySampleLayout;
   onChange: (value: EntryLayouts | undefined) => void;
   onDraggingChange?: (dragging: boolean) => void;
 }) {
@@ -382,15 +405,14 @@ export function EntryArrangementFields({
   );
   const { standard, choices } = entryArrangements(section.kind);
   const items = rule === "standard" ? standard : rule;
-  const values = preview
-    ? illustration(
-        preview,
-        included(preview) ? config : undefined,
-        resume,
-        section.kind,
-        captions,
-      )
-    : samples[section.kind];
+  const { values, captions } = formatSampleDates(
+    preview
+      ? illustration(preview, included(preview) ? config : undefined, resume)
+      : samples[section.kind],
+    section.kind,
+    resume,
+    layout,
+  );
   const scoped = section.entries.filter(
     (entry) => included(entry) && (!separate || entry.id === preview?.id),
   );
@@ -522,7 +544,7 @@ export function EntryArrangementFields({
             preview?.id,
             fieldKey,
           ),
-          style: entryStyleColor(colors, style),
+          style: entryStyleColor(layout, style),
           onSet: (scope, next) =>
             onChange(
               setFieldColor(
@@ -663,6 +685,7 @@ export function EntryArrangementFields({
         kind={section.kind}
         items={items}
         values={values}
+        captions={captions}
         selectedFields={selectedFields}
         colored={colored}
         colorOf={colorOf}
@@ -804,6 +827,7 @@ function LineCanvas({
   kind,
   items,
   values,
+  captions,
   selectedFields,
   colored,
   colorOf,
@@ -816,6 +840,7 @@ function LineCanvas({
   kind: CareerSection["kind"];
   items: EntryItem[];
   values: Values;
+  captions: DateCaptions;
   selectedFields: Set<string>;
   colored: Set<string>;
   colorOf: ColorOf;
@@ -888,6 +913,7 @@ function LineCanvas({
       items={items}
       lines={lines}
       value={values[fieldKey]}
+      caption={captions[fieldKey]}
       selected={selectedFields.has(fieldKey)}
       colorOf={colorOf}
       label={label}
@@ -1277,6 +1303,7 @@ function PlacementChip({
   items,
   lines,
   value,
+  caption,
   selected,
   colorOf,
   label,
@@ -1289,6 +1316,7 @@ function PlacementChip({
   items: EntryItem[];
   lines: EntryLine[];
   value: string | undefined;
+  caption?: string;
   selected: boolean;
   colorOf: ColorOf;
   label: (key: string) => string;
@@ -1301,6 +1329,8 @@ function PlacementChip({
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState<"section" | "entry">("section");
   const name = label(fieldKey);
+  const isDate = ["dateRange", "issued", "expires"].includes(fieldKey);
+  const displayValue = caption && value ? `${caption} ${value}` : value;
   const at = findPlacement(items, fieldKey);
   const style = at?.slot.style;
   const color = colorOf(fieldKey, style ?? defaultEntryStyle(fieldKey));
@@ -1413,7 +1443,7 @@ function PlacementChip({
                 <button
                   type="button"
                   data-entry-focus={`chip/${fieldKey}`}
-                  aria-label={`${name}: ${value || "empty"}${style ? `, ${styleNames[style]}` : ""}${marker ? `, ${marker.label}, ${marker.source.toLowerCase()}` : ""}${selected ? "" : ", not selected"}`}
+                  aria-label={`${name}: ${displayValue || "empty"}${style ? `, ${styleNames[style]}` : ""}${marker ? `, ${marker.label}, ${marker.source.toLowerCase()}` : ""}${selected ? "" : ", not selected"}`}
                   className="flex min-w-0 cursor-pointer flex-col items-start rounded-e-md py-0.5 pe-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               }
@@ -1424,7 +1454,18 @@ function PlacementChip({
                   style && styleClasses[style],
                 )}
               >
-                {value || name}
+                {isDate && value ? (
+                  <>
+                    {caption && (
+                      <>
+                        <bdi>{caption}</bdi>{" "}
+                      </>
+                    )}
+                    <bdi dir="ltr">{value}</bdi>
+                  </>
+                ) : (
+                  value || name
+                )}
               </span>
               <span className="flex items-center gap-1 text-[0.65rem] leading-tight text-muted-foreground">
                 {marker && (

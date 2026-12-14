@@ -76,8 +76,12 @@ import {
   CONTACT_ALIGNMENT_LABEL,
   CONTACT_ITEM_GAP_LABEL,
   CREDENTIAL_CAPTIONS_LABEL,
+  DATE_FORMAT_LABEL,
+  DATE_FORMATS,
+  dateAppearanceDefaults,
   NAME_ALIGNMENT_LABEL,
   PHONE_WHATSAPP_LABEL,
+  SHOW_DATE_DAY_LABEL,
 } from "@/types-and-constants/layout";
 import {
   numericLayoutControls,
@@ -99,11 +103,14 @@ const choices: Record<string, readonly string[]> = {
   sectionDivider: ["on", "off"],
   entryTitleWeight: ["regular", "bold", "black"],
   entrySubtitleWeight: ["regular", "bold", "black"],
+  dateFormat: DATE_FORMATS,
   bulletMarker: ["disc", "dash", "hollow-circle"],
   pageNumbering: ["hidden", "shown"],
   pageNumberAlignment: ["left", "center", "right"],
   pageNumberFormat: ["page-x", "page-x-of-y"],
 };
+const entryOptions = ["dateFormat", "showDateDay", "credentialDateCaptions"];
+
 const groups = [
   {
     name: "Typography",
@@ -162,7 +169,7 @@ const groups = [
   {
     name: "Entries",
     icon: Rows3,
-    keys: ["entryLayouts", "entryRules", "credentialDateCaptions"],
+    keys: ["entryLayouts", "entryRules", ...entryOptions],
   },
   {
     name: "Spacing & details",
@@ -214,6 +221,7 @@ const extraLabels: Record<string, string> = {
   contactRowGap: "Between contact rows (pt)",
   contactSeparator: "Contact separator",
   contactLocation: "City & country",
+  dateFormat: DATE_FORMAT_LABEL,
 };
 const friendly: Record<string, string> = {
   a4: "A4",
@@ -235,6 +243,9 @@ const friendly: Record<string, string> = {
   "hollow-circle": "Hollow circle",
   separate: "Separate",
   combined: "Combined",
+  "year-first": "Year first",
+  "day-first": "Day first",
+  "month-first": "Month first",
 };
 
 const optionalDefaults: Record<string, string> = {
@@ -242,6 +253,7 @@ const optionalDefaults: Record<string, string> = {
   contactItemGap: "template-default",
   phoneWhatsApp: "off",
   credentialDateCaptions: "off",
+  ...dateAppearanceDefaults,
 };
 
 export function LayoutResetButton({
@@ -345,8 +357,7 @@ export function LayoutFields({
   const entryLayouts = entryLayoutsSchema
     .optional()
     .safeParse(data.entryLayouts).data;
-  /** Resume Entries reset: every section back to its frozen arrangement and
-   * field colors; no separate entries and no entry colors. */
+  /** Restore frozen Entries options and section rules and clear entry overrides. */
   const resetEntries = () => {
     const sections = (entryLayouts?.sections ?? []).flatMap(
       ({ colors: _colors, ...item }) => {
@@ -365,7 +376,7 @@ export function LayoutFields({
       entryLayouts: sections.length
         ? { version: 1, sections, entries: [] }
         : undefined,
-      credentialDateCaptions: structuredClone(baseline.credentialDateCaptions),
+      ...Object.fromEntries(entryOptions.map((key) => [key, baseline[key]])),
     });
   };
   const sortedColors = (colors: object | undefined) =>
@@ -380,8 +391,9 @@ export function LayoutFields({
         JSON.stringify(item.rule) === JSON.stringify(item.defaults) &&
         sortedColors(item.colors) === sortedColors(item.defaultColors),
     ) &&
-    comparisonValue(data, "credentialDateCaptions") ===
-      comparisonValue(baseline, "credentialDateCaptions");
+    entryOptions.every(
+      (key) => comparisonValue(data, key) === comparisonValue(baseline, key),
+    );
   const reusableRules = layoutSchema.shape.entryRules.safeParse(
     data.entryRules,
   ).data;
@@ -406,6 +418,7 @@ export function LayoutFields({
     pageNumbering: { label: "Show page numbers", on: "shown", off: "hidden" },
     contactIcons: { label: "Contact icons", on: "on", off: "off" },
     phoneWhatsApp: { label: PHONE_WHATSAPP_LABEL, on: "on", off: "off" },
+    showDateDay: { label: SHOW_DATE_DAY_LABEL, on: "on", off: "off" },
     credentialDateCaptions: {
       label: CREDENTIAL_CAPTIONS_LABEL,
       on: "on",
@@ -495,7 +508,7 @@ export function LayoutFields({
             <FieldLabel htmlFor={fieldId}>
               <Checkbox
                 id={fieldId}
-                checked={data[key] === checks[key].on}
+                checked={current === checks[key].on}
                 aria-invalid={!!error}
                 aria-describedby={`${fieldId}-description`}
                 onCheckedChange={(checked) =>
@@ -627,7 +640,7 @@ export function LayoutFields({
           <FieldDescription id={`${fieldId}-description`}>
             Default:{" "}
             {checks[key]
-              ? baseline[key] === checks[key].on
+              ? value === checks[key].on
                 ? "Enabled"
                 : "Disabled"
               : defaultText}
@@ -829,28 +842,6 @@ export function LayoutFields({
                   )}
                 </p>
               )}
-              {group.name === "Entries" &&
-                (entries ? (
-                  <div className="mb-5">
-                    <EntryArrangementFields
-                      document={entries.document}
-                      resume={entries.resume}
-                      value={data.entryLayouts}
-                      colors={data as CareerResume["layout"]}
-                      captions={data.credentialDateCaptions === "on"}
-                      onChange={(value) =>
-                        changeLayout({ entryLayouts: value })
-                      }
-                      onDraggingChange={entries.onDraggingChange}
-                    />
-                  </div>
-                ) : (
-                  <p className="mb-4 text-xs text-muted-foreground">
-                    {reusableRules?.rules.length
-                      ? `Includes entry arrangements for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change arrangements in a resume’s Layout.`
-                      : "Arrange entries in a resume’s Layout. Save as preset captures its section arrangements."}
-                  </p>
-                ))}
               <LayoutFieldGrid layout="pair">
                 {group.keys
                   .filter((key) => !dependentKeys.includes(key))
@@ -866,6 +857,27 @@ export function LayoutFields({
                     );
                   })}
               </LayoutFieldGrid>
+              {group.name === "Entries" &&
+                (entries ? (
+                  <div className="mt-5">
+                    <EntryArrangementFields
+                      document={entries.document}
+                      resume={entries.resume}
+                      value={data.entryLayouts}
+                      layout={data as CareerResume["layout"]}
+                      onChange={(value) =>
+                        changeLayout({ entryLayouts: value })
+                      }
+                      onDraggingChange={entries.onDraggingChange}
+                    />
+                  </div>
+                ) : (
+                  <p className="mt-4 text-xs text-muted-foreground">
+                    {reusableRules?.rules.length
+                      ? `Includes entry arrangements for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change arrangements in a resume’s Layout.`
+                      : "Arrange entries in a resume’s Layout. Save as preset captures its section arrangements."}
+                  </p>
+                ))}
             </DisclosureGuide>
           </CollapsibleContent>
         </Collapsible>

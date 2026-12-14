@@ -8,7 +8,7 @@ import {
   Plus,
   Unlink,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 
 import { LinkIcon } from "@/components/content/link-icon";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
@@ -33,6 +33,10 @@ import {
 import { InfoHint } from "@/components/ui/info-hint";
 import { Input } from "@/components/ui/input";
 import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import {
   type QuickAction,
   QuickActionItems,
 } from "@/components/ui/quick-actions";
@@ -46,6 +50,7 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { careerDateIssue, careerDateParts } from "@/lib/career/date";
 import { detectLinkIcon, resolveLinkIcon } from "@/lib/career/link-icons";
 import { builtinFieldType, fieldSchema, linkSchema } from "@/lib/career/model";
 import {
@@ -203,6 +208,169 @@ export function CareerRichField({
   );
 }
 
+const months = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+].map((name, index) => ({ name, value: String(index + 1).padStart(2, "0") }));
+
+function CareerDateField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  const yearInput = useRef<HTMLInputElement>(null);
+  const monthInput = useRef<HTMLSelectElement>(null);
+  const focusDay = useRef(false);
+  const [dayOpen, setDayOpen] = useState(false);
+  const [singleDigit, setSingleDigit] = useState(false);
+  const dayInput = useCallback((node: HTMLInputElement | null) => {
+    if (node && focusDay.current) {
+      focusDay.current = false;
+      node.focus();
+    }
+  }, []);
+  const [year, month = "", day] = careerDateParts(value);
+  const issue = careerDateIssue(value);
+  const showDay = day !== undefined || dayOpen;
+  const update = (year: string, month: string, day?: string) => {
+    onChange(
+      day ? `${year}-${month}-${day}` : month ? `${year}-${month}` : year,
+    );
+  };
+  const updateDay = (digits: string) => {
+    setDayOpen(true);
+    setSingleDigit(digits.length === 1);
+    // Keep the typed digit visible until blur so a second keystroke can extend it.
+    update(year, month, digits && digits.padStart(2, "0"));
+  };
+
+  return (
+    <FieldSet className="@container/date min-w-0 gap-3">
+      <FieldLegend variant="label">{label}</FieldLegend>
+      <FieldGroup className="grid gap-3 @sm/date:auto-cols-fr @sm/date:grid-flow-col">
+        {(["year", "month", "day"] as const).map((part) => {
+          if (part === "day" && !showDay) return null;
+          const partLabel = { year: "Year", month: "Month", day: "Day" }[part];
+          const error = issue?.part === part ? issue.message : undefined;
+          const controlId = `${id}-${part}`;
+          const control = {
+            id: controlId,
+            "aria-invalid": !!error,
+            "aria-describedby": error ? `${controlId}-error` : undefined,
+          };
+          return (
+            <Field key={part} className="min-w-0" data-invalid={!!error}>
+              <FieldLabel htmlFor={controlId}>
+                <span className="sr-only">{label} </span>
+                {partLabel}
+              </FieldLabel>
+              {part === "month" ? (
+                <NativeSelect
+                  {...control}
+                  ref={monthInput}
+                  className="w-full min-w-0"
+                  value={month}
+                  onChange={(event) => update(year, event.target.value, day)}
+                >
+                  <NativeSelectOption value="">No month</NativeSelectOption>
+                  {month && !months.some(({ value }) => value === month) && (
+                    <NativeSelectOption value={month}>
+                      {month}
+                    </NativeSelectOption>
+                  )}
+                  {months.map(({ name, value }) => (
+                    <NativeSelectOption key={value} value={value}>
+                      {name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              ) : (
+                <Input
+                  {...control}
+                  ref={part === "year" ? yearInput : dayInput}
+                  type="text"
+                  inputMode="numeric"
+                  placeholder={part === "year" ? "YYYY" : "DD"}
+                  maxLength={part === "year" ? 4 : 2}
+                  value={
+                    part === "year"
+                      ? year
+                      : ((singleDigit ? day?.slice(-1) : day) ?? "")
+                  }
+                  onChange={(event) => {
+                    const digits = event.target.value;
+                    if (!/^\d*$/.test(digits)) return;
+                    if (part === "year") update(digits, month, day);
+                    else updateDay(digits);
+                  }}
+                  onBlur={
+                    part === "day" ? () => setSingleDigit(false) : undefined
+                  }
+                />
+              )}
+              {error && (
+                <FieldError id={`${controlId}-error`}>{error}</FieldError>
+              )}
+            </Field>
+          );
+        })}
+      </FieldGroup>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          aria-label={`${showDay ? "Remove" : "Add"} day for ${label.toLowerCase()}`}
+          disabled={!showDay && (!month || !!issue)}
+          onClick={() => {
+            if (!showDay) {
+              focusDay.current = true;
+              setDayOpen(true);
+              return;
+            }
+            setDayOpen(false);
+            setSingleDigit(false);
+            update(year, month);
+            (issue?.part === "year" ? yearInput : monthInput).current?.focus();
+          }}
+        >
+          {showDay ? "Remove day" : "Add day"}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          aria-label={`Clear date (${label})`}
+          disabled={!value}
+          onClick={() => {
+            setDayOpen(false);
+            setSingleDigit(false);
+            onChange("");
+            yearInput.current?.focus();
+          }}
+        >
+          Clear date
+        </Button>
+      </div>
+    </FieldSet>
+  );
+}
+
 function CareerFieldInput({
   field,
   language,
@@ -216,10 +384,19 @@ function CareerFieldInput({
   kind?: CareerSection["kind"];
   description?: string;
 }) {
+  const label = sectionFieldLabel(field.key, kind);
+  if (field.type === "date")
+    return (
+      <CareerDateField
+        label={label}
+        value={field.fact}
+        onChange={(fact) => onChange({ ...field, fact })}
+      />
+    );
   const result = fieldSchema.safeParse(field);
   return (
     <CareerTextField
-      label={sectionFieldLabel(field.key, kind)}
+      label={label}
       value={
         field.type === "text" ? (field.wording[language] ?? "") : field.fact
       }
@@ -242,17 +419,15 @@ function CareerFieldInput({
           ? "Your name"
           : field.type === "email"
             ? "you@example.com"
-            : field.type === "date"
-              ? "YYYY, YYYY-MM, or YYYY-MM-DD"
-              : field.type === "url"
-                ? "https://example.com"
-                : field.key === "score"
-                  ? "As reported, e.g. 110/120 or C1"
-                  : kind === "languages" && field.key === "title"
-                    ? "English"
-                    : kind === "languages" && field.key === "level"
-                      ? "Optional, e.g. Advanced"
-                      : undefined
+            : field.type === "url"
+              ? "https://example.com"
+              : field.key === "score"
+                ? "As reported, e.g. 110/120 or C1"
+                : kind === "languages" && field.key === "title"
+                  ? "English"
+                  : kind === "languages" && field.key === "level"
+                    ? "Optional, e.g. Advanced"
+                    : undefined
       }
       hint={
         field.type === "text"
@@ -387,7 +562,7 @@ export function CareerFieldsEditor({
                   ? "Credential dates"
                   : "Dates"}
           </FieldLegend>
-          <FieldGroup className="grid gap-4 sm:grid-cols-2">
+          <FieldGroup className="grid gap-4 @3xl/field-group:grid-cols-2">
             {dates.map(renderAny)}
           </FieldGroup>
         </FieldSet>

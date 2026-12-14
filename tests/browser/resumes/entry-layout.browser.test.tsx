@@ -159,6 +159,7 @@ async function mountColors(
   text("title", "Designer");
   text("organization", "Northwind");
   text("location", "Recife");
+  text("start", "2024-04-09");
   section.entries.push(entry);
   const resume = createResume(document, "en-US");
   resume.selection = [
@@ -190,6 +191,52 @@ async function mountColors(
   await screen.getByRole("button", { name: "Entries" }).click();
   return { screen, section, entry, resume, edited };
 }
+
+it("uses the draft date settings in the entry sample and restores frozen Entries defaults", async () => {
+  const { screen, edited } = await mountColors((resume) => {
+    resume.layout.dateFormat = "day-first";
+    resume.layout.showDateDay = "off";
+    resume.layout.defaults = {
+      ...resume.layout.defaults!,
+      dateFormat: "day-first",
+      showDateDay: "off",
+    };
+    resume.layout.fontSize = 11;
+  });
+  const format = (name: string) =>
+    screen.getByRole("button", { name: `Date format: ${name}`, exact: true });
+  const day = screen.getByRole("checkbox", { name: "Show day when available" });
+  const reset = screen.getByRole("button", {
+    name: "Reset Entries to layout defaults",
+  });
+  await expect
+    .element(format("Day first"))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(day).not.toBeChecked();
+  await expect.element(reset).toBeDisabled();
+  const dates = screen.getByRole("button", { name: /^Dates:/ });
+  await expect.element(dates).toHaveAccessibleName(/04\/2024/);
+
+  await format("Month first").click();
+  await day.click();
+  await expect.element(dates).toHaveAccessibleName(/04\/09\/2024/);
+  expect(edited.at(-1)).toMatchObject({
+    dateFormat: "month-first",
+    showDateDay: "on",
+  });
+  await reset.click();
+  expect(edited.at(-1)).toMatchObject({
+    dateFormat: "day-first",
+    showDateDay: "off",
+    fontSize: 11,
+  });
+  await expect
+    .element(format("Day first"))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(day).not.toBeChecked();
+  await expect.element(reset).toBeDisabled();
+  await expect.element(dates).toHaveAccessibleName(/04\/2024/);
+});
 
 it("colors a field for its section or one entry, reflecting the scope being edited", async () => {
   const { screen, section, entry, edited } = await mountColors();

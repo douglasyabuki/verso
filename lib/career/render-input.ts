@@ -42,6 +42,7 @@ import type {
   CareerEntry,
   CareerField,
   CareerLink,
+  CareerResume,
   ResumeOutputIssue,
   ResumeOutputTarget,
 } from "@/types-and-constants/career";
@@ -49,6 +50,7 @@ import {
   CREDENTIAL_CAPTIONS,
   SUMMARY_HEADING,
 } from "@/types-and-constants/career";
+import { dateAppearanceDefaults } from "@/types-and-constants/layout";
 import {
   LINK_BRAND_CODEPOINTS,
   WHATSAPP_BRAND,
@@ -82,6 +84,31 @@ type OutputDocument = Pick<
 >;
 
 type CustomRule = Exclude<ReturnType<typeof effectiveEntryRule>, "standard">;
+
+/** Format a Gregorian career date for a resume or its entry arrangement sample.
+ * @param value Blank or a committed date in year, month, or day precision.
+ * @param layout The viewing resume's optional date display settings.
+ * @returns {string} The visible numeric date, or an empty string for a blank date.
+ * @example formatResumeDate("2024-04-09", { dateFormat: "day-first" }) // "09/04/2024"
+ */
+export function formatResumeDate(
+  value: string,
+  {
+    dateFormat = dateAppearanceDefaults.dateFormat,
+    showDateDay = dateAppearanceDefaults.showDateDay,
+  }: Pick<CareerResume["layout"], "dateFormat" | "showDateDay">,
+): string {
+  const [year, month, day] = value.split("-");
+  if (!month) return year;
+  const withDay = day && showDateDay === "on";
+  if (dateFormat === "day-first" || dateFormat === "month-first") {
+    if (!withDay) return `${month}/${year}`;
+    return dateFormat === "day-first"
+      ? `${day}/${month}/${year}`
+      : `${month}/${day}/${year}`;
+  }
+  return withDay ? `${year}-${month}-${day}` : `${year}-${month}`;
+}
 
 /** Place resolved content on arranged lines and append selected values that have no line.
  * @param rule Ordered custom lines and blocks.
@@ -406,7 +433,7 @@ export function resolveResumeOutput(
     destination: `entry/${entry.id}`,
     fieldId: field.id,
   });
-  /** One field as a detail run: dates at their stored precision, URLs as links. */
+  /** Resolve one field into visible detail text and any link destination. */
   const detail = (
     entry: CareerEntry,
     field: CareerField,
@@ -417,15 +444,21 @@ export function resolveResumeOutput(
     }
     const value = field.fact.trim();
     if (!value) return null;
+    const target = factTarget(entry, field);
     if (field.type === "url")
       return {
-        text: show(value, field.id, factTarget(entry, field)),
-        url: link(value, field.id, factTarget(entry, field)),
+        text: show(value, field.id, target),
+        url: link(value, field.id, target),
         direction: "ltr",
       };
-    show(value, field.id, factTarget(entry, field));
+    if (field.type === "date")
+      return {
+        text: show(formatResumeDate(value, resume.layout), field.id, target),
+        direction: "ltr",
+        keepTogether: true,
+      };
     // Email, phone, credential, and number facts are left-to-right runs.
-    return { text: value, direction: "ltr" };
+    return { text: show(value, field.id, target), direction: "ltr" };
   };
   const linkRun = (item: CareerLink): RendererText => {
     const target = wordingTarget(item.id);
@@ -493,7 +526,7 @@ export function resolveResumeOutput(
           if (!run) continue;
           const id = CREDENTIAL_CAPTIONS[index];
           const caption = plain(id, { [tag]: captionDefaults[id] });
-          if (caption) scalarRuns.set(key, { text: `${caption} ${run.text}` });
+          if (caption) scalarRuns.set(key, { ...run, caption });
         }
       }
       /** The uppercase override a field prints with, if any. */
@@ -626,6 +659,7 @@ export function resolveResumeOutput(
               selected.set("dateRange", {
                 text: dateRange,
                 direction: "ltr",
+                keepTogether: true,
                 ...(color && { color }),
               });
             }

@@ -12,8 +12,10 @@ import {
   CONTACT_ALIGNMENT_LABEL,
   CONTACT_ITEM_GAP_LABEL,
   CREDENTIAL_CAPTIONS_LABEL,
+  DATE_FORMAT_LABEL,
   NAME_ALIGNMENT_LABEL,
   PHONE_WHATSAPP_LABEL,
+  SHOW_DATE_DAY_LABEL,
 } from "@/types-and-constants/layout";
 import { templateSettingLabels } from "@/types-and-constants/output";
 import {
@@ -35,6 +37,8 @@ const names: Record<string, string> = {
   contactLocation: "City & country",
   phoneWhatsApp: PHONE_WHATSAPP_LABEL,
   credentialDateCaptions: CREDENTIAL_CAPTIONS_LABEL,
+  dateFormat: DATE_FORMAT_LABEL,
+  showDateDay: SHOW_DATE_DAY_LABEL,
   defaults: "Frozen layout defaults",
   fullName: "Full name",
   fact: "Shared value",

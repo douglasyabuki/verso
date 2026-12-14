@@ -11,6 +11,11 @@ resumes, customize each resume, and generate PDFs in the browser.
   actions (**Add role**, **Add project**, **Add project detail**, **Add
   verification link**, …). Groups a section rarely needs sit behind **Add more**
   until they have content.
+- Career dates use a typed **Year** and an optional **Month**. Choose **Add day**
+  for an exact date, **Remove day** to keep the month and year, or **Clear date**
+  to empty the date. Dates are independently optional, including the dates when
+  you create a certification from Languages. Draft recovery keeps month and day
+  values that still need a year or month before Save.
 - Summaries, achievements, and detail prose support bold, italics, and inline
   links in career wording and resume overrides. **Clear formatting** removes
   bold and italics from selected text and keeps its links.
@@ -50,6 +55,12 @@ resumes, customize each resume, and generate PDFs in the browser.
   for color-only inline links. Text colors below 4.5:1 against the white PDF
   page show an advisory and can still be saved. Resume defaults, presets, and
   starters offer the same controls.
+- In **Layout › Entries**, **Date format** sets how each resume prints shared
+  dates, including the issue date beneath Languages. Choose Year first
+  (`2024-04-09`), Day first (`09/04/2024`), or Month first (`04/09/2024`).
+  Turn off **Show day when available** to print only the month and year of a
+  full date while keeping the saved day. Year-only dates print as years in
+  every format. Presets, starters, and Resume defaults carry both settings.
 - In a resume's **Layout › Entries**, choose how each section's entries print:
   **Standard**, a suggested arrangement such as **Company first**, or your own,
   shown as **Custom** once you change a preset. Choosing a preset replaces a
@@ -65,9 +76,10 @@ resumes, customize each resume, and generate PDFs in the browser.
   A chip's **Color** colors that field for every entry in the section or only
   for the previewed entry, in Standard or any arrangement, and the color stays
   with the field when you move or restyle it. Links keep Link color.
-  **Reset group** restores each section's arrangement and field colors from
-  creation or the last loaded preset and clears entry colors. Presets, starters,
-  and blank-resume defaults carry section arrangements and field colors. Loading binds each one to the section with the same name, or to
+  **Reset group** restores the date settings, each section's arrangement, and
+  field colors from creation or the last loaded preset and clears entry colors.
+  Presets, starters, and blank-resume defaults carry section arrangements and
+  field colors. Loading binds each one to the section with the same name, or to
   the only section of its kind, and names any that no section receives.
 - Career details supports optional localized **Field of study** (Education) and
   **Technologies** (Projects). Choose the fields to print in **Content & order**
@@ -99,8 +111,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   section, and the summary when it shows, has a heading in that language
   (Wording › **Required headings**) and the text uses supported characters: Latin,
   Cyrillic, Arabic with vowel marks, Chinese, Japanese, and Korean. Arabic pages are
-  right to left. Dates keep their stored Gregorian precision (`YYYY`, `YYYY-MM`,
-  or `YYYY-MM-DD`). Han text follows nearby kana or Hangul, then **Han forms**, the
+  right to left. Han text follows nearby kana or Hangul, then **Han forms**, the
   tag's regional form, or Simplified Chinese. Activate a language before creating
   resumes in it. Existing resumes stay editable after deactivation. The interface
   is English. [CLDR 48.0.0 locale list](https://raw.githubusercontent.com/unicode-org/cldr-json/48.0.0/cldr-json/cldr-core/availableLocales.json).
@@ -253,11 +264,13 @@ with the checkout. When the prepared cache is incomplete, `renderer:build` uses
 `tools/compiler-proof/multiscript/cache.lock.json` to verify the archive and its
 renderer lock before unpacking it.
 
-After any change to `tools/compiler-proof/renderer/assets.lock.json`, rebuild the
-cache with `node tools/compiler-proof/multiscript/packs.mjs` (Playwright Chromium and
-`VERSO_PROOF_PYTHON` with fontTools and Brotli), then run
-`node tools/compiler-proof/multiscript/packs.mjs archive`. Commit the updated
-`renderer-cache.tar.gz` and `cache.lock.json` alongside the renderer lock.
+After changing renderer sources, regenerate the asset lock with
+`node tools/compiler-proof/multiscript/packs.mjs lock`, then run
+`node tools/compiler-proof/multiscript/packs.mjs archive` to regenerate the cache
+archive and its pin. If the prepared layout engine or font packs need to be
+rebuilt, run `node tools/compiler-proof/multiscript/packs.mjs` first with
+Playwright Chromium and `VERSO_PROOF_PYTHON` with fontTools and Brotli. Commit
+the renderer lock, `renderer-cache.tar.gz`, and `cache.lock.json` together.
 Builds verify locked compiler downloads and renderer assets and reuse valid
 assets/cache; a failed preparation stops the build. SwiftLaTeX's AGPL source and
 third-party notices must remain available with the served compiler assets; see
@@ -332,10 +345,12 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   including `yabuki-reference@1.0.3` workspaces and
   backups, incomplete layout models, and old template identities are rejected without
   conversion, silent resets, or reseeding. A stored workspace in an older format opens
-  a blocked screen that offers its stored data as JSON and **Delete workspace data**. Backups that use internal names, link icon choices,
-  Languages, test results, entry arrangements, or new header layout options cannot be opened by builds released before those
-  features. Workspace/backup files are capped at 4 MiB; recovery
-  files at 32 MiB, with an 8-MiB draft limit and separate raw-salvage export for oversized drafts.
+  a blocked screen that offers its stored data as JSON and **Delete workspace data**.
+  Backups that use internal names, link icon choices, Languages, test results,
+  entry arrangements, or newer header and date layout options require builds
+  that support those features. Workspace and backup files are capped at 4 MiB.
+  Recovery files are capped at 32 MiB, with an 8-MiB draft limit and separate
+  raw-salvage export for oversized drafts.
 - Layout uses the supported single-column template and bundled fonts. A style sample
   approximates appearance; the rendered PDF determines pagination. Characters
   outside the verified repertoire (emoji, vertical forms, rare Han extensions, and

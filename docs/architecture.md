@@ -114,6 +114,17 @@ certification and appends the attachment in one transaction and returns to the
 language. Undo archives both; Redo restores both. Attach existing stays a
 separate draft edit.
 
+### Career dates
+
+Experience, Education, Projects, and Custom entries have independently optional
+start and end dates. Certifications have independently optional issue and
+expiration dates. The Languages create-and-attach flow edits those same fields
+on the new shared certification. The date editor writes one fact per existing
+field ID. Committed dates are blank or Gregorian `YYYY`, `YYYY-MM`, or
+`YYYY-MM-DD` and use calendar validation. Missing or incomplete prerequisites
+stay in the draft with their month and day so the user can complete them after
+recovery. The editor checks Year, then Month, then Day.
+
 ## Editing, history, and navigation
 
 Forms, selection, and ordering use explicit Cancel / Save. Incomplete valid values
@@ -225,9 +236,9 @@ fields stay dormant, and a colored field that is off every line keeps a chip in
 the tray so its color can be cleared. The renderer closes each color group
 around the field's own text, so separators and neighbors keep their colors and
 line breaks do not change. **Reset group** restores every section's frozen
-arrangement, frozen field colors, and Label credential dates from creation or
-the most recent preset load, and clears separately arranged entries and all entry
-colors. **Arrange this entry
+arrangement and field colors, **Label credential dates**, **Date format**, and
+**Show day when available** from creation or the most recent preset load, and
+clears separately arranged entries and all entry colors. **Arrange this entry
 separately** copies the section arrangement for the previewed entry; clearing it
 returns the entry to the section. **Preview with** changes only the illustration.
 The draft PDF uses all included entries. The mobile preview switch preserves
@@ -317,8 +328,7 @@ is blocked.
 
 Output text is pinned so the browser and server agree:
 `types-and-constants/output-locales.ts` holds the relevant CLDR 48 likely scripts
-and script directions and Unicode 17 full uppercase mappings. Dates keep their
-stored Gregorian precision as `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`. Page labels read
+and script directions and Unicode 17 full uppercase mappings. Page labels read
 `X` or `X / Y`. Turkish, Azerbaijani, and Lithuanian casing rules apply. The page
 direction follows the stored tag's explicit or likely script and falls back to
 LTR. Paragraph direction uses the first strong character across style spans.
@@ -332,13 +342,22 @@ Content & order owns language-detail and entry-link inclusion, including the
 section-wide explicit-selection marker. Dormant legacy IDs do not enter readiness
 or PDF output. The first explicit inclusion replaces both lists in the same
 draft. Standard prints explicitly selected language details and links below
-evidence. Custom arrangements use the same resolved blocks. Layout's **Label
-credential dates** prints captions from the bundled catalog and optional
-plain-text Wording overrides before each shown certification date. An
-unavailable or blank label leaves its date printable. Caption resolution
-precedes layout and applies to standalone credential entries. In custom lines a
-single date range joins the selected start and end values at their stored
-precision and prints lone endpoints as stored.
+evidence. Custom arrangements use the same resolved blocks. The viewing resume's
+**Date format** and **Show day when available** apply to selected career dates
+and issue dates beneath Languages. Omitted settings use year-first order and
+show the day at full precision. Day-first and month-first formats use slashes,
+with `MM/YYYY` at month precision or when the day is hidden. All formats print
+`YYYY` at year precision. Formatting changes the output and arrangement samples
+while preserving shared date facts. A custom date range joins the formatted
+endpoints, omitting blanks and printing a lone endpoint on its own. The range
+prints as one LTR run in start-to-end order.
+
+Layout's **Label credential dates** prints captions from the bundled catalog
+and optional plain-text Wording overrides before each shown standalone
+certification date. An unavailable or blank label leaves its date printable.
+The renderer shapes the caption in its natural direction and the numeric value
+in a separate LTR run. Both use the field's style and color. Custom rows measure
+both runs and the space between them when allocating width.
 
 Wording lists **Required headings** first: the heading of every visible section and,
 when the summary prose shows, the summary heading (Career details › Summary has a

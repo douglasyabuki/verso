@@ -262,16 +262,29 @@ export function buildResume(resume, facesFor, iconFace) {
     resume.settings.sectionCasing === "uppercase" && !resume.headingsCased
       ? value.toLocaleUpperCase(resume.language)
       : value;
-  /** One detail run: literal text, a left-to-right run, or a clickable value. */
+  /** Shape captions and values separately and measure the same space they print. */
+  const literalField = (value, segments) => {
+    let caption = "";
+    if (value.caption) {
+      caption = text(value.caption, { segments }) + command`\space{}`;
+      segments?.push({ kind: "space", body: command`\space{}` });
+    }
+    const contents = text(value.text, {
+      direction: value.direction ?? "auto",
+      segments: value.keepTogether ? undefined : segments,
+    });
+    if (!value.keepTogether) return caption + contents;
+    const box = command`\hbox{${contents}}`;
+    segments?.push({ kind: "measure", body: box });
+    return caption + box;
+  };
+  /** One detail value with its optional caption, direction, or link. */
   const run = (value) =>
     typeof value === "string"
       ? text(value)
       : value.url
         ? link({ url: value.url, label: value.text })
-        : coloredField(
-            value.color,
-            text(value.text, { direction: value.direction ?? "auto" }),
-          );
+        : coloredField(value.color, literalField(value));
   const dot = ` ${text("·")} `;
   const rowTypography = (style) => {
     if (style === "secondary") return "";
@@ -325,12 +338,14 @@ export function buildResume(resume, facesFor, iconFace) {
         (field.color === undefined || url
           ? ""
           : fieldColorCommand(field.color));
-      const contents = text(field.text || field.url, {
-        direction: rawUrl ? "ltr" : (field.direction ?? "auto"),
-        breakUrl: rawUrl,
-        segments,
-        url,
-      });
+      const contents = url
+        ? text(field.text || field.url, {
+            direction: rawUrl ? "ltr" : (field.direction ?? "auto"),
+            breakUrl: rawUrl,
+            segments,
+            url,
+          })
+        : literalField(field, segments);
       fields.push(`{${typography}${contents}}`);
       for (const segment of segments) {
         if (segment.kind === "boundary")

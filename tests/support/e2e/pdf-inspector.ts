@@ -97,6 +97,11 @@ export async function inspectPdf(source: string | Blob) {
         links,
         fonts,
         runs,
+        positions: text.items.flatMap((item) => {
+          if (!("str" in item) || !item.str.trim()) return [];
+          const [, , , , left, baseline] = item.transform;
+          return [{ text: item.str, left, right: left + item.width, baseline }];
+        }),
         paintedText,
       });
       page.cleanup();

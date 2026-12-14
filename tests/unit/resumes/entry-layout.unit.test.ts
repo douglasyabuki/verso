@@ -30,7 +30,10 @@ import {
   previewResumeScope,
   validateDocument,
 } from "@/lib/career/model";
-import { resolveResumeOutput } from "@/lib/career/render-input";
+import {
+  formatResumeDate,
+  resolveResumeOutput,
+} from "@/lib/career/render-input";
 import {
   copyResume,
   createResume,
@@ -97,6 +100,29 @@ function output(document: CareerDocument) {
   expect(result.issues).toEqual([]);
   return result.input!.sections[0].entries;
 }
+
+describe("resume date formatting", () => {
+  it.each([
+    ["year-first", "2024-04-09", "2024-04"],
+    ["day-first", "09/04/2024", "04/2024"],
+    ["month-first", "04/09/2024", "04/2024"],
+  ] as const)("formats each precision with %s", (dateFormat, full, month) => {
+    expect(formatResumeDate("2024-04-09", { dateFormat })).toBe(full);
+    expect(
+      formatResumeDate("2024-04-09", { dateFormat, showDateDay: "off" }),
+    ).toBe(month);
+    expect(formatResumeDate("2024-04", { dateFormat })).toBe(month);
+    expect(formatResumeDate("2024", { dateFormat })).toBe("2024");
+    expect(formatResumeDate("", { dateFormat })).toBe("");
+  });
+
+  it("defaults independently to year first and showing the day", () => {
+    expect(formatResumeDate("2024-04-09", {})).toBe("2024-04-09");
+    expect(formatResumeDate("2024-04-09", { showDateDay: "off" })).toBe(
+      "2024-04",
+    );
+  });
+});
 
 describe("entry arrangements", () => {
   it("does not revive dormant language selections in either layout, and replaces both lists across all entries on first inclusion", () => {
@@ -213,22 +239,41 @@ describe("entry arrangements", () => {
         "94/100",
       ]);
       resume.layout.credentialDateCaptions = "on";
-      expect(output(document)[0].details?.map(({ text }) => text)).toEqual([
-        "AT-4821",
-        `${caption1} 2025-06`,
-        `${caption2} 2028`,
-        "94/100",
+      const issued = { text: "2025-06", caption: caption1, direction: "ltr" };
+      const expires = { text: "2028", caption: caption2, direction: "ltr" };
+      expect(output(document)[0].details).toMatchObject([
+        { text: "AT-4821" },
+        issued,
+        expires,
+        { text: "94/100" },
       ]);
       arrange(entryArrangements("certifications").choices[1].rule);
-      expect(JSON.stringify(output(document))).toContain(`${caption2} 2028`);
+      const fields = () =>
+        output(document)[0].rows!.flatMap((row) =>
+          row.type === "inline"
+            ? [...row.start.fields, ...(row.end?.fields ?? [])]
+            : [],
+        );
+      expect(fields()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining(issued),
+          expect.objectContaining(expires),
+        ]),
+      );
       resume.selection[0].fieldIds = resume.selection[0].fieldIds.filter(
         (id) => id !== issue,
       );
-      expect(JSON.stringify(output(document))).not.toContain(caption1);
+      expect(fields()).not.toContainEqual(
+        expect.objectContaining({ text: "2025-06" }),
+      );
       resume.overrides["@credential-expires"] = "Validity";
-      expect(JSON.stringify(output(document))).toContain("Validity 2028");
+      expect(fields()).toContainEqual(
+        expect.objectContaining({ ...expires, caption: "Validity" }),
+      );
       resume.layout.credentialDateCaptions = "off";
-      expect(JSON.stringify(output(document))).not.toContain("Validity");
+      const uncaptioned = fields().find(({ text }) => text === "2028");
+      expect(uncaptioned?.direction).toBe("ltr");
+      expect(uncaptioned).not.toHaveProperty("caption");
     },
   );
 
@@ -237,14 +282,19 @@ describe("entry arrangements", () => {
     resume.layout.credentialDateCaptions = "on";
     field("issued", "2025-06-09");
     field("expires", "2026");
-    expect(output(document)[0].details?.map(({ text }) => text)).toEqual([
-      "2025-06-09",
-      "2026",
+    expect(output(document)[0].details).toEqual([
+      { text: "2025-06-09", direction: "ltr", keepTogether: true },
+      { text: "2026", direction: "ltr", keepTogether: true },
     ]);
     resume.overrides["@credential-issued"] = "Awarded";
-    expect(output(document)[0].details?.map(({ text }) => text)).toEqual([
-      "Awarded 2025-06-09",
-      "2026",
+    expect(output(document)[0].details).toEqual([
+      {
+        text: "2025-06-09",
+        caption: "Awarded",
+        direction: "ltr",
+        keepTogether: true,
+      },
+      { text: "2026", direction: "ltr", keepTogether: true },
     ]);
   });
 
@@ -252,6 +302,7 @@ describe("entry arrangements", () => {
     const { document, entry, resume, field, arrange } = fixture("custom");
     field("start", "2021-04");
     field("end", "2024-07-12");
+    resume.layout.dateFormat = "day-first";
     field("organization", "Community Lab");
     field("url", "https://example.com/program");
     entry.links.push({
@@ -292,8 +343,9 @@ describe("entry arrangements", () => {
             { style: "title", text: "Example title" },
             {
               style: "secondary",
-              text: "2021-04 – 2024-07-12",
+              text: "04/2021 – 12/07/2024",
               direction: "ltr",
+              keepTogether: true,
             },
           ],
         },
@@ -786,6 +838,7 @@ describe("field colors", () => {
       direction: "ltr",
       style: "secondary",
       color: "#115E59",
+      keepTogether: true,
     });
     expect(fields).toContainEqual({
       text: "Northwind",

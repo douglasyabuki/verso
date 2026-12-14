@@ -253,6 +253,7 @@ it("resolves Portuguese output from the exact tag and never falls back to anothe
   expect(input.sections[0].entries[0].details).toContainEqual({
     text: "2024-02",
     direction: "ltr",
+    keepTogether: true,
   });
   document.sections[0].entries[0].fields[0].wording = {
     "en-US": "English only",

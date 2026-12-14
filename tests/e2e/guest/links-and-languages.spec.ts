@@ -1,13 +1,53 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
+import { createEntry } from "@/lib/career/model";
+import { copyResume } from "@/lib/career/resumes";
 import {
   installHarness,
   installPdfInspector,
 } from "@/tests/support/e2e/career-harness";
-import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
+import {
+  capturePreviewPdfs,
+  chooseSavedPdfAction,
+  inspectLatestPreview,
+} from "@/tests/support/e2e/pdf-actions";
+import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 import type { CareerDocument } from "@/types-and-constants/career";
+
+async function seed(page: Page, document: CareerDocument, destination: string) {
+  await page.goto("/app");
+  await expect(
+    page.getByRole("heading", {
+      name: "Career details · Overview",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await installHarness(page);
+  await page.evaluate(async (document) => {
+    const storage = await window.careerHarness.openCareerStorage();
+    try {
+      await storage.replace(await storage.load(), document);
+    } finally {
+      storage.close();
+    }
+  }, document);
+  await page.goto(`/app/${destination}`);
+}
+
+async function inspectSaved(page: Page, specimenPath?: string) {
+  const downloaded = page.waitForEvent("download", { timeout: 150_000 });
+  await chooseSavedPdfAction(page, "Download saved PDF");
+  const file = await downloaded;
+  if (specimenPath) await file.saveAs(specimenPath);
+  const bytes = await readFile((await file.path())!);
+  await installPdfInspector(page);
+  return page.evaluate(
+    (base64) => window.careerPdf.inspectPdf(base64),
+    bytes.toString("base64"),
+  );
+}
 
 // One localized sample proves links, icons, and evidence reach the real PDF;
 // unit career/links-and-languages covers the per-language rules.
@@ -34,33 +74,11 @@ for (const [resumeId, expected] of Object.entries(expectations))
     const sample = JSON.parse(
       await readFile("public/examples/alex-morgan.schema-2.json", "utf8"),
     ) as { document: CareerDocument };
-    await page.goto("/app");
-    await expect(
-      page.getByRole("heading", {
-        name: "Career details · Overview",
-        exact: true,
-      }),
-    ).toBeVisible();
-    await installHarness(page);
-    await page.evaluate(async (document) => {
-      const storage = await window.careerHarness.openCareerStorage();
-      try {
-        await storage.replace(await storage.load(), document);
-      } finally {
-        storage.close();
-      }
-    }, sample.document);
-    await page.goto(`/app/resume-overview/${resumeId}`);
-
-    const downloaded = page.waitForEvent("download", { timeout: 150_000 });
-    await chooseSavedPdfAction(page, "Download saved PDF");
-    const bytes = await readFile((await (await downloaded).path())!);
+    await seed(page, sample.document, `resume-overview/${resumeId}`);
     // Kept in test-results for owner visual/PDF review.
-    await writeFile(testInfo.outputPath(`${resumeId}.pdf`), bytes);
-    await installPdfInspector(page);
-    const pdf = await page.evaluate(
-      (base64) => window.careerPdf.inspectPdf(base64),
-      bytes.toString("base64"),
+    const pdf = await inspectSaved(
+      page,
+      testInfo.outputPath(`${resumeId}.pdf`),
     );
     const text = pdf.pages.map((item) => item.text).join(" ");
     const urls = pdf.pages.flatMap((item) => item.urls);
@@ -92,3 +110,154 @@ for (const [resumeId, expected] of Object.entries(expectations))
     await expect(pages).toBeVisible({ timeout: 60_000 });
     await pages.screenshot({ path: testInfo.outputPath(`${resumeId}.png`) });
   });
+
+test("formats shared certification dates independently in each resume and in draft PDF output", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  const { document } = integrationCase("en-US");
+  const [yearFirst] = document.resumes;
+  const certificates = document.sections.find(
+    ({ kind }) => kind === "certifications",
+  )!;
+  const languages = document.sections.find(({ kind }) => kind === "languages")!;
+  const [spoken] = languages.entries;
+  certificates.entries = [
+    ["Full date certificate", "2024-04-09"],
+    ["Month precision certificate", "2024-04"],
+    ["Year precision certificate", "2024"],
+  ].map(([title, fact]) => {
+    const entry = createEntry("certifications");
+    entry.fields.find(({ key }) => key === "title")!.wording["en-US"] = title;
+    entry.fields.find(({ key }) => key === "issued")!.fact = fact;
+    return entry;
+  });
+  spoken.evidence = certificates.entries.map(({ id }) => ({
+    id: crypto.randomUUID(),
+    entryId: id,
+    archived: false,
+  }));
+  yearFirst.name = "Year first resume";
+  delete yearFirst.layout.dateFormat;
+  delete yearFirst.layout.showDateDay;
+  yearFirst.summaryIncluded = false;
+  yearFirst.layout.pageNumbering = "hidden";
+  yearFirst.selection = [
+    {
+      sectionId: certificates.id,
+      entryIds: certificates.entries.map(({ id }) => id),
+      fieldIds: certificates.entries.flatMap(({ fields }) =>
+        fields
+          .filter(({ key }) => key === "title" || key === "issued")
+          .map(({ id }) => id),
+      ),
+      achievementIds: [],
+      linkIds: [],
+    },
+    {
+      ...yearFirst.selection.find(
+        ({ sectionId }) => sectionId === languages.id,
+      )!,
+      evidenceIds: spoken.evidence.map(({ id }) => id),
+    },
+  ];
+  const other = copyResume(yearFirst, "en-US");
+  other.name = "Day first resume";
+  other.layout.dateFormat = "day-first";
+  document.resumes.push(other);
+
+  const assertDates = (
+    pdf: Awaited<ReturnType<typeof inspectSaved>>,
+    expected: string[],
+  ) => {
+    const text = pdf.pages.map(({ text }) => text).join("\n");
+    const certificationStart = text.search(/\bCertifications\b/i);
+    const languagesStart = text.search(/\bLanguages\b/i);
+    expect(certificationStart).toBeGreaterThan(-1);
+    expect(languagesStart).toBeGreaterThan(certificationStart);
+    for (const [section, printed] of [
+      ["Certifications", text.slice(certificationStart, languagesStart)],
+      ["Languages", text.slice(languagesStart)],
+    ]) {
+      expect(printed.match(/[0-9][0-9/-]*/g), section).toEqual(expected);
+    }
+  };
+  const form = page.getByRole("region", { name: "Editing form" });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const pages = output.getByRole("region", { name: "PDF document pages" });
+  const draft = output.getByText("Draft PDF · Unsaved", { exact: true });
+  const entries = form.getByRole("button", { name: "Entries", exact: true });
+  const showDay = form.getByRole("checkbox", {
+    name: "Show day when available",
+  });
+  const update = output.getByRole("button", { name: "Update preview" });
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-layout/${yearFirst.id}`);
+  assertDates(await inspectSaved(page, testInfo.outputPath("year-first.pdf")), [
+    "2024-04-09",
+    "2024-04",
+    "2024",
+  ]);
+  await entries.click();
+  await showDay.click();
+  await update.click();
+  await expect(draft).toBeVisible({ timeout: 120_000 });
+  assertDates(await inspectLatestPreview(page), ["2024-04", "2024-04", "2024"]);
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(
+    form.getByRole("button", { name: "Save", exact: true }),
+  ).toBeDisabled();
+
+  await page.goto(`/app/resume-layout/${other.id}`);
+  assertDates(await inspectSaved(page, testInfo.outputPath("day-first.pdf")), [
+    "09/04/2024",
+    "04/2024",
+    "2024",
+  ]);
+
+  await entries.click();
+  await form
+    .getByRole("button", { name: "Date format: Month first", exact: true })
+    .click();
+  await update.click();
+  await expect(draft).toBeVisible({ timeout: 120_000 });
+  await expect(pages).toContainText("04/09/2024");
+  assertDates(await inspectLatestPreview(page), [
+    "04/09/2024",
+    "04/2024",
+    "2024",
+  ]);
+
+  await showDay.click();
+  await update.click();
+  await expect(draft).toBeVisible({ timeout: 120_000 });
+  await expect(pages).not.toContainText("04/09/2024", { timeout: 120_000 });
+  assertDates(await inspectLatestPreview(page), ["04/2024", "04/2024", "2024"]);
+  assertDates(await inspectSaved(page), ["09/04/2024", "04/2024", "2024"]);
+
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(output.getByRole("status").first()).toContainText(
+    "Saved PDF · Revision",
+    { timeout: 120_000 },
+  );
+  assertDates(await inspectSaved(page, testInfo.outputPath("day-hidden.pdf")), [
+    "04/2024",
+    "04/2024",
+    "2024",
+  ]);
+  await installHarness(page);
+  const facts = await page.evaluate(async (sectionId) => {
+    const storage = await window.careerHarness.openCareerStorage();
+    try {
+      const { document } = await storage.load();
+      return document.sections
+        .find(({ id }) => id === sectionId)!
+        .entries.map(
+          ({ fields }) => fields.find(({ key }) => key === "issued")!.fact,
+        );
+    } finally {
+      storage.close();
+    }
+  }, certificates.id);
+  expect(facts).toEqual(["2024-04-09", "2024-04", "2024"]);
+});
