@@ -439,6 +439,42 @@ describe("entry arrangements", () => {
     ).toEqual([section.id]);
   });
 
+  it("styles suggested arrangements by position and keeps a moved field's style", () => {
+    const styled = (kind: CareerSection["kind"], id: string) =>
+      entryArrangements(kind)
+        .choices.find((choice) => choice.id === id)!
+        .rule.flatMap((item) =>
+          item.type === "line" ? [...item.start, ...item.end] : [],
+        )
+        .filter(({ style }) => style !== "secondary")
+        .map(({ fieldKey, style }) => [fieldKey, style]);
+    expect(styled("experience", "role-first")).toEqual([
+      ["title", "title"],
+      ["organization", "subtitle"],
+    ]);
+    expect(styled("experience", "company-first")).toEqual([
+      ["organization", "title"],
+      ["title", "subtitle"],
+    ]);
+    expect(styled("education", "school-first")).toEqual([
+      ["institution", "title"],
+      ["degree", "subtitle"],
+    ]);
+    expect(styled("certifications", "issuer-first")).toEqual([
+      ["organization", "title"],
+      ["title", "subtitle"],
+    ]);
+    const company = entryArrangements("experience").choices.find(
+      (choice) => choice.id === "company-first",
+    )!.rule;
+    const moved = moveEntryField(company, "organization", {
+      type: "line",
+      lineId: "subheading",
+      side: "start",
+    });
+    expect(findPlacement(moved, "organization")?.slot.style).toBe("title");
+  });
+
   it("moves lines and fields with the same operations for drag and buttons, treating invalid moves as no-ops", () => {
     const items = entryArrangements("experience").choices[1].rule;
     expect(items.map(({ id }) => id)).toEqual([

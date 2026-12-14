@@ -54,7 +54,9 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Standard**, a suggested arrangement such as **Company first**, or your own,
   shown as **Custom** once you change a preset. Choosing a preset replaces a
   custom arrangement; until you leave the page, **Custom** brings it back.
-  Each entry appears as lines with a left and a right side. Drag field chips
+  Suggested arrangements give the field that leads the entry the Title style
+  and the next one Subtitle (Company first emphasizes the company); you can
+  restyle either. Each entry appears as lines with a left and a right side. Drag field chips
   between lines and sides, or open a chip to change its style (Title, Subtitle,
   or Plain) and move it with buttons. Reorder lines and the details and links
   blocks with their handles or Move up and Move down. Fields that are not on a

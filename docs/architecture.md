@@ -199,7 +199,11 @@ pagination. Page warnings describe the PDF being viewed, including retained PDFs
 
 The Layout **Entries** group owns the position and style of selected entry
 content. **Standard** uses the existing title, subtitle, details, and language
-evidence treatments. A custom arrangement is a list of lines and full-width
+evidence treatments. Suggested arrangements style by position: the field that
+leads the entry is Title and the next one is Subtitle, so **Company first**
+prints the company with title emphasis. Each placement then keeps its own
+style; moves never restyle a field, and only its Style control changes it.
+A custom arrangement is a list of lines and full-width
 blocks; each line has a start and an end side, one separator, and optional
 centering while its end side is empty. Alignment follows which sides hold
 values after deselection, so a line never stores an alignment that its content

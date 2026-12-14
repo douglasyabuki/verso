@@ -724,35 +724,50 @@ export function entryArrangements(kind: Kind) {
     label,
     rule: [...lines.filter((item) => itemKeys(item).length), ...blocks],
   });
-  const pair = (first: Field, second: Field, compact = false) => [
-    line(
-      "heading",
-      compact ? [first, second] : [first],
-      kind === "projects" ? [["dateRange"]] : [["location"]],
-    ),
-    ...(compact
-      ? kind === "projects"
-        ? []
-        : [line("subheading", [], [["dateRange"]])]
-      : [
-          line(
-            "subheading",
-            [second],
-            kind === "projects" ? [] : [["dateRange"]],
-          ),
-        ]),
-    ...(kind === "education" ? [line("study", [["fieldOfStudy"]])] : []),
-    ...(kind === "projects" ? [line("technologies", [["technologies"]])] : []),
-    ...(kind === "custom" || kind === "projects"
-      ? [line("website", [["url"]])]
-      : []),
+  // Suggested arrangements style by position: the field that leads the entry
+  // is its Title and the next one its Subtitle, whichever fields they are.
+  // Each placement keeps its own style afterwards, so users can restyle it.
+  const ranked = ([first]: Field, [second]: Field): [Field, Field] => [
+    [first, "title"],
+    [second, "subtitle"],
   ];
-  const certification = (first: Field, second: Field, compact = false) => [
-    line("heading", compact ? [first, second] : [first], [["issued"]]),
-    line("subheading", compact ? [] : [second], [["expires"]]),
-    line("credential", [["score"], ["credential"]]),
-    line("website", [["url"]]),
-  ];
+  const pair = (lead: Field, next: Field, compact = false) => {
+    const [first, second] = ranked(lead, next);
+    return [
+      line(
+        "heading",
+        compact ? [first, second] : [first],
+        kind === "projects" ? [["dateRange"]] : [["location"]],
+      ),
+      ...(compact
+        ? kind === "projects"
+          ? []
+          : [line("subheading", [], [["dateRange"]])]
+        : [
+            line(
+              "subheading",
+              [second],
+              kind === "projects" ? [] : [["dateRange"]],
+            ),
+          ]),
+      ...(kind === "education" ? [line("study", [["fieldOfStudy"]])] : []),
+      ...(kind === "projects"
+        ? [line("technologies", [["technologies"]])]
+        : []),
+      ...(kind === "custom" || kind === "projects"
+        ? [line("website", [["url"]])]
+        : []),
+    ];
+  };
+  const certification = (lead: Field, next: Field, compact = false) => {
+    const [first, second] = ranked(lead, next);
+    return [
+      line("heading", compact ? [first, second] : [first], [["issued"]]),
+      line("subheading", compact ? [] : [second], [["expires"]]),
+      line("credential", [["score"], ["credential"]]),
+      line("website", [["url"]]),
+    ];
+  };
   const choices = {
     experience: () => [
       named("role-first", "Role first", pair(title, subtitle)),

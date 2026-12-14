@@ -64,7 +64,22 @@ it("arranges entries with suggestions, chip moves, the tray, a separately arrang
   await expect.element(custom).toBeDisabled();
   await company.click();
   await expect.element(company).toHaveAttribute("aria-pressed", "true");
-  expect((rule() as EntryLine[])[0].start[0].fieldKey).toBe("organization");
+  expect((rule() as EntryLine[])[0].start[0]).toEqual({
+    fieldKey: "organization",
+    style: "title",
+  });
+
+  // The leading field's preset style can still be changed, and changing it
+  // back matches the preset again.
+  await screen
+    .getByRole("button", { name: /^Company: Northwind, Title/ })
+    .click();
+  await page.getByRole("button", { name: "Style: Subtitle" }).click();
+  expect((rule() as EntryLine[])[0].start[0].style).toBe("subtitle");
+  await expect.element(custom).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Style: Title" }).click();
+  await expect.element(company).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Escape}");
 
   await screen.getByRole("button", { name: /^Dates:/ }).click();
   await expect
