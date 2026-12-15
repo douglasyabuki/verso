@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { expect, type Page, test } from "@playwright/test";
 
+import { entryArrangements } from "@/lib/career/entry-layout";
 import { createCareerDocument, createEntry } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
 import {
@@ -14,6 +15,7 @@ import {
   inspectLatestPreview,
 } from "@/tests/support/e2e/pdf-actions";
 import type { CareerDocument } from "@/types-and-constants/career";
+import { CURRENT_ROLE_WORDING } from "@/types-and-constants/career";
 
 function fixture() {
   const document = createCareerDocument();
@@ -95,6 +97,133 @@ function textColor(
       .map((run) => run.color),
   );
 }
+
+test("prints current Experience wording separately in English and Portuguese", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document, entry } = fixture();
+  const section = document.sections[0];
+  entry.ongoing = true;
+  entry.fields.find(({ key }) => key === "start")!.fact = "2025-08";
+  entry.fields.find(({ key }) => key === "end")!.fact = "2024-10";
+  const english = createResume(document, "en-US");
+  const portuguese = createResume(document, "pt-BR");
+  english.name = "English application";
+  portuguese.name = "Portuguese application";
+  english.layout.dateFormat = "month-first";
+  portuguese.layout.dateFormat = "day-first";
+  portuguese.overrides[CURRENT_ROLE_WORDING] = "Atual";
+  portuguese.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        defaults: "standard",
+        rule: entryArrangements("experience").choices.find(
+          ({ id }) => id === "company-first",
+        )!.rule,
+      },
+    ],
+    entries: [],
+  };
+  for (const resume of [english, portuguese])
+    resume.selection = [
+      {
+        sectionId: section.id,
+        entryIds: [entry.id],
+        fieldIds: entry.fields.map(({ id }) => id),
+        achievementIds: [],
+        linkIds: [],
+      },
+    ];
+  document.resumes = [english, portuguese];
+
+  await seed(page, document, `resume-wording/${english.id}`);
+  const form = page.getByRole("region", { name: "Editing form" });
+  const label = form.getByRole("textbox", {
+    name: "Current role label",
+    exact: true,
+  });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  await expect(label).toHaveValue("");
+  await label.fill("Present");
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  await expect(
+    output.getByRole("region", { name: "PDF document pages" }),
+  ).toContainText("08/2025 – Present", { timeout: 40_000 });
+  const text = (pdf: Awaited<ReturnType<typeof downloadSaved>>) =>
+    pdf.pages
+      .map(({ text }) => text)
+      .join(" ")
+      .replace(/\s+/g, " ");
+  const old = text(await downloadSaved(page));
+  expect(old).toContain("08/2025");
+  expect(old).not.toMatch(/Present|10\/2024/);
+
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  const saved = text(
+    await downloadSaved(page, testInfo.outputPath("current-role-en.pdf")),
+  );
+  expect(saved).toContain("08/2025 – Present");
+  expect(saved).not.toContain("10/2024");
+
+  await page.goto(`/app/resume-compare/${english.id}`);
+  const main = page.getByRole("main");
+  await expect(
+    main.getByText("Current role label", { exact: true }),
+  ).toBeVisible();
+  await expect(main.getByText("Present", { exact: true })).toBeVisible();
+  await expect(main.getByText("Atual", { exact: true })).toBeVisible();
+  await main.getByRole("tab", { name: "PDFs", exact: true }).click();
+  await expect(
+    main.getByRole("region", { name: /Left PDF pages/ }),
+  ).toContainText("08/2025 – Present", { timeout: 150_000 });
+  await expect(
+    main.getByRole("region", { name: /Right PDF pages/ }),
+  ).toContainText("08/2025 – Atual", { timeout: 150_000 });
+  await main
+    .getByRole("tabpanel", { name: "PDFs", exact: true })
+    .screenshot({ path: testInfo.outputPath("current-role-comparison.png") });
+
+  await page.goto(`/app/resume-layout/${portuguese.id}`);
+  const custom = text(
+    await downloadSaved(page, testInfo.outputPath("current-role-pt.pdf")),
+  );
+  expect(custom).toContain("08/2025 – Atual");
+  expect(custom).not.toMatch(/Present|10\/2024/);
+
+  await page.goto(`/app/resume-content/${portuguese.id}`);
+  await form
+    .getByRole("button", { name: "Experience entries", exact: true })
+    .click({ timeout: 10_000 });
+  await form
+    .getByRole("button", { name: /Fields, achievements, and links/ })
+    .click({ timeout: 10_000 });
+  const includeLabel = form.getByRole("checkbox", {
+    name: "Include Current role label",
+    exact: true,
+  });
+  await expect(includeLabel).toBeChecked();
+  await expect(
+    form.getByRole("checkbox", { name: "Include End date", exact: true }),
+  ).toHaveCount(0);
+  await includeLabel.click();
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  const startOnly = text(await downloadSaved(page));
+  expect(startOnly).toContain("08/2025");
+  expect(startOnly).not.toMatch(/Atual|10\/2024/);
+});
 
 test("previews color changes and keeps saved PDF colors and link destinations through Save, Cancel and reload", async ({
   page,

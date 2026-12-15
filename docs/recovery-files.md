@@ -426,6 +426,8 @@ version change:
 - layout `credentialDateCaptions` and the plain-text Wording override identities
   `@credential-issued` and `@credential-expires`;
 - layout `dateFormat` and `showDateDay`;
+- Experience entry `ongoing` and the plain-text Wording override
+  `@current-role-label`;
 - optional localized field identifiers for field of study and technologies;
 - the `languages` section kind;
 - a certification `score` field. Older certifications without it remain valid.
@@ -448,6 +450,12 @@ components in their original positions, such as `-04-09`, `20-04-09`, and
 checking Year before Month and Day. Save requires a blank or valid Gregorian date
 in `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` form and preserves the committed date
 when validation fails.
+
+An Experience draft keeps its `ongoing` choice and the existing End date in the
+same entry scope. The editor hides End date while the role is current and points
+to it from the checkbox if validation needs attention. Reopening the draft or
+the saved entry restores that choice. Toggling it off reveals the retained date.
+The resume label is saved and recovered independently in its Wording scope.
 
 `starter-create/<resumeId>` holds one prepared composite request: the new resume,
 missing empty sections with preallocated IDs, and reviewed metadata for reused

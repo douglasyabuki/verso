@@ -36,6 +36,9 @@ export const EVIDENCE_DETAIL_LABELS: Record<EvidenceDetailKey, string> = {
   links: "Verification links",
 };
 export const SUMMARY_HEADING = "@summary-heading";
+export const CURRENT_ROLE_WORDING = "@current-role-label";
+export const CURRENT_ROLE_LABEL = "Current role label";
+export const CURRENTLY_WORKING_LABEL = "Currently working here";
 export const CREDENTIAL_CAPTIONS = [
   "@credential-issued",
   "@credential-expires",

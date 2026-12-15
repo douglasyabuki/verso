@@ -7,6 +7,9 @@ import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import { richTextSchema, wordingSpans } from "@/lib/career/wording";
 import type { CareerDraft, CareerSection } from "@/types-and-constants/career";
 import {
+  CURRENT_ROLE_LABEL,
+  CURRENT_ROLE_WORDING,
+  CURRENTLY_WORKING_LABEL,
   EVIDENCE_DETAIL_KEYS,
   EVIDENCE_DETAIL_LABELS,
 } from "@/types-and-constants/career";
@@ -65,6 +68,7 @@ const fieldNames: Record<string, string> = {
   label: "Link label",
   languageItemsExplicit: "Explicit language details and links",
   linkIds: "Links",
+  ongoing: CURRENTLY_WORKING_LABEL,
   phoneWhatsApp: PHONE_WHATSAPP_LABEL,
   credentialDateCaptions: CREDENTIAL_CAPTIONS_LABEL,
   dateFormat: DATE_FORMAT_LABEL,
@@ -272,7 +276,9 @@ export function draftChanges(
         // An unarchived new record has no archive edit to review.
         if (!a && property === "archived" && b?.[property] === false) continue;
         const name = overrides
-          ? (labels.reference?.(property) ?? "Unavailable wording")
+          ? property === CURRENT_ROLE_WORDING
+            ? CURRENT_ROLE_LABEL
+            : (labels.reference?.(property) ?? "Unavailable wording")
           : localized
             ? property === labels.language
               ? ""
@@ -374,6 +380,15 @@ export function draftChanges(
         }
         return;
       }
+    }
+    if (key === "ongoing") {
+      add(
+        label,
+        "Changed",
+        before === true ? "Yes" : "No",
+        after === true ? "Yes" : "No",
+      );
+      return;
     }
     const oldText = valueText(before);
     const newText = valueText(after);

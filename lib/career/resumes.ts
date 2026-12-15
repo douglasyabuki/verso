@@ -16,6 +16,8 @@ import type {
 import {
   CAREER_TEMPLATE,
   CREDENTIAL_CAPTIONS,
+  CURRENT_ROLE_LABEL,
+  CURRENT_ROLE_WORDING,
   SUMMARY_HEADING,
 } from "@/types-and-constants/career";
 import type { SectionIconId } from "@/types-and-constants/section-icons";
@@ -132,6 +134,18 @@ export function resolveResumeWording(
   return Object.hasOwn(resume.overrides, id)
     ? resume.overrides[id]
     : (shared[resume.language] ?? "");
+}
+
+/** Read the optional date endpoint for current Experience entries in one resume.
+ * @param resume Resume whose wording applies.
+ * @returns The user's trimmed, NFC-normalized plain text, or an empty string when omitted.
+ * @example currentRoleLabel(resume) // "Present"
+ */
+export function currentRoleLabel(resume: CareerResume): string {
+  const value = resume.overrides[CURRENT_ROLE_WORDING];
+  return typeof value === "string"
+    ? value.replace(/\r\n?/g, "\n").normalize("NFC").trim()
+    : "";
 }
 
 /** Resolve visibility without losing the stored hidden configuration or old schema-2 defaults.
@@ -547,6 +561,39 @@ export function resumeWordingGroups(
       entries: [],
     },
   ];
+  const includesCurrentRole = document.sections.some(
+    (section) =>
+      section.kind === "experience" &&
+      section.entries.some((entry) => entry.ongoing && selected.has(entry.id)),
+  );
+  if (
+    includesCurrentRole ||
+    Object.hasOwn(resume.overrides, CURRENT_ROLE_WORDING)
+  ) {
+    groups.splice(1, 0, {
+      id: "experience-dates",
+      owner: "resume",
+      label: "Experience dates",
+      included: true,
+      archived: false,
+      destination: "",
+      rows: [
+        {
+          id: CURRENT_ROLE_WORDING,
+          label: CURRENT_ROLE_LABEL,
+          shortLabel: CURRENT_ROLE_LABEL,
+          groupId: "experience-dates",
+          owner: "resume",
+          included: true,
+          archived: false,
+          rich: false,
+          destination: "",
+          shared: "",
+        },
+      ],
+      entries: [],
+    });
+  }
   if (resume.layout.credentialDateCaptions === "on") {
     const defaults = credentialCaptions(resume.language);
     groups.splice(1, 0, {

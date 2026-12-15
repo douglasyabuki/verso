@@ -16,6 +16,12 @@ resumes, customize each resume, and generate PDFs in the browser.
   to empty the date. Dates are independently optional, including the dates when
   you create a certification from Languages. Draft recovery keeps month and day
   values that still need a year or month before Save.
+- In **Career details → Experience**, check **Currently working here** to hide
+  **End date**. Uncheck it to edit the retained date. A blank end date is valid
+  for a role whose end date is unknown or omitted. In each resume, choose
+  **Current role label** in **Content & order → Experience → Fields**, then enter
+  the wording in **Wording → Experience dates**, such as `Present` or `Atual`.
+  Leave the wording blank to show only the selected start date, when available.
 - Summaries, achievements, and detail prose support bold, italics, and inline
   links in career wording and resume overrides. **Clear formatting** removes
   bold and italics from selected text and keeps its links.

@@ -26,6 +26,7 @@ import {
   CAREER_ENTRY_LIMIT,
   CAREER_TEMPLATE,
   CREDENTIAL_CAPTIONS,
+  CURRENT_ROLE_WORDING,
   DRAFT_BYTES,
   EVIDENCE_DETAIL_KEYS,
   EVIDENCE_LIMIT,
@@ -64,6 +65,7 @@ const wordingOverrideKey = z.union([
   id,
   z.literal(SUMMARY_HEADING),
   z.enum(CREDENTIAL_CAPTIONS),
+  z.literal(CURRENT_ROLE_WORDING),
 ]);
 const starterEntryRuleSchema = z.strictObject({
   version: z.literal(1),
@@ -154,6 +156,7 @@ export const entrySchema = z.strictObject({
   id,
   name: z.string().max(500),
   archived: z.boolean(),
+  ongoing: z.literal(true).optional(),
   fields: z.array(fieldSchema).max(30),
   achievements: z.array(achievementSchema).max(100),
   links: z.array(linkSchema).max(30),
@@ -447,6 +450,11 @@ export const careerDocumentSchema = z
       count += section.entries.length;
       for (const entry of section.entries) {
         addId(entry.id);
+        if (entry.ongoing && section.kind !== "experience")
+          ctx.addIssue({
+            code: "custom",
+            message: "Only Experience entries can be marked as current.",
+          });
         allFields.push(...entry.fields);
         allLinks.push(...entry.links);
         const later = LATER_FIELDS[section.kind] ?? [];
@@ -587,9 +595,11 @@ export function checkWordingReferences(
   issue: (message: string, id: string) => void,
 ) {
   for (const [id, value] of Object.entries(overrides)) {
-    const kind = (CREDENTIAL_CAPTIONS as readonly string[]).includes(id)
-      ? "plain"
-      : target(id);
+    const kind =
+      id === CURRENT_ROLE_WORDING ||
+      (CREDENTIAL_CAPTIONS as readonly string[]).includes(id)
+        ? "plain"
+        : target(id);
     if (!kind) issue(`Dangling wording customization: ${id}`, id);
     else if (kind === "plain" && typeof value !== "string")
       issue(

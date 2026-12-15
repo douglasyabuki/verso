@@ -363,6 +363,16 @@ while preserving shared date facts. A custom date range joins the formatted
 endpoints, omitting blanks and printing a lone endpoint on its own. The range
 prints as one LTR run in start-to-end order.
 
+An Experience entry can carry the explicit `ongoing` fact. Its existing End
+date selection becomes **Current role label** in Content & order. Wording's
+**Experience dates** card saves plain text for that resume under
+`@current-role-label`. An empty override leaves the label out. Standard prints a
+current role's range as one detail at the first visible date position. Custom
+arrangements use their existing **Date range** slot and color. The resolver
+checks and prints only visible endpoints and directs any unsupported label text
+to Wording. Arrangement samples and comparison use the same wording and the
+entry's saved end date stays out of resume output while it is current.
+
 The attachment name always comes from the shared certification. The shared
 output resolver applies detail choices before collecting text and links for
 readiness, then applies the same order, date formatting, and destination

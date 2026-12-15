@@ -8,6 +8,7 @@ import {
   sectionFieldLabel,
 } from "@/lib/career/terminology";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
+import { CURRENT_ROLE_LABEL } from "@/types-and-constants/career";
 import {
   CONTACT_ALIGNMENT_LABEL,
   CONTACT_ITEM_GAP_LABEL,
@@ -216,7 +217,12 @@ export function DraftChanges({
     for (const entry of owner.entries) {
       names.set(entry.id, entryNames.get(entry.id)!);
       for (const field of entry.fields)
-        names.set(field.id, sectionFieldLabel(field.key, owner.kind));
+        names.set(
+          field.id,
+          entry.ongoing && field.key === "end"
+            ? CURRENT_ROLE_LABEL
+            : sectionFieldLabel(field.key, owner.kind),
+        );
       entry.achievements.forEach((item, index) =>
         names.set(
           item.id,

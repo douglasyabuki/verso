@@ -1,4 +1,5 @@
 import { credentialCaptions } from "@/lib/career/credential-captions";
+import { joinDateRange } from "@/lib/career/date";
 import {
   defaultEntryStyle,
   effectiveEntryRule,
@@ -25,6 +26,7 @@ import {
   uppercaseOutput,
 } from "@/lib/career/output-text";
 import {
+  currentRoleLabel,
   effectiveResume,
   profileContacts,
   requiredHeadingIds,
@@ -49,6 +51,7 @@ import type {
 } from "@/types-and-constants/career";
 import {
   CREDENTIAL_CAPTIONS,
+  CURRENT_ROLE_WORDING,
   SUMMARY_HEADING,
 } from "@/types-and-constants/career";
 import { dateAppearanceDefaults } from "@/types-and-constants/layout";
@@ -277,6 +280,7 @@ export function resolveResumeOutput(
   const headings: ResolvedResumeOutput["headings"] = [];
   const tag = resume.language;
   const captionDefaults = credentialCaptions(tag);
+  const ongoingLabel = currentRoleLabel(resume);
   const form = hanForm(tag, resume.hanForms);
   const wordingTarget = (fieldId: string): ResumeOutputTarget => ({
     destination: `resume-wording/${resumeId}`,
@@ -473,6 +477,7 @@ export function resolveResumeOutput(
     const entries: RendererEntry[] = [];
     for (const entryId of selection.entryIds) {
       const entry = section.entries.find((item) => item.id === entryId)!;
+      const ongoing = section.kind === "experience" && entry.ongoing;
       const entryLabel = `${label} · ${entry.name || "Untitled entry"}`;
       const fields = selection.fieldIds
         .map((id) => entry.fields.find((field) => field.id === id))
@@ -500,6 +505,15 @@ export function resolveResumeOutput(
           links.some((value) => sameDestination(value.url, field.fact))
         )
           continue;
+        if (ongoing && field.key === "end") {
+          const text = show(
+            ongoingLabel,
+            CURRENT_ROLE_WORDING,
+            wordingTarget(CURRENT_ROLE_WORDING),
+          );
+          if (text) scalarRuns.set("end", { text });
+          continue;
+        }
         const run = detail(entry, field);
         if (run) scalarRuns.set(field.key, run);
       }
@@ -531,6 +545,16 @@ export function resolveResumeOutput(
         const color = fieldColor(key);
         if (color) scalarRuns.set(key, { ...run, color });
       }
+      const start = scalarRuns.get("start");
+      const end = scalarRuns.get("end");
+      const range = joinDateRange(start?.text, end?.text);
+      const rangeColor = fieldColor("dateRange");
+      const dateRange: RendererText = {
+        text: range,
+        direction: ongoing && !start ? "auto" : "ltr",
+        ...(!(ongoing && end) && { keepTogether: true }),
+        ...(rangeColor && { color: rangeColor }),
+      };
       const titleText = title ? (scalarRuns.get(title.key)?.text ?? "") : "";
       if (title && !titleText)
         missing(
@@ -582,9 +606,17 @@ export function resolveResumeOutput(
         const subtitleColor =
           subtitle && subtitleText && fieldColor(subtitle.key);
         if (subtitleColor) item.subtitleColor = subtitleColor;
+        const currentDateSlot =
+          ongoing &&
+          fields.find(
+            ({ key }) =>
+              (key === "start" || key === "end") && scalarRuns.has(key),
+          );
         const details = fields
           .filter((field) => field !== title && field !== subtitle)
           .flatMap((field) => {
+            if (ongoing && (field.key === "start" || field.key === "end"))
+              return field === currentDateSlot ? [dateRange] : [];
             const run = scalarRuns.get(field.key);
             return run ? [run] : [];
           });
@@ -622,25 +654,12 @@ export function resolveResumeOutput(
         entries.push(item);
       } else {
         const selected = new Map<string, RendererText>();
-        const dateRange = ["start", "end"]
-          .flatMap((key) => {
-            const run = scalarRuns.get(key);
-            return run ? [run.text] : [];
-          })
-          .join(" – ");
         for (const field of fields) {
           const run = scalarRuns.get(field.key);
           if (!run) continue;
           if (field.key === "start" || field.key === "end") {
-            if (!selected.has("dateRange")) {
-              const color = fieldColor("dateRange");
-              selected.set("dateRange", {
-                text: dateRange,
-                direction: "ltr",
-                keepTogether: true,
-                ...(color && { color }),
-              });
-            }
+            if (!selected.has("dateRange"))
+              selected.set("dateRange", dateRange);
           } else selected.set(field.key, run);
         }
         const rows = placeEntryRows(rule, selected, item);

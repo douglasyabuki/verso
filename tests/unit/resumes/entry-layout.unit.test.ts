@@ -30,13 +30,16 @@ import {
   previewResumeScope,
   validateDocument,
 } from "@/lib/career/model";
+import { outputFingerprint } from "@/lib/career/output";
 import {
   formatResumeDate,
   resolveResumeOutput,
 } from "@/lib/career/render-input";
+import { buildResumeComparison } from "@/lib/career/resume-comparison";
 import {
   copyResume,
   createResume,
+  resumeWordingGroups,
   updateEntryChoices,
 } from "@/lib/career/resumes";
 import {
@@ -44,10 +47,12 @@ import {
   detailsForNewEntries,
   prepareStarterResume,
 } from "@/lib/career/starters";
+import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
 import type {
   CareerDocument,
   CareerSection,
 } from "@/types-and-constants/career";
+import { CURRENT_ROLE_WORDING } from "@/types-and-constants/career";
 
 function fixture(kind: CareerSection["kind"], language = "en-US") {
   const document = createCareerDocument(language);
@@ -100,6 +105,118 @@ function output(document: CareerDocument) {
   expect(result.issues).toEqual([]);
   return result.input!.sections[0].entries;
 }
+
+describe("current Experience dates", () => {
+  it.each([false, true])(
+    "prints only the selected current endpoints with custom layout %s",
+    (custom) => {
+      const { document, entry, resume, field, arrange } = fixture("experience");
+      const start = field("start", "2025-08");
+      const end = field("end", "2024-10");
+      resume.layout.dateFormat = "month-first";
+      entry.ongoing = true;
+      if (custom) arrange(entryArrangements("experience").choices[0].rule);
+      const dates = () => {
+        const rendered = output(document)[0];
+        const values = custom
+          ? rendered.rows!.flatMap((row) =>
+              row.type === "inline"
+                ? [...row.start.fields, ...(row.end?.fields ?? [])]
+                : [],
+            )
+          : (rendered.details ?? []);
+        return values
+          .map(({ text }) => text)
+          .filter((text) => text !== "Example title");
+      };
+      expect(dates()).toEqual(["08/2025"]);
+      resume.overrides[CURRENT_ROLE_WORDING] = "Present";
+      expect(dates()).toEqual(["08/2025 – Present"]);
+      resume.overrides[CURRENT_ROLE_WORDING] = "   ";
+      expect(dates()).toEqual(["08/2025"]);
+      resume.overrides[CURRENT_ROLE_WORDING] = "Present";
+      field("start", "");
+      expect(dates()).toEqual(["Present"]);
+      field("start", "2025-08");
+      resume.selection[0].fieldIds = resume.selection[0].fieldIds.filter(
+        (id) => id !== start,
+      );
+      expect(dates()).toEqual(["Present"]);
+      resume.selection[0].fieldIds = resume.selection[0].fieldIds.filter(
+        (id) => id !== end,
+      );
+      expect(dates()).toEqual([]);
+    },
+  );
+
+  it("keeps label wording resume-local and fingerprints only visible output", async () => {
+    const { document, section, entry, resume, field } = fixture("experience");
+    field("start", "2025-08");
+    const end = field("end", "2024-10");
+    entry.ongoing = true;
+    document.languages.push({ tag: "pt-BR", active: true });
+    document.profile.fields[0].wording["pt-BR"] = "Alex Example";
+    entry.fields[0].wording["pt-BR"] = "Engenheira";
+    section.heading["pt-BR"] = "Experiência";
+    resume.layout.dateFormat = "month-first";
+    resume.overrides[CURRENT_ROLE_WORDING] = "Present";
+    const portuguese = copyResume(resume, "pt-BR");
+    portuguese.layout.dateFormat = "day-first";
+    document.resumes.push(portuguese);
+    const resolve = (id = resume.id) => resolveResumeOutput(document, id, 1);
+    const fingerprint = () => {
+      const { input, packs } = resolve();
+      return outputFingerprint(input!, packs, rendererLock);
+    };
+    expect(
+      resolve(portuguese.id).input?.sections[0].entries[0].details?.[0].text,
+    ).toBe("08/2025");
+    portuguese.overrides[CURRENT_ROLE_WORDING] = "Atual";
+    expect(
+      resolve(portuguese.id).input?.sections[0].entries[0].details?.[0].text,
+    ).toBe("08/2025 – Atual");
+    expect(
+      resumeWordingGroups(document, portuguese).find(
+        ({ label }) => label === "Experience dates",
+      )?.rows[0].id,
+    ).toBe(CURRENT_ROLE_WORDING);
+    const compare = () =>
+      buildResumeComparison(document, [resume, portuguese]).find(
+        ({ id }) => id === `section:${section.id}`,
+      )!.entries[0].rows;
+    expect(compare()).toContainEqual(
+      expect.objectContaining({
+        label: "Current role label",
+        cells: [
+          { value: "Present", included: true, source: "custom" },
+          { value: "Atual", included: true, source: "custom" },
+        ],
+      }),
+    );
+    expect(compare().some(({ label }) => label === "End date")).toBe(false);
+    const original = await fingerprint();
+    field("end", "2025-10");
+    expect(await fingerprint()).toBe(original);
+    resume.overrides[CURRENT_ROLE_WORDING] = "Now";
+    expect(await fingerprint()).not.toBe(original);
+    resume.selection[0].fieldIds = resume.selection[0].fieldIds.filter(
+      (id) => id !== end,
+    );
+    const excluded = await fingerprint();
+    resume.overrides[CURRENT_ROLE_WORDING] = "🛸";
+    expect(await fingerprint()).toBe(excluded);
+    expect(compare()).toContainEqual(
+      expect.objectContaining({
+        label: "Current role label",
+        cells: [
+          expect.objectContaining({ included: false }),
+          expect.objectContaining({ included: true }),
+        ],
+      }),
+    );
+    expect(() => validateDocument(document)).not.toThrow();
+  });
+});
 
 describe("resume date formatting", () => {
   it.each([

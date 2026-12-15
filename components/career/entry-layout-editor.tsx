@@ -68,6 +68,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { credentialCaptions } from "@/lib/career/credential-captions";
+import { joinDateRange } from "@/lib/career/date";
 import {
   colorableFieldKeys,
   defaultEntryStyle,
@@ -105,7 +106,11 @@ import {
 import { sameDestination } from "@/lib/career/link-icons";
 import { pageDirection } from "@/lib/career/output-text";
 import { formatResumeDate } from "@/lib/career/render-input";
-import { effectiveResume, resolveResumeWording } from "@/lib/career/resumes";
+import {
+  currentRoleLabel,
+  effectiveResume,
+  resolveResumeWording,
+} from "@/lib/career/resumes";
 import { entryPlacementLabel } from "@/lib/career/terminology";
 import { wordingText } from "@/lib/career/wording";
 import {
@@ -284,14 +289,17 @@ function formatSampleDates(
   kind: CareerSection["kind"],
   resume: CareerResume,
   layout: EntrySampleLayout,
+  ongoing: boolean,
 ): { values: Values; captions: DateCaptions } {
   const formatted = { ...values };
   const captions: DateCaptions = {};
   for (const key of ["start", "end", "issued", "expires"])
     formatted[key] = formatResumeDate(values[key] ?? "", layout);
-  formatted.dateRange = [formatted.start, formatted.end]
-    .filter(Boolean)
-    .join(" – ");
+  if (ongoing)
+    formatted.end = Object.hasOwn(values, "end")
+      ? currentRoleLabel(resume)
+      : "";
+  formatted.dateRange = joinDateRange(formatted.start, formatted.end);
   if (kind === "certifications" && layout.credentialDateCaptions === "on") {
     const defaults = credentialCaptions(resume.language);
     for (const [index, key] of ["issued", "expires"].entries()) {
@@ -412,6 +420,7 @@ export function EntryArrangementFields({
     section.kind,
     resume,
     layout,
+    !!preview?.ongoing,
   );
   const scoped = section.entries.filter(
     (entry) => included(entry) && (!separate || entry.id === preview?.id),
