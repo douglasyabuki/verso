@@ -63,7 +63,7 @@ it("stores an immutable release, creates one link, and serves latest and pinned 
     bytes: bytes.byteLength,
     revokedAt: null,
   });
-  expect(link.releases[0].runtimeId).toContain("verso-dvi-proof@1; core ");
+  expect(link.releases[0].runtimeId).toContain("verso-dvi-proof@2; core ");
   expect(link.releases[0].settingsSha256).toMatch(/^[0-9a-f]{64}$/);
   expect(result.list.usage).toEqual({ links: 1, bytes: bytes.byteLength });
   expect((await readPublicPdf(link.token))?.pdf).toEqual(bytes);

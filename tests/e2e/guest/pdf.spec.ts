@@ -8,6 +8,11 @@ import {
   installHarness,
   installPdfInspector,
 } from "@/tests/support/e2e/career-harness";
+import {
+  capturePreviewPdfs,
+  chooseSavedPdfAction,
+  inspectLatestPreview,
+} from "@/tests/support/e2e/pdf-actions";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 function fixture() {
@@ -69,9 +74,7 @@ async function seed(
 
 async function downloadSaved(page: Page, specimenPath?: string) {
   const downloaded = page.waitForEvent("download", { timeout: 150_000 });
-  await page
-    .getByRole("button", { name: "Download saved PDF", exact: true })
-    .click();
+  await chooseSavedPdfAction(page, "Download saved PDF");
   const file = await downloaded;
   if (specimenPath) await file.saveAs(specimenPath);
   const bytes = await readFile((await file.path())!);
@@ -81,6 +84,367 @@ async function downloadSaved(page: Page, specimenPath?: string) {
     bytes.toString("base64"),
   );
 }
+
+function textColor(
+  pdf: Awaited<ReturnType<typeof downloadSaved>>,
+  text: string,
+) {
+  return pdf.pages.flatMap(({ paintedText }) =>
+    paintedText
+      .filter((run) => run.text.includes(text))
+      .map((run) => run.color),
+  );
+}
+
+test("previews color changes and keeps saved PDF colors and link destinations through Save, Cancel and reload", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { document, entry } = fixture();
+  const inline = "https://example.com/inline";
+  const contact = "https://example.com/contact";
+  const project = "https://example.com/entry";
+  document.summary.wording["en-US"] = [
+    { text: "Black prose ", emphasis: false, href: "" },
+    { text: "Inline reference", emphasis: false, href: inline },
+    { text: " continues here.", emphasis: false, href: "" },
+  ];
+  document.profile.links.push({
+    id: "portfolio",
+    url: contact,
+    label: { "en-US": "Portfolio" },
+    archived: false,
+  });
+  entry.links.push({
+    id: "project",
+    url: project,
+    label: { "en-US": "Project site" },
+    archived: false,
+  });
+  const resume = createResume(document, "en-US");
+  resume.summaryIncluded = true;
+  resume.profileSelection = ["portfolio"];
+  resume.selection = [
+    {
+      sectionId: document.sections[0].id,
+      entryIds: [entry.id],
+      fieldIds: [entry.fields[0].id],
+      achievementIds: ["delivered"],
+      linkIds: ["project"],
+    },
+  ];
+  Object.assign(resume.layout, {
+    bodyColor: "black",
+    headingColor: "dark-navy",
+    sectionDivider: "off",
+  });
+  document.resumes = [resume];
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const form = page.getByRole("region", { name: "Editing form" });
+  const colors = form.getByRole("button", { name: "Colors", exact: true });
+  const openColors = async () => {
+    if ((await colors.getAttribute("aria-expanded")) !== "true")
+      await colors.click();
+  };
+  const check = (
+    pdf: Awaited<ReturnType<typeof downloadSaved>>,
+    link: string,
+  ) => {
+    expect(textColor(pdf, "Black prose")).toEqual(["#000000"]);
+    expect(textColor(pdf, "EXPERIENCE")).toEqual(["#1E3A5F"]);
+    for (const label of ["Inline reference", "Portfolio", "Project site"])
+      expect(textColor(pdf, label)).toEqual([link]);
+    // A long inline link can yield multiple annotations for the same destination.
+    expect([...new Set(pdf.pages.flatMap(({ urls }) => urls))].sort()).toEqual(
+      [contact, project, inline].sort(),
+    );
+    expect(pdf.pages.flatMap(({ links }) => links)).toEqual(
+      expect.arrayContaining([
+        { url: inline, label: expect.stringContaining("Inline reference") },
+        { url: contact, label: expect.stringContaining("Portfolio") },
+        { url: project, label: expect.stringContaining("Project site") },
+      ]),
+    );
+  };
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  check(
+    await downloadSaved(page, testInfo.outputPath("automatic-navy.pdf")),
+    "#1E3A5F",
+  );
+  await openColors();
+  const linkColor = form.getByRole("button", { name: /^Link color:/ });
+  const options = page.getByRole("dialog", { name: "Link color", exact: true });
+  await linkColor.click();
+  await options.getByRole("button", { name: "Link blue", exact: true }).click();
+  const refresh = output.getByRole("button", { name: "Update preview" });
+  await refresh.click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible();
+  const draft = await inspectLatestPreview(page);
+  expect(draft.info).toMatchObject({ Subject: "Verso unsaved draft" });
+  check(draft, "#225EA8");
+  check(await downloadSaved(page), "#1E3A5F");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible();
+  check(
+    await downloadSaved(page, testInfo.outputPath("link-blue.pdf")),
+    "#225EA8",
+  );
+
+  await openColors();
+  await linkColor.click();
+  await options.getByRole("button", { name: "Custom color" }).click();
+  const hex = page.getByRole("textbox", { name: "Hex color" });
+  await hex.fill("#115e59");
+  await hex.press("Enter");
+  await refresh.click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible();
+  check(await inspectLatestPreview(page), "#115E59");
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible();
+  // The preview can reuse the saved blob here, so inspect the saved download.
+  check(await downloadSaved(page), "#225EA8");
+  await page.reload();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible();
+  check(await downloadSaved(page), "#225EA8");
+  await page
+    .context()
+    .route("https://example.com/**", (route) =>
+      route.fulfill({ body: "PDF link destination" }),
+    );
+  const viewer = output.getByRole("region", { name: "PDF document pages" });
+  for (const url of [inline, contact, project]) {
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      viewer.getByRole("link", { name: url, exact: true }).click(),
+    ]);
+    await popup.waitForURL(url);
+    await expect(popup.getByText("PDF link destination")).toBeVisible();
+    await popup.close();
+  }
+});
+
+test("paints the same Experience entry using its Standard and custom field styles and field colors", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  const { document, entry } = fixture();
+  const section = document.sections[0];
+  entry.fields.find(({ key }) => key === "start")!.fact = "2021-04";
+  entry.fields.find(({ key }) => key === "end")!.fact = "2024-07";
+  entry.fields.find(({ key }) => key === "location")!.wording["en-US"] =
+    "Porto";
+  const standard = createResume(document, "en-US");
+  standard.name = "Standard colors";
+  standard.layout.bodyColor = "#252525";
+  standard.layout.secondaryColor = "#31546D";
+  standard.selection = [
+    {
+      sectionId: section.id,
+      entryIds: [entry.id],
+      // Details print in selection order: Location sits between the dates.
+      fieldIds: ["title", "organization", "start", "location", "end"].map(
+        (key) => entry.fields.find((field) => field.key === key)!.id,
+      ),
+      achievementIds: [],
+      linkIds: [],
+    },
+  ];
+  const custom = {
+    ...structuredClone(standard),
+    id: "custom-colors",
+    name: "Custom colors",
+  };
+  custom.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        defaults: "standard",
+        rule: [
+          {
+            id: "company",
+            type: "line",
+            start: [{ fieldKey: "organization", style: "title" }],
+            end: [],
+            separator: "space",
+          },
+          {
+            id: "role-dates",
+            type: "line",
+            start: [{ fieldKey: "title", style: "subtitle" }],
+            end: [{ fieldKey: "dateRange", style: "secondary" }],
+            separator: "space",
+          },
+        ],
+      },
+    ],
+    entries: [],
+  };
+  // Standard stays Standard: a section color on the middle detail and an
+  // entry color on the title.
+  const standardColored = {
+    ...structuredClone(standard),
+    id: "standard-field-colors",
+    name: "Standard field colors",
+  };
+  standardColored.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        rule: "standard",
+        defaults: "standard",
+        colors: { location: "dark-navy" },
+      },
+    ],
+    entries: [],
+    entryColors: [
+      {
+        sectionId: section.id,
+        entryId: entry.id,
+        colors: { title: "#115e59" },
+      },
+    ],
+  };
+  const customColored = {
+    ...structuredClone(custom),
+    id: "custom-field-colors",
+    name: "Custom field colors",
+  };
+  customColored.layout.entryLayouts!.sections[0].colors = {
+    dateRange: "dark-burgundy",
+  };
+  customColored.layout.entryLayouts!.entryColors = [
+    {
+      sectionId: section.id,
+      entryId: entry.id,
+      colors: { organization: "black" },
+    },
+  ];
+  document.resumes = [standard, custom, standardColored, customColored];
+  await seed(page, document, `resume-overview/${standard.id}`);
+  const original = await downloadSaved(
+    page,
+    testInfo.outputPath("standard-entry.pdf"),
+  );
+  expect(textColor(original, "Engineer")).toEqual(["#252525"]);
+  expect(textColor(original, "2021-04")).toEqual(["#252525"]);
+  expect(textColor(original, "Porto")).toEqual(["#252525"]);
+  expect(textColor(original, "Acme")).toEqual(["#31546D"]);
+  await page.goto(`/app/resume-overview/${custom.id}`);
+  const arranged = await downloadSaved(
+    page,
+    testInfo.outputPath("custom-entry.pdf"),
+  );
+  expect(textColor(arranged, "Acme")).toEqual(["#252525"]);
+  expect(textColor(arranged, "2021-04")).toEqual(["#252525"]);
+  expect(textColor(arranged, "Engineer")).toEqual(["#31546D"]);
+  expect(arranged.pages[0].text).toMatch(/Engineer[^\n]*2021-04/);
+
+  await page.goto(`/app/resume-overview/${standardColored.id}`);
+  const standardPainted = await downloadSaved(
+    page,
+    testInfo.outputPath("standard-field-colors.pdf"),
+  );
+  expect(textColor(standardPainted, "Engineer")).toEqual(["#115E59"]);
+  expect(textColor(standardPainted, "Porto")).toEqual(["#1E3A5F"]);
+  expect(textColor(standardPainted, "2021-04")).toEqual(["#252525"]);
+  expect(textColor(standardPainted, "2024-07")).toEqual(["#252525"]);
+  // Both detail separators stay outside the colored field.
+  expect(textColor(standardPainted, "·")).toEqual(["#252525", "#252525"]);
+  expect(textColor(standardPainted, "Acme")).toEqual(["#31546D"]);
+  expect(standardPainted.pages[0].text).toBe(original.pages[0].text);
+
+  await page.goto(`/app/resume-overview/${customColored.id}`);
+  const customPainted = await downloadSaved(
+    page,
+    testInfo.outputPath("custom-field-colors.pdf"),
+  );
+  expect(textColor(customPainted, "Acme")).toEqual(["#000000"]);
+  expect(textColor(customPainted, "2021-04")).toEqual(["#701A32"]);
+  expect(textColor(customPainted, "Engineer")).toEqual(["#31546D"]);
+  expect(customPainted.pages[0].text).toBe(arranged.pages[0].text);
+});
+
+test("keeps entry arrangement drafts separate from saved downloads on mobile", async ({
+  page,
+}) => {
+  const { document, entry } = fixture();
+  const section = document.sections[0];
+  entry.fields.find(({ key }) => key === "location")!.wording["en-US"] =
+    "Recife";
+  entry.fields.find(({ key }) => key === "start")!.fact = "2021-04";
+  entry.fields.find(({ key }) => key === "end")!.fact = "2024-07";
+  const resume = createResume(document, "en-US");
+  resume.name = "Entry arrangement";
+  resume.selection = [
+    {
+      sectionId: section.id,
+      entryIds: [entry.id],
+      fieldIds: entry.fields.map(({ id }) => id),
+      achievementIds: ["delivered"],
+      linkIds: [],
+    },
+  ];
+  document.resumes = [resume];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const editor = page.getByRole("tab", { name: "Editor", exact: true });
+  const preview = page.getByRole("tab", { name: "PDF preview", exact: true });
+  const form = page.getByRole("region", { name: "Editing form" });
+  const arrangement = form.getByRole("button", {
+    name: "Arrangement: Company first",
+    exact: true,
+  });
+  const viewer = page.getByRole("region", { name: "Resume PDF output" });
+  // Cancel and reload remount the form with the Entries group collapsed.
+  const entries = form.getByRole("button", { name: "Entries", exact: true });
+  const openEntries = async () => {
+    if ((await entries.getAttribute("aria-expanded")) !== "true")
+      await entries.click();
+  };
+  await openEntries();
+  await arrangement.click();
+  await preview.click();
+  await expect(
+    viewer.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  const original = (await downloadSaved(page)).pages[0].text;
+  expect(original.indexOf("Engineer")).toBeLessThan(original.indexOf("Acme"));
+  await editor.click();
+  await expect(arrangement).toHaveAttribute("aria-pressed", "true");
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await openEntries();
+  await expect(
+    form.getByRole("button", { name: "Arrangement: Standard", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await arrangement.click();
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByRole("button", { name: "Save", exact: true }),
+  ).toBeDisabled();
+  await page.reload();
+  await editor.click();
+  await openEntries();
+  await expect(arrangement).toHaveAttribute("aria-pressed", "true");
+  await preview.click();
+  const saved = (await downloadSaved(page)).pages[0].text;
+  expect(saved.indexOf("Acme")).toBeLessThan(saved.indexOf("Engineer"));
+  expect(saved).toContain("2021-04 – 2024-07");
+});
 
 test("compares saved layouts with independent reading positions and shared zoom", async ({
   page,
@@ -501,16 +865,7 @@ test("previews bold in Wording and downloads it only after Save", async ({
   resume.summaryIncluded = true;
   resume.overrides[document.summary.id] = phrase;
   document.resumes = [resume];
-  await page.addInitScript(() => {
-    const previewPdfs: Blob[] = [];
-    Object.assign(window, { previewPdfs });
-    const createObjectURL = URL.createObjectURL;
-    URL.createObjectURL = (object) => {
-      if (object instanceof Blob && object.type === "application/pdf")
-        previewPdfs.push(object);
-      return createObjectURL(object);
-    };
-  });
+  await capturePreviewPdfs(page);
   await seed(page, document, `resume-wording/${resume.id}`);
   const output = page.getByRole("region", { name: "Resume PDF output" });
   await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
@@ -541,13 +896,7 @@ test("previews bold in Wording and downloads it only after Save", async ({
   await expect(
     output.getByRole("region", { name: "PDF document pages" }),
   ).toContainText(phrase);
-  await installPdfInspector(page);
-  const preview = await page.evaluate(() => {
-    const { previewPdfs } = window as typeof window & { previewPdfs?: Blob[] };
-    const draft = previewPdfs?.at(-1);
-    if (!draft) throw new Error("The viewer did not receive a PDF.");
-    return window.careerPdf.inspectPdf(draft);
-  });
+  const preview = await inspectLatestPreview(page);
   const phraseFaces = (inspection: typeof preview) =>
     inspection.pages.flatMap(({ runs }) =>
       runs.filter(({ text }) => text.includes(phrase)).map(({ face }) => face),
@@ -568,7 +917,7 @@ test("previews bold in Wording and downloads it only after Save", async ({
   ]);
 });
 
-test("starts a saved download on one click when no PDF has been generated", async ({
+test("starts a saved download from the actions menu when no PDF has been generated", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -646,6 +995,72 @@ test("keeps zoom through Layout Save and opens the latest saved PDF on narrow sc
   const paper = inspection.pages[0];
   expect(paper.width).toBeCloseTo(595, 0);
   expect(paper.height).toBeCloseTo(842, 0);
+});
+
+test("previews, saves, and resets header contact layout", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const { document } = fixture();
+  const [, email, phone] = document.profile.fields;
+  phone.fact = "+1 (202) 555-0147";
+  const resume = createResume(document, "en-US");
+  resume.profileSelection = [email.id, phone.id];
+  document.resumes = [resume];
+  const form = page.getByRole("region", { name: "Editing form" });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const openContacts = () =>
+    form
+      .getByRole("button", { name: "Header & contacts", exact: true })
+      .click();
+  const nameRight = form.getByRole("button", {
+    name: "Name alignment: right",
+    exact: true,
+  });
+  const spread = form.getByRole("button", {
+    name: "Contact alignment: Space between",
+    exact: true,
+  });
+  const gap = form.getByRole("textbox", {
+    name: "Between contact items (pt)",
+    exact: true,
+  });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+
+  await seed(page, document, `resume-layout/${resume.id}`);
+  await openContacts();
+  await expect(gap).toHaveValue("Template spacing");
+  await nameRight.click();
+  await spread.click();
+  await gap.fill("25");
+  await expect(gap).toHaveAttribute("aria-invalid", "true");
+  await form.getByRole("button", { name: "Use template spacing" }).click();
+  await expect(gap).toHaveValue("Template spacing");
+  await gap.fill("6.5");
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible();
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+
+  await page.reload();
+  await openContacts();
+  await expect(nameRight).toHaveAttribute("aria-pressed", "true");
+  await expect(spread).toHaveAttribute("aria-pressed", "true");
+  await expect(gap).toHaveValue("6.5");
+  const saved = await downloadSaved(page);
+  expect(saved.pages[0].text).toContain("ana@example.com");
+  expect(saved.pages[0].text).toContain(phone.fact);
+
+  await form
+    .getByRole("button", { name: "Reset Header & contacts to layout defaults" })
+    .click();
+  await expect(nameRight).toHaveAttribute("aria-pressed", "false");
+  await expect(spread).toHaveAttribute("aria-pressed", "false");
+  await expect(gap).toHaveValue("Template spacing");
 });
 
 test("links the PDF phone to WhatsApp per resume and respects contact icons", async ({

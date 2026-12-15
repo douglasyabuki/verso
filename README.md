@@ -11,6 +11,11 @@ resumes, customize each resume, and generate PDFs in the browser.
   actions (**Add role**, **Add project**, **Add project detail**, **Add
   verification link**, …). Groups a section rarely needs sit behind **Add more**
   until they have content.
+- Career dates use a typed **Year** and an optional **Month**. Choose **Add day**
+  for an exact date, **Remove day** to keep the month and year, or **Clear date**
+  to empty the date. Dates are independently optional, including the dates when
+  you create a certification from Languages. Draft recovery keeps month and day
+  values that still need a year or month before Save.
 - Summaries, achievements, and detail prose support bold, italics, and inline
   links in career wording and resume overrides. **Clear formatting** removes
   bold and italics from selected text and keeps its links.
@@ -25,6 +30,10 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Link phone to WhatsApp** to make the displayed phone number and its WhatsApp
   icon open a chat. Include the country code in the Profile phone number.
   Turning off **Contact icons** keeps the number clickable.
+  Set **Name alignment** to Left, Center, or Right. **Contact alignment** can
+  follow the name, align independently, or use **Space between** to spread a row
+  across the printable width. **Between contact items** sets the horizontal gap
+  in points. It sets the minimum when a row uses **Space between**.
 - An optional **Languages** section (Career details › Add section) for spoken
   languages with optional proficiency. **Add test or certificate** attaches a
   certification or creates one, such as a TOEFL result. Certifications have an
@@ -34,7 +43,59 @@ resumes, customize each resume, and generate PDFs in the browser.
 - Independent resumes with their own content selection, order, wording overrides,
   and layout. Selecting an entry includes its fields (or a starter's default
   fields) and its non-archived achievements and links. Each one can then be
-  excluded, and re-selecting an entry keeps those choices. Compare saved resumes
+  excluded, and re-selecting an entry keeps those choices. In **Languages**,
+  choose details and links explicitly. Attached test and certificate selections
+  are independent.
+- **Layout › Colors** offers print-friendly swatches and **Custom color** for
+  section headings, body text, secondary text, links, icons, and divider rules.
+  Open the **Custom color** submenu to enter a six-digit hex color or use the
+  native picker. Choose **Apply color** or press Enter in the hex field to
+  update the draft PDF. **Save** commits the layout. **Automatic** links follow
+  the section color. With black body text, the editor recommends **Link blue**
+  for color-only inline links. Text colors below 4.5:1 against the white PDF
+  page show an advisory and can still be saved. Resume defaults, presets, and
+  starters offer the same controls.
+- In **Layout › Entries**, **Date format** sets how each resume prints shared
+  dates, including the issue date beneath Languages. Choose Year first
+  (`2024-04-09`), Day first (`09/04/2024`), or Month first (`04/09/2024`).
+  Turn off **Show day when available** to print only the month and year of a
+  full date while keeping the saved day. Year-only dates print as years in
+  every format. Presets, starters, and Resume defaults carry both settings.
+- In a resume's **Layout › Entries**, choose how each section's entries print:
+  **Standard**, a suggested arrangement such as **Company first**, or your own,
+  shown as **Custom** once you change a preset. Choosing a preset replaces a
+  custom arrangement; until you leave the page, **Custom** brings it back.
+  Suggested arrangements give the field that leads the entry the Title style
+  and the next one Subtitle (Company first emphasizes the company); you can
+  restyle either. Each entry appears as lines with a left and a right side. Drag field chips
+  between lines and sides, or open a chip to change its style (Title, Subtitle,
+  or Plain) and move it with buttons. Reorder lines and the details and links
+  blocks with their handles or Move up and Move down. Fields that are not on a
+  line print on their own lines after yours. **Preview with** chooses the entry
+  shown, and **Arrange this entry separately** gives that entry its own lines.
+  A chip's **Color** colors that field for every entry in the section or only
+  for the previewed entry, in Standard or any arrangement, and the color stays
+  with the field when you move or restyle it. Links keep Link color.
+  **Reset group** restores the date settings, each section's arrangement, and
+  field colors from creation or the last loaded preset and clears entry colors.
+  Presets, starters, and blank-resume defaults carry section arrangements and
+  field colors. Loading binds each one to the section with the same name, or to
+  the only section of its kind, and names any that no section receives.
+- Career details supports optional localized **Field of study** (Education) and
+  **Technologies** (Projects). Choose the fields to print in **Content & order**
+  and customize their text in **Wording**. **Layout › Entries › Label credential
+  dates** prints “Issued” and “Expires” before certification dates. Customize
+  the captions in Wording, including for languages without a built-in caption.
+- In **Content & order › Languages**, open **Details to show** on an included
+  test or certificate to choose its issuer, score or result, issue date, and
+  verification links (including Website). The name always prints with the
+  attachment. Each resume starts with all four details included. Use **Save**
+  to commit your choices. Hiding the attachment or language keeps the choices
+  for when you include it again. Standalone Certifications has its own choices.
+  Compare resumes shows attachment details under their language. If you recover
+  an unsaved edit, **Show changes** names the language, attachment, and detail.
+  **Continue editing** restores the draft for review and Save.
+- Compare saved resumes
   from the Resumes collection or any resume's
   action menu. Compare highlights wording, inclusion, and order differences,
   grouped by career section with section and change-type filters and an All rows
@@ -59,8 +120,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   section, and the summary when it shows, has a heading in that language
   (Wording › **Required headings**) and the text uses supported characters: Latin,
   Cyrillic, Arabic with vowel marks, Chinese, Japanese, and Korean. Arabic pages are
-  right to left. Dates keep their stored Gregorian precision (`YYYY`, `YYYY-MM`,
-  or `YYYY-MM-DD`). Han text follows nearby kana or Hangul, then **Han forms**, the
+  right to left. Han text follows nearby kana or Hangul, then **Han forms**, the
   tag's regional form, or Simplified Chinese. Activate a language before creating
   resumes in it. Existing resumes stay editable after deactivation. The interface
   is English. [CLDR 48.0.0 locale list](https://raw.githubusercontent.com/unicode-org/cldr-json/48.0.0/cldr-json/cldr-core/availableLocales.json).
@@ -71,18 +131,23 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Import unsaved drafts** shows the filename in the result and puts the drafts
   in recovery. In Settings › Data › Workspace, **Import workspace backup**
   shows the selected filename for review before you confirm replacement.
-  After replacement, **Undo replacement** opens a review of the previous saved
-  workspace. The action stays available in Settings › Data › Workspace after a
-  reload while Verso has that copy. **Delete workspace data** starts fresh after
+  Replacing closes Settings and shows a **Workspace replaced** notification whose
+  **Undo** restores the previous saved workspace immediately. **Undo replacement**
+  in Settings › Data › Workspace opens a review of that copy and stays available
+  after a reload while Verso has it. Verso keeps only one previous workspace, so
+  a second replacement discards the copy kept by the first. **Delete workspace data** starts fresh after
   you type `DELETE` and removes unsaved drafts, recovery, history, and the previous
   workspace. Use **Import workspace backup** to recover saved content from a file
   after deletion. Guests clear only the workspace in this browser. Signed-in users
   stay signed in, and their public PDF links, including pinned versions, stop working.
-- Browser-based PDF rendering and live PDF preview in Layout, Wording, and
-  Content & order. Finish an interaction or leave the text fields to preview the
-  open draft. Use **Update preview** to refresh immediately. On mobile, select
-  **PDF preview** to see the draft. Enable **Refresh preview automatically after
-  Save** in Settings › Editing & preview to refresh saved output in other views.
+- Browser-based PDF rendering and live PDF preview. In Layout, Wording, and
+  Content & order, finish an interaction or leave the text fields to preview the
+  open draft; other views refresh the saved PDF after each Save. Use **Update
+  preview** to refresh immediately; it reads **Updating…** while the PDF is
+  generated. On mobile, select **PDF preview** to see the draft. The preview title
+  is labelled **Live** or **Manual**; turn **Live preview** off in the preview's
+  **PDF preview options** (…) menu to update only with **Update preview**. The
+  choice applies to this browser.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
   a navbar Appearance control.
   An interactive fictional example shows which parts of one career record two
@@ -102,7 +167,8 @@ resumes, customize each resume, and generate PDFs in the browser.
 Saving, draft recovery, PDF generation, backups, and publication are separate
 operations. The preview labels unsaved PDFs **Draft PDF · Unsaved** and keeps the
 last readable version visible while updating; if an update fails, that version is
-marked **Out of date** with the error and a **Retry** button. **Download saved PDF** and **Publish saved PDF** prepare
+marked **Out of date** with the error and a **Retry** button. **Download saved PDF**
+and **Publish saved PDF**, in the preview's **PDF preview options** (…) menu, prepare
 the committed PDF on demand. Incomplete content can be saved. The preview’s
 **Issues** list links to fields that need attention for Save or PDF generation.
 
@@ -207,11 +273,13 @@ with the checkout. When the prepared cache is incomplete, `renderer:build` uses
 `tools/compiler-proof/multiscript/cache.lock.json` to verify the archive and its
 renderer lock before unpacking it.
 
-After any change to `tools/compiler-proof/renderer/assets.lock.json`, rebuild the
-cache with `node tools/compiler-proof/multiscript/packs.mjs` (Playwright Chromium and
-`VERSO_PROOF_PYTHON` with fontTools and Brotli), then run
-`node tools/compiler-proof/multiscript/packs.mjs archive`. Commit the updated
-`renderer-cache.tar.gz` and `cache.lock.json` alongside the renderer lock.
+After changing renderer sources, regenerate the asset lock with
+`node tools/compiler-proof/multiscript/packs.mjs lock`, then run
+`node tools/compiler-proof/multiscript/packs.mjs archive` to regenerate the cache
+archive and its pin. If the prepared layout engine or font packs need to be
+rebuilt, run `node tools/compiler-proof/multiscript/packs.mjs` first with
+Playwright Chromium and `VERSO_PROOF_PYTHON` with fontTools and Brotli. Commit
+the renderer lock, `renderer-cache.tar.gz`, and `cache.lock.json` together.
 Builds verify locked compiler downloads and renderer assets and reuse valid
 assets/cache; a failed preparation stops the build. SwiftLaTeX's AGPL source and
 third-party notices must remain available with the served compiler assets; see
@@ -219,24 +287,25 @@ third-party notices must remain available with the served compiler assets; see
 
 ## Development commands
 
-| Command                           | Purpose                                                  |
-| --------------------------------- | -------------------------------------------------------- |
-| `npm run format:check`            | Check formatting                                         |
-| `npm run lint`                    | ESLint and import ordering                               |
-| `npm run typecheck`               | Generate Prisma/Next route types and check TypeScript    |
-| `npm run build` / `npm start`     | Build and serve production output                        |
-| `npm run test:unit`               | Vitest Node domain and validation tests                  |
-| `npm run test:db`                 | Account/API tests against isolated PGlite                |
-| `npm run test:browser`            | Real Chromium component and IndexedDB tests              |
-| `npm run test:vitest`             | Unit, database, and browser tests in one run             |
-| `npm run test:related -- <files>` | Vitest tests whose imports reach the given source files  |
-| `npm run test:changed`            | Vitest tests affected by uncommitted changes             |
-| `npm run test:e2e`                | Core production guest flows in Chromium                  |
-| `npm run test:e2e:accounts`       | Core isolated account flows in Chromium                  |
-| `npm run test:e2e:all`            | Guest flows in Chromium, Firefox, and WebKit             |
-| `npm run test:e2e:accounts:all`   | Account flows in Chromium, Firefox, and WebKit           |
-| `npm test`                        | Run unit, database, browser, guest E2E, then account E2E |
-| `npm run test:measure`            | Separate production performance measurements             |
+| Command                           | Purpose                                                        |
+| --------------------------------- | -------------------------------------------------------------- |
+| `npm run format:check`            | Check formatting                                               |
+| `npm run lint`                    | ESLint and import ordering                                     |
+| `npm run typecheck`               | Generate Prisma/Next route types and check TypeScript          |
+| `npm run build` / `npm start`     | Build and serve production output                              |
+| `npm run test:unit`               | Vitest Node domain and validation tests                        |
+| `npm run test:db`                 | Account/API tests against isolated PGlite                      |
+| `npm run test:browser`            | Real Chromium component and IndexedDB tests                    |
+| `npm run test:vitest`             | Unit, database, and browser tests in one run                   |
+| `npm run test:related -- <files>` | Vitest tests whose imports reach the given source files        |
+| `npm run test:changed`            | Vitest tests affected by uncommitted changes                   |
+| `npm run test:e2e`                | Core production guest flows in Chromium                        |
+| `npm run test:e2e:accounts`       | Core isolated account flows in Chromium                        |
+| `npm run test:e2e:all`            | Guest flows in Chromium, Firefox, and WebKit                   |
+| `npm run test:e2e:accounts:all`   | Account flows in Chromium, Firefox, and WebKit                 |
+| `npm run test:e2e:renderer`       | Renderer release gate: font-only publication across two builds |
+| `npm test`                        | Run unit, database, browser, guest E2E, then account E2E       |
+| `npm run test:measure`            | Separate production performance measurements                   |
 
 Before browser tests, install the pinned engines into the shared test-browser path:
 
@@ -254,7 +323,9 @@ npx playwright install chromium firefox webkit
 E2E commands build fresh production servers on `127.0.0.1` ports 3100 (guest) and 3101
 (accounts). The font-only publication test builds a temporary second account app
 on port 3102 that serves the committed, hash-checked Noto Sans Arabic 2.012 pack in
-`tests/fixtures/renderer/`; it needs neither Python nor network access. The isolated account test database uses an OS-assigned loopback
+`tests/fixtures/renderer/`; it needs neither Python nor network access. Because of that second
+build it is excluded from `npm test` and the account commands; run `npm run test:e2e:renderer`
+for renderer, renderer-lock, or publication-fingerprint changes. The isolated account test database uses an OS-assigned loopback
 port. Tests use isolated origins and a seeded session without real OAuth credentials.
 No single E2E test may run longer than 5 minutes: a test that needs more is treated
 as a defect, not given a longer timeout. Run focused checks for the behavior being changed; documentation
@@ -286,10 +357,12 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   including `yabuki-reference@1.0.3` workspaces and
   backups, incomplete layout models, and old template identities are rejected without
   conversion, silent resets, or reseeding. A stored workspace in an older format opens
-  a blocked screen that offers its stored data as JSON and **Delete workspace data**. Backups that use internal names, link icon choices,
-  Languages, or test results cannot be opened by builds released before those
-  features. Workspace/backup files are capped at 4 MiB; recovery
-  files at 32 MiB, with an 8-MiB draft limit and separate raw-salvage export for oversized drafts.
+  a blocked screen that offers its stored data as JSON and **Delete workspace data**.
+  Backups that use internal names, link icon choices, Languages, test results,
+  entry arrangements, or newer header and date layout options require builds
+  that support those features. Workspace and backup files are capped at 4 MiB.
+  Recovery files are capped at 32 MiB, with an 8-MiB draft limit and separate
+  raw-salvage export for oversized drafts.
 - Layout uses the supported single-column template and bundled fonts. A style sample
   approximates appearance; the rendered PDF determines pagination. Characters
   outside the verified repertoire (emoji, vertical forms, rare Han extensions, and

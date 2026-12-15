@@ -101,19 +101,24 @@ Validate incoming data before writes, then atomically recheck the reviewed revis
 adopt incoming content, and preserve outgoing committed content as one previous
 workspace. Failure changes neither the active workspace nor the snapshot. Rollback
 uses the same checks and swaps the active and retained workspaces. The shared
-review shows resume names and counts for both workspaces and requires explicit
-confirmation. If replacement discards an older retained workspace, require
-starting its download or explicitly continuing without it. A failed download
-leaves confirmation gated until either choice succeeds. First replacement and
-restore each require confirmation without an export decision.
+review shows resume names and counts for both workspaces and requires one
+explicit confirmation. Selecting the file already expresses the intent, so a
+replacement that discards an older retained workspace asks for no export
+decision; the review is the same as for a first replacement.
 
-After confirmed replacement, **Workspace replaced** offers **Undo replacement**.
-This opens the restore review for the generation just created. Settings › Data ›
-Workspace also offers **Undo replacement** while a retained copy exists, including
-after a reload. If the reviewed copy disappears or is superseded, Verso explains
-that it is unavailable and checks which actions are now available. Successful
-rollback shows **Previous workspace restored** and retains the workspace you just
-left as the new previous copy.
+Confirmed replacement or rollback closes Settings onto Overview, because the
+outgoing workspace's resumes and records may not exist in the adopted one, and
+announces the outcome in a notification. **Workspace replaced** offers **Undo**
+for the generation just created: it restores immediately, without another review,
+after the same draft resolution, workspace identity, generation, retained-copy,
+and revision checks. The notification closes when the generation changes, so a
+stale Undo never runs. A failed Undo writes nothing, explains why, and points to
+Settings; unknown outcomes are not replayed. Settings › Data › Workspace offers
+**Undo replacement**, which opens the restore review, while a retained copy
+exists, including after a reload. If the reviewed copy disappears or is
+superseded, Verso explains that it is unavailable and checks which actions are
+now available. Successful rollback shows **Previous workspace restored** and
+retains the workspace you just left as the new previous copy.
 
 This is **one previous workspace**, not version history. It does not expire
 automatically but remains subject to browser clearing/eviction. Recovery is separate
@@ -318,11 +323,78 @@ so a baseline-only Save does not stale otherwise unchanged output.
 Malformed recovered baseline metadata remains recoverable and blocks Save until
 corrected. Workspace/recovery envelope versions and template identity are unchanged.
 
+Optional `dateFormat` accepts `year-first`, `day-first`, or `month-first`.
+Optional `showDateDay` accepts `on` or `off`. Omission resolves to
+`year-first` and `on`. These settings travel with appearance and frozen defaults,
+including presets, starters, and workspace resume defaults. The Entries reset
+uses the frozen values. Saving either setting updates the resume's appearance
+scope while preserving its shared dates.
+
+The optional `entryLayouts` extension in that scope has version 1. It stores
+current and frozen section rules by career section ID and separately arranged
+entries by owning section and entry ID. An arrangement is `standard` or an
+ordered array of items with stable editor IDs. A `line` item holds `start` and
+`end` field placements (semantic key and style), one separator, and an optional
+`centered` flag that is valid only while `end` is empty; alignment is derived
+from which sides hold fields. A `block` item stores one block key. Validation
+checks ownership, supported keys, unique placement, and centering. Preview and
+Save discard empty lines during scope normalization. Stored files with unknown
+recipe versions are rejected without adoption.
+
+Field colors share the extension's version. A section item may hold `colors`
+and frozen `defaultColors`, maps from a field key to a dark preset token
+(`black`, `dark-gray`, `dark-navy`, `dark-teal`, `dark-burgundy`) or six-digit
+hex; an absent key inherits, so `template-default` is not stored. A section item
+whose rule and defaults are both `standard` exists only while it holds colors.
+Optional top-level `entryColors` stores per-entry maps by owning section and
+entry ID, independently of separately arranged `entries`. A map holds at most
+30 keys. Validation rejects `url` (links use Link color), keys the section kind
+cannot show, malformed values, foreign owners, and a second map for one entry;
+it applies to resume layouts, reusable rules, starter rows, and recovery drafts
+alike. Comparisons treat hex case-insensitively without rewriting draft bytes.
+
+Version-1 reusable `entryRules` in presets and workspace defaults carry kind,
+source label, rule, and optional section field `colors`; a `standard` rule is
+captured when the section has colors. Loading binds each rule to the active section with the
+same kind and name, or else to the only active section of its kind (custom
+sections bind by name only). Rules without a unique destination are skipped and
+named before loading. Loading freezes the bound rules and colors as `defaults`
+and `defaultColors` and keeps separately arranged entries and entry colors. A
+captured starter stores its versioned rule and section colors on its own
+structural section row, so the reviewed starter mapping applies the rule even
+when creation allocates a new career section. Duplication independently copies
+both bound defaults and overrides.
+
 Layout contains paper/font identities, bounded typography/margins/spacing/colors,
-numbering and its warning threshold, and contact-row configuration. Contact rows
-use automatic wrapping, a fixed count from one to four, or positive custom row
+numbering and its warning threshold, and contact-row configuration.
+
+The six PDF color fields (`headingColor`, `bodyColor`, `secondaryColor`,
+`linkColor`, `iconColor`, `dividerColor`) accept `template-default`, `black`,
+`dark-gray`, `dark-navy`, `dark-teal`, `dark-burgundy`, or `#` followed by exactly
+six hexadecimal digits in either case. Link blue is `#225EA8` and Medium gray is
+`#808080`. Automatic link color follows the effective section color. Entry field
+styles inherit the body or secondary text color. The contrast advisory for
+section, body, secondary, and link text uses a 4.5:1 threshold against the white
+PDF page and leaves Save available. [W3C contrast guidance](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html).
+
+The picker writes uppercase hex to the draft after confirmation. Blank-resume
+defaults, presets, starters, and frozen reset values carry these color fields
+through their usual copy paths. Dirty checks, reset comparisons, recovery diffs,
+and scope-baseline comparisons treat hex case as equivalent, including in frozen
+defaults. PDF fingerprints use uppercase hex for settings on the same renderer
+build. Named tokens, stored spelling, and the exact bytes and fingerprints of
+prepared Saves are preserved. Workspace import and Save reject malformed colors.
+Current-format recovery retains malformed color fields for correction, and the
+draft PDF preview rejects them until corrected.
+
+Contact rows use automatic wrapping, a fixed count from one to four, or positive custom row
 sizes up to 60 items/60 rows; row gaps allow 0-24 pt. Custom overflow forms another
 wrapping row and unused rows are ignored. Layout never selects profile records.
+Name alignment accepts `left`, `center`, and `right`. Optional
+`contactAlignment` accepts those values plus `match-name` and `space-between`.
+Optional `contactItemGap` accepts `template-default` or 0–24 pt. Omission keeps
+the name alignment and template spacing. These values travel with appearance and
+frozen defaults under the same template identity.
 The optional `phoneWhatsApp` value accepts `on` or `off`. Omission means `off`,
 so existing layouts load with ordinary phone output under the same template.
 The option is copied with appearance defaults, presets, and starters.
@@ -348,7 +420,13 @@ version change:
 - link `name` and `icon`;
 - achievement `name`;
 - language-entry `evidence`;
-- selection `evidenceIds`;
+- selection `evidenceIds` and `hiddenEvidenceDetails`;
+- Languages selection `languageItemsExplicit`, saved atomically with its new
+  detail and link selections on first use;
+- layout `credentialDateCaptions` and the plain-text Wording override identities
+  `@credential-issued` and `@credential-expires`;
+- layout `dateFormat` and `showDateDay`;
+- optional localized field identifiers for field of study and technologies;
 - the `languages` section kind;
 - a certification `score` field. Older certifications without it remain valid.
 
@@ -362,6 +440,14 @@ certifications section, then creates both records together. Retries keep the sam
 IDs. Undo archives the certification and its attachment. Redo restores them only
 if the certification is unchanged. Recovery keeps the request uncommitted, like
 other drafts.
+
+Career entry drafts, including `language-evidence/<certificationId>`, use the
+existing date field's `fact` string. Incomplete drafts retain empty or incomplete
+components in their original positions, such as `-04-09`, `20-04-09`, and
+`2024--09`. The editor derives errors from those values when recovery opens,
+checking Year before Month and Day. Save requires a blank or valid Gregorian date
+in `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` form and preserves the committed date
+when validation fails.
 
 `starter-create/<resumeId>` holds one prepared composite request: the new resume,
 missing empty sections with preallocated IDs, and reviewed metadata for reused

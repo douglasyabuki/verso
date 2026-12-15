@@ -154,7 +154,7 @@ describe("preview coordinator bounds", () => {
     coordinator.refresh();
     coordinator.setPreferences({
       ...devicePreferenceDefaults,
-      automaticRefresh: true,
+      livePreview: true,
     });
     expect(compilers[0].closed).toBe(false);
     pending.shift()!.resolve();
@@ -258,7 +258,7 @@ describe("automatic preview refresh", () => {
     const { coordinator, pending } = harness();
     coordinator.setPreferences({
       ...devicePreferenceDefaults,
-      automaticRefresh: true,
+      livePreview: true,
     });
     coordinator.setVisible(true);
     const identity = { generation: 1, resumeId: "resume" };
@@ -284,14 +284,14 @@ describe("automatic preview refresh", () => {
     const { coordinator, pending } = harness();
     coordinator.setPreferences({
       ...devicePreferenceDefaults,
-      automaticRefresh: true,
+      livePreview: true,
     });
     coordinator.setVisible(true);
     coordinator.setTarget(job("a"));
     coordinator.refresh();
     coordinator.setTarget(job("b"));
     await vi.advanceTimersByTimeAsync(800);
-    coordinator.setPreferences(devicePreferenceDefaults);
+    coordinator.setPreferences({ livePreview: false });
     expect(coordinator.getSnapshot()).toMatchObject({
       queued: null,
       automaticPending: false,
@@ -321,7 +321,7 @@ describe("automatic preview refresh", () => {
     const { coordinator, pending } = harness();
     coordinator.setPreferences({
       ...devicePreferenceDefaults,
-      automaticRefresh: true,
+      livePreview: true,
     });
     coordinator.setTarget(job("a"));
     coordinator.setVisible(true);
@@ -353,13 +353,13 @@ describe("automatic preview refresh", () => {
   it("cancels pending automatic work when disabled or disposed", async () => {
     vi.useFakeTimers();
     const { coordinator, pending } = harness();
-    const enabled = { ...devicePreferenceDefaults, automaticRefresh: true };
+    const enabled = { ...devicePreferenceDefaults, livePreview: true };
     coordinator.setPreferences(enabled);
     coordinator.setVisible(true);
     coordinator.setTarget(job("a"));
     coordinator.setTarget(job("b"));
     expect(coordinator.hasTimer).toBe(true);
-    coordinator.setPreferences(devicePreferenceDefaults);
+    coordinator.setPreferences({ livePreview: false });
     expect(coordinator.hasTimer).toBe(false);
     coordinator.setPreferences(enabled);
     coordinator.setTarget(job("c"));

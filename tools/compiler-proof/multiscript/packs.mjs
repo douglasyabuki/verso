@@ -397,7 +397,7 @@ export async function rendererAssets(
   );
   for (const [name, data] of Object.entries(served))
     assets.set(`/renderer/${name}`, data);
-  const result = { version: "verso-dvi-proof@1", core: described, packs };
+  const result = { version: "verso-dvi-proof@2", core: described, packs };
   if (verifyLock) {
     const locked = JSON.parse(await readFile(lockFile, "utf8"));
     if (JSON.stringify(locked) !== JSON.stringify(result))

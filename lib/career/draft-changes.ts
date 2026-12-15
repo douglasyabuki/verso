@@ -2,10 +2,23 @@ import { diffArrays } from "diff";
 
 import { sameScope } from "@/lib/career/commit";
 import { careerFieldLabel } from "@/lib/career/labels";
+import { layoutScopeComparison } from "@/lib/career/layout";
 import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import { richTextSchema, wordingSpans } from "@/lib/career/wording";
 import type { CareerDraft, CareerSection } from "@/types-and-constants/career";
-import { PHONE_WHATSAPP_LABEL } from "@/types-and-constants/layout";
+import {
+  EVIDENCE_DETAIL_KEYS,
+  EVIDENCE_DETAIL_LABELS,
+} from "@/types-and-constants/career";
+import {
+  CONTACT_ALIGNMENT_LABEL,
+  CONTACT_ITEM_GAP_LABEL,
+  CREDENTIAL_CAPTIONS_LABEL,
+  DATE_FORMAT_LABEL,
+  NAME_ALIGNMENT_LABEL,
+  PHONE_WHATSAPP_LABEL,
+  SHOW_DATE_DAY_LABEL,
+} from "@/types-and-constants/layout";
 import { templateSettingLabels } from "@/types-and-constants/output";
 
 type ChangeKind = "Changed" | "Cleared" | "Added" | "Removed" | "Reordered";
@@ -21,27 +34,45 @@ type Labels = {
   sectionKind?: CareerSection["kind"];
   language: string;
   reference?: (id: string) => string | undefined;
+  evidenceOwner?: (id: string) => string | undefined;
 };
 
 const fieldNames: Record<string, string> = {
   ...templateSettingLabels,
   achievementIds: "Achievements",
+  contactAlignment: CONTACT_ALIGNMENT_LABEL,
+  contactItemGap: CONTACT_ITEM_GAP_LABEL,
   contactLocation: "City & country",
   contactRowGap: "Contact row spacing",
   contactRowSizes: "Custom row sizes",
   contactRows: "Contacts per row",
+  colors: "Field colors",
+  defaultColors: "Default field colors",
+  entryColors: "Entry field colors",
   entryIds: "Entries",
+  entryLayouts: "Entry arrangements",
+  entryRule: "Entry arrangement",
+  entryRules: "Reusable entry arrangements",
   evidence: "Tests and certificates",
   evidenceIds: "Tests and certificates",
   fieldDefaults: "Default fields",
+  fieldKey: "Field",
   fieldIds: "Fields",
   heading: "Section heading",
+  headerAlignment: NAME_ALIGNMENT_LABEL,
   hiddenEntryIds: "Hidden entries",
   icon: "Icon",
   label: "Link label",
+  languageItemsExplicit: "Explicit language details and links",
   linkIds: "Links",
   phoneWhatsApp: PHONE_WHATSAPP_LABEL,
+  credentialDateCaptions: CREDENTIAL_CAPTIONS_LABEL,
+  dateFormat: DATE_FORMAT_LABEL,
+  showDateDay: SHOW_DATE_DAY_LABEL,
   profileSelection: "Contact details",
+  rule: "Arrangement",
+  separator: "Separator",
+  centered: "Centered line",
   sectionId: "Section",
   selection: "Sections",
   summaryIncluded: "Include summary",
@@ -63,6 +94,7 @@ const metadata = new Set([
   "operationId",
   "fingerprint",
   "updatedAt",
+  "hiddenEvidenceDetails",
 ]);
 
 const references = new Set([
@@ -96,6 +128,25 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+/** Collect attachment omissions across a selection scope or a scope containing a selection.
+ * @param value Unknown baseline or draft values.
+ * @returns {Map<string, Record<string, unknown>>} Omitted details keyed by attachment ID.
+ * @example evidenceOmissions({ selection: [] }).size // 0
+ */
+function evidenceOmissions(value: unknown) {
+  const selection = Array.isArray(value) ? value : asRecord(value)?.selection;
+  const omissions = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(selection))
+    for (const section of selection)
+      for (const [id, hidden] of Object.entries(
+        asRecord(asRecord(section)?.hiddenEvidenceDetails) ?? {},
+      )) {
+        const details = asRecord(hidden);
+        if (details) omissions.set(id, details);
+      }
+  return omissions;
 }
 
 /** Render editable values as text, preserving supported rich text marks in the comparison.
@@ -341,10 +392,14 @@ export function draftChanges(
       : scope === "resume-wording"
         ? "overrides"
         : scope;
-  const summaryBefore =
-    scope === "summary" ? asRecord(draft.baseline)?.wording : draft.baseline;
-  const summaryAfter =
-    scope === "summary" ? asRecord(draft.values)?.wording : draft.values;
+  const before =
+    scope === "summary"
+      ? asRecord(draft.baseline)?.wording
+      : layoutScopeComparison(draft.scope, draft.baseline);
+  const after =
+    scope === "summary"
+      ? asRecord(draft.values)?.wording
+      : layoutScopeComparison(draft.scope, draft.values);
   const label =
     scope === "entries"
       ? "Entry order"
@@ -355,6 +410,23 @@ export function draftChanges(
           : scope === "selection"
             ? "Sections"
             : "";
-  walk(summaryBefore, summaryAfter, key, label);
+  walk(before, after, key, label);
+  const oldDetails = evidenceOmissions(before);
+  const newDetails = evidenceOmissions(after);
+  for (const id of new Set([...oldDetails.keys(), ...newDetails.keys()])) {
+    const owner = labels.evidenceOwner?.(id) ?? "Language entry";
+    const attachment = labels.reference?.(id) ?? "Test or certificate";
+    for (const key of EVIDENCE_DETAIL_KEYS) {
+      const wasHidden = oldDetails.get(id)?.[key] === true;
+      const isHidden = newDetails.get(id)?.[key] === true;
+      if (wasHidden !== isHidden)
+        add(
+          append(append(owner, attachment), EVIDENCE_DETAIL_LABELS[key]),
+          "Changed",
+          wasHidden ? "Excluded" : "Included",
+          isHidden ? "Excluded" : "Included",
+        );
+    }
+  }
   return changes;
 }

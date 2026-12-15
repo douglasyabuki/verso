@@ -1,7 +1,6 @@
 import { RendererCompiler } from "@/stores/output/renderer-compiler";
 import {
   compilerTimeouts,
-  devicePreferenceDefaults,
   type DevicePreferences,
 } from "@/types-and-constants/settings";
 
@@ -98,7 +97,8 @@ export class PreviewCoordinator {
   };
   private listeners = new Set<() => void>();
   private compiler: CompilerLike | null = null;
-  private automaticRefresh = devicePreferenceDefaults.automaticRefresh;
+  // Manual until preferences are applied.
+  private automaticRefresh = false;
   private keepCurrent = false;
   private target: PreviewJob | null = null;
   private targetIdentity: Pick<PreviewTag, "generation" | "resumeId"> | null =
@@ -153,7 +153,7 @@ export class PreviewCoordinator {
 
   /** Apply the preview preference and cancel work that no longer qualifies. */
   setPreferences(preferences: DevicePreferences) {
-    this.automaticRefresh = preferences.automaticRefresh;
+    this.automaticRefresh = preferences.livePreview;
     this.cancelIneligibleAutomatic();
   }
 

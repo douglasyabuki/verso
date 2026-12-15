@@ -1,6 +1,6 @@
 /** Full renderer contract: typed resumes through the application template.
  *
- * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|oversized|numericFooters] [chromium|firefox|webkit] [language tag]
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|fieldColors|oversized|numericFooters] [chromium|firefox|webkit] [language tag]
  *
  * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
  * VERSO_PROOF_PYTHON with PyMuPDF.
@@ -58,20 +58,30 @@ const report = (name, passed, detail = "") => {
   );
 };
 
-async function render(value, withLayout = true) {
+async function render(value, withLayout = true, layoutProbe = "") {
   const result = await compiler.evaluate(
-    async ([request, keep]) => {
+    async ([request, keep, probe]) => {
       const { Renderer, requiredPacks } = await import("/renderer/client.mjs");
       try {
         if (!globalThis.proofRenderer) {
           globalThis.proofRenderer = new Renderer();
           await globalThis.proofRenderer.initialize();
         }
-        const { bytes, pageCount, layout, timings } =
+        const { bytes, pageCount, layout, timings, source } =
           await globalThis.proofRenderer.render(
             { resume: request, passes: 2, diagnostics: keep },
             { packs: requiredPacks(request, JSON.stringify(request)) },
           );
+        if (probe) {
+          await globalThis.proofRenderer.texCall("writefile", {
+            url: "main.tex",
+            src: source.replace(
+              "\\end{document}",
+              () => probe + "\\end{document}",
+            ),
+          });
+          await globalThis.proofRenderer.texCall("compilelatex");
+        }
         let binary = "";
         for (let at = 0; at < bytes.length; at += 32_768)
           binary += String.fromCharCode(...bytes.subarray(at, at + 32_768));
@@ -86,7 +96,7 @@ async function render(value, withLayout = true) {
         return { error: error.message, log: error.log?.slice(-2000) };
       }
     },
-    [value, withLayout],
+    [value, withLayout, layoutProbe],
   );
   if (result.error) throw new Error(`${result.error}\n${result.log ?? ""}`);
   return { ...result, bytes: Buffer.from(result.bytes, "base64") };
@@ -102,10 +112,10 @@ async function inspect(name, bytes) {
   );
 }
 
-function extract(file) {
+function extract(file, ...options) {
   const result = spawnSync(
     python,
-    ["tools/compiler-proof/multiscript/extract.py", file],
+    ["tools/compiler-proof/multiscript/extract.py", ...options, file],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   if (result.status !== 0) throw new Error(result.stderr);
@@ -513,15 +523,18 @@ function controls(rtl, cjk) {
 }
 
 const hex = {
-  black: "0 0 0",
-  "dark-navy": "0.11765 0.22745 0.37255",
-  "dark-teal": "0.06667 0.36863 0.34902",
-  "dark-burgundy": "0.43922 0.10196 0.19608",
-  "dark-gray": "0.25098 0.25098 0.25098",
+  black: "#000000",
+  "dark-navy": "#1E3A5F",
+  "dark-teal": "#115E59",
+  "dark-burgundy": "#701A32",
+  "dark-gray": "#404040",
 };
 const hasColor = (color, preset) => {
   const values = color.split(" ");
-  const wanted = hex[preset].split(" ").map(Number);
+  const rgb = hex[preset] ?? preset;
+  const wanted = [1, 3, 5].map(
+    (start) => Number.parseInt(rgb.slice(start, start + 2), 16) / 255,
+  );
   return (
     values.at(-1) === "rg" &&
     wanted.every(
@@ -581,7 +594,7 @@ function choices() {
     ),
     ...pair(
       "headerAlignment",
-      ["left", "center"],
+      ["left", "center", "right"],
       (choice) => (value, layout, view) =>
         aligned[choice](view.name, area(value)),
     ),
@@ -633,33 +646,33 @@ function choices() {
     ),
     ...pair(
       "headingColor",
-      ["dark-navy", "dark-teal"],
+      ["dark-navy", "dark-teal", "#31546d"],
       color((v) => v.heading.color),
     ),
     ...pair(
       "bodyColor",
-      ["black", "dark-gray"],
+      ["black", "dark-gray", "#252525"],
       color((v) => v.details.color),
     ),
     ...pair(
       "secondaryColor",
-      ["dark-navy", "dark-burgundy"],
+      ["dark-navy", "dark-burgundy", "#31546D"],
       color((v) => v.subtitle.color),
     ),
     ...pair(
       "linkColor",
-      ["dark-navy", "dark-teal"],
+      ["dark-navy", "dark-teal", "#225EA8"],
       color((v) => v.contacts.atoms.at(-1).color),
     ),
     ...pair(
       "dividerColor",
-      ["dark-navy", "dark-teal"],
+      ["dark-navy", "dark-teal", "#808080"],
       (choice) => (value, layout) =>
         layout[0].rules.some((rule) => hasColor(rule.color, choice)),
     ),
     ...pair(
       "iconColor",
-      ["dark-navy", "dark-teal"],
+      ["dark-navy", "dark-teal", "#525A64"],
       () => (value, layout) => layout[0].icons > 0,
     ),
     ...pair(
@@ -740,8 +753,17 @@ async function layouts() {
         entries: 5,
         settings: { ...extra, [key]: choice },
       });
-      const { layout } = await render(source);
+      const { layout, bytes } = await render(source);
       const problems = layoutProblems(source, layout);
+      if (key === "iconColor") {
+        const file = `${output}/${language}-icons-${choice.replace("#", "")}.pdf`;
+        await writeFile(file, bytes);
+        const fills = extract(file, "--fills");
+        if (!fills.includes(hex[choice] ?? choice.toUpperCase()))
+          problems.push(
+            `expected icon fill ${choice}, found ${fills.join(", ")}`,
+          );
+      }
       const passed = test(
         source,
         layout,
@@ -784,7 +806,494 @@ async function layouts() {
       Math.abs(delta - 12 * pt) < 0.4,
       `measured ${delta}`,
     );
+    await contactLayouts(language);
+    let rejection = "";
+    try {
+      await render(
+        resume(language, { entries: 1, settings: { linkColor: "#1234567" } }),
+      );
+    } catch (error) {
+      rejection = error.message;
+    }
+    report(
+      `${language} rejects malformed hex`,
+      rejection.includes("Invalid PDF color for linkColor"),
+      rejection,
+    );
   }
+}
+
+/** Verify the contact line geometry with asymmetric margins in both directions. */
+async function contactLayouts(language) {
+  const near = (a, b) => Math.abs(a - b) < 0.35;
+  const left = baseSettings.marginLeft * mm;
+  const right = (210 - baseSettings.marginRight) * mm;
+  const center = (left + right) / 2;
+  const source = resume(language, {
+    settings: { contactIcons: "off", headerAlignment: "right", headerGap: 12 },
+    layout: {
+      contactRows: [2, 1],
+      contactAlignment: "left",
+      contactItemGap: 12,
+      contactSeparator: "bar",
+    },
+  });
+  source.contacts.splice(1, 1);
+  const [name, first, last] = flat((await render(source)).layout);
+  const fields = first.atoms.reduce((groups, atom) => {
+    if (groups.at(-1)?.[0].field !== atom.field) groups.push([]);
+    groups.at(-1).push(atom);
+    return groups;
+  }, []);
+  const bounds = fields
+    .map((atoms) => [
+      Math.min(...atoms.map((atom) => atom.left)),
+      Math.max(...atoms.map((atom) => atom.right)),
+    ])
+    .sort(([a], [b]) => a - b);
+  report(
+    `${language} independent right name, left contacts and symmetric separator spacing`,
+    near(name.right, right) &&
+      near(first.left, left) &&
+      near(last.left, left) &&
+      bounds.length === 3 &&
+      near(bounds[1][0] - bounds[0][1], 6 * pt) &&
+      near(bounds[2][0] - bounds[1][1], 6 * pt),
+    JSON.stringify({
+      name: name.right,
+      contacts: [first.left, last.left],
+      bounds,
+    }),
+  );
+
+  source.settings.headerAlignment = "left";
+  source.layout.contactAlignment = "right";
+  const [leftName, rightContacts] = flat((await render(source)).layout);
+  report(
+    `${language} independent left name and right contacts`,
+    near(leftName.left, left) && near(rightContacts.right, right),
+  );
+
+  source.settings.headerAlignment = "center";
+  source.layout.contactAlignment = "space-between";
+  source.layout.contactItemGap = 0;
+  source.layout.contactSeparator = "space";
+  const spread = await verify(`${language}-contacts-spread`, source);
+  const [, full, single] = flat(spread.layout);
+  const rtl = source.direction === "rtl";
+  report(
+    `${language} spread to both margins with centered singleton and reading order`,
+    near(full.left, left) &&
+      near(full.right, right) &&
+      near((single.left + single.right) / 2, center) &&
+      full.text.trim() ===
+        source.contacts
+          .slice(0, 2)
+          .map(({ text }) => text)
+          .join(" ") &&
+      near(rtl ? full.atoms[0].right : full.atoms[0].left, rtl ? right : left),
+    JSON.stringify([
+      full.left,
+      full.right,
+      single.left,
+      single.right,
+      full.text,
+    ]),
+  );
+
+  source.layout.contactAlignment = "center";
+  source.settings.headerAlignment = "right";
+  const [, compact] = flat((await render(source)).layout);
+  report(
+    `${language} center override with zero horizontal space and separated text`,
+    near((compact.left + compact.right) / 2, center) &&
+      compact.text.trim() === full.text.trim(),
+    compact.text,
+  );
+
+  const url = `https://example.com/${"research-notes/".repeat(10)}archive`;
+  source.contacts[1] = { kind: "link", text: url, url };
+  source.settings.marginLeft = 35;
+  source.settings.marginRight = 35;
+  source.settings.contactIcons = "on";
+  source.layout.contactRows = [source.contacts.length];
+  source.layout.contactAlignment = "space-between";
+  source.layout.contactItemGap = 24;
+  source.layout.contactSeparator = "dot";
+  const wrapped = await verify(`${language}-contacts-wrap`, source);
+  const lines = flat(wrapped.layout);
+  const contacts = lines.slice(
+    1,
+    lines.findIndex(({ text }) => text.trim() === source.summary.heading),
+  );
+  report(
+    `${language} wraps oversized linked contact without dangling separators`,
+    contacts.length >= 4 &&
+      contacts.every(({ text }) => !text.includes("·")) &&
+      contacts[0].text.trim() === source.contacts[0].text &&
+      contacts.at(-1).text.trim() === source.contacts.at(-1).text,
+    contacts.map(({ text }) => text).join(" / "),
+  );
+
+  source.settings.contactIcons = "off";
+  source.contacts = [1, 2, 3].map((index) => ({
+    kind: "place",
+    text: `Contact item with a long label ${index}`,
+  }));
+  const [, packed, remainder] = flat((await render(source)).layout);
+  report(
+    `${language} wraps whole items when the minimum gap would exceed the row width`,
+    near(packed.left, 35 * mm) &&
+      near(packed.right, (210 - 35) * mm) &&
+      packed.text.trim() ===
+        source.contacts
+          .slice(0, 2)
+          .map(({ text }) => text)
+          .join(" · ") &&
+      remainder.text.trim() === source.contacts[2].text,
+    [packed.text, remainder.text].join(" / "),
+  );
+}
+
+/** Verify styled placement, fallback stacking, and extraction in logical order. */
+async function entryRows() {
+  const group = (text, style = "secondary") => ({
+    separator: "dot",
+    fields: [{ text, style }],
+  });
+  const pair = (start, end) => ({
+    type: "inline",
+    alignment: "paired",
+    start: group(start, "title"),
+    end: group(end),
+  });
+  const allocation = resume("en-US", { entries: 1 });
+  allocation.sections[0].entries[0] = { rows: [pair("Start", "End")] };
+  await render(
+    allocation,
+    false,
+    String.raw`
+\begingroup
+\hsize=32em \linewidth=32em
+\def\CheckVersoWidth#1{%
+  \ifdim\hsize>\dimexpr#1em+0.01pt\relax\errmessage{Allocation too wide}\fi
+  \ifdim\hsize<\dimexpr#1em-0.01pt\relax\errmessage{Allocation too narrow}\fi}
+\def\TwentyOne{\VersoEntryMeasure{\kern10em}\VersoEntryBoundary{}
+  \VersoEntryMeasure{\kern11em}}
+\def\Forty{\VersoEntryMeasure{\kern10em}\VersoEntryBoundary{}
+  \VersoEntryMeasure{\kern10em}\VersoEntryBoundary{}
+  \VersoEntryMeasure{\kern10em}\VersoEntryBoundary{}
+  \VersoEntryMeasure{\kern10em}}
+\def\VersoEntryLine#1#2{\CheckVersoWidth{#2}\hbox{}}
+\VersoEntryPair{19}{\TwentyOne}{12}{\Forty}
+\VersoEntryPair{12}{\Forty}{19}{\TwentyOne}
+\VersoEntryPair{19}{\Forty}{12}{\Forty}
+\endgroup
+`,
+  );
+  report(
+    "32 em allocation, including reversed priorities and a logical-start tie",
+    true,
+  );
+  const tokens = [
+    ["Company", "Recife", true],
+    [`Northwind ${"publishing studio ".repeat(9)}Finished`, "Salvador", true],
+    [
+      `Institute ${"technical course ".repeat(7)}Training`,
+      `Online ${"evening lessons ".repeat(18)}Format`,
+      true,
+    ],
+    ["M".repeat(36), "W".repeat(36), false],
+    ["F".repeat(144), "Oversized token fallback", false],
+  ];
+  const samples = [
+    {
+      tag: "en-US",
+      rows: tokens.map(([start, end]) => pair(start, end)),
+      pairs: tokens,
+    },
+    {
+      tag: "ar-SA",
+      rows: [pair(`الشركة ${"تطوير البرامج ".repeat(16)}النتيجة`, "المدينة")],
+      pairs: [["النتيجة", "المدينة", true]],
+    },
+    {
+      tag: "ja-JP",
+      rows: [pair(`会社概要${"研究開発と計画".repeat(21)}成果`, "東京")],
+      pairs: [["成果", "東京", true]],
+    },
+    {
+      tag: "en-US",
+      name: "tall",
+      rows: [
+        pair(
+          `Tall row ${"workshop training ".repeat(150)}Last line`,
+          "Review date",
+        ),
+        {
+          type: "details",
+          items: ["Detailed report", "Preserved item order"],
+        },
+      ],
+      pairs: [["Last line", "Review date", false]],
+    },
+  ];
+  for (const { tag, name = tag, rows, pairs } of samples) {
+    const value = resume(tag, {
+      entries: 1,
+      settings: { marginLeft: 35, marginRight: 35, entryTitleSize: 13 },
+    });
+    delete value.summary;
+    value.contacts = [];
+    value.sections = [
+      {
+        heading: value.sections[0].heading,
+        entries: [
+          {
+            rows: [
+              ...rows,
+              {
+                type: "links",
+                items: [
+                  { label: "Documentation", url: "https://example.com/docs" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    const { bytes, layout } = await render(value);
+    const file = `${output}/entry-rows-${name}.pdf`;
+    await writeFile(file, bytes);
+    const independent = extract(file);
+    const shipped = await inspect("shipped", bytes);
+    const problems = layoutProblems(
+      { ...value, summary: { heading: "" } },
+      layout,
+    );
+    const lines = flat(layout);
+    for (const [start, end, paired] of pairs) {
+      const first = lines.findIndex((line) =>
+        line.text.includes(start.split(" ")[0]),
+      );
+      const last = lines.findIndex((line) =>
+        line.text.includes(end.split(" ")[0]),
+      );
+      if (last < 0) problems.push(`No end group for ${end}`);
+      if (
+        first >= 0 &&
+        last >= 0 &&
+        !paired &&
+        lines[first].page === lines[last].page &&
+        lines[first].y <= lines[last].y
+      )
+        problems.push(`Expected ${end} to stack below the start group`);
+    }
+    if (name === "en-US") {
+      const line = (word) => lines.find((line) => line.text.includes(word));
+      if (
+        line("Company")?.y !== line("Recife")?.y ||
+        line("Northwind")?.y !== line("Salvador")?.y ||
+        line("Institute")?.y !== line("Online")?.y
+      )
+        problems.push("Paired groups must share their first baseline");
+    }
+    const texts = [
+      independent.pages.join(" "),
+      shipped.pages.map(({ text }) => text).join(" "),
+    ];
+    for (const text of texts) {
+      const compact = text.normalize("NFC").replace(/\s+/g, "");
+      for (const [start, end] of pairs) {
+        const a = compact.indexOf(start.replace(/\s+/g, ""));
+        const b = compact.indexOf(end.replace(/\s+/g, ""));
+        if (a < 0 || b <= a)
+          problems.push(
+            `Logical order for ${start.slice(0, 20)} / ${end.slice(0, 20)}: ${compact.slice(0, 350)}`,
+          );
+      }
+    }
+    if (
+      !shipped.pages.some(({ links }) =>
+        links.includes("https://example.com/docs"),
+      )
+    )
+      problems.push("Full-width link annotation was lost");
+    report(
+      `entry rows ${name}`,
+      !problems.length,
+      problems.slice(0, 5).join("; "),
+    );
+  }
+}
+
+/** Verify per-field colors: each colored field's glyphs take its fill, while
+ * neighbors, separators, and the following line keep theirs, and geometry is
+ * identical to the uncolored render. */
+async function fieldColors() {
+  const navy = "#1E3A5F";
+  const teal = "#115E59";
+  const burgundy = "#701A32";
+  const field = (text, style, color) => ({
+    text,
+    style,
+    ...(color && { color }),
+  });
+  const standard = {
+    title: "Product Manager",
+    titleColor: burgundy,
+    subtitle: "Northwind Group",
+    subtitleColor: teal,
+    details: [
+      { text: "2021-04", direction: "ltr" },
+      { text: "Porto", color: navy },
+      { text: "2024-07", direction: "ltr" },
+    ],
+    achievements: ["Following line keeps the body color"],
+  };
+  const wrapping = `Harbor ${"evening workshop ".repeat(14)}Wrapped`;
+  const custom = {
+    rows: [
+      {
+        type: "inline",
+        alignment: "paired",
+        start: {
+          separator: "dot",
+          fields: [
+            field("Analyst", "title"),
+            field("Contoso Works", "subtitle", navy),
+            field("Remote", "secondary"),
+          ],
+        },
+        end: {
+          separator: "bar",
+          // A colored field with spaces must keep its measured width.
+          fields: [
+            field("2019 – 2023", "secondary", teal),
+            field("Hybrid", "secondary"),
+          ],
+        },
+      },
+      {
+        type: "inline",
+        alignment: "start",
+        start: {
+          separator: "dot",
+          fields: [
+            field(wrapping, "secondary", burgundy),
+            field("Trailing", "subtitle"),
+          ],
+        },
+      },
+      { type: "details", items: ["Following line keeps the body color"] },
+    ],
+  };
+  const colored = [
+    [standard.title, burgundy],
+    [standard.subtitle, teal],
+    ["Porto", navy],
+    ["Contoso Works", navy],
+    ["2019 – 2023", teal],
+    [wrapping, burgundy],
+  ];
+  const strip = (value) =>
+    JSON.parse(
+      JSON.stringify(value, (key, item) =>
+        ["color", "titleColor", "subtitleColor", "leadColor"].includes(key)
+          ? undefined
+          : item,
+      ),
+    );
+  const value = resume("en-US", {
+    entries: 1,
+    settings: { marginLeft: 30, marginRight: 30 },
+  });
+  delete value.summary;
+  value.contacts = [];
+  value.sections = [
+    { heading: value.sections[0].heading, entries: [standard, custom] },
+  ];
+  const glyphs = async (name, input) => {
+    const { bytes } = await render(input);
+    const file = `${output}/field-colors-${name}.pdf`;
+    await writeFile(file, bytes);
+    return extract(file, "--glyphs");
+  };
+  const plain = await glyphs("plain", strip(value));
+  const painted = await glyphs("colored", value);
+  const problems = [];
+  if (painted.length !== plain.length)
+    problems.push(`${painted.length} glyphs, expected ${plain.length}`);
+  const lines = (list) => new Set(list.map((glyph) => glyph.baseline)).size;
+  if (lines(painted) !== lines(plain))
+    problems.push(`${lines(painted)} lines, expected ${lines(plain)}`);
+  for (const [index, glyph] of plain.entries()) {
+    const other = painted[index];
+    if (
+      other &&
+      (other.char !== glyph.char ||
+        other.page !== glyph.page ||
+        Math.abs(other.x - glyph.x) > 0.01 ||
+        Math.abs(other.baseline - glyph.baseline) > 0.01)
+    ) {
+      problems.push(`Glyph ${index} ${glyph.char} moved`);
+      break;
+    }
+  }
+  // Every glyph whose fill changed must belong, in order, to a colored field.
+  const expected = colored.flatMap(([text, hex]) =>
+    [...text.replace(/\s+/g, "")].map((char) => ({ char, hex })),
+  );
+  const changed = painted.filter(
+    (glyph, index) => glyph.fill !== plain[index]?.fill && glyph.char.trim(),
+  );
+  const found = changed.map(({ char }) => char).join("");
+  if (found !== expected.map(({ char }) => char).join(""))
+    problems.push(`Changed fills on ${JSON.stringify(found.slice(0, 120))}`);
+  for (const [index, glyph] of changed.entries())
+    if (expected[index] && glyph.fill !== expected[index].hex) {
+      problems.push(`${glyph.char} filled ${glyph.fill}`);
+      break;
+    }
+  const separators = painted.filter(({ char }) => char === "·" || char === "|");
+  if (separators.length < 3) problems.push("Separators were not extracted");
+  // The paired row stays paired: its end group shares the start baseline.
+  for (const [name, list] of [
+    ["plain", plain],
+    ["colored", painted],
+  ]) {
+    const chars = list.map(({ char }) => char).join("");
+    const word = (text) => list[chars.indexOf(text)]?.baseline;
+    if (word("Analyst") === undefined || word("Analyst") !== word("Hybrid"))
+      problems.push(`The ${name} paired row did not pair`);
+  }
+  // The wrapped field spans more than one line and keeps its color on each.
+  const wrapped = changed.filter(({ fill }) => fill === burgundy);
+  if (new Set(wrapped.map(({ baseline }) => baseline)).size < 3)
+    problems.push(
+      "The wrapped colored field did not wrap in the narrow column",
+    );
+  try {
+    await render({
+      ...value,
+      sections: [
+        {
+          ...value.sections[0],
+          entries: [{ ...standard, titleColor: "#701a32" }],
+        },
+      ],
+    });
+    problems.push("Lowercase hex was accepted");
+  } catch (error) {
+    if (!/Invalid field color/.test(error.message))
+      problems.push(`Unexpected rejection: ${error.message.slice(0, 120)}`);
+  }
+  report(
+    "field colors stay on their own glyphs without moving any line",
+    !problems.length,
+    problems.slice(0, 5).join("; "),
+  );
 }
 
 /** A valid PDF above the publication limit for the follow-up's application tests. */
@@ -842,7 +1351,15 @@ async function numericFooters() {
 }
 
 try {
-  const parts = { contents, boundaries, layouts, oversized, numericFooters };
+  const parts = {
+    contents,
+    boundaries,
+    layouts,
+    entryRows,
+    fieldColors,
+    oversized,
+    numericFooters,
+  };
   for (const [name, run] of Object.entries(parts))
     if (part === "all" || part === name) await run();
 } finally {

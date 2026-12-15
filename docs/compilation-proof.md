@@ -188,6 +188,8 @@ node tools/compiler-proof/multiscript/packs.mjs     # engine, format, font packs
 node tools/compiler-proof/multiscript/packs.mjs archive   # deployment cache archive and pin
 node tools/compiler-proof/multiscript/fixture-gate.mjs verso chromium     # or firefox, webkit
 node tools/compiler-proof/multiscript/contract.mjs all chromium
+node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
+node tools/compiler-proof/multiscript/contract.mjs fieldColors chromium
 node tools/compiler-proof/multiscript/contract.mjs contents firefox   # or webkit
 node tools/compiler-proof/multiscript/repertoire.mjs
 node tools/compiler-proof/multiscript/adjacency.mjs all            # shipped reader
@@ -213,6 +215,31 @@ aimed glyph, as a mouse does; `subpixel` keeps a fractional aim, which reproduce
 Chromium's floored drag start.
 
 ### Application integration
+
+Renderer runtime `verso-dvi-proof@2` accepts ordered entry rows alongside the
+classic entry shape under the existing template pin. It measures the shaped
+field styles and inter-field separators, reserves both group minima and one body
+em of gap, then gives surplus width to the shorter natural group first.
+Minimums include the longest normally unbreakable segment and are capped by
+the group's natural width. Logical start wins ties. A pair shares its first
+baseline and stays together when it fits on a page. Groups stack in logical
+order if their reserved widths exceed the line width or the pair exceeds the
+printable page height. Oversized groups use normal word and URL breaks, with
+grapheme boundaries available for emergency wrapping. The DVI exporter emits
+start-group text before end-group text at each pair's actual coordinates.
+
+The `entryRows` contract runs through the shipped renderer and PDF.js reader, with
+independent PyMuPDF extraction and page rasterization. Its cases exercise
+natural fit, wrapping, stacking, RTL, CJK, oversized text, and link annotations.
+The `fieldColors` contract renders a Standard entry and a custom-row entry with
+and without per-field colors. With `extract.py --glyphs`, it requires that only the
+colored fields' glyphs change fill, each to its own color, including a field that
+wraps in a narrow column and a subtitle over `roleclr`. Separators, neighbors,
+and following lines keep their fills, every glyph keeps its position, a paired row
+whose colored end field contains spaces stays paired, and lowercase hex is
+rejected. Entry-row measures omit the color command: `\color` ends with
+`\ignorespaces`, which would drop a measured space segment and narrow the
+allocation.
 
 - **Build.** `npm run renderer:build` (part of `build` and `vercel-build`) runs
   `multiscript/packs.mjs publish`: it assembles the renderer assets from the prepared
@@ -461,12 +488,15 @@ fixture, set `VERSO_PROOF_PYTHON` to a Python environment with `fonttools==4.69.
 and `brotli==1.2.1` and run
 `node tools/compiler-proof/multiscript/packs.mjs arabic-2.012`.
 
-Run these commands from the repository root. The account tests use a fresh
+Run these commands from the repository root. The account spec command skips the
+font-only publication test, which builds a second app and runs only through
+`npm run test:e2e:renderer`. The account tests use a fresh
 isolated PGlite database and seeded Better Auth sessions.
 
 ```sh
 npm run test:e2e -- tests/e2e/guest/content-languages.spec.ts
 npm run test:e2e:accounts -- tests/e2e/accounts/multiscript-publication.spec.ts
+npm run test:e2e:renderer
 ```
 
 The shared Han specimen can also be checked outside the application with

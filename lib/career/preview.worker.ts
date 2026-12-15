@@ -76,6 +76,9 @@ async function run(request: PreviewRequest) {
   const resume: CareerResume = { overrides: {} } as CareerResume;
   const sections = new Map<string, CareerSection>();
   const entries: [string, CareerEntry][] = [];
+  const layoutOwners: Array<
+    Pick<CareerSection, "id" | "kind"> & { entries: { id: string }[] }
+  > = [];
   const values = Object.create(null);
   const targets = new Map<string, "plain" | "rich">();
   for (const key of projection.keys()) {
@@ -100,6 +103,9 @@ async function run(request: PreviewRequest) {
         break;
       case "entry":
         entries.push(parse(key));
+        break;
+      case "layoutOwner":
+        layoutOwners.push(parse(key));
         break;
       case "draft":
         values[name] = parse(key);
@@ -147,7 +153,13 @@ async function run(request: PreviewRequest) {
               : undefined;
         Object.assign(
           resume,
-          previewResumeScope(document, resume, draft.scope, input),
+          previewResumeScope(
+            document,
+            resume,
+            draft.scope,
+            input,
+            layoutOwners,
+          ),
         );
         if (draft.scope === "resume-wording")
           checkWordingReferences(

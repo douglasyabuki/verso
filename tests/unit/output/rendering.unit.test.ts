@@ -7,6 +7,7 @@ import {
 } from "@/lib/career/model";
 import { outputFingerprint } from "@/lib/career/output";
 import { resolveResumeOutput } from "@/lib/career/render-input";
+import { coloredField as colored } from "@/lib/output/field-color";
 import { renderedInput, renderedText } from "@/tests/support/output";
 import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
 import type { CareerDocument } from "@/types-and-constants/career";
@@ -68,6 +69,73 @@ const fingerprint = async (document: CareerDocument, revision: number) => {
   const resolved = resolveResumeOutput(document, "resume", revision);
   return outputFingerprint(resolved.input!, resolved.packs, rendererLock);
 };
+
+it("fingerprints case-equivalent hex colors identically on the same renderer", async () => {
+  const document = outputFixture();
+  const { layout } = document.resumes[0];
+  layout.linkColor = "#225ea8";
+  const original = await fingerprint(document, 1);
+  const { input, packs } = resolveResumeOutput(document, "resume", 1);
+  expect(
+    await outputFingerprint(
+      { ...input!, settings: { ...input!.settings, linkColor: "#225ea8" } },
+      packs,
+      rendererLock,
+    ),
+  ).toBe(original);
+  layout.linkColor = "#225EA8";
+  expect(await fingerprint(document, 2)).toBe(original);
+  layout.linkColor = "#1E3A5F";
+  expect(await fingerprint(document, 2)).not.toBe(original);
+});
+
+it("colors exactly one field's text in its own group and rejects malformed hex", () => {
+  expect(colored(undefined, "Northwind")).toBe("Northwind");
+  expect(colored("#1E3A5F", "Northwind")).toBe(
+    String.raw`{\color[HTML]{1E3A5F}Northwind}`,
+  );
+  const line = ["Recife", "2021"]
+    .map((text, index) => colored(index ? undefined : "#115E59", text))
+    .join(" · ");
+  expect(line).toBe(String.raw`{\color[HTML]{115E59}Recife} · 2021`);
+  for (const hex of ["#1e3a5f", "#123", "1E3A5F", "dark-navy", "#1E3A5F}"])
+    expect(() => colored(hex, "Northwind")).toThrow(/Invalid field color/);
+});
+
+it("uses effective header alignment and item gap in saved output fingerprints", async () => {
+  const document = outputFixture();
+  const [resume] = document.resumes;
+  const [, email, phone] = document.profile.fields;
+  email.fact = "ana@example.com";
+  phone.fact = "+1 (202) 555-0147";
+  resume.profileSelection = [email.id, phone.id];
+  const original = await fingerprint(document, 1);
+  resume.layout.contactAlignment = "match-name";
+  resume.layout.contactItemGap = "template-default";
+  expect(await fingerprint(document, 1)).toBe(original);
+  resume.layout.contactAlignment = "center";
+  expect(await fingerprint(document, 1)).toBe(original);
+  resume.layout.headerAlignment = "right";
+  const independent = await fingerprint(document, 1);
+  expect(independent).not.toBe(original);
+  expect(renderedInput(document, resume.id)).toMatchObject({
+    settings: { headerAlignment: "right" },
+    layout: { contactAlignment: "center" },
+  });
+  resume.layout.contactAlignment = "space-between";
+  resume.layout.contactItemGap = 0;
+  expect(renderedInput(document, resume.id).layout).toMatchObject({
+    contactAlignment: "space-between",
+    contactItemGap: 0,
+  });
+  expect(await fingerprint(document, 1)).not.toBe(independent);
+
+  resume.layout.contactRows = "1";
+  const singletons = await fingerprint(document, 1);
+  resume.layout.contactAlignment = "match-name";
+  resume.layout.contactItemGap = 12;
+  expect(await fingerprint(document, 1)).toBe(singletons);
+});
 
 it("fingerprints a bold-only change to the same saved resume on one renderer build", async () => {
   const document = outputFixture();
@@ -185,6 +253,7 @@ it("resolves Portuguese output from the exact tag and never falls back to anothe
   expect(input.sections[0].entries[0].details).toContainEqual({
     text: "2024-02",
     direction: "ltr",
+    keepTogether: true,
   });
   document.sections[0].entries[0].fields[0].wording = {
     "en-US": "English only",

@@ -8,6 +8,7 @@ import {
   Palette,
   Phone,
   RotateCcw,
+  Rows3,
   TextAlignCenter,
   TextAlignEnd,
   TextAlignStart,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { useId, useState } from "react";
 
+import { EntryArrangementFields } from "@/components/career/entry-layout-editor";
 import { LayoutColorPicker } from "@/components/career/layout-color-picker";
 import { LinkIcon } from "@/components/content/link-icon";
 import { LayoutFieldGrid } from "@/components/output/layout/layout-field-grid";
@@ -49,19 +51,37 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { templateSettings } from "@/lib/career/layout";
-import { contactRows } from "@/lib/career/layout";
 import {
-  type LayoutColor,
+  canonicalFieldColors,
+  entryLayoutsSchema,
+} from "@/lib/career/entry-layout";
+import {
+  contactRows,
+  resolvedContactAlignment,
+  templateSettings,
+} from "@/lib/career/layout";
+import {
   resolvedLayoutColor,
   templateDimensionDisplay,
   templateDimensionExplanation,
 } from "@/lib/career/layout-display";
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
-import type { CareerResume } from "@/types-and-constants/career";
+import { canonicalPdfColors, type PdfColorRole } from "@/lib/output/colors";
+import type {
+  CareerDocument,
+  CareerResume,
+} from "@/types-and-constants/career";
 import {
   appLayoutDefaults,
+  CONTACT_ALIGNMENT_LABEL,
+  CONTACT_ITEM_GAP_LABEL,
+  CREDENTIAL_CAPTIONS_LABEL,
+  DATE_FORMAT_LABEL,
+  DATE_FORMATS,
+  dateAppearanceDefaults,
+  NAME_ALIGNMENT_LABEL,
   PHONE_WHATSAPP_LABEL,
+  SHOW_DATE_DAY_LABEL,
 } from "@/types-and-constants/layout";
 import {
   numericLayoutControls,
@@ -71,10 +91,11 @@ import {
 const choices: Record<string, readonly string[]> = {
   paper: ["a4", "letter"],
   font: ["inter", "source-sans", "source-serif"],
-  headerAlignment: ["left", "center"],
+  headerAlignment: ["left", "center", "right"],
   nameWeight: ["regular", "bold", "black"],
   contactIcons: ["on", "off"],
   contactRows: ["auto", "1", "2", "3", "4", "custom"],
+  contactAlignment: ["match-name", "left", "center", "right", "space-between"],
   contactSeparator: ["space", "dot", "bar"],
   contactLocation: ["separate", "combined"],
   sectionWeight: ["regular", "bold", "black"],
@@ -82,11 +103,14 @@ const choices: Record<string, readonly string[]> = {
   sectionDivider: ["on", "off"],
   entryTitleWeight: ["regular", "bold", "black"],
   entrySubtitleWeight: ["regular", "bold", "black"],
+  dateFormat: DATE_FORMATS,
   bulletMarker: ["disc", "dash", "hollow-circle"],
   pageNumbering: ["hidden", "shown"],
   pageNumberAlignment: ["left", "center", "right"],
   pageNumberFormat: ["page-x", "page-x-of-y"],
 };
+const entryOptions = ["dateFormat", "showDateDay", "credentialDateCaptions"];
+
 const groups = [
   {
     name: "Typography",
@@ -135,10 +159,17 @@ const groups = [
       "phoneWhatsApp",
       "contactRows",
       "contactRowSizes",
+      "contactAlignment",
       "contactRowGap",
       "contactSeparator",
+      "contactItemGap",
       "contactLocation",
     ],
+  },
+  {
+    name: "Entries",
+    icon: Rows3,
+    keys: ["entryLayouts", "entryRules", ...entryOptions],
   },
   {
     name: "Spacing & details",
@@ -175,18 +206,22 @@ const dependentFields: Record<string, readonly string[]> = {
   sectionDivider: ["dividerThickness"],
   pageNumbering: ["pageNumberAlignment", "pageNumberFormat"],
   contactRows: ["contactRowSizes"],
-  contactRowGap: ["contactSeparator"],
+  contactSeparator: ["contactItemGap"],
 };
 const dependentKeys = Object.values(dependentFields).flat();
 
 const extraLabels: Record<string, string> = {
   paper: "Paper",
   font: "Font family",
+  headerAlignment: NAME_ALIGNMENT_LABEL,
+  contactAlignment: CONTACT_ALIGNMENT_LABEL,
+  contactItemGap: CONTACT_ITEM_GAP_LABEL,
   contactRows: "Contacts per row",
   contactRowSizes: "Custom row sizes",
   contactRowGap: "Between contact rows (pt)",
   contactSeparator: "Contact separator",
   contactLocation: "City & country",
+  dateFormat: DATE_FORMAT_LABEL,
 };
 const friendly: Record<string, string> = {
   a4: "A4",
@@ -196,6 +231,8 @@ const friendly: Record<string, string> = {
   "source-serif": "Source Serif 4",
   auto: "Automatic wrapping",
   custom: "Custom rows",
+  "match-name": "Match name",
+  "space-between": "Space between",
   regular: "Regular",
   bold: "Bold",
   black: "Black",
@@ -206,7 +243,44 @@ const friendly: Record<string, string> = {
   "hollow-circle": "Hollow circle",
   separate: "Separate",
   combined: "Combined",
+  "year-first": "Year first",
+  "day-first": "Day first",
+  "month-first": "Month first",
 };
+
+const optionalDefaults: Record<string, string> = {
+  contactAlignment: "match-name",
+  contactItemGap: "template-default",
+  phoneWhatsApp: "off",
+  credentialDateCaptions: "off",
+  ...dateAppearanceDefaults,
+};
+
+export function LayoutResetButton({
+  label,
+  description,
+  disabled,
+  onReset,
+}: {
+  label: string;
+  description: string;
+  disabled: boolean;
+  onReset: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      aria-label={description}
+      disabled={disabled}
+      onClick={onReset}
+    >
+      <RotateCcw aria-hidden="true" data-icon="inline-start" />
+      {label}
+    </Button>
+  );
+}
 
 /** Render draft appearance with group resets; only the caller can commit or compile it.
  * @param props Draft values, immutable reset defaults, and optional guarded content navigation.
@@ -221,6 +295,7 @@ export function LayoutFields({
   defaults = appLayoutDefaults,
   resumeLayout = false,
   focusField,
+  entries,
 }: {
   values: unknown;
   onChange: (value: unknown) => void;
@@ -229,6 +304,12 @@ export function LayoutFields({
   defaults?: CareerResume["layout"];
   resumeLayout?: boolean;
   focusField?: string;
+  /** Resume context for the Entries group; omitted for presets and starters. */
+  entries?: {
+    document: CareerDocument;
+    resume: CareerResume;
+    onDraggingChange?: (dragging: boolean) => void;
+  };
 }) {
   const id = useId();
   const [opened, setOpened] = useState<Record<string, boolean>>({
@@ -255,10 +336,67 @@ export function LayoutFields({
     ...copiedBaseline,
     contactLocation: copiedBaseline.contactLocation ?? "separate",
   };
+  const comparedData = canonicalPdfColors(data);
+  const comparedBaseline = canonicalPdfColors(baseline);
   const comparisonValue = (layout: Record<string, unknown>, key: string) =>
-    key === "phoneWhatsApp" && layout[key] === undefined ? "off" : layout[key];
+    layout[key] === undefined ? optionalDefaults[key] : layout[key];
+  const changeLayout = (updates: Record<string, unknown>) => {
+    // Display fallbacks are independent of the values the user edits.
+    const next = { ...raw, ...updates };
+    for (const key of ["contactAlignment", "contactItemGap"]) {
+      if (
+        Object.hasOwn(updates, key) &&
+        (next[key] === optionalDefaults[key] || next[key] === undefined)
+      )
+        delete next[key];
+    }
+    onChange(next);
+  };
   const change = (key: string, value: unknown) =>
-    onChange({ ...data, [key]: value });
+    changeLayout({ [key]: value });
+  const entryLayouts = entryLayoutsSchema
+    .optional()
+    .safeParse(data.entryLayouts).data;
+  /** Restore frozen Entries options and section rules and clear entry overrides. */
+  const resetEntries = () => {
+    const sections = (entryLayouts?.sections ?? []).flatMap(
+      ({ colors: _colors, ...item }) => {
+        void _colors;
+        const restored = {
+          ...item,
+          rule: structuredClone(item.defaults),
+          ...(item.defaultColors && { colors: { ...item.defaultColors } }),
+        };
+        return restored.defaults !== "standard" || restored.defaultColors
+          ? [restored]
+          : [];
+      },
+    );
+    changeLayout({
+      entryLayouts: sections.length
+        ? { version: 1, sections, entries: [] }
+        : undefined,
+      ...Object.fromEntries(entryOptions.map((key) => [key, baseline[key]])),
+    });
+  };
+  const sortedColors = (colors: object | undefined) =>
+    JSON.stringify(
+      Object.entries(canonicalFieldColors(colors ?? {}) as object).sort(),
+    );
+  const entriesAtDefaults =
+    !entryLayouts?.entries.length &&
+    !entryLayouts?.entryColors?.length &&
+    (entryLayouts?.sections ?? []).every(
+      (item) =>
+        JSON.stringify(item.rule) === JSON.stringify(item.defaults) &&
+        sortedColors(item.colors) === sortedColors(item.defaultColors),
+    ) &&
+    entryOptions.every(
+      (key) => comparisonValue(data, key) === comparisonValue(baseline, key),
+    );
+  const reusableRules = layoutSchema.shape.entryRules.safeParse(
+    data.entryRules,
+  ).data;
   const guide = layoutSchema.safeParse({
     ...appLayoutDefaults,
     ...Object.fromEntries(
@@ -280,8 +418,22 @@ export function LayoutFields({
     pageNumbering: { label: "Show page numbers", on: "shown", off: "hidden" },
     contactIcons: { label: "Contact icons", on: "on", off: "off" },
     phoneWhatsApp: { label: PHONE_WHATSAPP_LABEL, on: "on", off: "off" },
+    showDateDay: { label: SHOW_DATE_DAY_LABEL, on: "on", off: "off" },
+    credentialDateCaptions: {
+      label: CREDENTIAL_CAPTIONS_LABEL,
+      on: "on",
+      off: "off",
+    },
   };
   const renderField = (key: string) => {
+    if (key === "entryLayouts" || key === "entryRules") return null;
+    if (
+      key === "credentialDateCaptions" &&
+      entries &&
+      data[key] !== "on" &&
+      !entries.document.sections.some(({ kind }) => kind === "certifications")
+    )
+      return null;
     const error = issues.find((issue) => issue.path[0] === key)?.message;
     const numeric = numericLayoutControls.find(
       (control) => control.key === key,
@@ -307,7 +459,7 @@ export function LayoutFields({
           key={key}
           id={fieldId}
           label={label}
-          setting={key as LayoutColor}
+          setting={key as PdfColorRole}
           layout={data as CareerResume["layout"]}
           defaults={baseline as CareerResume["layout"]}
           disabled={inactive}
@@ -316,12 +468,14 @@ export function LayoutFields({
         />
       );
     const options = choices[key];
-    const value = baseline[key];
+    const current = comparisonValue(data, key);
+    const value = comparisonValue(baseline, key);
     const shownDefault =
       value === "template-default"
         ? templateDimensionDisplay(key)
         : (friendly[String(value)] ?? display(key, value));
-    const defaultText = `${shownDefault}${numeric && (typeof value === "number" || typeof shownDefault === "number") ? ` ${numeric.unit}` : ""}`;
+    const unit = key === "contactItemGap" ? "pt" : numeric?.unit;
+    const defaultText = `${shownDefault}${unit && (typeof value === "number" || typeof shownDefault === "number") ? ` ${unit}` : ""}`;
     const AlignmentIcon = key.toLowerCase().includes("alignment")
       ? {
           left: TextAlignStart,
@@ -354,7 +508,7 @@ export function LayoutFields({
             <FieldLabel htmlFor={fieldId}>
               <Checkbox
                 id={fieldId}
-                checked={data[key] === checks[key].on}
+                checked={current === checks[key].on}
                 aria-invalid={!!error}
                 aria-describedby={`${fieldId}-description`}
                 onCheckedChange={(checked) =>
@@ -411,7 +565,7 @@ export function LayoutFields({
                   variant="outline"
                   size="sm"
                   aria-describedby={`${fieldId}-description`}
-                  value={[String(data[key] ?? "")]}
+                  value={[String(current ?? "")]}
                   onValueChange={(value) =>
                     value.length && change(key, value[0])
                   }
@@ -450,13 +604,13 @@ export function LayoutFields({
                   aria-invalid={!!error}
                   aria-describedby={`${fieldId}-description${error ? ` ${fieldId}-error` : ""}`}
                   inputMode={key === "contactRowSizes" ? "text" : "decimal"}
-                  value={display(key, data[key])}
+                  value={display(key, current)}
                   onFocus={(event) => {
-                    if (data[key] === "template-default")
+                    if (current === "template-default")
                       event.currentTarget.select();
                   }}
                   onClick={(event) => {
-                    if (data[key] === "template-default")
+                    if (current === "template-default")
                       event.currentTarget.select();
                   }}
                   onChange={(event) => {
@@ -486,7 +640,7 @@ export function LayoutFields({
           <FieldDescription id={`${fieldId}-description`}>
             Default:{" "}
             {checks[key]
-              ? baseline[key] === checks[key].on
+              ? value === checks[key].on
                 ? "Enabled"
                 : "Disabled"
               : defaultText}
@@ -494,11 +648,42 @@ export function LayoutFields({
             {key === "phoneWhatsApp" && (
               <> Include the country code in the phone number in Profile.</>
             )}
-            {(data[key] === "template-default" ||
-              baseline[key] === "template-default") && (
+            {key === "credentialDateCaptions" && (
+              <>
+                {" "}
+                Adds “Issued” and “Expires” before certification dates. Edit the
+                labels in Wording.
+              </>
+            )}
+            {(current === "template-default" ||
+              value === "template-default") && (
               <> {templateDimensionExplanation(key)}</>
             )}
+            {key === "contactAlignment" && current === "space-between" && (
+              <> Spreads each row across the page between the margins.</>
+            )}
+            {key === "contactItemGap" &&
+              data.contactAlignment === "space-between" && (
+                <> Minimum gap when contacts are spread across the row.</>
+              )}
           </FieldDescription>
+          {key === "contactItemGap" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="self-start"
+              disabled={current === "template-default"}
+              onClick={(event) => {
+                event.currentTarget.ownerDocument
+                  .getElementById(fieldId)
+                  ?.focus();
+                change(key, "template-default");
+              }}
+            >
+              Use template spacing
+            </Button>
+          )}
           {key === "contactLocation" && (
             <FieldDescription>
               Combined prints city and country as one location item, in their
@@ -608,31 +793,35 @@ export function LayoutFields({
           <CollapsibleContent keepMounted>
             <DisclosureGuide>
               <div className="mb-4 flex justify-end">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  aria-label={`Reset ${group.name} to ${resumeLayout ? "layout" : "app"} defaults`}
-                  disabled={group.keys.every(
-                    (key) =>
-                      JSON.stringify(comparisonValue(data, key)) ===
-                      JSON.stringify(comparisonValue(baseline, key)),
-                  )}
-                  onClick={() =>
-                    onChange({
-                      ...data,
-                      ...Object.fromEntries(
-                        group.keys.map((key) => [
-                          key,
-                          structuredClone(comparisonValue(baseline, key)),
-                        ]),
-                      ),
-                    })
+                <LayoutResetButton
+                  label={resumeLayout ? "Reset group" : "Reset to app defaults"}
+                  description={`Reset ${group.name} to ${resumeLayout ? "layout" : "app"} defaults`}
+                  disabled={
+                    resumeLayout && group.name === "Entries"
+                      ? entriesAtDefaults
+                      : group.keys.every(
+                          (key) =>
+                            JSON.stringify(
+                              comparisonValue(comparedData, key),
+                            ) ===
+                            JSON.stringify(
+                              comparisonValue(comparedBaseline, key),
+                            ),
+                        )
                   }
-                >
-                  <RotateCcw aria-hidden="true" data-icon="inline-start" />
-                  {resumeLayout ? "Reset group" : "Reset to app defaults"}
-                </Button>
+                  onReset={() =>
+                    resumeLayout && group.name === "Entries"
+                      ? resetEntries()
+                      : changeLayout(
+                          Object.fromEntries(
+                            group.keys.map((key) => [
+                              key,
+                              structuredClone(comparisonValue(baseline, key)),
+                            ]),
+                          ),
+                        )
+                  }
+                />
               </div>
               {group.name === "Header & contacts" && (
                 <p className="mb-4 text-xs text-muted-foreground">
@@ -668,6 +857,27 @@ export function LayoutFields({
                     );
                   })}
               </LayoutFieldGrid>
+              {group.name === "Entries" &&
+                (entries ? (
+                  <div className="mt-5">
+                    <EntryArrangementFields
+                      document={entries.document}
+                      resume={entries.resume}
+                      value={data.entryLayouts}
+                      layout={data as CareerResume["layout"]}
+                      onChange={(value) =>
+                        changeLayout({ entryLayouts: value })
+                      }
+                      onDraggingChange={entries.onDraggingChange}
+                    />
+                  </div>
+                ) : (
+                  <p className="mt-4 text-xs text-muted-foreground">
+                    {reusableRules?.rules.length
+                      ? `Includes entry arrangements for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change arrangements in a resume’s Layout.`
+                      : "Arrange entries in a resume’s Layout. Save as preset captures its section arrangements."}
+                  </p>
+                ))}
             </DisclosureGuide>
           </CollapsibleContent>
         </Collapsible>
@@ -686,9 +896,20 @@ export function StyleSample({ values }: { values: unknown }) {
       </p>
     );
   const value = parsed.data;
-  const color = (key: LayoutColor) => resolvedLayoutColor(value, key).hex;
+  const color = (key: PdfColorRole) => resolvedLayoutColor(value, key).hex;
   const phone = "+1 (202) 555-0147";
   const whatsApp = value.phoneWhatsApp === "on";
+  const alignment = resolvedContactAlignment(value);
+  const itemGap =
+    typeof value.contactItemGap === "number" ? value.contactItemGap : 8;
+  const hasSeparator = value.contactSeparator !== "space";
+  const gutter = hasSeparator ? itemGap / 2 : itemGap;
+  const justify = {
+    left: "flex-start",
+    center: "center",
+    right: "flex-end",
+    "space-between": "space-between",
+  };
   return (
     <figure className="flex flex-col gap-2">
       <figcaption className="text-xs text-muted-foreground">
@@ -696,6 +917,7 @@ export function StyleSample({ values }: { values: unknown }) {
         differ.
       </figcaption>
       <div
+        dir="ltr"
         className="overflow-hidden rounded-lg border p-4"
         style={{
           background: "white",
@@ -750,22 +972,27 @@ export function StyleSample({ values }: { values: unknown }) {
             ).map((row, index) => (
               <div
                 key={index}
-                className="flex flex-wrap items-center justify-center gap-2"
+                className="flex flex-wrap items-center"
                 style={{
+                  columnGap: gutter,
                   justifyContent:
-                    value.headerAlignment === "left" ? "flex-start" : "center",
+                    justify[
+                      row.length === 1 && alignment === "space-between"
+                        ? value.headerAlignment
+                        : alignment
+                    ],
                 }}
               >
                 {row.map((contact, i) => {
                   const linked = contact === phone && whatsApp;
                   const Icon = contact === phone ? Phone : Mail;
                   return (
-                    <span
-                      key={contact}
-                      className="inline-flex items-center gap-1"
-                    >
-                      {i > 0 && value.contactSeparator !== "space" && (
-                        <span>
+                    <span key={contact} className="inline-flex items-center">
+                      {i > 0 && hasSeparator && (
+                        <span
+                          aria-hidden="true"
+                          style={{ marginInlineEnd: gutter }}
+                        >
                           {value.contactSeparator === "bar" ? "|" : "\u00b7"}
                         </span>
                       )}
@@ -773,13 +1000,13 @@ export function StyleSample({ values }: { values: unknown }) {
                         (linked ? (
                           <LinkIcon
                             type="whatsapp"
-                            className="size-3"
+                            className="me-1 size-3"
                             style={{ color: color("iconColor") }}
                           />
                         ) : (
                           <Icon
                             aria-hidden="true"
-                            className="size-3"
+                            className="me-1 size-3"
                             style={{ color: color("iconColor") }}
                           />
                         ))}

@@ -60,7 +60,8 @@ function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
   return (
     <PopoverPrimitive.Title
       data-slot="popover-title"
-      className={cn("font-medium", className)}
+      // Title renders an h2; set the size so the global h2 rule does not apply.
+      className={cn("text-sm font-medium", className)}
       {...props}
     />
   );

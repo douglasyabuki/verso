@@ -79,6 +79,8 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
+  FieldLegend,
+  FieldSet,
 } from "@/components/ui/field";
 import {
   NativeSelect,
@@ -97,6 +99,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ResumeColorPicker } from "@/components/variants/resume-color-picker";
 import { useListEntrance } from "@/hooks/use-list-entrance";
+import { setEvidenceDetail } from "@/lib/career/evidence-details";
 import { resolveLinkIcon } from "@/lib/career/link-icons";
 import { certificationArchived } from "@/lib/career/model";
 import { HAN_FORM_LABELS } from "@/lib/career/output-text";
@@ -110,6 +113,7 @@ import {
   type ResumeFieldOwner,
   resumeWordingGroups,
   type ResumeWordingRow,
+  updateEntryChoices,
 } from "@/lib/career/resumes";
 import {
   detailsForNewEntries,
@@ -130,6 +134,11 @@ import type {
   CareerDocument,
   CareerEntry,
   CareerResume,
+} from "@/types-and-constants/career";
+import {
+  EVIDENCE_DETAIL_KEYS,
+  EVIDENCE_DETAIL_LABELS,
+  type EvidenceDetailKey,
 } from "@/types-and-constants/career";
 import {
   CAREER_FIELD_LABELS,
@@ -930,6 +939,57 @@ type Choice = {
   issue?: string;
 };
 
+function EvidenceDetails({
+  label,
+  hidden,
+  onChange,
+}: {
+  label: string;
+  hidden: Partial<Record<EvidenceDetailKey, true>> | undefined;
+  onChange: (key: EvidenceDetailKey, included: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <Collapsible>
+      <CollapsibleTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className={disclosureTriggerClassName}
+          />
+        }
+      >
+        <DisclosureChevron />
+        <DisclosureLabel>
+          Details to show<span className="sr-only"> for {label}</span>
+        </DisclosureLabel>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <DisclosureGuide>
+          <FieldSet className="gap-2">
+            <FieldLegend className="sr-only">
+              Details to show for {label}
+            </FieldLegend>
+            {EVIDENCE_DETAIL_KEYS.map((key) => (
+              <Field key={key} orientation="horizontal">
+                <Checkbox
+                  id={`${id}-${key}`}
+                  checked={!hidden?.[key]}
+                  onCheckedChange={(checked) => onChange(key, checked === true)}
+                />
+                <FieldLabel htmlFor={`${id}-${key}`}>
+                  {EVIDENCE_DETAIL_LABELS[key]}
+                </FieldLabel>
+              </Field>
+            ))}
+          </FieldSet>
+        </DisclosureGuide>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 function Choices({
   label,
   scope,
@@ -1119,7 +1179,10 @@ export function ResumeContentEditor({
   const wording = (id: string, shared: Record<string, RichText>) =>
     wordingText(resolveResumeWording(resume, id, shared));
   /** Attached tests or certificates, described by their shared certification. */
-  const evidenceChoices = (entry: CareerEntry): Choice[] =>
+  const evidenceChoices = (
+    entry: CareerEntry,
+    config: CareerResume["selection"][number] | undefined,
+  ): Choice[] =>
     (entry.evidence ?? []).map((item, index) => {
       const record = document.sections
         .flatMap((section) => section.entries)
@@ -1131,19 +1194,31 @@ export function ResumeContentEditor({
           ? wording(field.id, field.wording)
           : field.fact;
       };
+      const label = record
+        ? record.name || value("title") || `${EVIDENCE_TERMS.item} ${index + 1}`
+        : "Unavailable certification";
       return {
         id: item.id,
         issue: selectionIssue(item.id),
-        label: record
-          ? record.name ||
-            value("title") ||
-            `${EVIDENCE_TERMS.item} ${index + 1}`
-          : "Unavailable certification",
+        label,
         value: [value("organization"), value("score")]
           .filter(Boolean)
           .join(" · "),
         archived:
           item.archived || certificationArchived(document, item.entryId),
+        children: config?.evidenceIds?.includes(item.id) &&
+          !config.hidden &&
+          !config.hiddenEntryIds?.includes(entry.id) && (
+            <EvidenceDetails
+              label={label}
+              hidden={config.hiddenEvidenceDetails?.[item.id]}
+              onChange={(key, included) =>
+                changeSection(config.sectionId, (current) =>
+                  setEvidenceDetail(current, item.id, key, included),
+                )
+              }
+            />
+          ),
       };
     });
   const changeSection = (
@@ -1262,9 +1337,8 @@ export function ResumeContentEditor({
         <CardHeader>
           <CardTitle size="section">Find resume content</CardTitle>
           <CardDescription>
-            Selections and order belong only to this resume. Title placement
-            stays fixed; other fields are ordered within the template’s detail
-            line.
+            Choose what this resume prints. Change placement in Layout and
+            customize the wording in Wording.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -1433,7 +1507,7 @@ export function ResumeContentEditor({
                                           : field.fact,
                                     }))
                                   : key === "evidenceIds"
-                                    ? evidenceChoices(entry)
+                                    ? evidenceChoices(entry, configured)
                                     : key === "achievementIds"
                                       ? entry.achievements.map(
                                           (item, index) => {
@@ -1470,7 +1544,13 @@ export function ResumeContentEditor({
                                             archived: item.archived,
                                           };
                                         });
-                              const chosen = configured?.[key] ?? [];
+                              const dormant =
+                                section.kind === "languages" &&
+                                !configured?.languageItemsExplicit &&
+                                (key === "achievementIds" || key === "linkIds");
+                              const chosen = dormant
+                                ? []
+                                : (configured?.[key] ?? []);
                               return {
                                 key,
                                 ownIds: new Set(records.map((item) => item.id)),
@@ -1533,7 +1613,7 @@ export function ResumeContentEditor({
                                     <DisclosureChevron />
                                     <DisclosureLabel>
                                       {section.kind === "languages"
-                                        ? "Proficiency, tests, and certificates"
+                                        ? "Fields, tests, details, and links"
                                         : `Fields, ${terms.details.toLowerCase()}, and links`}
                                     </DisclosureLabel>
                                     <span className="ms-auto shrink-0 text-xs font-normal text-muted-foreground">
@@ -1542,57 +1622,47 @@ export function ResumeContentEditor({
                                   </CollapsibleTrigger>
                                   <CollapsibleContent>
                                     <DisclosureGuide className="flex flex-col gap-4">
-                                      {details.map(({ key, ownIds, items }) => (
-                                        <Choices
-                                          onDraggingChange={preview?.setSorting}
-                                          key={key}
-                                          label={
-                                            key === "fieldIds"
-                                              ? "Fields"
-                                              : key === "evidenceIds"
-                                                ? EVIDENCE_TERMS.group
-                                                : key === "achievementIds"
-                                                  ? terms.details
-                                                  : terms.links
-                                          }
-                                          scope={`${resume.id}:${entry.id}:${key}`}
-                                          revision={document}
-                                          disabled={
-                                            !selectedIds.includes(entry.id)
-                                          }
-                                          items={items}
-                                          selected={(
-                                            configured[key] ?? []
-                                          ).filter((id) => ownIds.has(id))}
-                                          onChange={(ids) =>
-                                            changeSection(
-                                              section.id,
-                                              (current) => {
-                                                const existing =
-                                                  current[key] ?? [];
-                                                const slots = existing.flatMap(
-                                                  (id, index) =>
-                                                    ownIds.has(id)
-                                                      ? [index]
-                                                      : [],
-                                                );
-                                                const next = existing.filter(
-                                                  (id) => !ownIds.has(id),
-                                                );
-                                                next.splice(
-                                                  slots[0] ?? next.length,
-                                                  0,
-                                                  ...ids,
-                                                );
-                                                return {
-                                                  ...current,
-                                                  [key]: next,
-                                                };
-                                              },
-                                            )
-                                          }
-                                        />
-                                      ))}
+                                      {details.map(
+                                        ({ key, ownIds, items, chosen }) => (
+                                          <Choices
+                                            onDraggingChange={
+                                              preview?.setSorting
+                                            }
+                                            key={key}
+                                            label={
+                                              key === "fieldIds"
+                                                ? "Fields"
+                                                : key === "evidenceIds"
+                                                  ? EVIDENCE_TERMS.group
+                                                  : key === "achievementIds"
+                                                    ? terms.details
+                                                    : terms.links
+                                            }
+                                            scope={`${resume.id}:${entry.id}:${key}`}
+                                            revision={document}
+                                            disabled={
+                                              !selectedIds.includes(entry.id)
+                                            }
+                                            items={items}
+                                            selected={chosen.filter((id) =>
+                                              ownIds.has(id),
+                                            )}
+                                            onChange={(ids) =>
+                                              changeSection(
+                                                section.id,
+                                                (current) =>
+                                                  updateEntryChoices(
+                                                    current,
+                                                    section.kind,
+                                                    key,
+                                                    ownIds,
+                                                    ids,
+                                                  ),
+                                              )
+                                            }
+                                          />
+                                        ),
+                                      )}
                                     </DisclosureGuide>
                                   </CollapsibleContent>
                                 </Collapsible>
@@ -1689,6 +1759,7 @@ function WordingRow({
   error?: string;
 }) {
   const custom = Object.hasOwn(values, row.id);
+  const caption = row.groupId === "credential-captions";
   const shared = wordingText(row.shared);
   const errorId = `resume-wording-error-${row.id}`;
   return (
@@ -1745,7 +1816,11 @@ function WordingRow({
           ) : (
             <Pencil aria-hidden="true" data-icon="inline-start" />
           )}
-          {custom ? "Use career wording" : "Customize"}
+          {custom
+            ? caption
+              ? "Use default label"
+              : "Use career wording"
+            : "Customize"}
         </Button>
       </div>
       {custom ? (
@@ -1769,10 +1844,10 @@ function WordingRow({
             />
           )}
           <p className="text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground">
-            Career wording: {shared || "Empty"}
+            {caption ? "Default label" : "Career wording"} · {shared || "Empty"}
           </p>
         </>
-      ) : required ? (
+      ) : required || caption ? (
         <CareerTextField
           hideLabel
           label={row.label}
@@ -1895,15 +1970,17 @@ export function ResumeWordingEditor({
                 {group.archived && <Badge variant="secondary">Archived</Badge>}
               </CardTitle>
               <CardDescription>
-                {group.id === "headings"
-                  ? `Every heading this PDF shows needs wording in ${resume.language}. Customize it here or add it in Career details.`
-                  : `${!group.included ? "Excluded · " : ""}${
-                      groupCustom
-                        ? `${groupCustom} custom for this resume`
-                        : "Uses career wording"
-                    }`}
+                {group.id === "credential-captions"
+                  ? "Customize the captions that appear beside credential dates. A date can print without a caption."
+                  : group.id === "headings"
+                    ? `Every heading this PDF shows needs wording in ${resume.language}. Customize it here or add it in Career details.`
+                    : `${!group.included ? "Excluded · " : ""}${
+                        groupCustom
+                          ? `${groupCustom} custom for this resume`
+                          : "Uses career wording"
+                      }`}
               </CardDescription>
-              {group.id !== "headings" && (
+              {group.destination && (
                 <CardAction>
                   <Button
                     variant="link"

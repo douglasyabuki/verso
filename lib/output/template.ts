@@ -1,6 +1,10 @@
+import {
+  type HexColor,
+  pdfColorHex,
+  type PdfColorRole,
+} from "@/lib/output/colors";
 import { escapeLatex } from "@/lib/output/encoding";
 import type { TemplateSettings } from "@/types-and-constants/output";
-import { pdfColorPresets } from "@/types-and-constants/output";
 
 const templateIdentity = { id: "yabuki-reference", version: "2.0.0" };
 
@@ -19,6 +23,7 @@ export function renderTemplate(options: {
   pageLabel: string;
   ofLabel: string;
   contacts: string[];
+  contactAlignment?: TemplateSettings["headerAlignment"];
   contactRowGap?: number;
   body: string[];
 }): string {
@@ -34,9 +39,20 @@ export function renderTemplate(options: {
     contacts,
     body,
   } = options;
-  const headingHex = pdfColorPresets[settings.headingColor].hex;
-  const bodyHex = pdfColorPresets[settings.bodyColor].hex;
   const defaultValue = "template-default";
+  const alignment = {
+    left: "\\raggedright",
+    center: "\\centering",
+    right: "\\raggedleft",
+  };
+  const headerEnvironment = {
+    left: "flushleft",
+    center: "center",
+    right: "flushright",
+  }[settings.headerAlignment];
+  const contactAlignment = options.contactAlignment
+    ? alignment[options.contactAlignment]
+    : "";
 
   /**
    * Emit a dimension without approximating a template's elastic or relative value.
@@ -82,24 +98,31 @@ export function renderTemplate(options: {
         ? "\\bfseries"
         : "\\versoblack";
 
+  /** Validate color input even when a caller passes renderer settings directly.
+   * @param role PDF color setting to resolve.
+   * @returns {HexColor | null} Safe uppercase hex or null for Automatic. Throws for an unsupported value.
+   * @example colorHex("headingColor")
+   */
+  const colorHex = (role: PdfColorRole): HexColor | null => {
+    const hex = pdfColorHex(settings[role]);
+    if (hex === undefined) throw new Error(`Invalid PDF color for ${role}.`);
+    return hex;
+  };
+  const headingHex = colorHex("headingColor");
+  const bodyHex = colorHex("bodyColor");
+
   /**
    * Define a role color after resolving all scopes.
-   * @param role Setting containing the preset.
+   * @param hex Explicit hex or null for Automatic.
    * @param name TeX color name to define.
    * @param fallback Dependent template color used by the sentinel.
    * @returns {string} A color definition or alias preserving template dependencies.
-   * @example color("linkColor", "linkclr", "headingclr")
+   * @example color(colorHex("linkColor"), "linkclr", "headingclr")
    */
-  const color = (
-    role: "secondaryColor" | "linkColor" | "iconColor" | "dividerColor",
-    name: string,
-    fallback: string,
-  ) => {
-    const hex = pdfColorPresets[settings[role]].hex;
-    return hex
+  const color = (hex: HexColor | null, name: string, fallback: string) =>
+    hex
       ? `\\definecolor{${name}}{HTML}{${hex.slice(1)}}`
       : `\\colorlet{${name}}{${fallback}}`;
-  };
 
   const fontPrefix =
     settings.fontFamily === "source-sans-3" ? "SourceSans3" : "SourceSerif4";
@@ -174,12 +197,12 @@ ${
 
 \usepackage[xetex,dvipsnames]{xcolor}
 \definecolor{customgray}{gray}{0.25}
-${headingHex ? `\\definecolor{headingclr}{HTML}{${headingHex.slice(1)}}` : "\\colorlet{headingclr}{Sepia}"}
-${bodyHex ? `\\definecolor{bodyclr}{HTML}{${bodyHex.slice(1)}}` : "\\colorlet{bodyclr}{black}"}
-${color("secondaryColor", "roleclr", bodyHex ? "bodyclr" : "customgray")}
-${color("iconColor", "icnclr", bodyHex ? "bodyclr" : "gray")}
-${color("linkColor", "linkclr", "headingclr")}
-${color("dividerColor", "dividerclr", "gray")}
+${color(headingHex, "headingclr", "Sepia")}
+${color(bodyHex, "bodyclr", "black")}
+${color(colorHex("secondaryColor"), "roleclr", bodyHex ? "bodyclr" : "customgray")}
+${color(colorHex("iconColor"), "icnclr", bodyHex ? "bodyclr" : "gray")}
+${color(colorHex("linkColor"), "linkclr", "headingclr")}
+${color(colorHex("dividerColor"), "dividerclr", "gray")}
 \usepackage{fontawesome5}
 \newfontfamily\versobrands{FontAwesome6Brands-Regular-400.otf}
 \newcommand{\VersoBrand}[1]{{\versobrands\symbol{"#1}}}
@@ -243,15 +266,15 @@ ${
 \normalsize
 \color{bodyclr}
 \setlength{\parskip}{${dimension(settings.paragraphGap, "0pt plus 1pt")}}
-${settings.headerGap === defaultValue ? `\\begin{${settings.headerAlignment === "center" ? "center" : "flushleft"}}` : `\\par\\begingroup${settings.headerAlignment === "center" ? "\\centering" : "\\raggedright"}`}
+${settings.headerGap === defaultValue ? `\\begin{${headerEnvironment}}` : `\\par\\begingroup${alignment[settings.headerAlignment]}`}
 {${typography(settings.nameSize, "\\fontsize{20}{22}\\selectfont", 1.1)}${weight(settings.nameWeight)} ${escapeLatex(name)}\par}
 ${
   contacts.length
     ? String.raw`\vspace{${dimension(settings.nameContactGap, "8pt")}}
-${contacts.join(options.contactRowGap === undefined ? " \\quad " : `\\par\\vspace{${options.contactRowGap}pt}\n`)}\par`
+${contactAlignment ? `{${contactAlignment}\n` : ""}${contacts.join(options.contactRowGap === undefined ? " \\quad " : `\\par\\vspace{${options.contactRowGap}pt}\n`)}\par${contactAlignment ? "}" : ""}`
     : ""
 }
-${settings.headerGap === defaultValue ? `\\end{${settings.headerAlignment === "center" ? "center" : "flushleft"}}` : `\\endgroup\\vspace{${settings.headerGap}pt}`}
+${settings.headerGap === defaultValue ? `\\end{${headerEnvironment}}` : `\\endgroup\\vspace{${settings.headerGap}pt}`}
 ${body.join("\n\n")}
 \end{document}
 `;

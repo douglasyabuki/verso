@@ -28,7 +28,9 @@ const views = new Set([
 export function parseDestination(input: unknown): string {
   if (typeof input !== "string" || /[^A-Za-z0-9_/-]/.test(input))
     return "unavailable";
-  if (input === "settings") return "settings/account";
+  // The retired Editing & preview panel moved into the PDF preview header.
+  if (input === "settings" || input === "settings/editing-preview")
+    return "settings/account";
   if (input === "languages") return "settings/languages";
   if (input === "defaults") return "settings/defaults";
   if (input === "backups") return "settings/data";

@@ -1,9 +1,9 @@
 {
-  "version": "verso-dvi-proof@1",
+  "version": "verso-dvi-proof@2",
   "core": {
     "engine.mjs": {
-      "sha256": "7715f0dc2ace7d4bc898856959afd657e8a1d79c172d604aa6553c90cfcbacb5",
-      "bytes": 100626
+      "sha256": "42e44ca7efff31232ab55e780314dc0f43964fddaa6489943bf1722bebf94a7f",
+      "bytes": 109457
     },
     "harfbuzz.wasm": {
       "sha256": "6eeed8e1bc9ad7773038e48ff8f9e07e0ad228572c594b45e5357e9c2f7a0b2e",

@@ -8,13 +8,15 @@ import { Toaster } from "@/components/ui/toast";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
-  subsets: ["latin", "latin-ext"],
+  // Subsets choose preloaded files only; latin-ext faces still load on demand.
+  subsets: ["latin"],
   display: "swap",
 });
 
+// Mono appears only in a few welcome/code labels, so it loads on demand.
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
-  subsets: ["latin", "latin-ext"],
+  preload: false,
   display: "swap",
 });
 

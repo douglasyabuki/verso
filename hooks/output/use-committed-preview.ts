@@ -122,11 +122,11 @@ export function useCommittedPreview({
   const job = hashed?.prepared === prepared ? hashed?.job ?? null : null;
   const forced = Boolean(
     active &&
-    !preferences.automaticRefresh &&
+    !preferences.livePreview &&
     automaticResumeIds?.includes(active.id),
   );
   const effective = useMemo(
-    () => (forced ? { ...preferences, automaticRefresh: true } : preferences),
+    () => (forced ? { ...preferences, livePreview: true } : preferences),
     [forced, preferences],
   );
   useEffect(() => {
@@ -149,7 +149,7 @@ export function useCommittedPreview({
     source,
     sourceError: sourceError || (hashed?.prepared === prepared ? hashed?.error ?? "" : ""),
     key: job ? previewKey(job.tag) : "",
-    automaticRefresh: keepCurrent || effective.automaticRefresh,
+    automaticRefresh: keepCurrent || effective.livePreview,
     selectResume: setResumeId,
     refresh: () => coordinator.refresh(),
   };

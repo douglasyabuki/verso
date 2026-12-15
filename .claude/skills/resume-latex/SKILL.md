@@ -19,7 +19,8 @@ owner's Overleaf project/PDF pairs under `temp/`, not a newly designed template.
   languages. Editable content does not imply verified PDF output; disable unsupported
   output rather than silently substituting labels, glyphs, or hyphenation.
 - Preview/export consumes committed snapshots, never unsaved form drafts.
-  Save does not imply compile; manual refresh is default and automatic refresh opt-in.
+  Save does not imply compile on its own: the Live preview browser preference (on by
+  default) refreshes output after Save; with it off, output waits for Update preview.
 - Keep the template identity in the model and generated compiler manifest in
   sync. Changing supported template behavior or resources requires an explicit
   template version and backup compatibility decision; do not substitute unknown

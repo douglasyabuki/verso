@@ -8,6 +8,7 @@ import type { CareerController } from "@/stores/career/controller";
 import {
   controllerOwner,
   setupCareerTests,
+  storage,
 } from "@/tests/support/browser/career";
 import type { CareerEntry, CareerSection } from "@/types-and-constants/career";
 
@@ -47,8 +48,213 @@ async function seedEntry(
 }
 
 const form = () => page.getByRole("region", { name: "Editing form" });
-const saveForm = () =>
-  form().getByRole("button", { name: "Save", exact: true }).click();
+const saveButton = () =>
+  form().getByRole("button", { name: "Save", exact: true });
+const saveForm = () => saveButton().click();
+
+async function saveWithKeyboard() {
+  const button = saveButton();
+  await expect.element(button).toBeEnabled();
+  button.element().focus();
+  await expect.element(button).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+}
+
+const date = (label: string) => ({
+  year: form().getByRole("textbox", { name: `${label} Year` }),
+  month: form().getByRole("combobox", { name: `${label} Month` }),
+  day: form().getByRole("textbox", { name: `${label} Day` }),
+  addDay: form().getByRole("button", {
+    name: `Add day for ${label.toLowerCase()}`,
+  }),
+  removeDay: form().getByRole("button", {
+    name: `Remove day for ${label.toLowerCase()}`,
+  }),
+  clear: form().getByRole("button", { name: `Clear date (${label})` }),
+});
+
+async function typeAprilDate(label: string, year: string) {
+  const field = date(label);
+  await field.year.click();
+  await userEvent.keyboard(`${year}{Tab}`);
+  await expect.element(field.month).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+  await expect.element(field.month).toHaveValue("04");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(field.addDay).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field.day).toHaveFocus();
+  await userEvent.keyboard("9");
+  await expect.element(field.day).toHaveValue("9");
+}
+
+describe("career dates", () => {
+  it("saves each date at the chosen precision using the keyboard in a narrow editor", async () => {
+    const controller = await controllerOwner();
+    const { entry, section } = await seedEntry(controller, "experience");
+    const owner = await storage();
+    await page.viewport(390, 844);
+    window.history.replaceState({}, "", `?scope=entry/${entry.id}`);
+    await render(<CareerWorkspace controller={controller} />);
+    const start = date("Start date");
+    const end = date("End date");
+    const reopen = () =>
+      page.getByRole("button", { name: "Edit Untitled entry" }).click();
+    const savedDates = async () =>
+      (await owner.load()).document.sections
+        .find(({ id }) => id === section.id)!
+        .entries[0].fields.filter(({ type }) => type === "date")
+        .map(({ id, fact }) => [id, fact]);
+    const assertSaved = async (start: string, end: string) => {
+      await expect.poll(savedDates).toEqual([
+        [entry.fields.find(({ key }) => key === "start")!.id, start],
+        [entry.fields.find(({ key }) => key === "end")!.id, end],
+      ]);
+      await expect.poll(() => controller.getSnapshot().saving).toBe(false);
+    };
+
+    await start.year.click();
+    await userEvent.keyboard("2023{Tab}");
+    await expect.element(start.month).toHaveFocus();
+    await expect.element(start.addDay).toBeDisabled();
+    await saveWithKeyboard();
+    await assertSaved("2023", "");
+
+    await reopen();
+    await end.year.click();
+    await userEvent.keyboard("2024{Tab}");
+    await expect.element(end.month).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    await saveWithKeyboard();
+    await assertSaved("2023", "2024-04");
+
+    await reopen();
+    await end.year.click();
+    await userEvent.keyboard("{Tab}{Tab}");
+    await expect.element(end.addDay).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(end.day).toHaveFocus();
+    await userEvent.keyboard("9");
+    await expect.element(end.day).toHaveValue("9");
+    await saveWithKeyboard();
+    await assertSaved("2023", "2024-04-09");
+
+    await reopen();
+    await expect.element(end.day).toHaveValue("09");
+    await end.day.click();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(end.removeDay).toHaveFocus();
+    await userEvent.keyboard("{Space}");
+    await expect.element(end.day).not.toBeInTheDocument();
+    await expect.element(end.month).toHaveFocus();
+    await saveWithKeyboard();
+    await assertSaved("2023", "2024-04");
+
+    await reopen();
+    await start.year.click();
+    await userEvent.keyboard("{Tab}{Tab}");
+    await expect.element(start.clear).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(start.year).toHaveFocus();
+    await saveWithKeyboard();
+    await assertSaved("", "2024-04");
+  });
+
+  it.each([
+    { fact: "-04-09", year: "", month: "04" },
+    { fact: "20-04-09", year: "20", month: "04" },
+    { fact: "2024--09", year: "2024", month: "" },
+  ])(
+    "recovers the invalid date $fact without changing the saved date",
+    async ({ fact, year, month }) => {
+      const controller = await controllerOwner();
+      const original = "2024-04-09";
+      const { section, entry } = await seedEntry(
+        controller,
+        "experience",
+        (value) => {
+          value.name = "Design role";
+          value.fields.find(({ key }) => key === "start")!.fact = original;
+        },
+      );
+      const owner = await storage();
+      await page.viewport(390, 844);
+      window.history.replaceState({}, "", `?scope=entry/${entry.id}`);
+      const screen = await render(<CareerWorkspace controller={controller} />);
+      const start = date("Start date");
+      const savedFact = async () =>
+        (await owner.load()).document.sections
+          .find(({ id }) => id === section.id)!
+          .entries[0].fields.find(({ key }) => key === "start")!.fact;
+      const assertYearError = () =>
+        expect
+          .element(start.year)
+          .toHaveAccessibleDescription(
+            "Enter a four-digit year from 0001 to 9999.",
+          );
+      const assertMonthError = () =>
+        expect
+          .element(start.month)
+          .toHaveAccessibleDescription(
+            "Choose a month for this day, or remove the day",
+          );
+      if (month) await start.year.fill(year);
+      else await start.month.selectOptions("");
+      await saveForm();
+      await expect
+        .poll(() => controller.getSnapshot().error)
+        .toMatch(/valid .*date/);
+      await expect.poll(() => controller.getSnapshot().saving).toBe(false);
+      expect(await savedFact()).toBe(original);
+      await controller.flushRecovery();
+      expect(
+        ((await owner.drafts())[0].values as CareerEntry).fields,
+      ).toContainEqual(expect.objectContaining({ key: "start", fact }));
+      await screen.unmount();
+      await controller.dispose();
+
+      const reloaded = await controllerOwner();
+      await render(<CareerWorkspace controller={reloaded} />);
+      await page
+        .getByRole("dialog", { name: /Continue editing Design role/ })
+        .getByRole("button", { name: "Continue editing", exact: true })
+        .click();
+      await expect.element(start.year).toHaveValue(year);
+      await expect.element(start.month).toHaveValue(month);
+      await expect.element(start.day).toHaveValue("09");
+      if (month) await assertYearError();
+      else await assertMonthError();
+      await saveForm();
+      await expect
+        .poll(() => reloaded.getSnapshot().error)
+        .toMatch(/valid .*date/);
+      expect(await savedFact()).toBe(original);
+
+      if (month) {
+        if (year === "") {
+          await start.month.selectOptions("");
+          await assertYearError();
+          await expect
+            .element(start.month)
+            .toHaveAttribute("aria-invalid", "false");
+          await start.year.fill("2024");
+          await assertMonthError();
+          await start.month.selectOptions("05");
+        } else {
+          await start.year.fill("2025");
+        }
+      } else {
+        await start.removeDay.click();
+        await expect.element(start.day).not.toBeInTheDocument();
+      }
+      await saveForm();
+      await expect
+        .poll(savedFact)
+        .toBe(!month ? "2024" : year === "" ? "2024-05-09" : "2025-04-09");
+      await expect.poll(() => reloaded.getSnapshot().saving).toBe(false);
+    },
+  );
+});
 
 describe("section-specific Career details actions", () => {
   it("labels certification links for verification and offers Score or result on older entries", async () => {
@@ -212,7 +418,7 @@ describe("spoken languages", () => {
         value.fields[0].wording = { "en-US": "English" };
       },
     );
-    await page.viewport(1280, 900);
+    await page.viewport(390, 844);
     window.history.replaceState({}, "", `?scope=entry/${english.id}`);
     await render(<CareerWorkspace controller={controller} />);
     await expect
@@ -253,8 +459,20 @@ describe("spoken languages", () => {
     await form()
       .getByRole("textbox", { name: "Score or result", exact: true })
       .fill("Band 8");
+    await typeAprilDate("Issue date", "2024");
+    const issued = date("Issue date");
+    await userEvent.keyboard("{Tab}");
+    await expect.element(issued.removeDay).toHaveFocus();
+    await userEvent.keyboard("{Space}");
+    await expect.element(issued.day).not.toBeInTheDocument();
+    await userEvent.keyboard("{Tab}{Tab}");
+    await expect.element(issued.clear).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(issued.year).toHaveFocus();
+    await expect.element(issued.month).toHaveValue("");
+    await typeAprilDate("Issue date", "2024");
     const undoBefore = controller.getSnapshot().undoCount;
-    await saveForm();
+    await saveWithKeyboard();
     await expect.poll(() => language().evidence).toHaveLength(2);
     expect(controller.getSnapshot().undoCount).toBe(undoBefore + 1);
     // Returns to the language entry.
@@ -268,6 +486,15 @@ describe("spoken languages", () => {
     expect(created.fields.find((field) => field.key === "score")?.fact).toBe(
       "Band 8",
     );
+    expect(created.fields.find((field) => field.key === "issued")?.fact).toBe(
+      "2024-04-09",
+    );
+    expect(
+      controller
+        .getSnapshot()
+        .head!.document.sections.filter(({ kind }) => kind === "certifications")
+        .flatMap(({ entries }) => entries.map(({ id }) => id)),
+    ).toEqual([toefl.id, created.id]);
     await expect.element(form().getByText("IELTS Academic")).toBeVisible();
 
     await expect.poll(() => controller.getSnapshot().saving).toBe(false);

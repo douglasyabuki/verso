@@ -107,12 +107,34 @@ can render under Languages, Certifications, or both. Newly selecting a language
 includes its active attachments. Newly selecting a detached attachment, or one
 whose certification is archived, is rejected. Existing selections keep rendering.
 
+The same Languages selection stores `hiddenEvidenceDetails` by attachment ID
+for issuer, score or result, issue date, and verification links (including
+Website). Only omitted details are stored. Including all four removes the
+attachment's customization and removes the map when it is empty. An absent map
+means all details are included. Hiding the attachment, language, or section
+preserves omissions. Removing the language from the configuration clears its
+attachment IDs and omissions together. References must belong to configured
+language entries. **Show changes** lists each changed detail as language ·
+attachment · field with its before and after inclusion. **Continue editing**
+restores the same unsaved Content & order draft.
+
 Creating a test from a language form first resolves that draft. A language that
 was never saved stops the flow. The flow then opens the composite
 `language-evidence/<certificationId>` scope, whose Save creates the
 certification and appends the attachment in one transaction and returns to the
 language. Undo archives both; Redo restores both. Attach existing stays a
 separate draft edit.
+
+### Career dates
+
+Experience, Education, Projects, and Custom entries have independently optional
+start and end dates. Certifications have independently optional issue and
+expiration dates. The Languages create-and-attach flow edits those same fields
+on the new shared certification. The date editor writes one fact per existing
+field ID. Committed dates are blank or Gregorian `YYYY`, `YYYY-MM`, or
+`YYYY-MM-DD` and use calendar validation. Missing or incomplete prerequisites
+stay in the draft with their month and day so the user can complete them after
+recovery. The editor checks Year, then Month, then Day.
 
 ## Editing, history, and navigation
 
@@ -147,11 +169,13 @@ Cancel and failed Save retain the draft. Disable form actions while unchanged or
 saving. Preserve narrow-screen Editor/PDF switching without closing drafts.
 
 Settings is a durable dialog over the mounted workspace, defaulting to Account,
-with Appearance, Data, Resume defaults, Content languages, Editing & preview, and
-Public PDFs panels at `settings/<panel>`. Old `languages`/`backups`
-links remain usable. Preserve the underlying destination, history metadata,
-focus/scroll, and drafts. The account menu and Appearance shortcut live in the
-utility rail; OAuth sign-in/sign-up stays in Settings, with shared guarded sign-out.
+with Appearance, Data, Resume defaults, Content languages, and Public PDFs panels
+at `settings/<panel>`. Old `languages`/`backups`/`settings/editing-preview` links
+remain usable; the retired preview panel opens Account. Preserve the underlying
+destination, history metadata, focus/scroll, and drafts. The account menu (Account)
+and Appearance shortcut live in the utility rail; the sidebar footer's Settings
+entry opens Data. OAuth sign-in/sign-up stays in Settings, with shared guarded
+sign-out.
 
 Device/data panels preserve career drafts. Resolve occupied drafts before language
 or workspace-default forms; guard dirty Settings-form departure, closure, and
@@ -163,10 +187,17 @@ first: it deletes open drafts with the workspace. On success every tab of the
 owner opens the fresh Overview with no resume selected (see
 [workspace data deletion](recovery-files.md#workspace-data-deletion)).
 
-Device theme and automatic preview refresh apply immediately outside workspace
-history and portable exports. The preview preference uses a versioned IndexedDB
-record separate from cleanup intents. Writes are serialized and tab-only failures
-offer a retry. On load, legacy records preserve the automatic refresh choice.
+Device theme and the Live preview preference apply immediately outside workspace
+history and portable exports. Live preview (on by default) is a checkbox in the PDF
+preview's **PDF preview options** (…) menu, and a **Live**/**Manual** badge beside
+the preview title reports the current view. On, Layout, Wording, and Content &
+order render drafts as they change and every view renders saved output after each
+Save. Off, drafts and saved output wait for **Update preview**; a resume that
+releases automatically still renders saved output after Save. The preference uses
+a versioned IndexedDB record separate from cleanup intents, stored under the
+version-1 `automaticRefresh` key that older builds read. Writes are serialized;
+load failures and tab-only failures are shown in the preview header with a retry.
+On load, legacy records preserve the stored choice.
 The editor uses a 120-second compiler initialization timeout and a 30-second
 compilation timeout. Receipt maintenance uses fixed defaults and skips pruning
 after a preference read fails until a preference write succeeds.
@@ -188,8 +219,50 @@ dependent values remain stored and invalid values remain actionable. Resets and
 color picks stay drafts. The fictional style sample does not compile or predict
 pagination. Page warnings describe the PDF being viewed, including retained PDFs.
 
+The Layout **Entries** group owns the position and style of selected entry
+content. **Standard** uses the existing title, subtitle, details, and language
+evidence treatments. Suggested arrangements style by position: the field that
+leads the entry is Title and the next one is Subtitle, so **Company first**
+prints the company with title emphasis. Each placement then keeps its own
+style; moves never restyle a field, and only its Style control changes it.
+A custom arrangement is a list of lines and full-width
+blocks; each line has a start and an end side, one separator, and optional
+centering while its end side is empty. Alignment follows which sides hold
+values after deselection, so a line never stores an alignment that its content
+contradicts. The canvas labels sides by physical page edge for the resume's
+direction. Drag and the chip and line buttons share one pure move operation, and
+a line emptied by a move is removed. An edit that reproduces Standard's lines
+stores `standard`. Placements stay dormant when their fields are deselected.
+Selected scalars that are not on a line follow the explicit lines in Content &
+order order, followed by unplaced details, evidence, and links.
+
+A field can carry its own color, keyed by its semantic field key (dates are one
+`dateRange` key), so it follows moves, style changes, and switches between
+Standard and custom arrangements without converting the section. A field prints
+with the previewed entry's own color, else its section's color, else its style
+color: Subtitle uses Secondary text color and Title and Plain use Body text
+color. Links stay under Link color and cannot be colored per field. Entry colors
+are independent of **Arrange this entry separately**. Colors of deselected
+fields stay dormant, and a colored field that is off every line keeps a chip in
+the tray so its color can be cleared. The renderer closes each color group
+around the field's own text, so separators and neighbors keep their colors and
+line breaks do not change. **Reset group** restores every section's frozen
+arrangement and field colors, **Label credential dates**, **Date format**, and
+**Show day when available** from creation or the most recent preset load, and
+clears separately arranged entries and all entry colors. **Arrange this entry
+separately** copies the section arrangement for the previewed entry; clearing it
+returns the entry to the section. **Preview with** changes only the illustration.
+The draft PDF uses all included entries. The mobile preview switch preserves
+editor state.
+
 Content & order owns profile inclusion and sequence. Layout owns positional contact
-row sizes, alignment, icons, separators, spacing, and optional `contactLocation`.
+row sizes, name and contact alignment, icons, separators, spacing, and optional
+`contactLocation`. Left and right alignment refer to the physical page edges.
+`Space between` distributes each multi-item line between the margins with at
+least the chosen item gap. A line with one item follows the name alignment.
+With custom spacing or independent alignment, contacts wrap at item boundaries.
+An item wider than the printable area uses the usual text and URL line breaks.
+Only the configured row breaks add the extra **Between contact rows** space.
 Omitted location grouping means separate items without load-time writes. Combined
 city/country uses their selected sequence and sits at the first selected location
 position. Empty values produce no empty rows. **Link phone to WhatsApp** uses
@@ -266,8 +339,7 @@ is blocked.
 
 Output text is pinned so the browser and server agree:
 `types-and-constants/output-locales.ts` holds the relevant CLDR 48 likely scripts
-and script directions and Unicode 17 full uppercase mappings. Dates keep their
-stored Gregorian precision as `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`. Page labels read
+and script directions and Unicode 17 full uppercase mappings. Page labels read
 `X` or `X / Y`. Turkish, Azerbaijani, and Lithuanian casing rules apply. The page
 direction follows the stored tag's explicit or likely script and falls back to
 LTR. Paragraph direction uses the first strong character across style spans.
@@ -276,6 +348,36 @@ margins and explicit alignment are preserved on right-to-left pages. The nearest
 kana or Hangul supplies each Han run's form, with preceding script preferred on
 a tie. Without a neighbor, the form follows the resume's **Han forms** preference,
 the tag's regional form, or Simplified Chinese, in that order.
+
+Content & order owns language-detail and entry-link inclusion, including the
+section-wide explicit-selection marker. Dormant legacy IDs do not enter readiness
+or PDF output. The first explicit inclusion replaces both lists in the same
+draft. Standard prints explicitly selected language details and links below
+evidence. Custom arrangements use the same resolved blocks. The viewing resume's
+**Date format** and **Show day when available** apply to selected career dates
+and issue dates beneath Languages. Omitted settings use year-first order and
+show the day at full precision. Day-first and month-first formats use slashes,
+with `MM/YYYY` at month precision or when the day is hidden. All formats print
+`YYYY` at year precision. Formatting changes the output and arrangement samples
+while preserving shared date facts. A custom date range joins the formatted
+endpoints, omitting blanks and printing a lone endpoint on its own. The range
+prints as one LTR run in start-to-end order.
+
+The attachment name always comes from the shared certification. The shared
+output resolver applies detail choices before collecting text and links for
+readiness, then applies the same order, date formatting, and destination
+deduplication in draft preview, saved PDFs, PDF comparison, and publication.
+Standalone Certifications uses its own field and link selections. Wording
+keeps the shared override and link-label IDs and marks a row included when a
+visible occurrence uses it. The Compare resumes content view shows detail
+inclusion under the owning language independently of standalone inclusion.
+
+Layout's **Label credential dates** prints captions from the bundled catalog
+and optional plain-text Wording overrides before each shown standalone
+certification date. An unavailable or blank label leaves its date printable.
+The renderer shapes the caption in its natural direction and the numeric value
+in a separate LTR run. Both use the field's style and color. Custom rows measure
+both runs and the space between them when allocating width.
 
 Wording lists **Required headings** first: the heading of every visible section and,
 when the summary prose shows, the summary heading (Career details › Summary has a

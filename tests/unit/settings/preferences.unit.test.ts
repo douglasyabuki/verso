@@ -21,7 +21,7 @@ describe("validated workspace and Settings destinations", () => {
     ["defaults", "settings/defaults"],
     ["settings", "settings/account"],
     ["selection/application", "resume-content/application"],
-    ["settings/editing-preview", "settings/editing-preview"],
+    ["settings/editing-preview", "settings/account"],
     ["library", "library"],
     ["preset/compact", "preset/compact"],
     ["starter/empty", "starter/empty"],
@@ -82,12 +82,12 @@ describe("browser preference boundaries", () => {
       },
     ]) {
       const result = readDevicePreferences(input);
-      expect(result).toEqual({ automaticRefresh: false });
+      expect(result).toEqual({ livePreview: true });
       expect(result).not.toBe(devicePreferenceDefaults);
     }
   });
 
-  it("reads the refresh choice from version-1 records without taking their operational overrides", () => {
+  it("reads Live preview from the version-1 refresh key without taking operational overrides", () => {
     const values = {
       initializationTimeoutMs: 100,
       compilationTimeoutMs: 600000,
@@ -95,25 +95,31 @@ describe("browser preference boundaries", () => {
       completedOperationCount: 0,
     };
     expect(readDevicePreferences({ version: 1, values })).toEqual({
-      automaticRefresh: false,
+      livePreview: true,
     });
+    expect(
+      readDevicePreferences({
+        version: 1,
+        values: { ...values, automaticRefresh: false },
+      }),
+    ).toEqual({ livePreview: false });
     expect(
       readDevicePreferences({
         version: 1,
         values: { ...values, automaticRefresh: true },
       }),
-    ).toEqual({ automaticRefresh: true });
+    ).toEqual({ livePreview: true });
   });
 
   it("writes a version-1 record readable by builds that require the legacy numeric fields", () => {
-    expect(writeDevicePreferences({ automaticRefresh: true })).toEqual({
+    expect(writeDevicePreferences({ livePreview: false })).toEqual({
       version: 1,
       values: {
         initializationTimeoutMs: 120_000,
         compilationTimeoutMs: 30_000,
         completedOperationDays: 30,
         completedOperationCount: 1000,
-        automaticRefresh: true,
+        automaticRefresh: false,
       },
     });
   });
@@ -121,13 +127,13 @@ describe("browser preference boundaries", () => {
   it("rejects direct changes to removed settings or invalid toggle values", () => {
     expect(
       devicePreferencesSchema.safeParse({
-        automaticRefresh: true,
+        livePreview: true,
         compilationTimeoutMs: 100,
       }).success,
     ).toBe(false);
-    expect(
-      devicePreferencesSchema.safeParse({ automaticRefresh: 1 }).success,
-    ).toBe(false);
+    expect(devicePreferencesSchema.safeParse({ livePreview: 1 }).success).toBe(
+      false,
+    );
   });
 });
 

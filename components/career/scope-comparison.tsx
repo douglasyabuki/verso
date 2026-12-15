@@ -8,7 +8,15 @@ import {
   sectionFieldLabel,
 } from "@/lib/career/terminology";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
-import { PHONE_WHATSAPP_LABEL } from "@/types-and-constants/layout";
+import {
+  CONTACT_ALIGNMENT_LABEL,
+  CONTACT_ITEM_GAP_LABEL,
+  CREDENTIAL_CAPTIONS_LABEL,
+  DATE_FORMAT_LABEL,
+  NAME_ALIGNMENT_LABEL,
+  PHONE_WHATSAPP_LABEL,
+  SHOW_DATE_DAY_LABEL,
+} from "@/types-and-constants/layout";
 import { templateSettingLabels } from "@/types-and-constants/output";
 import {
   sectionIconIds,
@@ -19,12 +27,18 @@ const names: Record<string, string> = {
   ...templateSettingLabels,
   paper: "Paper",
   font: "Font",
+  headerAlignment: NAME_ALIGNMENT_LABEL,
+  contactAlignment: CONTACT_ALIGNMENT_LABEL,
+  contactItemGap: CONTACT_ITEM_GAP_LABEL,
   contactRows: "Contacts per row",
   contactRowSizes: "Custom row sizes",
   contactRowGap: "Contact row spacing",
   contactSeparator: "Contact separator",
   contactLocation: "City & country",
   phoneWhatsApp: PHONE_WHATSAPP_LABEL,
+  credentialDateCaptions: CREDENTIAL_CAPTIONS_LABEL,
+  dateFormat: DATE_FORMAT_LABEL,
+  showDateDay: SHOW_DATE_DAY_LABEL,
   defaults: "Frozen layout defaults",
   fullName: "Full name",
   fact: "Shared value",
@@ -193,6 +207,7 @@ export function DraftChanges({
       ),
     ),
   );
+  const evidenceOwners = new Map<string, string>();
   for (const owner of document.sections) {
     names.set(
       owner.id,
@@ -217,6 +232,7 @@ export function DraftChanges({
       for (const evidence of entry.evidence ?? []) {
         const name = entryNames.get(evidence.entryId);
         if (name) names.set(evidence.id, name);
+        evidenceOwners.set(evidence.id, entryNames.get(entry.id)!);
       }
     }
   }
@@ -224,6 +240,7 @@ export function DraftChanges({
     sectionKind: section?.kind,
     language,
     reference: (id) => names.get(id),
+    evidenceOwner: (id) => evidenceOwners.get(id),
   });
   return (
     <section aria-label="Draft changes" className="min-w-0">

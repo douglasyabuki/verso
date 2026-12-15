@@ -1,10 +1,22 @@
 import { z } from "zod";
 
+import { careerDateIssue } from "@/lib/career/date";
+import {
+  checkEntryLayouts,
+  entryLayoutsSchema,
+  entryRuleError,
+  entryRuleSchema,
+  fieldColorsError,
+  fieldColorsSchema,
+  normalizeEntryLayouts,
+  reusableEntryRulesSchema,
+} from "@/lib/career/entry-layout";
 import { LANGUAGE_TAG_MAX, parseLanguageTag } from "@/lib/career/language-tag";
 import { richTextSchema } from "@/lib/career/wording";
 import { settingsSchema } from "@/lib/output/schema";
 import type {
   CareerDocument,
+  CareerDraft,
   CareerEntry,
   CareerResume,
   CareerSection,
@@ -13,7 +25,9 @@ import {
   BUILTIN_FIELDS,
   CAREER_ENTRY_LIMIT,
   CAREER_TEMPLATE,
+  CREDENTIAL_CAPTIONS,
   DRAFT_BYTES,
+  EVIDENCE_DETAIL_KEYS,
   EVIDENCE_LIMIT,
   FIELD_TYPES,
   HAN_FORM_SETTINGS,
@@ -25,7 +39,7 @@ import {
   SUMMARY_HEADING,
   WORKSPACE_BYTES,
 } from "@/types-and-constants/career";
-import { appLayoutDefaults } from "@/types-and-constants/layout";
+import { appLayoutDefaults, DATE_FORMATS } from "@/types-and-constants/layout";
 import { LINK_ICON_IDS } from "@/types-and-constants/link-icons";
 import {
   defaultSectionIcons,
@@ -46,12 +60,20 @@ const language = z
     "Use a BCP 47 language tag, such as en-US, zh-Hant-TW, or x-internal.",
   );
 const wording = z.record(language, text);
-const wordingOverrideKey = z.union([id, z.literal(SUMMARY_HEADING)]);
+const wordingOverrideKey = z.union([
+  id,
+  z.literal(SUMMARY_HEADING),
+  z.enum(CREDENTIAL_CAPTIONS),
+]);
+const starterEntryRuleSchema = z.strictObject({
+  version: z.literal(1),
+  rule: entryRuleSchema,
+  colors: fieldColorsSchema.optional(),
+});
 const date = z
   .string()
   .refine(
-    (value) =>
-      !value || (/^\d{4}(-\d{2}(-\d{2})?)?$/.test(value) && validDate(value)),
+    (value) => careerDateIssue(value) === undefined,
     "Use a valid YYYY, YYYY-MM, or YYYY-MM-DD date.",
   );
 const url = z
@@ -67,20 +89,6 @@ const url = z
       return false;
     }
   }, "Use an http, https, mailto, or tel link.");
-
-/** Check calendar components without permitting date rollover.
- * @param value Entered partial ISO date.
- * @returns {boolean} Whether all entered components describe a calendar date.
- * @example validDate("2024-02-29") // true
- */
-function validDate(value: string): boolean {
-  const [year, month = 1, day = 1] = value.split("-").map(Number);
-  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
-  return (
-    day <=
-    new Date(Date.UTC(year < 100 ? year + 400 : year, month, 0)).getUTCDate()
-  );
-}
 
 export const fieldSchema = z
   .strictObject({
@@ -198,13 +206,49 @@ export const layoutSchema = settingsSchema
     contactRows: z.enum(["auto", "1", "2", "3", "4", "custom"]),
     contactRowSizes: z.array(z.number().int().min(1).max(60)).max(60),
     contactRowGap: z.number().min(0).max(24),
+    contactAlignment: z
+      .enum(["match-name", "left", "center", "right", "space-between"])
+      .optional(),
+    contactItemGap: z
+      .union([z.literal("template-default"), z.number().min(0).max(24)])
+      .optional(),
     contactSeparator: z.enum(["space", "dot", "bar"]),
     contactLocation: z.enum(["separate", "combined"]).optional(),
     phoneWhatsApp: z.enum(["on", "off"]).optional(),
+    credentialDateCaptions: z.enum(["on", "off"]).optional(),
+    dateFormat: z.enum(DATE_FORMATS).optional(),
+    showDateDay: z.enum(["on", "off"]).optional(),
+    entryRules: reusableEntryRulesSchema.optional(),
   });
-export const resumeLayoutSchema = layoutSchema.extend({
-  defaults: layoutSchema.optional(),
-});
+export const resumeLayoutSchema = layoutSchema
+  .omit({ entryRules: true })
+  .extend({
+    defaults: layoutSchema.optional(),
+    entryLayouts: entryLayoutsSchema.optional(),
+  });
+
+const evidenceOmissionsSchema = z
+  .partialRecord(z.enum(EVIDENCE_DETAIL_KEYS), z.literal(true))
+  .refine(
+    (fields) => Object.keys(fields).length > 0,
+    "Choose at least one detail to hide.",
+  );
+
+// Validate entries as tuples because IDs such as __proto__ are valid attachment IDs.
+const hiddenEvidenceDetailsSchema = z
+  .custom<Record<string, unknown>>((value) => {
+    if (typeof value !== "object" || value === null) return false;
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  }, "Expected attachment IDs mapped to hidden details.")
+  .transform((value) => Object.entries(value))
+  .pipe(
+    z
+      .array(z.tuple([id, evidenceOmissionsSchema]))
+      .min(1)
+      .max(9000),
+  )
+  .transform((entries) => Object.fromEntries(entries));
 
 const selectionSchema = z.strictObject({
   sectionId: id,
@@ -215,6 +259,8 @@ const selectionSchema = z.strictObject({
   fieldIds: z.array(id).max(9000),
   linkIds: z.array(id).max(9000),
   evidenceIds: z.array(id).max(9000).optional(),
+  hiddenEvidenceDetails: hiddenEvidenceDetailsSchema.optional(),
+  languageItemsExplicit: z.literal(true).optional(),
   fieldDefaults: z.array(z.string().max(80)).max(30).optional(),
 });
 const resumeSchema = z.strictObject({
@@ -253,8 +299,29 @@ export const starterSectionSchema = sectionIdentitySchema
       .refine((value) => !!value.trim(), "Enter a name."),
     hidden: z.boolean(),
     visibleFields: z.array(z.string().max(80)).max(30),
+    entryRule: starterEntryRuleSchema.optional(),
   })
   .superRefine((section, ctx) => {
+    const placementError = entryRuleError(
+      section.kind,
+      section.entryRule?.rule ?? "standard",
+    );
+    if (placementError)
+      ctx.addIssue({
+        code: "custom",
+        path: ["entryRule"],
+        message: placementError,
+      });
+    const colorError = fieldColorsError(
+      section.kind,
+      section.entryRule?.colors,
+    );
+    if (colorError)
+      ctx.addIssue({
+        code: "custom",
+        path: ["entryRule", "colors"],
+        message: colorError,
+      });
     if (
       new Set(section.visibleFields).size !== section.visibleFields.length ||
       section.visibleFields.some(
@@ -489,6 +556,11 @@ export const careerDocumentSchema = z
       checkSelectionReferences(document, resume, (message) =>
         ctx.addIssue({ code: "custom", message }),
       );
+      checkEntryLayouts(
+        resume.layout.entryLayouts,
+        document.sections,
+        (message) => ctx.addIssue({ code: "custom", message }),
+      );
     }
   });
 
@@ -515,7 +587,9 @@ export function checkWordingReferences(
   issue: (message: string, id: string) => void,
 ) {
   for (const [id, value] of Object.entries(overrides)) {
-    const kind = target(id);
+    const kind = (CREDENTIAL_CAPTIONS as readonly string[]).includes(id)
+      ? "plain"
+      : target(id);
     if (!kind) issue(`Dangling wording customization: ${id}`, id);
     else if (kind === "plain" && typeof value !== "string")
       issue(
@@ -582,6 +656,10 @@ function checkSelectionReferences(
       issue("Dangling section selection.");
       continue;
     }
+    if (selected.languageItemsExplicit && section.kind !== "languages")
+      issue(
+        "Only Languages can explicitly include language details and links.",
+      );
     if (
       selected.fieldDefaults &&
       (new Set(selected.fieldDefaults).size !== selected.fieldDefaults.length ||
@@ -601,6 +679,16 @@ function checkSelectionReferences(
       entries.flatMap((item) => item.links.map((value) => value.id)),
       entries.flatMap((item) => (item.evidence ?? []).map((value) => value.id)),
     ];
+    if (
+      selected.hiddenEvidenceDetails &&
+      (section.kind !== "languages" ||
+        Object.keys(selected.hiddenEvidenceDetails).some(
+          (value) => !pools[4].includes(value),
+        ))
+    )
+      issue(
+        "Hidden attachment details must reference attachments owned by configured language entries.",
+      );
     [
       selected.entryIds,
       selected.achievementIds,
@@ -682,6 +770,12 @@ function checkSelectionArchive(
     const prior = resume.selection.find(
       (item) => item.sectionId === selection.sectionId,
     );
+    const initializingLanguageItems =
+      section?.kind === "languages" &&
+      selection.languageItemsExplicit &&
+      !prior?.languageItemsExplicit;
+    const dormantLanguageItems =
+      section?.kind === "languages" && !selection.languageItemsExplicit;
     if (section?.archived && !selection.hidden && (!prior || prior.hidden))
       throw new Error("Archived sections are unavailable for new selections.");
     if (
@@ -705,18 +799,21 @@ function checkSelectionArchive(
         throw new Error("Archived content is unavailable for new selections.");
     for (const entry of section?.entries ?? []) {
       if (
-        selection.achievementIds.some(
-          (value) =>
-            !prior?.achievementIds.includes(value) &&
-            entry.achievements.some(
-              (item) => item.id === value && item.archived,
-            ),
-        ) ||
-        selection.linkIds.some(
-          (value) =>
-            !prior?.linkIds.includes(value) &&
-            entry.links.some((item) => item.id === value && item.archived),
-        ) ||
+        (!dormantLanguageItems &&
+          (selection.achievementIds.some(
+            (value) =>
+              (initializingLanguageItems ||
+                !prior?.achievementIds.includes(value)) &&
+              entry.achievements.some(
+                (item) => item.id === value && item.archived,
+              ),
+          ) ||
+            selection.linkIds.some(
+              (value) =>
+                (initializingLanguageItems ||
+                  !prior?.linkIds.includes(value)) &&
+                entry.links.some((item) => item.id === value && item.archived),
+            ))) ||
         (selection.evidenceIds ?? []).some(
           (value) =>
             !prior?.evidenceIds?.includes(value) &&
@@ -738,6 +835,7 @@ function checkSelectionArchive(
  * @param resume Committed resume.
  * @param scope The editable resume scope.
  * @param values Raw form values.
+ * @param layoutOwners Identity projection used to validate section and entry references.
  * @returns A validated scope patch; invalid values or new archived selections throw.
  * @example previewResumeScope(document, resume, "resume-layout", values)
  */
@@ -746,15 +844,27 @@ export function previewResumeScope(
   resume: CareerResume,
   scope: PreviewResumeScope,
   values: unknown,
+  layoutOwners: Parameters<typeof checkEntryLayouts>[1] = document.sections,
 ): Partial<CareerResume> {
   if (scope === "resume-wording")
     return { overrides: resumeSchema.shape.overrides.parse(values) };
   if (scope === "resume-layout") {
     const layout = resumeLayoutSchema.parse(values);
-    const { defaults, ...appearance } = resume.layout;
+    const {
+      defaults,
+      entryLayouts: _entryLayouts,
+      ...appearance
+    } = resume.layout;
+    void _entryLayouts;
+    checkEntryLayouts(layout.entryLayouts, layoutOwners, (message) => {
+      throw new Error(message);
+    });
     return {
       layout: {
         ...layout,
+        ...(layout.entryLayouts && {
+          entryLayouts: normalizeEntryLayouts(layout.entryLayouts),
+        }),
         defaults: layout.defaults ?? defaults ?? appearance,
       },
     };
@@ -914,6 +1024,7 @@ export function parsePortable(source: string, kind: "workspace" | "recovery") {
   for (const draft of result.drafts) {
     if (ids.has(draft.draftId)) throw new Error("Duplicate draft identity.");
     ids.add(draft.draftId);
+    checkRecoveryEntryRecipes(draft);
     if (
       new TextEncoder().encode(JSON.stringify(draft)).byteLength > DRAFT_BYTES
     )
@@ -922,6 +1033,47 @@ export function parsePortable(source: string, kind: "workspace" | "recovery") {
       );
   }
   return result;
+}
+
+/** Reject unsupported recipe structures during portable recovery import.
+ * @param draft Parsed recovery metadata with untrusted scope values and baseline.
+ * @returns No value. Throws for an invalid recipe extension, while leaving other draft fields recoverable.
+ * @example checkRecoveryEntryRecipes(draft)
+ */
+function checkRecoveryEntryRecipes(draft: CareerDraft) {
+  const scope = draft.scope.split("/")[0];
+  const record = (value: unknown) =>
+    value && typeof value === "object"
+      ? (value as Record<string, unknown>)
+      : undefined;
+  for (const value of [draft.baseline, draft.values]) {
+    const item = record(value);
+    const layout =
+      scope === "defaults" || scope === "resume-layout"
+        ? item
+        : scope === "starter-create"
+          ? record(record(item?.resume)?.layout)
+          : ["resume", "preset", "starter"].includes(scope)
+            ? record(item?.layout)
+            : undefined;
+    if (layout) {
+      entryLayoutsSchema.optional().parse(layout.entryLayouts);
+      reusableEntryRulesSchema.optional().parse(layout.entryRules);
+      reusableEntryRulesSchema
+        .optional()
+        .parse(record(layout.defaults)?.entryRules);
+    }
+    if (scope === "starter" && Array.isArray(item?.sections))
+      for (const section of item.sections) {
+        const entryRule = starterEntryRuleSchema
+          .optional()
+          .parse(record(section)?.entryRule);
+        const kind = z.enum(SECTION_KINDS).safeParse(record(section)?.kind);
+        const error =
+          kind.success && fieldColorsError(kind.data, entryRule?.colors);
+        if (error) throw new Error(error);
+      }
+  }
 }
 
 /** Editable starting headings for a new workspace's first language, when known.
@@ -1382,7 +1534,8 @@ function applyStarterCreation(
         selection.fieldIds.length ||
         selection.achievementIds.length ||
         selection.linkIds.length ||
-        selection.evidenceIds?.length,
+        selection.evidenceIds?.length ||
+        selection.hiddenEvidenceDetails,
     ) ||
     (input.resume.profileSelection?.length ?? 0) > 0 ||
     Object.keys(input.resume.overrides).length

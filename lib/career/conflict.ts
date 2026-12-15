@@ -1,4 +1,4 @@
-import { type CommittedHead, sameScope } from "@/lib/career/commit";
+import { type CommittedHead, sameScopedValues } from "@/lib/career/commit";
 import { readScope } from "@/lib/career/model";
 import type { CareerDraft } from "@/types-and-constants/career";
 
@@ -50,7 +50,11 @@ export function draftConflict(
     tag && draft.wordingLanguage && tag !== draft.wordingLanguage
       ? { from: draft.wordingLanguage, to: tag }
       : undefined;
-  if (!replaced && !wordingLanguage && sameScope(saved, draft.baseline))
+  if (
+    !replaced &&
+    !wordingLanguage &&
+    sameScopedValues(draft.scope, saved, draft.baseline)
+  )
     return null;
   return {
     scope: draft.scope,

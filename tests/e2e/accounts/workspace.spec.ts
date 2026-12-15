@@ -127,13 +127,13 @@ test("retries a lost guest import acknowledgment and undoes the account replacem
   expect(attempts).toHaveLength(2);
   expect(attempts[0]).toBe(attempts[1]);
   await expect.poll(() => revision(userId)).toBe(1);
+  // A confirmed replacement closes Settings and offers Undo in a toast.
+  await expect(settings).toBeHidden();
   await expect(
-    settings
-      .getByRole("status")
-      .filter({ hasText: "Workspace replaced" })
-      .getByRole("button", { name: "Undo replacement" }),
+    page
+      .getByRole("dialog", { name: "Workspace replaced" })
+      .getByRole("button", { name: "Undo", exact: true }),
   ).toBeVisible();
-  await settings.getByRole("button", { name: "Close settings" }).click();
   await expect(status(page, /^Saved to account · revision 1$/)).toBeVisible();
 
   await page.goto("/app");
@@ -155,10 +155,9 @@ test("retries a lost guest import acknowledgment and undoes the account replacem
   await restore
     .getByRole("button", { name: "Restore workspace", exact: true })
     .click();
+  await expect(settings).toBeHidden();
   await expect(
-    workspace
-      .getByRole("status")
-      .filter({ hasText: "Previous workspace restored" }),
+    page.getByRole("dialog", { name: "Previous workspace restored" }),
   ).toBeVisible();
   expect(await revision(userId)).toBe(2);
   await page.goto("/app");

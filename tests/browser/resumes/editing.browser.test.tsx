@@ -13,7 +13,10 @@ import { createResume, type ResumeContent } from "@/lib/career/resumes";
 import { CareerController } from "@/stores/career/controller";
 import { openCareerStorage } from "@/stores/career/persistence";
 import { deleteLocalDatabase } from "@/tests/support/browser/career";
-import type { CareerDocument } from "@/types-and-constants/career";
+import type {
+  CareerDocument,
+  EvidenceDetailKey,
+} from "@/types-and-constants/career";
 
 const controllers: CareerController[] = [];
 const initialUrl = window.location.href;
@@ -35,8 +38,11 @@ function fixture() {
 async function owner(document?: CareerDocument) {
   if (document) {
     const storage = await openCareerStorage();
-    await storage.load(document);
-    storage.close();
+    try {
+      await storage.load(document);
+    } finally {
+      storage.close();
+    }
   }
   const controller = new CareerController();
   controllers.push(controller);
@@ -45,18 +51,222 @@ async function owner(document?: CareerDocument) {
 }
 
 afterEach(async () => {
+  for (const controller of controllers)
+    await expect.poll(() => controller.getSnapshot().saving).toBe(false);
   await cleanup();
-  for (const controller of controllers) {
-    await controller.flushRecovery();
-    await controller.dispose();
-  }
+  await Promise.all(controllers.map((controller) => controller.dispose()));
   controllers.length = 0;
   vi.restoreAllMocks();
   await deleteLocalDatabase();
   window.history.replaceState({}, "", initialUrl);
 });
 
+/** Build a workspace whose resume shows a TOEFL attachment under English.
+ * @param hidden Attachment details already omitted in the saved resume.
+ * @returns {{document: CareerDocument, scope: string}} Seed document and its Content scope.
+ * @example attachmentFixture({ score: true })
+ */
+function attachmentFixture(hidden?: Partial<Record<EvidenceDetailKey, true>>) {
+  const { document, resume } = fixture();
+  const certification = createEntry("certifications");
+  certification.name = "TOEFL";
+  certification.fields[0].wording["en-US"] = "TOEFL";
+  document.sections
+    .find(({ kind }) => kind === "certifications")!
+    .entries.push(certification);
+  const english = createEntry("languages");
+  english.name = "English";
+  english.fields[0].wording["en-US"] = "English";
+  english.evidence = [
+    { id: "english-toefl", entryId: certification.id, archived: false },
+  ];
+  document.sections.push({
+    id: "languages",
+    name: "Languages",
+    kind: "languages",
+    icon: "languages",
+    archived: false,
+    heading: { "en-US": "Languages" },
+    entries: [english],
+  });
+  resume.selection.push({
+    sectionId: "languages",
+    entryIds: [english.id],
+    fieldIds: [english.fields[0].id],
+    achievementIds: [],
+    linkIds: [],
+    evidenceIds: ["english-toefl"],
+    ...(hidden && { hiddenEvidenceDetails: { "english-toefl": hidden } }),
+  });
+  return { document, scope: `resume-content/${resume.id}` };
+}
+
+/** Locate the Content editor controls for the TOEFL attachment's details.
+ * @returns Save, disclosure, and detail checkbox locators with helpers that open them.
+ * @example const { openLanguage, openDetails } = attachmentEditor();
+ */
+function attachmentEditor() {
+  const form = page.getByRole("region", { name: "Editing form" });
+  const disclosure = form.getByRole("button", {
+    name: "Details to show for TOEFL",
+    exact: true,
+  });
+  const detail = (name: string) =>
+    form.getByRole("checkbox", { name, exact: true });
+  const issuer = detail("Issuer");
+  return {
+    form,
+    save: form.getByRole("button", { name: "Save", exact: true }),
+    disclosure,
+    issuer,
+    score: detail("Score or result"),
+    otherDetails: ["Score or result", "Issue date", "Verification links"].map(
+      detail,
+    ),
+    openLanguage: async () => {
+      await form
+        .getByRole("button", { name: "Languages entries", exact: true })
+        .click();
+      await form
+        .getByRole("button", { name: /^Fields, tests, details, and links/ })
+        .click();
+    },
+    openDetails: async () => {
+      await expect
+        .element(disclosure)
+        .toHaveAttribute("aria-expanded", "false");
+      (disclosure.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}{Tab}");
+      await expect.element(issuer).toHaveFocus();
+    },
+  };
+}
+
 describe("resume editing and transactional lifecycle", () => {
+  it("toggles attachment details with the keyboard and disables Save once all are included again", async () => {
+    await page.viewport(1440, 900);
+    const { document, scope } = attachmentFixture();
+    const controller = await owner(document);
+    const before = controller.getSnapshot().head;
+    window.history.replaceState({}, "", `?scope=${scope}`);
+    await render(<CareerWorkspace controller={controller} />);
+    const { save, issuer, otherDetails, openLanguage, openDetails } =
+      attachmentEditor();
+    await openLanguage();
+    await openDetails();
+    await expect.element(save).toBeDisabled();
+    await userEvent.keyboard("{Space}");
+    await expect.element(issuer).not.toBeChecked();
+    for (const checkbox of otherDetails) {
+      await expect.element(checkbox).toBeChecked();
+      await checkbox.click();
+    }
+    await expect.element(save).toBeEnabled();
+    for (const checkbox of [issuer, ...otherDetails]) await checkbox.click();
+    await expect.element(save).toBeDisabled();
+    expect(controller.getSnapshot().head).toEqual(before);
+  });
+  it("keeps attachment details while the attachment or language is hidden, then saves them independently", async () => {
+    await page.viewport(1440, 900);
+    const { document, scope } = attachmentFixture();
+    const controller = await owner(document);
+    const before = controller.getSnapshot().head;
+    window.history.replaceState({}, "", `?scope=${scope}`);
+    await render(<CareerWorkspace controller={controller} />);
+    const { form, save, disclosure, score, openLanguage, openDetails } =
+      attachmentEditor();
+    await openLanguage();
+    await openDetails();
+    await score.click();
+    const attachment = form.getByRole("checkbox", {
+      name: "Include TOEFL",
+      exact: true,
+    });
+    await attachment.click();
+    await expect.element(disclosure).not.toBeInTheDocument();
+    await attachment.click();
+    await openDetails();
+    await expect.element(score).not.toBeChecked();
+    const entry = form.getByRole("checkbox", {
+      name: "Include English",
+      exact: true,
+    });
+    await entry.click();
+    await expect.element(disclosure).not.toBeInTheDocument();
+    await entry.click();
+    await openDetails();
+    await expect.element(score).not.toBeChecked();
+    expect(controller.getSnapshot().head).toEqual(before);
+    await save.click();
+    await expect
+      .poll(() => controller.getSnapshot().head?.revision)
+      .toBe(before!.revision + 1);
+    await expect.poll(() => controller.getSnapshot().saving).toBe(false);
+    await expect.element(save).toBeDisabled();
+    const saved = controller.getSnapshot().head!;
+    expect(saved.revision).toBe(before!.revision + 1);
+    expect(
+      saved.document.resumes[0].selection[0].hiddenEvidenceDetails,
+    ).toEqual({ "english-toefl": { score: true } });
+  });
+  it("recovers an unsaved attachment detail change for review, then saves the restored defaults", async () => {
+    await page.viewport(1440, 900);
+    const { document, scope } = attachmentFixture({ score: true });
+    const controller = await owner(document);
+    const saved = controller.getSnapshot().head!;
+    window.history.replaceState({}, "", `?scope=${scope}`);
+    const screen = await render(<CareerWorkspace controller={controller} />);
+    const { save, issuer, score, openLanguage, openDetails } =
+      attachmentEditor();
+    await openLanguage();
+    await openDetails();
+    await expect.element(score).not.toBeChecked();
+    await issuer.click();
+    await expect.element(save).toBeEnabled();
+    await controller.flushRecovery();
+    await screen.unmount();
+    await controller.dispose();
+
+    const reopened = await owner();
+    window.history.replaceState({}, "", `?scope=${scope}`);
+    await render(<CareerWorkspace controller={reopened} />);
+    const review = page.getByRole("dialog", { name: /^Continue editing/ });
+    await review
+      .getByRole("button", { name: "Show changes", exact: true })
+      .click();
+    const change = review.getByRole("row", {
+      name: /English · TOEFL · Issuer/,
+    });
+    await expect
+      .element(change.getByRole("cell", { name: "Included", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(change.getByRole("cell", { name: "Excluded", exact: true }))
+      .toBeVisible();
+    await review
+      .getByRole("button", { name: "Continue editing", exact: true })
+      .click();
+    await openLanguage();
+    await openDetails();
+    await expect.element(issuer).not.toBeChecked();
+    await expect.element(score).not.toBeChecked();
+    await expect.element(save).toBeEnabled();
+    expect(reopened.getSnapshot().head).toEqual(saved);
+
+    await issuer.click();
+    await expect.element(save).toBeDisabled();
+    await score.click();
+    await expect.element(save).toBeEnabled();
+    await save.click();
+    await expect
+      .poll(() => reopened.getSnapshot().head?.revision)
+      .toBe(saved.revision + 1);
+    await expect.element(save).toBeDisabled();
+    expect(reopened.getSnapshot().head?.revision).toBe(saved.revision + 1);
+    expect(
+      reopened.getSnapshot().head?.document.resumes[0].selection[0],
+    ).not.toHaveProperty("hiddenEvidenceDetails");
+  });
   it("retains a malformed entry when saving from an issue guard fails, then navigates after a valid incomplete Save", async () => {
     await page.viewport(1440, 900);
     const { document, resume, entry } = fixture();
@@ -341,12 +551,15 @@ describe("resume editing and transactional lifecycle", () => {
       selection: [{ entryIds: [entry.id] }],
     });
     const storage = await openCareerStorage();
-    expect(
-      (await storage.drafts()).some(
-        (draft) => draft.draftId === originalDraftId,
-      ),
-    ).toBe(true);
-    storage.close();
+    try {
+      expect(
+        (await storage.drafts()).some(
+          (draft) => draft.draftId === originalDraftId,
+        ),
+      ).toBe(true);
+    } finally {
+      storage.close();
+    }
   });
 
   it("keeps Content unsaved through view-switch cancellation and commits one Save", async () => {
