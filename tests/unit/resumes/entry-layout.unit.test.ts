@@ -14,7 +14,9 @@ import {
   moveEntryField,
   moveEntryItem,
   scopeFieldColor,
+  sectionKeep,
   setFieldColor,
+  setSectionKeep,
 } from "@/lib/career/entry-layout";
 import {
   entryRuleMappings,
@@ -1051,5 +1053,190 @@ describe("field colors", () => {
         ],
       }),
     ).toBe(true);
+  });
+});
+
+describe("page breaks", () => {
+  it("stores only kept sections and prunes an item once nothing else remains", () => {
+    const section = { sectionId: "work" };
+    expect(setSectionKeep(undefined, "work", undefined)).toBeUndefined();
+    let layouts = setSectionKeep(undefined, "work", "entries");
+    expect(layouts).toEqual({
+      version: 1,
+      sections: [
+        {
+          sectionId: "work",
+          rule: "standard",
+          defaults: "standard",
+          keep: "entries",
+        },
+      ],
+      entries: [],
+    });
+    expect(sectionKeep(layouts, "work")).toBe("entries");
+    expect(sectionKeep(layouts, "other")).toBeUndefined();
+    // Automatic is absence: the item disappears with its last setting.
+    expect(setSectionKeep(layouts, "work", undefined)).toBeUndefined();
+    layouts = setFieldColor(layouts, section, "title", "black");
+    expect(setSectionKeep(layouts, "work", undefined)?.sections).toEqual([
+      {
+        sectionId: "work",
+        rule: "standard",
+        defaults: "standard",
+        colors: { title: "black" },
+      },
+    ]);
+    // A frozen default survives clearing, so Reset can restore it.
+    const frozen = setSectionKeep(
+      {
+        version: 1,
+        sections: [
+          {
+            sectionId: "work",
+            rule: "standard",
+            defaults: "standard",
+            keep: "section",
+            defaultKeep: "section",
+          },
+        ],
+        entries: [],
+      },
+      "work",
+      undefined,
+    );
+    expect(frozen?.sections[0]).not.toHaveProperty("keep");
+    expect(sectionKeep(frozen, "work", true)).toBe("section");
+    expect(
+      hasEntryArrangements(setSectionKeep(undefined, "work", "entries")),
+    ).toBe(false);
+  });
+
+  it("sends keep to the renderer only when set, leaving Automatic input and fingerprint unchanged", async () => {
+    const { document, resume, section } = fixture("experience");
+    const input = () => resolveResumeOutput(document, resume.id, 1).input!;
+    const automatic = input();
+    expect(automatic.sections[0]).not.toHaveProperty("keep");
+    const fingerprint = await outputFingerprint(
+      automatic,
+      [],
+      rendererLock as never,
+    );
+    resume.layout.entryLayouts = setSectionKeep(
+      undefined,
+      section.id,
+      "section",
+    );
+    expect(input().sections[0].keep).toBe("section");
+    expect(
+      await outputFingerprint(input(), [], rendererLock as never),
+    ).not.toBe(fingerprint);
+    resume.layout.entryLayouts = setSectionKeep(
+      resume.layout.entryLayouts,
+      section.id,
+      undefined,
+    );
+    expect(resume.layout.entryLayouts).toBeUndefined();
+    expect(input()).toEqual(automatic);
+    expect(await outputFingerprint(input(), [], rendererLock as never)).toBe(
+      fingerprint,
+    );
+  });
+
+  it("captures page breaks in presets and starters, binds them as defaults and returns uncovered sections to Automatic", () => {
+    const { document, resume, section } = fixture("experience");
+    section.name = "Work";
+    resume.layout.entryLayouts = setSectionKeep(
+      undefined,
+      section.id,
+      "entries",
+    );
+    const preset = layoutAppearance(resume.layout, document.sections);
+    expect(preset.entryRules?.rules).toEqual([
+      expect.objectContaining({ rule: "standard", keep: "entries" }),
+    ]);
+    const other = { ...section, id: "other", name: "Projects", entries: [] };
+    const sections = [...document.sections, other];
+    const bound = layoutFromPreset(preset, sections, resume.layout, [
+      section.id,
+    ]);
+    expect(bound.entryLayouts?.sections).toEqual([
+      expect.objectContaining({
+        sectionId: section.id,
+        keep: "entries",
+        defaultKeep: "entries",
+      }),
+    ]);
+    // A section the preset does not cover is Automatic after loading.
+    const kept = {
+      ...resume.layout,
+      entryLayouts: setSectionKeep(undefined, "other", "section"),
+    };
+    expect(
+      sectionKeep(
+        layoutFromPreset(preset, sections, kept, [section.id]).entryLayouts,
+        "other",
+      ),
+    ).toBeUndefined();
+    expect(unboundEntryRules(preset, [])).toEqual(["Work"]);
+    const prepared = prepareStarterResume(
+      document,
+      captureStarter(document, resume),
+      ["new"],
+      resume.language,
+    );
+    expect(
+      prepared.resume.layout.entryLayouts?.sections.map(
+        ({ keep, defaultKeep }) => ({ keep, defaultKeep }),
+      ),
+    ).toEqual([{ keep: "entries", defaultKeep: "entries" }]);
+    expect(copyResume(resume).layout.entryLayouts?.sections[0].keep).toBe(
+      "entries",
+    );
+  });
+
+  it("rejects unknown page-break values without adopting them", () => {
+    const { document, resume, section } = fixture("experience");
+    const values = {
+      ...resume.layout,
+      entryLayouts: {
+        version: 1,
+        sections: [
+          {
+            sectionId: section.id,
+            rule: "standard",
+            defaults: "standard",
+            keep: "page",
+          },
+        ],
+        entries: [],
+      },
+    };
+    expect(() =>
+      previewResumeScope(document, resume, "resume-layout", values),
+    ).toThrow();
+    expect(resume.layout.entryLayouts).toBeUndefined();
+    const draft = {
+      draftId: "draft",
+      draftVersion: 1,
+      workspaceId: "workspace",
+      generation: 0,
+      baselineRevision: 1,
+      scope: `resume-layout/${resume.id}`,
+      baseline: null,
+      values,
+    };
+    expect(() =>
+      parsePortable(
+        JSON.stringify({
+          format: "verso.recovery",
+          schemaVersion: 1,
+          template: document.template,
+          exportedAt: "2026-12-11T00:00:00.000Z",
+          sourceWorkspaceId: "workspace",
+          drafts: [draft],
+        }),
+        "recovery",
+      ),
+    ).toThrow();
   });
 });

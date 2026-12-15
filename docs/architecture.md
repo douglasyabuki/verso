@@ -255,6 +255,20 @@ returns the entry to the section. **Preview with** changes only the illustration
 The draft PDF uses all included entries. The mobile preview switch preserves
 editor state.
 
+**Page breaks** is section-scoped and sits above Arrangement, outside what
+**Arrange this entry separately** retargets. Automatic is stored as absence and
+omits `keep` from the renderer input, so Automatic input, TeX source, and
+fingerprints are unchanged. **Keep each entry together** protects the heading
+with the first entry, then each later entry; **Keep section together** protects
+the heading with every visible entry. The renderer measures each protected block
+at the text width, places it whole where it fits or at the top of the next page,
+and sets a block taller than one page in normal flow (a section falls back to
+per-entry protection). It reports those blocks with the PDF bytes as
+`keepOverflow`, carried with retained saved and draft outputs like
+`targetPages`. Each PDF view (draft, saved, and both comparison panes) shows them
+in a status strip separate from the page-count warning; they are not readiness
+issues. **Reset group** restores `keep` from the frozen `defaultKeep`.
+
 Content & order owns profile inclusion and sequence. Layout owns positional contact
 row sizes, name and contact alignment, icons, separators, spacing, and optional
 `contactLocation`. Left and right alignment refer to the physical page edges.

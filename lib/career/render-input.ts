@@ -7,6 +7,7 @@ import {
   type EntryPlacement,
   hasEntryArrangements,
   lineAlignment,
+  sectionKeep,
 } from "@/lib/career/entry-layout";
 import { resolveEvidenceDetails } from "@/lib/career/evidence-details";
 import {
@@ -666,10 +667,13 @@ export function resolveResumeOutput(
         if (rows.length) entries.push({ rows });
       }
     }
+    // Automatic omits `keep`, so its input and fingerprint stay unchanged.
+    const keep = sectionKeep(resume.layout.entryLayouts, section.id);
     if (entries.length || !hasEntryArrangements(resume.layout.entryLayouts))
       sections.push({
         heading,
         ...(section.kind === "languages" ? { compact: true } : {}),
+        ...(keep && { keep }),
         entries,
       });
   }

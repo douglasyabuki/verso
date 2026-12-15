@@ -24,7 +24,13 @@ setupAccountTests();
 
 test.describe("public PDF releases", () => {
   /** Seed a committed account workspace whose only resume is ready for output. */
-  async function seedReadyWorkspace(userId: string) {
+  async function seedReadyWorkspace(
+    userId: string,
+    customize?: (
+      resume: ReturnType<typeof createResume>,
+      sectionId: string,
+    ) => void,
+  ) {
     const document = createCareerDocument();
     document.profile.fields[0].wording = { "en-US": "Ana Public" };
     const resume = createResume(document, "en-US");
@@ -50,6 +56,7 @@ test.describe("public PDF releases", () => {
         linkIds: [],
       },
     ];
+    customize?.(resume, section.id);
     document.resumes = [resume];
     await database.query(
       `INSERT INTO account_workspace ("userId", "workspaceId", revision, generation, document, "updatedAt")
@@ -360,5 +367,55 @@ test.describe("public PDF releases", () => {
     expect((await anonymous.get(latest)).status()).toBe(404);
     expect((await anonymous.get(`${latest}/1`)).status()).toBe(404);
     expect(await releaseCount(userId)).toBe(0);
+  });
+
+  test("publishes the saved bytes of a resume with page breaks set", async ({
+    page,
+    request: anonymous,
+  }) => {
+    test.setTimeout(240_000);
+    const { userId } = await signIn(page.context());
+    const resumeId = await seedReadyWorkspace(userId, (resume, sectionId) => {
+      resume.layout.entryLayouts = {
+        version: 1,
+        sections: [
+          {
+            sectionId,
+            rule: "standard",
+            defaults: "standard",
+            keep: "entries",
+          },
+        ],
+        entries: [],
+      };
+    });
+    await page.goto(`/app/resume-overview/${resumeId}`);
+    await expect(status(page, /^Saved to account · revision 1$/)).toBeVisible({
+      timeout: 15_000,
+    });
+    await compile(page);
+    const downloaded = page.waitForEvent("download", { timeout: 150_000 });
+    await chooseSavedPdfAction(page, "Download saved PDF");
+    const saved = await (await downloaded).createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of saved) chunks.push(chunk as Buffer);
+    const savedBytes = Buffer.concat(chunks);
+
+    await chooseSavedPdfAction(page, "Publish saved PDF");
+    const dialog = page.getByRole("dialog", { name: "Publish this PDF" });
+    await expect(dialog).toContainText("A new unlisted link is created", {
+      timeout: 150_000,
+    });
+    await dialog
+      .getByRole("button", { name: "Publish pinned version" })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "PDF published" }),
+    ).toBeVisible();
+    expect(await releaseCount(userId)).toBe(1);
+    const published = await anonymous.get(`${await latestUrl(userId)}/1`);
+    expect(published.status()).toBe(200);
+    // The server accepted the kept output's fingerprint and stores its bytes.
+    expect((await published.body()).equals(savedBytes)).toBe(true);
   });
 });

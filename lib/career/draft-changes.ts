@@ -19,6 +19,8 @@ import {
   CREDENTIAL_CAPTIONS_LABEL,
   DATE_FORMAT_LABEL,
   NAME_ALIGNMENT_LABEL,
+  PAGE_BREAK_LABELS,
+  PAGE_BREAKS_LABEL,
   PHONE_WHATSAPP_LABEL,
   SHOW_DATE_DAY_LABEL,
 } from "@/types-and-constants/layout";
@@ -51,6 +53,7 @@ const fieldNames: Record<string, string> = {
   contactRows: "Contacts per row",
   colors: "Field colors",
   defaultColors: "Default field colors",
+  defaultKeep: `Default ${PAGE_BREAKS_LABEL.toLowerCase()}`,
   entryColors: "Entry field colors",
   entryIds: "Entries",
   entryLayouts: "Entry arrangements",
@@ -65,6 +68,7 @@ const fieldNames: Record<string, string> = {
   headerAlignment: NAME_ALIGNMENT_LABEL,
   hiddenEntryIds: "Hidden entries",
   icon: "Icon",
+  keep: PAGE_BREAKS_LABEL,
   label: "Link label",
   languageItemsExplicit: "Explicit language details and links",
   linkIds: "Links",
@@ -388,6 +392,18 @@ export function draftChanges(
         before === true ? "Yes" : "No",
         after === true ? "Yes" : "No",
       );
+      return;
+    }
+    if (key === "keep" || key === "defaultKeep") {
+      // Absence is Automatic, so clearing the choice reads as a change.
+      const choice = (value: unknown) =>
+        value === "entries" || value === "section"
+          ? PAGE_BREAK_LABELS[value]
+          : value == null
+            ? PAGE_BREAK_LABELS.automatic
+            : valueText(value);
+      if (choice(before) !== choice(after))
+        add(label, "Changed", choice(before), choice(after));
       return;
     }
     const oldText = valueText(before);

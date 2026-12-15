@@ -264,9 +264,13 @@ async function run(request: PreviewRequest) {
     );
     const bytes = new Uint8Array(compiled.bytes);
     if (fresh())
-      send({ kind: "ready", result: { ...result, bytes } }, [
-        bytes.buffer as ArrayBuffer,
-      ]);
+      send(
+        {
+          kind: "ready",
+          result: { ...result, bytes, keepOverflow: compiled.keepOverflow },
+        },
+        [bytes.buffer as ArrayBuffer],
+      );
     else send({ kind: "obsolete", id });
   } catch (error) {
     if (!fresh()) send({ kind: "obsolete", id });

@@ -1,6 +1,6 @@
 /** Full renderer contract: typed resumes through the application template.
  *
- * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|fieldColors|oversized|numericFooters] [chromium|firefox|webkit] [language tag]
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|fieldColors|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
  *
  * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
  * VERSO_PROOF_PYTHON with PyMuPDF.
@@ -67,7 +67,7 @@ async function render(value, withLayout = true, layoutProbe = "") {
           globalThis.proofRenderer = new Renderer();
           await globalThis.proofRenderer.initialize();
         }
-        const { bytes, pageCount, layout, timings, source } =
+        const { bytes, pageCount, layout, timings, source, keepOverflow } =
           await globalThis.proofRenderer.render(
             { resume: request, passes: 2, diagnostics: keep },
             { packs: requiredPacks(request, JSON.stringify(request)) },
@@ -89,6 +89,8 @@ async function render(value, withLayout = true, layoutProbe = "") {
           bytes: btoa(binary),
           layout: keep ? layout : Array.from({ length: pageCount }),
           timings,
+          keepOverflow,
+          source,
         };
       } catch (error) {
         globalThis.proofRenderer?.close();
@@ -1350,6 +1352,490 @@ async function numericFooters() {
   );
 }
 
+/** Fictional entries with distinct titles, links, and wrapping bullets. */
+const keepWording = {
+  "en-US": {
+    headings: ["Experience", "Projects"],
+    title: (index) => `Role ${index}`,
+    subtitle: "Example Publishing Company",
+    bullet: (index, at) =>
+      `Bullet ${index}.${at} coordinated accessible publishing releases across several international editorial teams and reviewed their results.`,
+    link: (index) => `Role ${index} site`,
+  },
+  "pt-BR": {
+    headings: ["Experiência", "Projetos"],
+    title: (index) => `Cargo ${index}`,
+    subtitle: "Editora Exemplo Ltda.",
+    bullet: (index, at) =>
+      `Item ${index}.${at} coordenou lançamentos de publicações acessíveis com várias equipes editoriais internacionais e revisou os resultados obtidos.`,
+    link: (index) => `Página do cargo ${index}`,
+  },
+};
+
+/** A two-section resume whose entries are easy to find in the layout. */
+function keepResume(
+  language,
+  {
+    counts = [4, 4],
+    bullets = 4,
+    long = {},
+    keep = [],
+    rows = false,
+    settings = {},
+  } = {},
+) {
+  const words = keepWording[language];
+  const value = resume("en-US", { entries: 2, settings });
+  value.language = language;
+  if (language === "pt-BR") value.labels = { page: "Página", of: "de" };
+  let index = 0;
+  value.sections = words.headings.map((heading, section) => ({
+    heading,
+    ...(keep[section] && { keep: keep[section] }),
+    entries: Array.from({ length: counts[section] }, () => {
+      index++;
+      const achievements = Array.from(
+        { length: long[index] ?? bullets },
+        (_, at) => words.bullet(index, at + 1),
+      );
+      const links = [
+        { url: `https://example.com/role-${index}`, label: words.link(index) },
+      ];
+      if (!rows)
+        return {
+          title: words.title(index),
+          subtitle: words.subtitle,
+          details: [{ text: "2020–2024", keepTogether: true }],
+          achievements,
+          links,
+        };
+      return {
+        rows: [
+          {
+            type: "inline",
+            alignment: "paired",
+            start: {
+              separator: "dot",
+              fields: [
+                { text: words.title(index), style: "title" },
+                { text: words.subtitle, style: "subtitle" },
+              ],
+            },
+            end: {
+              separator: "dot",
+              fields: [
+                { text: "2020–2024", style: "secondary", keepTogether: true },
+              ],
+            },
+          },
+          { type: "details", items: achievements },
+          { type: "links", items: links },
+        ],
+      };
+    }),
+  }));
+  return value;
+}
+
+/** Body lines in print order with their page, without footers. */
+function bodyLines(layout, value) {
+  const footer = /^(Page|Página) \d+/;
+  return flat(layout).filter(
+    (line) =>
+      !(value.settings.pageNumbering === "shown" && footer.test(line.text)),
+  );
+}
+
+/** The lines of each entry, keyed by entry number, from its title line until
+ * the next title or heading. */
+function entryGroups(lines, value) {
+  const headings = new Set(value.sections.map(({ heading }) => heading));
+  const groups = new Map();
+  let current;
+  for (const line of lines) {
+    // Custom rows print the title and subtitle on one line.
+    const title = /^(?:Role|Cargo) (\d+)(?: ·|$)/.exec(line.text.trim());
+    if (title) {
+      current = Number(title[1]);
+      groups.set(current, []);
+    } else if (headings.has(line.text.trim())) current = undefined;
+    if (current !== undefined) groups.get(current).push(line);
+  }
+  return groups;
+}
+
+const position = ({ page, y, text }) => `${page}:${y.toFixed(3)}:${text}`;
+const placement = ({ page, text }) => `${page}:${text}`;
+const split = (group) => new Set(group.map(({ page }) => page)).size > 1;
+
+/** Shared problems for a protected layout compared with its Automatic twin. */
+function keepProblems(value, kept, automatic) {
+  const problems = layoutProblems(value, kept);
+  for (const [index, page] of kept.entries())
+    if (!page.lines.length) problems.push(`blank page ${index + 1}`);
+  const keptLines = bodyLines(kept, value);
+  const autoLines = bodyLines(automatic, value);
+  // Everything before the first difference must print exactly as Automatic.
+  const first = keptLines.findIndex(
+    (line, at) => !autoLines[at] || position(line) !== position(autoLines[at]),
+  );
+  return { problems, keptLines, autoLines, first };
+}
+
+/** Outline destination pages and link annotations from the shipped reader. */
+async function readerPages(bytes) {
+  return readers.shipped.evaluate(
+    async (data) => {
+      // The reader module sets the worker for its PDF.js build.
+      await import("/multiscript-browser.mjs");
+      const { getDocument } = await import(
+        `/${globalThis.proofReader}/pdf.mjs`
+      );
+      const task = getDocument({
+        data: new Uint8Array(data),
+        isEvalSupported: false,
+      });
+      try {
+        const pdf = await task.promise;
+        const outline = await Promise.all(
+          ((await pdf.getOutline()) ?? []).map(async ({ title, dest }) => ({
+            title,
+            page: await pdf.getPageIndex(
+              (Array.isArray(dest) ? dest : await pdf.getDestination(dest))[0],
+            ),
+          })),
+        );
+        const links = [];
+        for (let page = 1; page <= pdf.numPages; page++)
+          for (const { url } of await (
+            await pdf.getPage(page)
+          ).getAnnotations())
+            if (url) links.push({ url, page: page - 1 });
+        return { outline, links };
+      } catch (error) {
+        return { error: String(error) };
+      } finally {
+        await task.destroy();
+      }
+    },
+    [...bytes],
+  );
+}
+
+/** Keep together: exact fit, moves, oversized blocks, sections, and readers. */
+async function pagination() {
+  const both = async (name, value) => {
+    const automatic = await render({
+      ...value,
+      sections: value.sections.map((section) => ({
+        ...section,
+        keep: undefined,
+      })),
+    });
+    const kept = await render(value);
+    await writeFile(`${output}/${name}-automatic.pdf`, automatic.bytes);
+    await writeFile(`${output}/${name}.pdf`, kept.bytes);
+    return { automatic, kept };
+  };
+
+  // Automatic output is unchanged: the same source never names a keep macro.
+  const { source: plainSource } = await render(
+    keepResume("en-US", { counts: [2, 1] }),
+    false,
+  );
+  report(
+    "keep: Automatic source has no keep commands",
+    !plainSource.includes("VersoKeep"),
+  );
+
+  // A block that fits stays exactly where normal flow puts it.
+  {
+    const value = keepResume("en-US", {
+      counts: [2, 1],
+      keep: ["entries", "section"],
+    });
+    const { automatic, kept } = await both("keep-no-move", value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    if (
+      keptLines.map(position).join("\n") !== autoLines.map(position).join("\n")
+    )
+      problems.push("positions differ from Automatic");
+    report(
+      "keep: blocks that fit print as Automatic",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // Entries that straddle a page move whole; earlier lines do not move.
+  for (const [language, rows] of [
+    ["en-US", false],
+    ["pt-BR", false],
+    ["en-US", true],
+  ]) {
+    const name = `keep-move-${language}${rows ? "-rows" : ""}`;
+    const value = keepResume(language, {
+      counts: [5, 5],
+      rows,
+      keep: ["entries", "entries"],
+    });
+    const { automatic, kept } = await both(name, value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const autoGroups = entryGroups(autoLines, value);
+    const keptGroups = entryGroups(keptLines, value);
+    const straddled = [...autoGroups].filter(([, group]) => split(group));
+    if (!straddled.length)
+      problems.push("no entry straddles a page in Automatic");
+    for (const [index, group] of keptGroups)
+      if (split(group)) problems.push(`entry ${index} still splits`);
+    const [moved] = straddled[0] ?? [];
+    const title = keptGroups.get(moved)?.[0];
+    const pageTop = autoLines.find((line) => line.page === title?.page);
+    if (!title || keptLines.find((line) => line.page === title.page) !== title)
+      problems.push(`entry ${moved} does not start its page`);
+    else if (Math.abs(title.y - pageTop.y) > 0.01)
+      problems.push(`entry ${moved} title baseline ${title.y} != ${pageTop.y}`);
+    // Earlier lines stay on their pages. Spacing may differ by the glue TeX
+    // shrinks on an overfull Automatic page; a kept block never shrinks.
+    const autoTitle = autoGroups.get(moved)?.[0];
+    for (const [at, line] of autoLines
+      .slice(0, autoLines.indexOf(autoTitle))
+      .entries())
+      if (placement(line) !== placement(keptLines[at]))
+        problems.push(`line ${at} before entry ${moved} moved: ${line.text}`);
+    if (kept.keepOverflow.length) problems.push("unexpected overflow");
+    // Links and bookmarks follow the moved block.
+    const { outline, links, error } = await readerPages(kept.bytes);
+    if (error) problems.push(error);
+    const link = links?.find(
+      ({ url }) => url === `https://example.com/role-${moved}`,
+    );
+    if (link?.page !== title?.page) problems.push(`link on page ${link?.page}`);
+    for (const { heading } of value.sections) {
+      const line = keptLines.find(({ text }) => text.trim() === heading);
+      const mark = outline?.find(({ title: label }) => label === heading);
+      if (!line || mark?.page !== line.page)
+        problems.push(`bookmark ${heading} on page ${mark?.page}`);
+    }
+    report(
+      `${name}: straddling entries move whole`,
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // Exact fit: at the threshold where a kept entry still fits, its last line
+  // sits on the bottom of the text area; a hair more margin moves it whole.
+  {
+    const base = keepResume("en-US", {
+      counts: [5, 5],
+      keep: ["entries", "entries"],
+    });
+    const target = 2;
+    const at = async (margin) => {
+      const value = structuredClone(base);
+      value.settings.marginBottom = margin;
+      const { layout } = await render(value);
+      return entryGroups(bodyLines(layout, value), value).get(target);
+    };
+    let low = 5;
+    let high = 150;
+    for (let step = 0; step < 16; step++) {
+      const middle = (low + high) / 2;
+      if ((await at(middle))[0].page === 0) low = middle;
+      else high = middle;
+    }
+    const problems = [];
+    const fits = await at(low);
+    const moves = await at(high);
+    const tolerance = (high - low) * mm + 0.01;
+    if (split(fits) || fits[0].page !== 0) problems.push("does not fit");
+    else if (Math.abs(fits.at(-1).y - low * mm) > tolerance)
+      problems.push(
+        `last baseline ${fits.at(-1).y} is not on the bottom margin ${low * mm}`,
+      );
+    if (split(moves) || moves[0].page !== 1) problems.push("does not move");
+    results["keep exact fit"] = { low, high };
+    report(
+      `keep: an entry that fits exactly stays (within ${tolerance.toFixed(3)} pt)`,
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // A heading near the bottom moves with the first entry.
+  {
+    const base = keepResume("en-US", {
+      counts: [3, 3],
+      keep: [undefined, "entries"],
+    });
+    const headingPage = (layout, value) =>
+      bodyLines(layout, value).find(({ text }) => text.trim() === "Projects")
+        .page;
+    let low = 5;
+    let high = 150;
+    const automaticAt = async (margin) => {
+      const value = structuredClone(base);
+      value.settings.marginBottom = margin;
+      delete value.sections[1].keep;
+      return { value, ...(await render(value)) };
+    };
+    for (let step = 0; step < 16; step++) {
+      const middle = (low + high) / 2;
+      const { value, layout } = await automaticAt(middle);
+      if (headingPage(layout, value) === 0) low = middle;
+      else high = middle;
+    }
+    const value = structuredClone(base);
+    value.settings.marginBottom = low;
+    const automatic = await automaticAt(low);
+    const kept = await render(value);
+    const problems = layoutProblems(value, kept.layout);
+    const autoLines = bodyLines(automatic.layout, value);
+    const keptLines = bodyLines(kept.layout, value);
+    const autoFirst = entryGroups(autoLines, value).get(4);
+    if (headingPage(automatic.layout, value) !== 0 || !split(autoFirst))
+      problems.push("Automatic does not leave the heading at the bottom");
+    const heading = keptLines.find(({ text }) => text.trim() === "Projects");
+    if (
+      heading.page !== 1 ||
+      keptLines.find(({ page }) => page === 1) !== heading
+    )
+      problems.push("heading stays behind");
+    if (split(entryGroups(keptLines, value).get(4)))
+      problems.push("first entry splits");
+    report(
+      "keep: a heading near the bottom moves with its first entry",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // An entry taller than a page breaks as Automatic and is named.
+  {
+    const value = keepResume("en-US", {
+      counts: [3, 2],
+      long: { 2: 40 },
+      keep: ["entries", "entries"],
+    });
+    const { automatic, kept } = await both("keep-oversized-entry", value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const autoGroup = entryGroups(autoLines, value).get(2);
+    const keptGroup = entryGroups(keptLines, value).get(2);
+    if (!split(keptGroup)) problems.push("oversized entry does not break");
+    if (keptGroup.map(placement).join() !== autoGroup.map(placement).join())
+      problems.push("oversized entry breaks unlike Automatic");
+    for (const [index, group] of entryGroups(keptLines, value))
+      if (index !== 2 && split(group)) problems.push(`entry ${index} splits`);
+    const expected = [{ section: "Experience", position: 2, entry: "Role 2" }];
+    if (JSON.stringify(kept.keepOverflow) !== JSON.stringify(expected))
+      problems.push(`overflow ${JSON.stringify(kept.keepOverflow)}`);
+    report(
+      "keep: an oversized entry breaks and is named",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // Keep section together: a section moves whole, or breaks between entries
+  // when it is taller than a page.
+  {
+    const value = keepResume("en-US", {
+      counts: [4, 3],
+      keep: [undefined, "section"],
+    });
+    const { automatic, kept } = await both("keep-section", value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const section = (lines) => {
+      const start = lines.findIndex(({ text }) => text.trim() === "Projects");
+      return lines.slice(start);
+    };
+    if (!split(section(autoLines))) problems.push("section fits in Automatic");
+    if (split(section(keptLines))) problems.push("kept section splits");
+    const [heading] = section(keptLines);
+    if (
+      heading.page !== section(autoLines)[0].page + 1 ||
+      keptLines.find(({ page }) => page === heading.page) !== heading
+    )
+      problems.push("section does not start the next page");
+    report(
+      "keep: a section that fits a page moves whole",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+  {
+    const value = keepResume("en-US", {
+      counts: [1, 9],
+      keep: [undefined, "section"],
+    });
+    const { automatic, kept } = await both("keep-section-oversized", value);
+    const { problems, keptLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const groups = entryGroups(keptLines, value);
+    for (const [index, group] of groups)
+      if (split(group)) problems.push(`entry ${index} splits`);
+    const start = keptLines.findIndex(({ text }) => text.trim() === "Projects");
+    if (new Set(keptLines.slice(start).map(({ page }) => page)).size < 2)
+      problems.push("section did not need to break");
+    if (keptLines[start].page !== groups.get(2)[0].page)
+      problems.push("heading is apart from its first entry");
+    if (
+      JSON.stringify(kept.keepOverflow) !==
+      JSON.stringify([{ section: "Projects" }])
+    )
+      problems.push(`overflow ${JSON.stringify(kept.keepOverflow)}`);
+    report(
+      "keep: an oversized section breaks only between entries and is named",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // Page numbers count the pages the moved blocks produce.
+  {
+    const value = keepResume("en-US", {
+      counts: [6, 6],
+      keep: ["entries", "section"],
+      settings: { pageNumbering: "shown", pageNumberFormat: "page-x-of-y" },
+    });
+    const { kept } = await both("keep-page-numbers", value);
+    const problems = layoutProblems(value, kept.layout);
+    for (const [index, page] of kept.layout.entries())
+      if (
+        !page.lines.some(
+          ({ text }) =>
+            text.trim() === `Page ${index + 1} of ${kept.layout.length}`,
+        )
+      )
+        problems.push(`page ${index + 1} footer`);
+    report(
+      "keep: Page X of Y counts the moved pages",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+}
+
 try {
   const parts = {
     contents,
@@ -1359,6 +1845,7 @@ try {
     fieldColors,
     oversized,
     numericFooters,
+    pagination,
   };
   for (const [name, run] of Object.entries(parts))
     if (part === "all" || part === name) await run();

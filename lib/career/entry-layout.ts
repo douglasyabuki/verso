@@ -29,6 +29,9 @@ export const entryRuleSchema = z.union([
   z.literal("standard"),
   z.array(z.discriminatedUnion("type", [lineSchema, blockSchema])).max(60),
 ]);
+/** Page-break protection for a section; an absent value is Automatic. */
+export const ENTRY_KEEP_MODES = ["entries", "section"] as const;
+export const entryKeepSchema = z.enum(ENTRY_KEEP_MODES);
 /** Dark text presets a field may use; an absent key inherits its style color. */
 export const FIELD_COLOR_TOKENS = [
   "black",
@@ -57,6 +60,7 @@ export const reusableEntryRulesSchema = z
           label: z.string().max(500),
           rule: entryRuleSchema,
           colors: fieldColorsSchema.optional(),
+          keep: entryKeepSchema.optional(),
         }),
       )
       .max(100),
@@ -90,6 +94,8 @@ export const entryLayoutsSchema = z.strictObject({
         defaults: entryRuleSchema,
         colors: fieldColorsSchema.optional(),
         defaultColors: fieldColorsSchema.optional(),
+        keep: entryKeepSchema.optional(),
+        defaultKeep: entryKeepSchema.optional(),
       }),
     )
     .max(100),
@@ -130,6 +136,7 @@ export type EntrySide = "start" | "end";
 export type EntryLayouts = z.infer<typeof entryLayoutsSchema>;
 export type FieldColor = z.infer<typeof fieldColorSchema>;
 export type FieldColors = z.infer<typeof fieldColorsSchema>;
+export type EntryKeep = z.infer<typeof entryKeepSchema>;
 /** Where a field color is stored: every entry of a section, or one entry. */
 export type FieldColorScope = { sectionId: string; entryId?: string };
 /** Where a moved field goes: a position on a line, a new line, or off every line. */
@@ -410,9 +417,76 @@ export function effectiveFieldColor(
   if (shared) return { value: shared, source: "section" };
 }
 
+/** Report whether a section item stores nothing beyond Standard and Automatic.
+ * @param item Section item of the resume-local extension.
+ * @returns {boolean} True when its rule and defaults are Standard and it holds no colors, default colors, page-break setting, or default page-break setting; otherwise false.
+ * @example emptySectionItem({ sectionId: "work", rule: "standard", defaults: "standard" }) // true
+ */
+export function emptySectionItem(item: EntryLayouts["sections"][number]) {
+  return (
+    item.rule === "standard" &&
+    item.defaults === "standard" &&
+    !item.colors &&
+    !item.defaultColors &&
+    !item.keep &&
+    !item.defaultKeep
+  );
+}
+
+/** Read a section's page-break protection.
+ * @param layouts Resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @param baseline Read the frozen default instead of the current value.
+ * @returns {EntryKeep | undefined} `entries` or `section`, or undefined for Automatic.
+ * @example sectionKeep(resume.layout.entryLayouts, "work") // "entries"
+ */
+export function sectionKeep(
+  layouts: EntryLayouts | undefined,
+  sectionId: string,
+  baseline = false,
+): EntryKeep | undefined {
+  const item = layouts?.sections.find((value) => value.sectionId === sectionId);
+  return baseline ? item?.defaultKeep : item?.keep;
+}
+
+/** Set a section's page-break protection, pruning a section item that becomes empty.
+ * @param layouts Current resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @param keep `entries`, `section`, or undefined for Automatic.
+ * @returns {EntryLayouts | undefined} An independent next extension, or undefined when nothing remains to store.
+ * @example setSectionKeep(undefined, "work", "entries")?.sections[0].keep // "entries"
+ */
+export function setSectionKeep(
+  layouts: EntryLayouts | undefined,
+  sectionId: string,
+  keep: EntryKeep | undefined,
+): EntryLayouts | undefined {
+  const next: EntryLayouts = layouts
+    ? structuredClone(layouts)
+    : { version: 1, sections: [], entries: [] };
+  const index = next.sections.findIndex((item) => item.sectionId === sectionId);
+  const changed = {
+    ...(next.sections[index] ?? {
+      sectionId,
+      rule: "standard" as const,
+      defaults: "standard" as const,
+    }),
+  };
+  if (keep) changed.keep = keep;
+  else delete changed.keep;
+  const empty = emptySectionItem(changed);
+  if (index >= 0) {
+    if (empty) next.sections.splice(index, 1);
+    else next.sections[index] = changed;
+  } else if (!empty) next.sections.push(changed);
+  return next.sections.length || next.entries.length || next.entryColors
+    ? next
+    : undefined;
+}
+
 /** Set or clear one field color, pruning records that become empty.
- * A section item is removed only when its rule and defaults are both Standard
- * and it holds no colors or frozen default colors.
+ * A section item is removed only when it stores nothing beyond Standard and
+ * Automatic (see emptySectionItem).
  * @param layouts Current resume-local extension, if stored.
  * @param scope Section, or one entry of it.
  * @param fieldKey Semantic field key.
@@ -466,11 +540,7 @@ export function setFieldColor(
     const changed = { ...item };
     if (colors) changed.colors = colors;
     else delete changed.colors;
-    const empty =
-      changed.rule === "standard" &&
-      changed.defaults === "standard" &&
-      !changed.colors &&
-      !changed.defaultColors;
+    const empty = emptySectionItem(changed);
     if (index >= 0) {
       if (empty) next.sections.splice(index, 1);
       else next.sections[index] = changed;

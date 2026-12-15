@@ -1,5 +1,6 @@
 ﻿import type { PreviewResumeScope } from "@/lib/career/model";
 import type { ResumeOutputIssue } from "@/types-and-constants/career";
+import type { KeepOverflow } from "@/types-and-constants/renderer";
 
 export type PreviewRequest = {
   id: number;
@@ -26,6 +27,9 @@ export type PreviewWorkerResult = {
   targetPages: number;
   template: string;
   bytes?: Uint8Array;
+  /** Kept blocks that broke because they are taller than a page; sent with
+   * `bytes` (a reused result keeps the reused PDF's list). */
+  keepOverflow?: KeepOverflow[];
   reuse?: "saved" | "draft";
 };
 

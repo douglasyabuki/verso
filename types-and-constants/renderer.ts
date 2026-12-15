@@ -87,6 +87,9 @@ export type RendererResume = {
     heading: string;
     /** Spoken languages use the compact entry gap. */
     compact?: boolean;
+    /** Keep each entry, or the whole section, on one page when it fits; omitted
+     * for Automatic, where pages break wherever the text reaches the margin. */
+    keep?: "entries" | "section";
     entries: RendererEntry[];
   }[];
   contacts: RendererContact[];
@@ -94,4 +97,13 @@ export type RendererResume = {
   headingsCased: true;
   /** Page labels are numeric; `of` separates the page from the total. */
   labels: { page: string; of: string };
+};
+
+/** A kept block taller than one page, which the renderer let break. Names the
+ * printed section heading and, for an entry, its 1-based position and printed
+ * label (title, lead, or first row field) when it has one. */
+export type KeepOverflow = {
+  section: string;
+  position?: number;
+  entry?: string;
 };

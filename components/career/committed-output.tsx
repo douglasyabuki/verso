@@ -259,6 +259,7 @@ export const CommittedOutputView = memo(function CommittedOutputView({
                 ])}
                 preservePosition={output.trigger !== "manual"}
                 pageWarningThreshold={output.targetPages}
+                keepOverflow={output.keepOverflow}
                 document={{
                   key: output.key,
                   url: output.url,

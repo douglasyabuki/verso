@@ -5,7 +5,7 @@ import {
   createCareerDocument,
   createEntry,
 } from "@/lib/career/model";
-import { outputFingerprint } from "@/lib/career/output";
+import { keepOverflowMessage, outputFingerprint } from "@/lib/career/output";
 import { resolveResumeOutput } from "@/lib/career/render-input";
 import { coloredField as colored } from "@/lib/output/field-color";
 import { renderedInput, renderedText } from "@/tests/support/output";
@@ -426,4 +426,33 @@ it("binds the digest to selected font bytes and keeps output normalization revis
   expect(renderedInput(document, "resume").summary?.text).toEqual([
     { text: "Café", emphasis: true, href: "" },
   ]);
+});
+
+it("names oversized kept blocks by printed label, position or section, at most three", () => {
+  expect(keepOverflowMessage(undefined)).toBe("");
+  expect(keepOverflowMessage([])).toBe("");
+  expect(
+    keepOverflowMessage([
+      { section: "Experience", position: 2, entry: "Senior Engineer" },
+    ]),
+  ).toBe(
+    "\u201cSenior Engineer\u201d in Experience is taller than one page, so it continues on the next page.",
+  );
+  expect(keepOverflowMessage([{ section: "Projects", position: 3 }])).toBe(
+    "Entry 3 in Projects is taller than one page, so it continues on the next page.",
+  );
+  expect(keepOverflowMessage([{ section: "Projects" }])).toBe(
+    "Projects is taller than one page, so it breaks between entries.",
+  );
+  expect(
+    keepOverflowMessage([
+      { section: "Experience", position: 1, entry: "Lead" },
+      { section: "Projects" },
+      { section: "Education", position: 2 },
+      { section: "Languages" },
+      { section: "Awards" },
+    ]),
+  ).toBe(
+    "These are taller than one page, so they break across pages: \u201cLead\u201d in Experience, Projects, Entry 2 in Education, and 2 more.",
+  );
 });

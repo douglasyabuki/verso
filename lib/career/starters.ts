@@ -40,20 +40,22 @@ export function captureStarter(
         resume.layout.entryLayouts,
         section.id,
       );
-      const colors = resume.layout.entryLayouts?.sections.find(
-        (item) => item.sectionId === section.id,
-      )?.colors;
+      const { colors, keep } =
+        resume.layout.entryLayouts?.sections.find(
+          (item) => item.sectionId === section.id,
+        ) ?? {};
       return {
         id: crypto.randomUUID(),
         kind: section.kind,
         icon: section.icon,
         label: section.name || section.kind,
         hidden: selection.hidden ?? false,
-        ...((entryRule !== "standard" || colors) && {
+        ...((entryRule !== "standard" || colors || keep) && {
           entryRule: {
             version: 1,
             rule: structuredClone(entryRule),
             ...(colors && { colors: { ...colors } }),
+            ...(keep && { keep }),
           },
         }),
         visibleFields: selection.fieldDefaults
@@ -144,7 +146,8 @@ export function prepareStarterResume(
   const allSections = [...document.sections, ...sections];
   resume.layout = layoutFromPreset(starter.layout, allSections);
   const rules = starter.sections.flatMap(({ entryRule }, index) =>
-    entryRule && (entryRule.rule !== "standard" || entryRule.colors)
+    entryRule &&
+    (entryRule.rule !== "standard" || entryRule.colors || entryRule.keep)
       ? [
           {
             sectionId: resume.selection[index].sectionId,
@@ -153,6 +156,10 @@ export function prepareStarterResume(
             ...(entryRule.colors && {
               colors: { ...entryRule.colors },
               defaultColors: { ...entryRule.colors },
+            }),
+            ...(entryRule.keep && {
+              keep: entryRule.keep,
+              defaultKeep: entryRule.keep,
             }),
           },
         ]

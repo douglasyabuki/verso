@@ -87,6 +87,19 @@ resumes, customize each resume, and generate PDFs in the browser.
   Presets, starters, and blank-resume defaults carry section arrangements and
   field colors. Loading binds each one to the section with the same name, or to
   the only section of its kind, and names any that no section receives.
+- **Page breaks** in a resume's **Layout › Entries** sets how each section may
+  split across PDF pages. **Automatic** (the default) breaks wherever the text
+  reaches the bottom margin. **Keep each entry together** moves an entry that
+  would be split to the next page, and the first entry takes the section heading
+  with it. **Keep section together** moves the whole section to the next page
+  when it would be split. Moved content leaves space at the bottom of the
+  previous page and can add pages. Anything taller than one page still breaks
+  (a too-tall section breaks only between entries), and the PDF preview, saved
+  PDF, and PDF comparison name it above the pages; the warning does not block
+  Save, download, or publishing. The setting applies to the whole section, also
+  while an entry is arranged separately. **Reset group**, presets, starters,
+  and blank-resume defaults carry it like section arrangements; a section a
+  loaded preset does not cover returns to Automatic.
 - Career details supports optional localized **Field of study** (Education) and
   **Technologies** (Projects). Choose the fields to print in **Content & order**
   and customize their text in **Wording**. **Layout › Entries › Label credential

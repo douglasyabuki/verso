@@ -11,6 +11,13 @@ export const SHOW_DATE_DAY_LABEL = "Show day when available";
 export const NAME_ALIGNMENT_LABEL = "Name alignment";
 export const CONTACT_ALIGNMENT_LABEL = "Contact alignment";
 export const CONTACT_ITEM_GAP_LABEL = "Between contact items (pt)";
+export const PAGE_BREAKS_LABEL = "Page breaks";
+/** Page-break choices for a section in Layout › Entries; Automatic is stored as absence. */
+export const PAGE_BREAK_LABELS = {
+  automatic: "Automatic",
+  entries: "Keep each entry together",
+  section: "Keep section together",
+} as const;
 
 export const DATE_FORMATS = ["year-first", "day-first", "month-first"] as const;
 export const dateAppearanceDefaults = {

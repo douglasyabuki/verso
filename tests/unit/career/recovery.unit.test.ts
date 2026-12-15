@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { draftChanges } from "@/lib/career/draft-changes";
+import { type EntryLayouts, sectionKeep } from "@/lib/career/entry-layout";
 import {
   createCareerDocument,
   createEntry,
@@ -270,5 +271,103 @@ describe("recovery ordering", () => {
       recoveryForScope([old, recent, other], "profile", "recent")?.draftId,
     ).toBe("old");
     expect(recoveryForScope([other], "profile")).toBeNull();
+  });
+});
+
+describe("page breaks in backups and recovery", () => {
+  const layout = (
+    sectionId: string,
+    keep?: "entries" | "section",
+  ): EntryLayouts => ({
+    version: 1,
+    sections: [
+      {
+        sectionId,
+        rule: "standard",
+        defaults: "standard",
+        colors: { title: "black" },
+        ...(keep && { keep }),
+      },
+    ],
+    entries: [],
+  });
+
+  it("loads a backup without page breaks as Automatic, unchanged, and round-trips a kept section", () => {
+    const document = createCareerDocument();
+    const section = document.sections[0];
+    const resume = createResume(document, "en-US");
+    resume.layout.entryLayouts = layout(section.id);
+    document.resumes = [resume];
+    const envelope = {
+      format: "verso.workspace",
+      template: document.template,
+      schemaVersion: 2,
+      workspaceId: "workspace",
+      exportedAt: new Date(now).toISOString(),
+      document,
+    };
+    const load = () => {
+      const loaded = parsePortable(JSON.stringify(envelope), "workspace");
+      if (!("document" in loaded)) throw new Error("Expected a workspace.");
+      return loaded;
+    };
+    expect(load()).toEqual(envelope);
+    const kept = load().document.resumes[0].layout.entryLayouts;
+    expect(sectionKeep(kept, section.id)).toBeUndefined();
+    expect(kept?.sections[0]).not.toHaveProperty("keep");
+
+    resume.layout.entryLayouts = layout(section.id, "section");
+    expect(
+      sectionKeep(load().document.resumes[0].layout.entryLayouts, section.id),
+    ).toBe("section");
+  });
+
+  it("recovers a page-break draft and lists Automatic as the cleared value", () => {
+    const document = createCareerDocument();
+    const section = document.sections[0];
+    const resume = createResume(document, "en-US");
+    const saved = {
+      ...draft("page-breaks", `resume-layout/${resume.id}`),
+      baseline: { ...resume.layout, entryLayouts: layout(section.id) },
+      values: {
+        ...resume.layout,
+        entryLayouts: layout(section.id, "entries"),
+      },
+    };
+    const recovery = parsePortable(
+      JSON.stringify({
+        format: "verso.recovery",
+        schemaVersion: 1,
+        template: document.template,
+        exportedAt: new Date(now).toISOString(),
+        sourceWorkspaceId: saved.workspaceId,
+        drafts: [saved],
+      }),
+      "recovery",
+    );
+    expect(recovery).toMatchObject({ drafts: [saved] });
+    expect(draftChanges(saved, { language: "en-US" })).toEqual([
+      expect.objectContaining({
+        label: expect.stringMatching(/· Page breaks$/),
+        kind: "Changed",
+        before: "Automatic",
+        after: "Keep each entry together",
+      }),
+    ]);
+    expect(
+      draftChanges(
+        { ...saved, baseline: saved.values, values: saved.baseline },
+        { language: "en-US" },
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        before: "Keep each entry together",
+        after: "Automatic",
+      }),
+    ]);
+    expect(
+      previewResumeScope(document, resume, "resume-layout", saved.values).layout
+        ?.entryLayouts?.sections[0].keep,
+    ).toBe("entries");
   });
 });

@@ -53,6 +53,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   canonicalFieldColors,
+  emptySectionItem,
   entryLayoutsSchema,
 } from "@/lib/career/entry-layout";
 import {
@@ -357,19 +358,20 @@ export function LayoutFields({
   const entryLayouts = entryLayoutsSchema
     .optional()
     .safeParse(data.entryLayouts).data;
-  /** Restore frozen Entries options and section rules and clear entry overrides. */
+  /** Restore frozen Entries options, section rules, colors, and page breaks,
+   * and clear entry overrides. */
   const resetEntries = () => {
     const sections = (entryLayouts?.sections ?? []).flatMap(
-      ({ colors: _colors, ...item }) => {
+      ({ colors: _colors, keep: _keep, ...item }) => {
         void _colors;
+        void _keep;
         const restored = {
           ...item,
           rule: structuredClone(item.defaults),
           ...(item.defaultColors && { colors: { ...item.defaultColors } }),
+          ...(item.defaultKeep && { keep: item.defaultKeep }),
         };
-        return restored.defaults !== "standard" || restored.defaultColors
-          ? [restored]
-          : [];
+        return emptySectionItem(restored) ? [] : [restored];
       },
     );
     changeLayout({
@@ -389,7 +391,8 @@ export function LayoutFields({
     (entryLayouts?.sections ?? []).every(
       (item) =>
         JSON.stringify(item.rule) === JSON.stringify(item.defaults) &&
-        sortedColors(item.colors) === sortedColors(item.defaultColors),
+        sortedColors(item.colors) === sortedColors(item.defaultColors) &&
+        item.keep === item.defaultKeep,
     ) &&
     entryOptions.every(
       (key) => comparisonValue(data, key) === comparisonValue(baseline, key),
@@ -874,8 +877,8 @@ export function LayoutFields({
                 ) : (
                   <p className="mt-4 text-xs text-muted-foreground">
                     {reusableRules?.rules.length
-                      ? `Includes entry arrangements for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change arrangements in a resume’s Layout.`
-                      : "Arrange entries in a resume’s Layout. Save as preset captures its section arrangements."}
+                      ? `Includes entry arrangements and page breaks for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change them in a resume’s Layout.`
+                      : "Arrange entries and set page breaks in a resume’s Layout. Save as preset captures each section’s arrangement and page breaks."}
                   </p>
                 ))}
             </DisclosureGuide>

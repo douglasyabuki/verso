@@ -3,6 +3,7 @@ import { z } from "zod";
 import { careerDateIssue } from "@/lib/career/date";
 import {
   checkEntryLayouts,
+  entryKeepSchema,
   entryLayoutsSchema,
   entryRuleError,
   entryRuleSchema,
@@ -71,6 +72,7 @@ const starterEntryRuleSchema = z.strictObject({
   version: z.literal(1),
   rule: entryRuleSchema,
   colors: fieldColorsSchema.optional(),
+  keep: entryKeepSchema.optional(),
 });
 const date = z
   .string()

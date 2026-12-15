@@ -190,6 +190,7 @@ node tools/compiler-proof/multiscript/fixture-gate.mjs verso chromium     # or f
 node tools/compiler-proof/multiscript/contract.mjs all chromium
 node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
 node tools/compiler-proof/multiscript/contract.mjs fieldColors chromium
+node tools/compiler-proof/multiscript/contract.mjs pagination chromium
 node tools/compiler-proof/multiscript/contract.mjs contents firefox   # or webkit
 node tools/compiler-proof/multiscript/repertoire.mjs
 node tools/compiler-proof/multiscript/adjacency.mjs all            # shipped reader
@@ -240,6 +241,27 @@ whose colored end field contains spaces stays paired, and lowercase hex is
 rejected. Entry-row measures omit the color command: `\color` ends with
 `\ignorespaces`, which would drop a measured space segment and narrow the
 allocation.
+
+Sections with `keep` load the keep macros only when some section is kept, so
+Automatic source is byte-identical. `\VersoKeep{<id>}{...}` sets a block once in a
+`\vbox` at the text width, after the copied `\lastskip` and `\prevdepth`. A block
+that fits the current page goes in as one box, so list (−51) and `\subsection`
+(−300) penalties inside it cannot split it. Otherwise it is `\vsplit` to the
+page top (`\splittopskip` is `\topskip`); a remainder no taller than `\vsize`
+follows a forced break (skipped on an empty page, so no blank page). A taller
+block restores titlesec state, writes `verso-keep-overflow:<id>` with
+`\typeout`, and is set again in normal flow. `\VersoKeepSection` falls back to
+its inner `\VersoKeepPart` entry blocks. `client.mjs` maps overflow ids to the
+printed heading and the entry's position and label as `keepOverflow`. Kept boxes
+use natural glue, while Automatic pages may shrink list glue, so a kept layout
+can differ by fractions of a point even when no block moves; "fits" means fits
+at natural spacing.
+
+The `pagination` contract compares kept and Automatic renders in en-US, pt-BR,
+and custom rows: no-move pages, moved entries starting at the page top with links
+and bookmarks on their pages, exact fit on the bottom margin, a heading near the
+bottom, an oversized entry and section (breaking as Automatic or between
+entries, with the overflow report), a section that moves, and Page X of Y.
 
 - **Build.** `npm run renderer:build` (part of `build` and `vercel-build`) runs
   `multiscript/packs.mjs publish`: it assembles the renderer assets from the prepared

@@ -1364,3 +1364,330 @@ for (const language of ["pt-BR"]) {
     ).toBe(true);
   });
 }
+
+test("keeps each Experience entry on one page in draft, saved and compared PDFs, and names an oversized entry", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document } = fixture();
+  const section = document.sections[0];
+  // Varied entry heights make some entry straddle a page under Automatic;
+  // the last entry alone is taller than a page.
+  const counts = [5, 7, 4, 8, 6, 7, 5, 70];
+  section.entries = counts.map((count, index) => {
+    const role = index + 1;
+    const entry = createEntry("experience");
+    entry.fields[0].wording["en-US"] = `Role ${role}`;
+    entry.achievements = Array.from({ length: count }, (_, item) => ({
+      id: `r${role}-${item}`,
+      archived: false,
+      wording: {
+        "en-US": `R${role}A${item} coordinated accessible delivery across product, design and support teams for every release.`,
+      },
+    }));
+    entry.links = [
+      {
+        id: `r${role}-site`,
+        url: `https://example.com/role-${role}`,
+        label: { "en-US": `Role ${role} site` },
+        archived: false,
+      },
+    ];
+    return entry;
+  });
+  const resume = createResume(document, "en-US");
+  resume.name = "Kept entries";
+  resume.selection = [
+    {
+      sectionId: section.id,
+      entryIds: section.entries.map(({ id }) => id),
+      fieldIds: section.entries.map(({ fields }) => fields[0].id),
+      achievementIds: section.entries.flatMap(({ achievements }) =>
+        achievements.map(({ id }) => id),
+      ),
+      linkIds: section.entries.flatMap(({ links }) =>
+        links.map(({ id }) => id),
+      ),
+    },
+  ];
+  Object.assign(resume.layout, {
+    pageNumbering: "shown",
+    pageNumberFormat: "page-x-of-y",
+  });
+  const automatic = {
+    ...structuredClone(resume),
+    id: crypto.randomUUID(),
+    name: "Automatic breaks",
+  };
+  document.resumes = [resume, automatic];
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const form = page.getByRole("region", { name: "Editing form" });
+  const warning =
+    "“Role 8” in EXPERIENCE is taller than one page, so it continues on the next page.";
+
+  type Pdf = Awaited<ReturnType<typeof downloadSaved>>;
+  const pageOf = (pdf: Pdf, marker: string) =>
+    pdf.pages.findIndex(({ text }) =>
+      new RegExp(`(^|\\s)${marker}(\\s|$)`).test(text),
+    );
+  const spans = (pdf: Pdf) =>
+    counts.map((count, index) => {
+      const role = index + 1;
+      return [
+        pageOf(pdf, `Role ${role}`),
+        pageOf(pdf, `R${role}A0`),
+        pageOf(pdf, `R${role}A${count - 1}`),
+      ];
+    });
+  const checkKept = (pdf: Pdf) => {
+    const pages = spans(pdf);
+    for (const [index, span] of pages.slice(0, -1).entries())
+      expect(span, `Role ${index + 1}`).toEqual([span[0], span[0], span[0]]);
+    // The oversized entry still breaks, starting where Automatic would.
+    expect(pages.at(-1)![2]).toBeGreaterThan(pages.at(-1)![0]);
+    // The heading travels with the first entry.
+    expect(pageOf(pdf, "EXPERIENCE")).toBe(pages[0][0]);
+    // Links print after the details, on the page of the entry's last line.
+    for (const [index, count] of counts.entries()) {
+      const label = `Role ${index + 1} site`;
+      const linked = pdf.pages.findIndex(({ links }) =>
+        links.some((link) => link.label.includes(label)),
+      );
+      expect(linked, label).toBe(pageOf(pdf, `R${index + 1}A${count - 1}`));
+    }
+    expect(pdf.outline.length).toBeGreaterThan(0);
+    for (const { title, page: target } of pdf.outline)
+      expect(
+        pdf.pages[target]?.text.toUpperCase(),
+        `bookmark ${title}`,
+      ).toContain(title.toUpperCase());
+    for (const [index, { text }] of pdf.pages.entries()) {
+      // Page X of Y prints as "X / Y".
+      expect(text).toContain(`${index + 1} / ${pdf.pageCount}`);
+      expect(text.replace(/\d+ \/ \d+\s*$/, "").trim()).not.toBe("");
+    }
+  };
+
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  const before = await downloadSaved(
+    page,
+    testInfo.outputPath("automatic.pdf"),
+  );
+  // Precondition: Automatic splits at least one entry that fits on a page.
+  expect(
+    spans(before)
+      .slice(0, -1)
+      .some(([title, , last]) => last !== title),
+  ).toBe(true);
+  await expect(output.getByText(warning)).toHaveCount(0);
+
+  await form.getByRole("button", { name: "Entries", exact: true }).click();
+  await form
+    .getByRole("button", {
+      name: "Page breaks: Keep each entry together",
+      exact: true,
+    })
+    .click();
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  checkKept(await inspectLatestPreview(page));
+  const statuses = output.getByRole("status");
+  await expect(statuses.filter({ hasText: warning })).toHaveCount(1);
+  // The page-count warning keeps its own strip.
+  await expect(
+    statuses.filter({ hasText: /warning threshold/ }),
+  ).not.toContainText(warning);
+
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  await expect(output.getByText(warning)).toBeVisible();
+  checkKept(await downloadSaved(page, testInfo.outputPath("kept.pdf")));
+
+  await page.goto(`/app/resume-compare/${resume.id}`);
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Compare PDFs", exact: true }).click();
+  const left = main.getByRole("region", {
+    name: "Left · Kept entries",
+    exact: true,
+  });
+  const right = main.getByRole("region", {
+    name: "Right · Automatic breaks",
+    exact: true,
+  });
+  await expect(
+    left.getByRole("region", { name: /Left PDF pages/ }),
+  ).toContainText("Role 1", { timeout: 150_000 });
+  await expect(
+    right.getByRole("region", { name: /Right PDF pages/ }),
+  ).toContainText("Role 1", { timeout: 60_000 });
+  await expect(left.getByText(warning)).toBeVisible();
+  await expect(right.getByText(warning)).toHaveCount(0);
+});
+
+test("keeps a Portuguese section together, with custom rows, and breaks an oversized section only between entries", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { document } = fixture();
+  const experience = document.sections[0];
+  const projects = document.sections.find(({ kind }) => kind === "projects")!;
+  projects.heading["pt-BR"] = "Projetos";
+  const build = (
+    kind: "experience" | "projects",
+    prefix: string,
+    name: string,
+    entries: number,
+    achievements: number,
+  ) =>
+    Array.from({ length: entries }, (_, index) => {
+      const entry = createEntry(kind);
+      const field = (key: string) =>
+        entry.fields.find((field) => field.key === key);
+      const title =
+        field(kind === "experience" ? "title" : "name") ?? entry.fields[0];
+      if (title.type === "text")
+        title.wording["pt-BR"] = `${name} ${index + 1}`;
+      const organization = field("organization");
+      if (organization?.type === "text")
+        organization.wording["pt-BR"] = `Empresa ${index + 1}`;
+      entry.achievements = Array.from({ length: achievements }, (_, item) => ({
+        id: `${prefix}${index + 1}-${item}`,
+        archived: false,
+        wording: {
+          "pt-BR": `${prefix}${index + 1}A${item} liderou entregas acessíveis com produto, design e suporte.`,
+        },
+      }));
+      return entry;
+    });
+  // Experience is taller than a page; Projects fits a page but, under
+  // Automatic, straddles one after it.
+  experience.entries = build("experience", "C", "Cargo", 6, 10);
+  projects.entries = build("projects", "P", "Projeto", 6, 4);
+  const selection = (section: typeof experience) => ({
+    sectionId: section.id,
+    entryIds: section.entries.map(({ id }) => id),
+    fieldIds: section.entries.flatMap(({ fields }) =>
+      fields
+        .filter(({ key }) => ["title", "name", "organization"].includes(key))
+        .map(({ id }) => id),
+    ),
+    achievementIds: section.entries.flatMap(({ achievements }) =>
+      achievements.map(({ id }) => id),
+    ),
+    linkIds: [],
+  });
+  const automatic = createResume(document, "pt-BR");
+  automatic.name = "Automático";
+  automatic.selection = [selection(experience), selection(projects)];
+  const companyFirst = entryArrangements("experience").choices.find(
+    ({ label }) => label === "Company first",
+  )!.rule;
+  automatic.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      { sectionId: experience.id, rule: companyFirst, defaults: "standard" },
+    ],
+    entries: [],
+  };
+  const kept = {
+    ...structuredClone(automatic),
+    id: crypto.randomUUID(),
+    name: "Seções juntas",
+  };
+  kept.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: experience.id,
+        rule: companyFirst,
+        defaults: "standard",
+        keep: "section",
+      },
+      {
+        sectionId: projects.id,
+        rule: "standard",
+        defaults: "standard",
+        keep: "section",
+      },
+    ],
+    entries: [],
+  };
+  document.resumes = [automatic, kept];
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const saved = async (id: string, name: string) => {
+    if (id === automatic.id) await seed(page, document, `resume-layout/${id}`);
+    else await page.goto(`/app/resume-layout/${id}`);
+    await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+      timeout: 150_000,
+    });
+    return downloadSaved(page, testInfo.outputPath(name));
+  };
+
+  type Pdf = Awaited<ReturnType<typeof downloadSaved>>;
+  const pageOf = (pdf: Pdf, marker: string) =>
+    pdf.pages.findIndex(({ text }) =>
+      new RegExp(`(^|\\s)${marker}(\\s|$)`).test(text),
+    );
+  const entries = (
+    pdf: Pdf,
+    prefix: string,
+    name: string,
+    achievements: number,
+  ) =>
+    Array.from({ length: 6 }, (_, index) => [
+      pageOf(pdf, `${name} ${index + 1}`),
+      pageOf(pdf, `${prefix}${index + 1}A0`),
+      pageOf(pdf, `${prefix}${index + 1}A${achievements - 1}`),
+    ]);
+  const before = await saved(automatic.id, "automatico.pdf");
+  const projectPages = entries(before, "P", "Projeto", 4).flat();
+  // Precondition: Automatic splits Projects across two pages.
+  expect(new Set(projectPages).size).toBe(2);
+  expect(pageOf(before, "PROJETOS")).toBe(projectPages[0]);
+  await expect(
+    output.getByRole("status").filter({ hasText: /taller than one page/ }),
+  ).toHaveCount(0);
+
+  const after = await saved(kept.id, "secoes-juntas.pdf");
+  for (const [index, span] of [
+    ...entries(after, "C", "Cargo", 10),
+    ...entries(after, "P", "Projeto", 4),
+  ].entries())
+    expect(span, `entry ${index + 1}`).toEqual([span[0], span[0], span[0]]);
+  // The oversized section breaks between entries, keeping its heading.
+  const experiencePages = entries(after, "C", "Cargo", 10).map(
+    ([title]) => title,
+  );
+  expect(new Set(experiencePages).size).toBeGreaterThan(1);
+  expect(pageOf(after, "EXPERIÊNCIA")).toBe(experiencePages[0]);
+  // Projects moves whole to the next page with its heading.
+  const keptProjects = entries(after, "P", "Projeto", 4).flat();
+  expect(new Set(keptProjects).size).toBe(1);
+  expect(pageOf(after, "PROJETOS")).toBe(keptProjects[0]);
+  expect(keptProjects[0]).toBeGreaterThan(projectPages[0]);
+  // Custom rows still print the company first.
+  const first = after.pages[experiencePages[0]].text;
+  expect(first.indexOf("Empresa 1")).toBeLessThan(first.indexOf("Cargo 1"));
+  for (const { title, page: target } of after.outline)
+    expect(after.pages[target]?.text.toUpperCase(), title).toContain(
+      title.toUpperCase(),
+    );
+  await expect(
+    output.getByText(
+      "EXPERIÊNCIA is taller than one page, so it breaks between entries.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+});

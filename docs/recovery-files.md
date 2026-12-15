@@ -345,7 +345,8 @@ Field colors share the extension's version. A section item may hold `colors`
 and frozen `defaultColors`, maps from a field key to a dark preset token
 (`black`, `dark-gray`, `dark-navy`, `dark-teal`, `dark-burgundy`) or six-digit
 hex; an absent key inherits, so `template-default` is not stored. A section item
-whose rule and defaults are both `standard` exists only while it holds colors.
+whose rule and defaults are both `standard` exists only while it holds colors
+or page-break values.
 Optional top-level `entryColors` stores per-entry maps by owning section and
 entry ID, independently of separately arranged `entries`. A map holds at most
 30 keys. Validation rejects `url` (links use Link color), keys the section kind
@@ -353,14 +354,20 @@ cannot show, malformed values, foreign owners, and a second map for one entry;
 it applies to resume layouts, reusable rules, starter rows, and recovery drafts
 alike. Comparisons treat hex case-insensitively without rewriting draft bytes.
 
+Page breaks also share the extension's version. A section item may hold `keep`
+and frozen `defaultKeep`, each `entries` or `section`; absence is Automatic, so
+older files load unchanged without a write. Unknown values are rejected on
+preview, Save, and import, as other entry-layout values are.
+
 Version-1 reusable `entryRules` in presets and workspace defaults carry kind,
-source label, rule, and optional section field `colors`; a `standard` rule is
-captured when the section has colors. Loading binds each rule to the active section with the
+source label, rule, optional section field `colors`, and optional `keep`; a
+`standard` rule is captured when the section has colors or page breaks. Loading binds each rule to the active section with the
 same kind and name, or else to the only active section of its kind (custom
 sections bind by name only). Rules without a unique destination are skipped and
-named before loading. Loading freezes the bound rules and colors as `defaults`
-and `defaultColors` and keeps separately arranged entries and entry colors. A
-captured starter stores its versioned rule and section colors on its own
+named before loading. Loading freezes the bound rules, colors, and page breaks
+as `defaults`, `defaultColors`, and `defaultKeep` (sections without a bound rule
+return to Automatic) and keeps separately arranged entries and entry colors. A
+captured starter stores its versioned rule, section colors, and page breaks on its own
 structural section row, so the reviewed starter mapping applies the rule even
 when creation allocates a new career section. Duplication independently copies
 both bound defaults and overrides.

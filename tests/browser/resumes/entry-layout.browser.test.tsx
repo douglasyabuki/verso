@@ -389,3 +389,88 @@ it("keeps a colored, deselected field reachable and resets colors with the group
     },
   ]);
 });
+
+it("sets section page breaks apart from separate entry arrangement and restores them with the group", async () => {
+  const { screen, section, edited } = await mountColors((resume, sectionId) => {
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [
+        {
+          sectionId,
+          rule: "standard",
+          defaults: "standard",
+          keep: "section",
+          defaultKeep: "section",
+        },
+      ],
+      entries: [],
+    };
+  });
+  const option = (name: string) =>
+    screen.getByRole("button", { name: `Page breaks: ${name}`, exact: true });
+  const description = screen.getByText(/^If this section would be split/);
+  const reset = screen.getByRole("button", {
+    name: "Reset Entries to layout defaults",
+  });
+  await expect
+    .element(option("Keep section together"))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(description).toHaveTextContent(/still breaks/);
+  await expect
+    .element(description)
+    .toHaveTextContent(/Default: Keep section together\.$/);
+  await expect.element(reset).toBeDisabled();
+
+  await option("Keep each entry together").click();
+  expect(edited.at(-1)?.entryLayouts?.sections).toEqual([
+    {
+      sectionId: section.id,
+      rule: "standard",
+      defaults: "standard",
+      keep: "entries",
+      defaultKeep: "section",
+    },
+  ]);
+  await expect.element(reset).toBeEnabled();
+
+  // Page breaks stay section-wide while an entry is arranged separately.
+  const separate = screen.getByRole("checkbox", {
+    name: "Arrange this entry separately",
+  });
+  await separate.click();
+  await expect
+    .element(screen.getByText(/^Arrangement and colors apply only to/))
+    .toBeVisible();
+  await option("Automatic").click();
+  const last = edited.at(-1)!.entryLayouts!;
+  expect(last.sections[0]).not.toHaveProperty("keep");
+  expect(last.sections[0].defaultKeep).toBe("section");
+  expect(last.entries).toHaveLength(1);
+  await expect
+    .element(screen.getByText(/^Pages break wherever the text reaches/))
+    .not.toHaveTextContent(/still breaks/);
+  await separate.click();
+
+  await reset.click();
+  expect(edited.at(-1)?.entryLayouts?.sections[0]).toMatchObject({
+    keep: "section",
+    defaultKeep: "section",
+  });
+  await expect
+    .element(option("Keep section together"))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(reset).toBeDisabled();
+});
+
+it("prunes the section item when Automatic is chosen without frozen defaults", async () => {
+  const { screen, edited } = await mountColors();
+  const option = (name: string) =>
+    screen.getByRole("button", { name: `Page breaks: ${name}`, exact: true });
+  await expect
+    .element(option("Automatic"))
+    .toHaveAttribute("aria-pressed", "true");
+  await option("Keep each entry together").click();
+  expect(edited.at(-1)?.entryLayouts?.sections[0]?.keep).toBe("entries");
+  await option("Automatic").click();
+  expect(edited.at(-1)?.entryLayouts).toBeUndefined();
+});

@@ -178,6 +178,73 @@ const entryRowCommands = command`
   \endgroup}
 `;
 
+// A protected block is set once in a box with the glue and depth it would
+// meet in the page list, so a block that stays prints where normal flow puts
+// it. It is placed whole on this page or at the top of the next, as one box
+// whose list and heading penalties no longer offer breaks. A block taller
+// than a page is set again in normal flow and named in the log.
+const keepCommands = command`
+\makeatletter
+\newbox\VersoKeepBox
+\newbox\VersoKeepTop
+\newskip\VersoKeepSkip
+\newdimen\VersoKeepDepth
+\newdimen\VersoKeepNeed
+\newif\ifVersoKeepInner\VersoKeepInnertrue
+\def\VersoKeepEndDepth{0pt}
+\def\VersoKeepMeasure{%
+  \VersoKeepNeed=\dp\VersoKeepBox
+  \advance\VersoKeepNeed-\maxdepth
+  \ifdim\VersoKeepNeed<\z@\VersoKeepNeed=\z@\fi
+  \advance\VersoKeepNeed\ht\VersoKeepBox}
+\long\def\VersoKeep#1#2{\par
+  \VersoKeepSkip=\lastskip
+  \VersoKeepDepth=\prevdepth
+  \penalty\@M
+  \global\let\VersoKeepSavedNobreak\if@nobreak
+  \global\let\VersoKeepSavedRemVS\ifRemVS
+  \setbox\VersoKeepBox=\vbox{\hbox{}\penalty-\@M
+    \vskip\VersoKeepSkip\prevdepth=\VersoKeepDepth\relax
+    #2\par\xdef\VersoKeepEndDepth{\the\prevdepth}}%
+  \let\VersoKeepNext\VersoKeepOverflow
+  \VersoKeepMeasure
+  \advance\VersoKeepNeed-\VersoKeepSkip
+  \ifdim\pagegoal<\maxdimen
+    \ifdim\dimexpr\pagetotal+\pagedepth+\VersoKeepNeed\relax>\pagegoal\else
+      \let\VersoKeepNext\VersoKeepHere
+    \fi
+  \fi
+  \ifx\VersoKeepNext\VersoKeepHere\else
+    \splittopskip=\topskip
+    \splitmaxdepth=\maxdepth
+    \setbox\VersoKeepTop=\vsplit\VersoKeepBox to\z@
+    \VersoKeepMeasure
+    \ifdim\VersoKeepNeed>\vsize\else\let\VersoKeepNext\VersoKeepFresh\fi
+  \fi
+  \VersoKeepNext{#1}{#2}}
+\long\def\VersoKeepHere#1#2{%
+  \ifdim\VersoKeepSkip=\z@\else\vskip-\VersoKeepSkip\fi
+  \nointerlineskip\box\VersoKeepBox
+  \prevdepth=\VersoKeepEndDepth\relax}
+\long\def\VersoKeepFresh#1#2{%
+  \ifdim\pagegoal<\maxdimen\vfil\penalty-\@M\fi
+  \nointerlineskip\box\VersoKeepBox
+  \prevdepth=\VersoKeepEndDepth\relax}
+\long\def\VersoKeepOverflow#1#2{%
+  \global\let\if@nobreak\VersoKeepSavedNobreak
+  \global\let\ifRemVS\VersoKeepSavedRemVS
+  \typeout{verso-keep-overflow:#1}%
+  \ifdim\VersoKeepSkip=\z@\else\vskip-\VersoKeepSkip\vskip\VersoKeepSkip\fi
+  \global\VersoKeepInnertrue
+  #2\par}
+\long\def\VersoKeepPart#1#2{\ifVersoKeepInner
+  \expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+  {\VersoKeep{#1}{#2}}{#2}}
+\long\def\VersoKeepSection#1#2{\global\VersoKeepInnerfalse
+  \VersoKeep{#1}{#2}\global\VersoKeepInnertrue}
+\makeatother
+`;
+
 /** Reject anything the application's link validation rejects. */
 function validLink(url) {
   const error = url ? urlError(url) : "Enter a complete link.";
@@ -391,65 +458,91 @@ export function buildResume(resume, facesFor, iconFace) {
     );
   }
   let entryRows = false;
-  for (const section of resume.sections) {
-    body.push(heading(section.heading));
-    for (const entry of section.entries) {
-      if (entry.rows) {
-        entryRows = true;
-        for (const row of entry.rows) {
-          if (row.type === "inline") {
-            const [start, startMeasures] = styledGroup(row.start);
-            if (row.end) {
-              const [end, endMeasures] = styledGroup(row.end);
-              body.push(
-                command`\VersoEntryPair{${start}}{${startMeasures}}{${end}}{${endMeasures}}`,
-              );
-            } else {
-              const alignment = { start: 0, center: 1, end: 2 }[row.alignment];
-              body.push(
-                command`\VersoEntrySingle{${alignment}}{${start}}{${startMeasures}}`,
-              );
-            }
-          } else if (row.type === "details") body.push(detailBlock(row.items));
-          else if (row.type === "evidence")
-            body.push(...row.items.map(evidenceLine));
-          else body.push(...row.items.map(linkLine));
-        }
-        body.push(gap(section));
-        continue;
+  let kept = false;
+  /** One entry's paragraphs, without the gap that follows it. */
+  const entryParts = (entry) => {
+    const parts = [];
+    if (entry.rows) {
+      entryRows = true;
+      for (const row of entry.rows) {
+        if (row.type === "inline") {
+          const [start, startMeasures] = styledGroup(row.start);
+          if (row.end) {
+            const [end, endMeasures] = styledGroup(row.end);
+            parts.push(
+              command`\VersoEntryPair{${start}}{${startMeasures}}{${end}}{${endMeasures}}`,
+            );
+          } else {
+            const alignment = { start: 0, center: 1, end: 2 }[row.alignment];
+            parts.push(
+              command`\VersoEntrySingle{${alignment}}{${start}}{${startMeasures}}`,
+            );
+          }
+        } else if (row.type === "details") parts.push(detailBlock(row.items));
+        else if (row.type === "evidence")
+          parts.push(...row.items.map(evidenceLine));
+        else parts.push(...row.items.map(linkLine));
       }
-      if (entry.lead !== undefined || entry.notes) {
-        // A spoken language: bold name, its level, then attached certificates.
-        const lead = [
-          entry.lead &&
-            command`\textbf{${coloredField(entry.leadColor, text(entry.lead))}}`,
-          ...(entry.details ?? []).map(run),
-        ].filter(Boolean);
-        if (lead.length) body.push(command`\noindent ${lead.join(dot)}\par`);
-        body.push(...(entry.notes ?? []).map(evidenceLine));
-      } else {
-        if (entry.title)
-          body.push(
-            command`\subsection{${coloredField(entry.titleColor, text(entry.title))}}`,
-          );
-        if (entry.subtitle)
-          body.push(
-            command`\subsubsection{${coloredField(entry.subtitleColor, text(entry.subtitle))}}`,
-          );
-        if (entry.details?.length)
-          body.push(command`\noindent ${entry.details.map(run).join(dot)}\par`);
-      }
-      const { beforeDetailsGap } = resume.settings;
-      if (
-        (entry.achievements?.length || entry.links?.length) &&
-        beforeDetailsGap !== "template-default"
-      )
-        body.push(command`\vspace{${beforeDetailsGap}pt}`);
-      if (entry.achievements?.length)
-        body.push(detailBlock(entry.achievements));
-      body.push(...(entry.links ?? []).map(linkLine));
-      body.push(gap(section));
+      return parts;
     }
+    if (entry.lead !== undefined || entry.notes) {
+      // A spoken language: bold name, its level, then attached certificates.
+      const lead = [
+        entry.lead &&
+          command`\textbf{${coloredField(entry.leadColor, text(entry.lead))}}`,
+        ...(entry.details ?? []).map(run),
+      ].filter(Boolean);
+      if (lead.length) parts.push(command`\noindent ${lead.join(dot)}\par`);
+      parts.push(...(entry.notes ?? []).map(evidenceLine));
+    } else {
+      if (entry.title)
+        parts.push(
+          command`\subsection{${coloredField(entry.titleColor, text(entry.title))}}`,
+        );
+      if (entry.subtitle)
+        parts.push(
+          command`\subsubsection{${coloredField(entry.subtitleColor, text(entry.subtitle))}}`,
+        );
+      if (entry.details?.length)
+        parts.push(command`\noindent ${entry.details.map(run).join(dot)}\par`);
+    }
+    const { beforeDetailsGap } = resume.settings;
+    if (
+      (entry.achievements?.length || entry.links?.length) &&
+      beforeDetailsGap !== "template-default"
+    )
+      parts.push(command`\vspace{${beforeDetailsGap}pt}`);
+    if (entry.achievements?.length) parts.push(detailBlock(entry.achievements));
+    parts.push(...(entry.links ?? []).map(linkLine));
+    return parts;
+  };
+  for (const [sectionIndex, section] of resume.sections.entries()) {
+    const head = heading(section.heading);
+    const entries = section.entries.map(entryParts);
+    if (!section.keep || !entries.length) {
+      body.push(head);
+      for (const parts of entries) body.push(...parts, gap(section));
+      continue;
+    }
+    // The heading always travels with the first entry. The gap after an entry
+    // stays outside its block, so a page can still break between entries.
+    kept = true;
+    const blocks = entries.map((parts, index) => [
+      `${sectionIndex}e${index}`,
+      (index ? parts : [head, ...parts]).join("\n\n"),
+    ]);
+    if (section.keep === "section") {
+      const inner = blocks.flatMap(([id, block], index) => [
+        command`\VersoKeepPart{s${id}}{${block}}`,
+        ...(index < blocks.length - 1 ? [gap(section)] : []),
+      ]);
+      body.push(
+        command`\VersoKeepSection{s${sectionIndex}}{${inner.join("\n\n")}}`,
+        gap(section),
+      );
+    } else
+      for (const [id, block] of blocks)
+        body.push(command`\VersoKeep{s${id}}{${block}}`, gap(section));
   }
   const { layout = {} } = resume;
   const itemGap = layout.contactItemGap;
@@ -598,7 +691,7 @@ ${counterCommands}
 ${numbers.join("\n")}
 ${digitCommands.join("\n")}
 ${job.definitions()}
-${entryRows ? entryRowCommands : ""}
+${entryRows ? entryRowCommands : ""}${kept ? keepCommands : ""}
 ${
   measured
     ? command`${contactLineCommands}

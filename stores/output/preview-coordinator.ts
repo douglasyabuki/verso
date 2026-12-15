@@ -1,4 +1,5 @@
 import { RendererCompiler } from "@/stores/output/renderer-compiler";
+import type { KeepOverflow } from "@/types-and-constants/renderer";
 import {
   compilerTimeouts,
   type DevicePreferences,
@@ -32,6 +33,8 @@ export type PreviewOutput = Omit<PreviewJob, "source"> & {
   trigger: RefreshTrigger;
   /** Compiler-reported template identity, such as `yabuki-reference@2.0.0`. */
   template: string;
+  /** Kept blocks taller than one page, which broke; absent or empty when none. */
+  keepOverflow?: KeepOverflow[];
 };
 
 export type PreviewStatus =
@@ -401,6 +404,7 @@ export class PreviewCoordinator {
           url: this.createUrl(result.bytes),
           bytes: result.bytes,
           template: `${result.templateId}@${result.templateVersion}`,
+          keepOverflow: result.keepOverflow,
         };
         if (previous) this.revokeUrl(previous.url);
       }

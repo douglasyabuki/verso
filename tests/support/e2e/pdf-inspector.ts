@@ -106,7 +106,31 @@ export async function inspectPdf(source: string | Blob) {
       });
       page.cleanup();
     }
-    return { pageCount: pdf.numPages, info: metadata.info, pages };
+    // Bookmarks with the 0-based page their destination lands on.
+    const outline: { title: string; page: number }[] = [];
+    const visit = async (
+      items: Awaited<ReturnType<typeof pdf.getOutline>> | undefined,
+    ) => {
+      for (const item of items ?? []) {
+        const dest =
+          typeof item.dest === "string"
+            ? await pdf.getDestination(item.dest)
+            : item.dest;
+        const [target] = dest ?? [];
+        outline.push({
+          title: item.title,
+          page:
+            typeof target === "number"
+              ? target
+              : target
+                ? await pdf.getPageIndex(target)
+                : -1,
+        });
+        await visit(item.items);
+      }
+    };
+    await visit(await pdf.getOutline());
+    return { pageCount: pdf.numPages, info: metadata.info, pages, outline };
   } finally {
     await task.destroy();
   }

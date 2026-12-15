@@ -189,7 +189,7 @@ export function contactRows<T>(
 /** Copy only renderable appearance, excluding resume reset metadata.
  * @param layout Valid stored appearance or resume layout.
  * @param sections Career sections to name when capturing reusable rules.
- * @returns Validated reusable appearance with section arrangements and field colors, without entry overrides or reset metadata.
+ * @returns Validated reusable appearance with section arrangements, field colors, and page-break settings, without entry overrides or reset metadata.
  * @example layoutAppearance(resume.layout)
  */
 export function layoutAppearance(
@@ -203,16 +203,18 @@ export function layoutAppearance(
   } = layout as CareerResume["layout"];
   void _defaults;
   const rules = (entryLayouts?.sections ?? []).flatMap(
-    ({ sectionId, rule, colors }) => {
+    ({ sectionId, rule, colors, keep }) => {
       const section = sections.find(({ id }) => id === sectionId);
-      // A Standard rule is still reusable when the section colors its fields.
-      return section && (rule !== "standard" || colors)
+      // A Standard rule is still reusable when the section colors its fields
+      // or protects it from page breaks.
+      return section && (rule !== "standard" || colors || keep)
         ? [
             {
               kind: section.kind,
               label: section.name || section.kind,
               rule,
               ...(colors && { colors: { ...colors } }),
+              ...(keep && { keep }),
             },
           ]
         : [];
@@ -332,7 +334,7 @@ export function unboundEntryRules(
  * @param sections Sections available when binding rules.
  * @param current Resume layout supplying independent entry overrides.
  * @param mapping Reviewed destinations in rule order, defaulting to unique matches.
- * @returns Independent appearance and bound defaults (rules and field colors) with entry arrangements and entry colors retained.
+ * @returns Independent appearance and bound defaults (rules, field colors, and page-break settings) with entry arrangements and entry colors retained. A section without a bound rule prints with Standard, its style colors, and Automatic page breaks.
  * @example layoutFromPreset(preset.layout)
  */
 export function layoutFromPreset(
@@ -365,6 +367,7 @@ export function layoutFromPreset(
         colors: source.colors,
         defaultColors: structuredClone(source.colors),
       }),
+      ...(source.keep && { keep: source.keep, defaultKeep: source.keep }),
     });
   }
   // Entry arrangements and entry colors are resume-local and survive a load.

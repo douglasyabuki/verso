@@ -75,12 +75,14 @@ import {
   effectiveEntryRule,
   effectiveFieldColor,
   emptyLine,
+  emptySectionItem,
   entryArrangements,
   type EntryBlock,
   entryBlocks,
   entryFieldKeys,
   type EntryFieldTarget,
   type EntryItem,
+  type EntryKeep,
   type EntryLayouts,
   entryLayoutsSchema,
   type EntryLine,
@@ -96,7 +98,9 @@ import {
   moveEntryItem,
   sameEntryRule,
   scopeFieldColor,
+  sectionKeep,
   setFieldColor,
+  setSectionKeep,
 } from "@/lib/career/entry-layout";
 import {
   contrastAgainstWhite,
@@ -126,6 +130,10 @@ import type {
   CareerSection,
 } from "@/types-and-constants/career";
 import { CREDENTIAL_CAPTIONS } from "@/types-and-constants/career";
+import {
+  PAGE_BREAK_LABELS,
+  PAGE_BREAKS_LABEL,
+} from "@/types-and-constants/layout";
 import { templateSettingLabels } from "@/types-and-constants/output";
 
 type Values = Record<string, string>;
@@ -466,7 +474,8 @@ export function EntryArrangementFields({
       return;
     }
     const defaults = sectionItem?.defaults ?? "standard";
-    // Field colors share the section item and survive arrangement changes.
+    // Field colors and page breaks share the section item and survive
+    // arrangement changes.
     const updated = {
       ...sectionItem,
       sectionId: section.id,
@@ -475,17 +484,13 @@ export function EntryArrangementFields({
     };
     emit({
       ...layouts,
-      sections:
-        next === "standard" &&
-        defaults === "standard" &&
-        !sectionItem?.colors &&
-        !sectionItem?.defaultColors
-          ? layouts.sections.filter((item) => item !== sectionItem)
-          : sectionItem
-            ? layouts.sections.map((item) =>
-                item === sectionItem ? updated : item,
-              )
-            : [...layouts.sections, updated],
+      sections: emptySectionItem(updated)
+        ? layouts.sections.filter((item) => item !== sectionItem)
+        : sectionItem
+          ? layouts.sections.map((item) =>
+              item === sectionItem ? updated : item,
+            )
+          : [...layouts.sections, updated],
     });
   };
   const setItems = (next: EntryItem[]) => {
@@ -640,6 +645,12 @@ export function EntryArrangementFields({
           )}
         </Field>
       </div>
+      <PageBreaksField
+        id={`${id}-page-breaks`}
+        value={sectionKeep(layouts, section.id)}
+        defaultValue={sectionKeep(layouts, section.id, true)}
+        onChange={(keep) => onChange(setSectionKeep(layouts, section.id, keep))}
+      />
       <Field>
         <FieldLabel htmlFor={`${id}-arrangement`}>Arrangement</FieldLabel>
         <ToggleGroup
@@ -746,12 +757,69 @@ export function EntryArrangementFields({
           </FieldLabel>
           <FieldDescription id={`${id}-separate-description`}>
             {separate
-              ? `Changes above apply only to ${preview.name || "this entry"}. Clear to follow the section again.`
-              : `Changes above apply to every entry in ${section.name || section.kind}.`}
+              ? `Arrangement and colors apply only to ${preview.name || "this entry"}. Clear to follow the section again.`
+              : `Arrangement and colors apply to every entry in ${section.name || section.kind}.`}
           </FieldDescription>
         </Field>
       )}
     </FieldGroup>
+  );
+}
+
+const pageBreakDescriptions = {
+  automatic: "Pages break wherever the text reaches the bottom margin.",
+  entries:
+    "An entry that would be split starts on the next page, and the first entry takes the section heading with it. Pages can still break between entries.",
+  section: "If this section would be split, it starts on the next page.",
+} as const;
+
+/** Section-wide page-break protection, independent of separately arranged entries. */
+function PageBreaksField({
+  id,
+  value,
+  defaultValue,
+  onChange,
+}: {
+  id: string;
+  value: EntryKeep | undefined;
+  defaultValue: EntryKeep | undefined;
+  onChange: (value: EntryKeep | undefined) => void;
+}) {
+  const choice = value ?? "automatic";
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{PAGE_BREAKS_LABEL}</FieldLabel>
+      <ToggleGroup
+        multiple={false}
+        id={id}
+        aria-label={PAGE_BREAKS_LABEL}
+        aria-describedby={`${id}-description`}
+        variant="outline"
+        size="sm"
+        className="max-w-full flex-wrap"
+        value={[choice]}
+        onValueChange={([next]) => {
+          if (!next || next === choice) return;
+          onChange(next === "automatic" ? undefined : (next as EntryKeep));
+        }}
+      >
+        {(["automatic", "entries", "section"] as const).map((option) => (
+          <ToggleGroupItem
+            key={option}
+            value={option}
+            aria-label={`${PAGE_BREAKS_LABEL}: ${PAGE_BREAK_LABELS[option]}`}
+          >
+            {PAGE_BREAK_LABELS[option]}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <FieldDescription id={`${id}-description`}>
+        {pageBreakDescriptions[choice]}
+        {choice !== "automatic" &&
+          " Anything taller than a page still breaks, and the PDF preview names it."}{" "}
+        Default: {PAGE_BREAK_LABELS[defaultValue ?? "automatic"]}.
+      </FieldDescription>
+    </Field>
   );
 }
 

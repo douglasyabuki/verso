@@ -1,7 +1,10 @@
 import { outputFingerprint, type RendererIdentity } from "@/lib/career/output";
 import { Renderer } from "@/tools/compiler-proof/renderer/client.mjs";
 import { CAREER_TEMPLATE } from "@/types-and-constants/career";
-import type { RendererResume } from "@/types-and-constants/renderer";
+import type {
+  KeepOverflow,
+  RendererResume,
+} from "@/types-and-constants/renderer";
 
 /** A frozen render request, serialized as the job's source. */
 export type RendererJobSource = { input: RendererResume; packs: string[] };
@@ -74,6 +77,7 @@ export class RendererCompiler {
       bytes: new Uint8Array(result.bytes),
       fingerprint,
       log: result.log,
+      keepOverflow: result.keepOverflow as KeepOverflow[],
       snapshotId: request.snapshotId,
       locale: request.locale,
       templateId,

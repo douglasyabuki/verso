@@ -522,6 +522,104 @@ for (const cpuRate of [1, 4])
           return { cold, warm, firstInitialization };
         });
         results.push({ rate, label: "compilation", ...compilation });
+        // Page breaks: the same 2-3 page resumes warm, Automatic against every
+        // section kept, so moved and measured blocks are compared directly.
+        const pagination = await page.evaluate(async () => {
+          const api = window.careerHarness;
+          const document = api.createCareerDocument();
+          document.profile.fields[0].wording = { "en-US": "Ana Silva" };
+          const sections = document.sections.filter(({ kind }) =>
+            ["experience", "projects"].includes(kind),
+          );
+          for (const [index, section] of sections.entries()) {
+            section.heading = { "en-US": `Section ${index}` };
+            for (let i = 0; i < 10; i++) {
+              const entry = api.createEntry(section.kind);
+              entry.fields[0].wording = { "en-US": `Role ${index}-${i}` };
+              entry.achievements = Array.from({ length: 4 }, (_, item) => ({
+                id: `achievement-${index}-${i}-${item}`,
+                archived: false,
+                wording: {
+                  "en-US":
+                    "Delivered reliable systems and reusable components across product, design and support teams.",
+                },
+              }));
+              section.entries.push(entry);
+            }
+          }
+          const resume = (id: string, keep?: "entries" | "section") => ({
+            id,
+            name: id,
+            language: "en-US",
+            template: "yabuki-reference@2.0.0" as const,
+            selection: sections.map((section) => ({
+              sectionId: section.id,
+              entryIds: section.entries.map((e) => e.id),
+              fieldIds: section.entries.map((e) => e.fields[0].id),
+              achievementIds: section.entries.flatMap((e) =>
+                e.achievements.map((a) => a.id),
+              ),
+              linkIds: [],
+            })),
+            overrides: {},
+            layout: {
+              ...document.defaults,
+              ...(keep && {
+                entryLayouts: {
+                  version: 1 as const,
+                  sections: sections.map((section) => ({
+                    sectionId: section.id,
+                    rule: "standard" as const,
+                    defaults: "standard" as const,
+                    keep,
+                  })),
+                  entries: [],
+                },
+              }),
+            },
+          });
+          document.resumes = [
+            resume("automatic"),
+            resume("entries", "entries"),
+            resume("section", "section"),
+          ];
+          const compiler = new api.RendererCompiler({
+            initializationTimeoutMs: 120_000,
+            compilationTimeoutMs: 30_000,
+          });
+          const times: Record<string, number[]> = {
+            automatic: [],
+            entries: [],
+            section: [],
+          };
+          let pages: Record<string, number> = {};
+          try {
+            for (let j = -1; j < 10; j++)
+              for (const { id } of document.resumes) {
+                const resolved = api.resolveResumeOutput(document, id, j + 2);
+                const begin = performance.now();
+                const result = await compiler.compile({
+                  source: JSON.stringify({
+                    input: resolved.input,
+                    packs: resolved.packs,
+                  }),
+                  snapshotId: `${id}-${j}`,
+                  locale: "en-US",
+                });
+                // The first round warms the renderer and is not recorded.
+                if (j >= 0) times[id].push(performance.now() - begin);
+                const text = new TextDecoder("latin1").decode(result.bytes);
+                pages = {
+                  ...pages,
+                  [id]: (text.match(/\/Type\s*\/Page[^s]/g) ?? []).length,
+                };
+              }
+          } finally {
+            compiler.close();
+          }
+          return { ...times, pages };
+        });
+        results.push({ rate, label: "compilation-keep", ...pagination });
       }
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
       await cdp.detach();

@@ -295,6 +295,7 @@ export class Renderer {
             bytes,
             pageCount,
             layout,
+            keepOverflow: keepOverflow(request.resume, pass.log),
             log: pass.log,
             source,
             timings: {
@@ -337,6 +338,27 @@ export class Renderer {
     this.packs.clear();
     this.families.clear();
   }
+}
+
+/** Kept blocks taller than a page, in print order, named by printed text: the
+ * section heading and, for an entry, its 1-based position and its title, lead,
+ * or first row field when it has one. */
+function keepOverflow(resume, log) {
+  if (!resume) return [];
+  const ids = new Set(log.match(/verso-keep-overflow:s\d+(?:e\d+)?/g));
+  return [...ids].map((id) => {
+    const [, section, entry] = /s(\d+)(?:e(\d+))?$/.exec(id);
+    const owner = resume.sections[Number(section)];
+    if (entry === undefined) return { section: owner.heading };
+    const value = owner.entries[Number(entry)];
+    const row = value.rows?.find(({ type }) => type === "inline");
+    const label = value.title || value.lead || row?.start.fields[0]?.text;
+    return {
+      section: owner.heading,
+      position: Number(entry) + 1,
+      ...(label && { entry: label }),
+    };
+  });
 }
 
 /** Length-prefixed names and bytes; avoids a base64 copy of every font. */
