@@ -264,257 +264,277 @@ test("publishes a saved entry arrangement and preserves the bytes of its earlier
   );
 });
 
-test("publishes a font-only Arabic change only after an acknowledged account Save", async ({
-  page,
-  browser,
-}, testInfo) => {
-  const baseline = accountsTestEnv.BETTER_AUTH_URL;
-  const item = integrationCase("ar-SA");
-  item.document.resumes[0].hanForms = "automatic";
-  const { userId } = await signIn(page.context());
-  const workspaceId = await seedWorkspace(userId, item.document);
-  const { input, packs } = resolveResumeOutput(item.document, item.resumeId, 1);
-  expect(input).not.toBeNull();
-  expect(packs).toEqual(["arabic"]);
-  const baselineFingerprint = await outputFingerprint(
-    input!,
-    packs,
-    baselineLock,
-  );
+// Builds a second production app, so it runs only through `npm run test:e2e:renderer`.
+test(
+  "publishes a font-only Arabic change only after an acknowledged account Save",
+  {
+    tag: "@renderer-gate",
+  },
+  async ({ page, browser }, testInfo) => {
+    const baseline = accountsTestEnv.BETTER_AUTH_URL;
+    const item = integrationCase("ar-SA");
+    item.document.resumes[0].hanForms = "automatic";
+    const { userId } = await signIn(page.context());
+    const workspaceId = await seedWorkspace(userId, item.document);
+    const { input, packs } = resolveResumeOutput(
+      item.document,
+      item.resumeId,
+      1,
+    );
+    expect(input).not.toBeNull();
+    expect(packs).toEqual(["arabic"]);
+    const baselineFingerprint = await outputFingerprint(
+      input!,
+      packs,
+      baselineLock,
+    );
 
-  await page.goto(`/app/resume-overview/${item.resumeId}`);
-  const originalPdf = await downloadPdf(page);
-  const original = await inspect(page, originalPdf);
-  expect(original.info).toMatchObject({
-    Title: item.expected[0],
-    Language: "ar-SA",
-    Subject: "Verso revision 1",
-  });
-  const { latest, release } = await publishAndOptIn(page, userId);
-  const pinned = `${baseline}${latest}/${release.number}`;
-  expect(release).toMatchObject({
-    revision: 1,
-    fingerprint: baselineFingerprint,
-    pdfSha256: sha256(originalPdf),
-  });
-  expect((await publicBytes(`${baseline}${latest}`)).equals(originalPdf)).toBe(
-    true,
-  );
-
-  const alternate = await alternateRenderer();
-  try {
-    await verifyServedAssets(baseline, baselineLock);
-    await verifyServedAssets(alternate.origin, alternate.manifest);
-    expect(alternate.manifest).toEqual({
-      ...baselineLock,
-      packs: { ...baselineLock.packs, arabic: alternate.manifest.packs.arabic },
+    await page.goto(`/app/resume-overview/${item.resumeId}`);
+    const originalPdf = await downloadPdf(page);
+    const original = await inspect(page, originalPdf);
+    expect(original.info).toMatchObject({
+      Title: item.expected[0],
+      Language: "ar-SA",
+      Subject: "Verso revision 1",
     });
-    expect(alternate.manifest.packs.arabic.sha256).not.toBe(
-      baselineLock.packs.arabic.sha256,
-    );
-    expect(alternate.manifest.packs.arabic.fontSha256).not.toBe(
-      baselineLock.packs.arabic.fontSha256,
-    );
-    const context = await browser.newContext({ baseURL: alternate.origin });
+    const { latest, release } = await publishAndOptIn(page, userId);
+    const pinned = `${baseline}${latest}/${release.number}`;
+    expect(release).toMatchObject({
+      revision: 1,
+      fingerprint: baselineFingerprint,
+      pdfSha256: sha256(originalPdf),
+    });
+    expect(
+      (await publicBytes(`${baseline}${latest}`)).equals(originalPdf),
+    ).toBe(true);
+
+    const alternate = await alternateRenderer();
     try {
-      const { sessionId } = await signIn(context, userId, alternate.origin);
-      const other = await context.newPage();
-      const uploadResponses: Response[] = [];
-      other.on("response", (response) => {
-        if (isReleasePost(response)) uploadResponses.push(response);
-      });
-      await other.goto(`/app/resume-overview/${item.resumeId}`);
-      await expect(
-        status(other, /^Saved to account · revision 1$/),
-      ).toBeVisible();
-      const alternatePdf = await downloadPdf(other);
-      const variant = await inspect(other, alternatePdf);
-      const text = (pdf: typeof original) =>
-        pdf.pages
-          .map((page) => page.text)
-          .join(" ")
-          .replace(/\s+/g, " ")
-          .trim();
-      expect(text(variant)).toBe(text(original));
-      expect(variant.pages.map(({ width, height }) => [width, height])).toEqual(
-        original.pages.map(({ width, height }) => [width, height]),
-      );
-      expect(variant.info).toMatchObject({
-        Title: item.expected[0],
-        Language: "ar-SA",
-        Subject: "Verso revision 1",
-      });
-      expect(sha256(alternatePdf)).not.toBe(sha256(originalPdf));
-      const sameHead = resolveResumeOutput(
-        await currentDocument(userId),
-        item.resumeId,
-        1,
-      );
-      expect(sameHead.input?.settings).toEqual(input!.settings);
-      expect(sameHead.input).toEqual(input);
-      const fingerprint = await outputFingerprint(
-        sameHead.input!,
-        sameHead.packs,
-        alternate.manifest,
-      );
-      expect(fingerprint).not.toBe(baselineFingerprint);
-
-      await output(other)
-        .getByRole("button", { name: "Update preview" })
-        .click();
-      await expect(
-        output(other).getByText("Saved PDF · Revision 1", { exact: true }),
-      ).toBeVisible({ timeout: 150_000 });
-      await expect(
-        output(other).getByRole("button", { name: "Search PDF", exact: true }),
-      ).toBeEnabled();
-      await other.evaluate(
-        (id) => navigator.locks.request(`verso-release-${id}`, () => {}),
-        userId,
-      );
-      expect(uploadResponses).toHaveLength(0);
-      expect(await releaseCount(userId)).toBe(1);
-      expect(
-        (await publicBytes(`${alternate.origin}${latest}`)).equals(originalPdf),
-      ).toBe(true);
-
-      await other
-        .getByRole("navigation", { name: "Workspace navigation" })
-        .getByRole("button", {
-          name: `Actions for ${item.document.resumes[0].name}`,
-          exact: true,
-        })
-        .click();
-      await other
-        .getByRole("menuitem", { name: "Edit name & color", exact: true })
-        .click();
-      await expect(
-        other.getByRole("heading", { name: "Edit name & color" }),
-      ).toBeVisible();
-      const renamed = "Internal Arabic application name";
-      await other
-        .getByRole("textbox", { name: "Resume name", exact: true })
-        .fill(renamed);
-      // Chromium can omit file parts from response-side request metadata.
-      const captured = Promise.withResolvers<Request>();
-      await other.route(`**${RELEASE_ROUTES.releases}`, (route) => {
-        if (route.request().method() === "POST")
-          captured.resolve(route.request());
-        return route.continue();
-      });
-      const uploaded = other.waitForResponse(isReleasePost, {
-        timeout: 150_000,
-      });
-      const [{ receipt, request }, response] = await Promise.all([
-        saveAccount(
-          other,
-          other.getByRole("button", { name: "Save", exact: true }),
-        ),
-        uploaded,
-      ]);
-      const after = await currentDocument(userId);
-      expect(after).toEqual({
-        ...item.document,
-        resumes: item.document.resumes.map((resume) => ({
-          ...resume,
-          name: renamed,
-        })),
-      });
-      expect(resolveResumeOutput(after, item.resumeId, 2).input).toEqual({
-        ...input,
-        revision: 2,
-      });
-      expect(receipt.automaticRelease).toEqual({
-        workspaceId,
-        resumeId: item.resumeId,
-        revision: 2,
-        generation: 0,
-        saveOperationId: request.id,
-        fingerprint,
-      });
-
-      expect(response.ok()).toBe(true);
-      const created = (await response.json()) as CreateReleaseResponse;
-      const upload = await readUpload(await captured.promise);
-      expect(upload.metadata).toMatchObject({
-        automatic: true,
-        advance: true,
-        fingerprint,
-        resumeId: item.resumeId,
-        saveOperationId: request.id,
-      });
-      expect((await inspect(other, upload.pdf)).info).toMatchObject({
-        Title: item.expected[0],
-        Language: "ar-SA",
-        Subject: `Verso revision ${upload.metadata.revision}`,
-      });
-      expect(created).toMatchObject({ replayed: false, unchanged: false });
-      expect(created.list.links[0].latestReleaseId).toBe(created.releaseId);
-      expect(
-        created.list.links[0].releases.find(
-          ({ id }) => id === created.releaseId,
-        ),
-      ).toMatchObject({
-        settingsSha256: release.settingsSha256,
-        fingerprint,
-        pdfSha256: sha256(upload.pdf),
-      });
-      expect(uploadResponses).toHaveLength(1);
-      expect(await releaseCount(userId)).toBe(2);
-      expect(
-        (await publicBytes(`${baseline}${latest}`)).equals(upload.pdf),
-      ).toBe(true);
-
-      const headers = {
-        origin: alternate.origin,
-        [ACCOUNT_SESSION_HEADER]: sessionId,
-      };
-      const persisted = await other.request.get(
-        `${ACCOUNT_ROUTES.operations}/${request.id}`,
-        { headers },
-      );
-      expect(persisted.ok()).toBe(true);
-      expect((await persisted.json()) as AccountOperationStatus).toMatchObject({
-        status: "committed",
-        kind: "save",
-        automaticRelease: receipt.automaticRelease,
-      });
-      const replay = await other.request.post(RELEASE_ROUTES.releases, {
-        headers: { ...headers, "content-type": upload.contentType },
-        data: upload.raw,
-      });
-      expect(replay.ok()).toBe(true);
-      expect(await replay.json()).toMatchObject({
-        releaseId: created.releaseId,
-        replayed: true,
-      });
-      expect(await releaseCount(userId)).toBe(2);
-      expect(
-        (await publicBytes(`${alternate.origin}${latest}`)).equals(upload.pdf),
-      ).toBe(true);
-      expect((await publicBytes(pinned)).equals(originalPdf)).toBe(true);
-      await writeEvidence(testInfo, "font-only-evidence", {
-        baseline: {
-          pdf: sha256(originalPdf),
-          fingerprint: baselineFingerprint,
+      await verifyServedAssets(baseline, baselineLock);
+      await verifyServedAssets(alternate.origin, alternate.manifest);
+      expect(alternate.manifest).toEqual({
+        ...baselineLock,
+        packs: {
+          ...baselineLock.packs,
+          arabic: alternate.manifest.packs.arabic,
         },
-        alternate: {
-          pdf: sha256(alternatePdf),
+      });
+      expect(alternate.manifest.packs.arabic.sha256).not.toBe(
+        baselineLock.packs.arabic.sha256,
+      );
+      expect(alternate.manifest.packs.arabic.fontSha256).not.toBe(
+        baselineLock.packs.arabic.fontSha256,
+      );
+      const context = await browser.newContext({ baseURL: alternate.origin });
+      try {
+        const { sessionId } = await signIn(context, userId, alternate.origin);
+        const other = await context.newPage();
+        const uploadResponses: Response[] = [];
+        other.on("response", (response) => {
+          if (isReleasePost(response)) uploadResponses.push(response);
+        });
+        await other.goto(`/app/resume-overview/${item.resumeId}`);
+        await expect(
+          status(other, /^Saved to account · revision 1$/),
+        ).toBeVisible();
+        const alternatePdf = await downloadPdf(other);
+        const variant = await inspect(other, alternatePdf);
+        const text = (pdf: typeof original) =>
+          pdf.pages
+            .map((page) => page.text)
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim();
+        expect(text(variant)).toBe(text(original));
+        expect(
+          variant.pages.map(({ width, height }) => [width, height]),
+        ).toEqual(original.pages.map(({ width, height }) => [width, height]));
+        expect(variant.info).toMatchObject({
+          Title: item.expected[0],
+          Language: "ar-SA",
+          Subject: "Verso revision 1",
+        });
+        expect(sha256(alternatePdf)).not.toBe(sha256(originalPdf));
+        const sameHead = resolveResumeOutput(
+          await currentDocument(userId),
+          item.resumeId,
+          1,
+        );
+        expect(sameHead.input?.settings).toEqual(input!.settings);
+        expect(sameHead.input).toEqual(input);
+        const fingerprint = await outputFingerprint(
+          sameHead.input!,
+          sameHead.packs,
+          alternate.manifest,
+        );
+        expect(fingerprint).not.toBe(baselineFingerprint);
+
+        await output(other)
+          .getByRole("button", { name: "Update preview" })
+          .click();
+        await expect(
+          output(other).getByText("Saved PDF · Revision 1", { exact: true }),
+        ).toBeVisible({ timeout: 150_000 });
+        await expect(
+          output(other).getByRole("button", {
+            name: "Search PDF",
+            exact: true,
+          }),
+        ).toBeEnabled();
+        await other.evaluate(
+          (id) => navigator.locks.request(`verso-release-${id}`, () => {}),
+          userId,
+        );
+        expect(uploadResponses).toHaveLength(0);
+        expect(await releaseCount(userId)).toBe(1);
+        expect(
+          (await publicBytes(`${alternate.origin}${latest}`)).equals(
+            originalPdf,
+          ),
+        ).toBe(true);
+
+        await other
+          .getByRole("navigation", { name: "Workspace navigation" })
+          .getByRole("button", {
+            name: `Actions for ${item.document.resumes[0].name}`,
+            exact: true,
+          })
+          .click();
+        await other
+          .getByRole("menuitem", { name: "Edit name & color", exact: true })
+          .click();
+        await expect(
+          other.getByRole("heading", { name: "Edit name & color" }),
+        ).toBeVisible();
+        const renamed = "Internal Arabic application name";
+        await other
+          .getByRole("textbox", { name: "Resume name", exact: true })
+          .fill(renamed);
+        // Chromium can omit file parts from response-side request metadata.
+        const captured = Promise.withResolvers<Request>();
+        await other.route(`**${RELEASE_ROUTES.releases}`, (route) => {
+          if (route.request().method() === "POST")
+            captured.resolve(route.request());
+          return route.continue();
+        });
+        const uploaded = other.waitForResponse(isReleasePost, {
+          timeout: 150_000,
+        });
+        const [{ receipt, request }, response] = await Promise.all([
+          saveAccount(
+            other,
+            other.getByRole("button", { name: "Save", exact: true }),
+          ),
+          uploaded,
+        ]);
+        const after = await currentDocument(userId);
+        expect(after).toEqual({
+          ...item.document,
+          resumes: item.document.resumes.map((resume) => ({
+            ...resume,
+            name: renamed,
+          })),
+        });
+        expect(resolveResumeOutput(after, item.resumeId, 2).input).toEqual({
+          ...input,
+          revision: 2,
+        });
+        expect(receipt.automaticRelease).toEqual({
+          workspaceId,
+          resumeId: item.resumeId,
+          revision: 2,
+          generation: 0,
+          saveOperationId: request.id,
           fingerprint,
-          pack: alternate.manifest.packs.arabic,
-        },
-        automatic: {
-          pdf: sha256(upload.pdf),
-          revision: upload.metadata.revision,
-        },
-      });
+        });
+
+        expect(response.ok()).toBe(true);
+        const created = (await response.json()) as CreateReleaseResponse;
+        const upload = await readUpload(await captured.promise);
+        expect(upload.metadata).toMatchObject({
+          automatic: true,
+          advance: true,
+          fingerprint,
+          resumeId: item.resumeId,
+          saveOperationId: request.id,
+        });
+        expect((await inspect(other, upload.pdf)).info).toMatchObject({
+          Title: item.expected[0],
+          Language: "ar-SA",
+          Subject: `Verso revision ${upload.metadata.revision}`,
+        });
+        expect(created).toMatchObject({ replayed: false, unchanged: false });
+        expect(created.list.links[0].latestReleaseId).toBe(created.releaseId);
+        expect(
+          created.list.links[0].releases.find(
+            ({ id }) => id === created.releaseId,
+          ),
+        ).toMatchObject({
+          settingsSha256: release.settingsSha256,
+          fingerprint,
+          pdfSha256: sha256(upload.pdf),
+        });
+        expect(uploadResponses).toHaveLength(1);
+        expect(await releaseCount(userId)).toBe(2);
+        expect(
+          (await publicBytes(`${baseline}${latest}`)).equals(upload.pdf),
+        ).toBe(true);
+
+        const headers = {
+          origin: alternate.origin,
+          [ACCOUNT_SESSION_HEADER]: sessionId,
+        };
+        const persisted = await other.request.get(
+          `${ACCOUNT_ROUTES.operations}/${request.id}`,
+          { headers },
+        );
+        expect(persisted.ok()).toBe(true);
+        expect(
+          (await persisted.json()) as AccountOperationStatus,
+        ).toMatchObject({
+          status: "committed",
+          kind: "save",
+          automaticRelease: receipt.automaticRelease,
+        });
+        const replay = await other.request.post(RELEASE_ROUTES.releases, {
+          headers: { ...headers, "content-type": upload.contentType },
+          data: upload.raw,
+        });
+        expect(replay.ok()).toBe(true);
+        expect(await replay.json()).toMatchObject({
+          releaseId: created.releaseId,
+          replayed: true,
+        });
+        expect(await releaseCount(userId)).toBe(2);
+        expect(
+          (await publicBytes(`${alternate.origin}${latest}`)).equals(
+            upload.pdf,
+          ),
+        ).toBe(true);
+        expect((await publicBytes(pinned)).equals(originalPdf)).toBe(true);
+        await writeEvidence(testInfo, "font-only-evidence", {
+          baseline: {
+            pdf: sha256(originalPdf),
+            fingerprint: baselineFingerprint,
+          },
+          alternate: {
+            pdf: sha256(alternatePdf),
+            fingerprint,
+            pack: alternate.manifest.packs.arabic,
+          },
+          automatic: {
+            pdf: sha256(upload.pdf),
+            revision: upload.metadata.revision,
+          },
+        });
+      } finally {
+        await context.close();
+      }
     } finally {
-      await context.close();
+      await alternate.close();
     }
-  } finally {
-    await alternate.close();
-  }
-});
+  },
+);
 
 const hanSection = "Han specimen";
 const hanPageCount = 18;

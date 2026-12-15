@@ -287,24 +287,25 @@ third-party notices must remain available with the served compiler assets; see
 
 ## Development commands
 
-| Command                           | Purpose                                                  |
-| --------------------------------- | -------------------------------------------------------- |
-| `npm run format:check`            | Check formatting                                         |
-| `npm run lint`                    | ESLint and import ordering                               |
-| `npm run typecheck`               | Generate Prisma/Next route types and check TypeScript    |
-| `npm run build` / `npm start`     | Build and serve production output                        |
-| `npm run test:unit`               | Vitest Node domain and validation tests                  |
-| `npm run test:db`                 | Account/API tests against isolated PGlite                |
-| `npm run test:browser`            | Real Chromium component and IndexedDB tests              |
-| `npm run test:vitest`             | Unit, database, and browser tests in one run             |
-| `npm run test:related -- <files>` | Vitest tests whose imports reach the given source files  |
-| `npm run test:changed`            | Vitest tests affected by uncommitted changes             |
-| `npm run test:e2e`                | Core production guest flows in Chromium                  |
-| `npm run test:e2e:accounts`       | Core isolated account flows in Chromium                  |
-| `npm run test:e2e:all`            | Guest flows in Chromium, Firefox, and WebKit             |
-| `npm run test:e2e:accounts:all`   | Account flows in Chromium, Firefox, and WebKit           |
-| `npm test`                        | Run unit, database, browser, guest E2E, then account E2E |
-| `npm run test:measure`            | Separate production performance measurements             |
+| Command                           | Purpose                                                        |
+| --------------------------------- | -------------------------------------------------------------- |
+| `npm run format:check`            | Check formatting                                               |
+| `npm run lint`                    | ESLint and import ordering                                     |
+| `npm run typecheck`               | Generate Prisma/Next route types and check TypeScript          |
+| `npm run build` / `npm start`     | Build and serve production output                              |
+| `npm run test:unit`               | Vitest Node domain and validation tests                        |
+| `npm run test:db`                 | Account/API tests against isolated PGlite                      |
+| `npm run test:browser`            | Real Chromium component and IndexedDB tests                    |
+| `npm run test:vitest`             | Unit, database, and browser tests in one run                   |
+| `npm run test:related -- <files>` | Vitest tests whose imports reach the given source files        |
+| `npm run test:changed`            | Vitest tests affected by uncommitted changes                   |
+| `npm run test:e2e`                | Core production guest flows in Chromium                        |
+| `npm run test:e2e:accounts`       | Core isolated account flows in Chromium                        |
+| `npm run test:e2e:all`            | Guest flows in Chromium, Firefox, and WebKit                   |
+| `npm run test:e2e:accounts:all`   | Account flows in Chromium, Firefox, and WebKit                 |
+| `npm run test:e2e:renderer`       | Renderer release gate: font-only publication across two builds |
+| `npm test`                        | Run unit, database, browser, guest E2E, then account E2E       |
+| `npm run test:measure`            | Separate production performance measurements                   |
 
 Before browser tests, install the pinned engines into the shared test-browser path:
 
@@ -322,7 +323,9 @@ npx playwright install chromium firefox webkit
 E2E commands build fresh production servers on `127.0.0.1` ports 3100 (guest) and 3101
 (accounts). The font-only publication test builds a temporary second account app
 on port 3102 that serves the committed, hash-checked Noto Sans Arabic 2.012 pack in
-`tests/fixtures/renderer/`; it needs neither Python nor network access. The isolated account test database uses an OS-assigned loopback
+`tests/fixtures/renderer/`; it needs neither Python nor network access. Because of that second
+build it is excluded from `npm test` and the account commands; run `npm run test:e2e:renderer`
+for renderer, renderer-lock, or publication-fingerprint changes. The isolated account test database uses an OS-assigned loopback
 port. Tests use isolated origins and a seeded session without real OAuth credentials.
 No single E2E test may run longer than 5 minutes: a test that needs more is treated
 as a defect, not given a longer timeout. Run focused checks for the behavior being changed; documentation

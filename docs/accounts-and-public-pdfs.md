@@ -9,8 +9,8 @@ Guests and configured accounts use the same multiscript renderer for previews
 and saved PDF downloads. Configured accounts can also review a saved PDF for
 publication and opt into automatic release after an acknowledged Save. The
 isolated account suite uses seeded sessions to check reviewed publication,
-font-only changes across two builds, release replay, and size-limit handling
-alongside full-size previews and downloads. See the
+release replay, and size-limit handling alongside full-size previews and
+downloads; `npm run test:e2e:renderer` checks font-only changes across two builds. See the
 [integration results](compilation-proof.md#desktop-chromium-integration-follow-up).
 Live hosted OAuth and the hosted rollout remain unverified.
 

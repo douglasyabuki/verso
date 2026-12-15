@@ -488,12 +488,15 @@ fixture, set `VERSO_PROOF_PYTHON` to a Python environment with `fonttools==4.69.
 and `brotli==1.2.1` and run
 `node tools/compiler-proof/multiscript/packs.mjs arabic-2.012`.
 
-Run these commands from the repository root. The account tests use a fresh
+Run these commands from the repository root. The account spec command skips the
+font-only publication test, which builds a second app and runs only through
+`npm run test:e2e:renderer`. The account tests use a fresh
 isolated PGlite database and seeded Better Auth sessions.
 
 ```sh
 npm run test:e2e -- tests/e2e/guest/content-languages.spec.ts
 npm run test:e2e:accounts -- tests/e2e/accounts/multiscript-publication.spec.ts
+npm run test:e2e:renderer
 ```
 
 The shared Han specimen can also be checked outside the application with
