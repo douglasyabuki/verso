@@ -75,8 +75,8 @@ import {
 import { SettingsDialog } from "@/components/career/settings-dialog";
 import { SettingsSection } from "@/components/career/settings-section";
 import {
+  LayoutPresetsDialog,
   LibraryOverview,
-  PresetPicker,
   SetupEditor,
   SetupLibrary,
 } from "@/components/career/setup-library";
@@ -1043,7 +1043,14 @@ export function CareerWorkspace({
   const [libraryEditorRequest, setLibraryEditorRequest] = useState<
     object | null
   >(null);
-  const [presetNotice, setPresetNotice] = useState<string | null>(null);
+  // Bound to one draft: Save, Cancel, or Discard resolves it, so later edits never revive it.
+  const [presetNotice, setPresetNotice] = useState<{
+    scope: string;
+    name: string;
+    draftId: string;
+  } | null>(null);
+  if (presetNotice && state.draft?.draftId !== presetNotice.draftId)
+    setPresetNotice(null);
   const [rawExport, setRawExport] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [importPending, setImportPending] = useState<DataActionSection | null>(
@@ -1158,6 +1165,7 @@ export function CareerWorkspace({
     const [target, ...remaining] = guard.targets;
     if (save) {
       if (!(await controller.save(false, target))) return;
+      if (target === "form") setPresetNotice(null);
     } else {
       if ((await controller.cancel(target)).kind !== "discarded") return;
     }
@@ -2069,6 +2077,14 @@ export function CareerWorkspace({
       });
     });
 
+  /** Announce a preset applied to the open draft until that draft is saved or discarded. */
+  const notePreset = (scope: string, name: string) => {
+    const draft = controller.getSnapshot().draft;
+    setPresetNotice(
+      draft?.scope === scope ? { scope, name, draftId: draft.draftId } : null,
+    );
+  };
+
   const capturePreset = () =>
     resolveTargets(controller.navigationTargets(), () => {
       const current = controller
@@ -2106,12 +2122,14 @@ export function CareerWorkspace({
         resume.layout,
         head.document.sections,
       );
-      navigate(
-        next,
-        sameAppearance(appearance, head.document.defaults)
-          ? undefined
-          : appearance,
-      );
+      const matches = sameAppearance(appearance, head.document.defaults);
+      navigate(next, matches ? undefined : appearance);
+      // Settings opens without a draft; say why there is nothing to Save.
+      if (matches)
+        toast.add({
+          type: "info",
+          title: `${resume.name || "Untitled resume"}’s saved layout already matches Resume defaults`,
+        });
     });
   };
 
@@ -2145,7 +2163,7 @@ export function CareerWorkspace({
       );
       const changed = !sameLayout(layout, resume.layout);
       navigate(next, changed ? layout : undefined);
-      setPresetNotice(changed ? next : null);
+      if (changed) notePreset(next, preset.name || "Untitled preset");
       setLibraryEditorRequest({});
       complete();
     });
@@ -2901,6 +2919,7 @@ export function CareerWorkspace({
       <ResumeManager
         document={documentValue}
         saving={state.saving}
+        useLayoutForBlankResumes={(resume) => reviewLayoutAsDefaults(resume.id)}
         saveStarter={(resume) =>
           resolveTargets(controller.navigationTargets(), () => {
             const current = controller
@@ -3603,30 +3622,59 @@ export function CareerWorkspace({
                   }}
                 >
                   <Card>
-                    <CardHeader>
-                      <CardTitle
-                        size="section"
-                        className="flex flex-wrap items-center gap-2"
-                      >
-                        {formIconKind && (
-                          <CareerSectionIcon
-                            kind={formIconKind}
-                            icon={formIcon}
-                          />
-                        )}
-                        {formTitle}
-                      </CardTitle>
-                      <CardDescription>
-                        {activeResume
-                          ? `Editing this resume only · ${activeResume.language}`
-                          : libraryDestination
-                            ? "Reusable configuration only. Existing resumes keep independent copies."
-                            : scope === "profile"
-                              ? "Shared contact details"
-                              : "Shared text and facts. Individual resumes can use customized wording."}
-                      </CardDescription>
+                    <CardHeader className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
+                        <CardTitle
+                          size="section"
+                          className="flex flex-wrap items-center gap-2"
+                        >
+                          {formIconKind && (
+                            <CareerSectionIcon
+                              kind={formIconKind}
+                              icon={formIcon}
+                            />
+                          )}
+                          {formTitle}
+                        </CardTitle>
+                        <CardDescription>
+                          {activeResume
+                            ? `Editing this resume only · ${activeResume.language}`
+                            : libraryDestination
+                              ? "Reusable configuration only. Existing resumes keep independent copies."
+                              : scope === "profile"
+                                ? "Shared contact details"
+                                : "Shared text and facts. Individual resumes can use customized wording."}
+                        </CardDescription>
+                      </div>
+                      {activeResume && scope.startsWith("resume-layout/") && (
+                        <LayoutPresetsDialog
+                          document={documentValue}
+                          values={state.draft.values}
+                          dirty={controller.isDirty()}
+                          disabled={state.saving || formReviewOpen}
+                          onApply={(values, name) => {
+                            controller.change(values);
+                            // A preset that restores the saved layout leaves nothing to Save.
+                            if (controller.isDirty()) notePreset(scope, name);
+                            else setPresetNotice(null);
+                          }}
+                          onCapture={capturePreset}
+                          onManage={() => navigate("presets")}
+                        />
+                      )}
                     </CardHeader>
                     <CardContent className="flex flex-col gap-5">
+                      {activeResume && scope.startsWith("resume-layout/") && (
+                        <p
+                          role="status"
+                          className="text-sm text-muted-foreground empty:sr-only"
+                        >
+                          {presetNotice?.scope === scope &&
+                          presetNotice.draftId === state.draft.draftId
+                            ? `${presetNotice.name} applied to unsaved changes. Save to keep it.`
+                            : ""}
+                        </p>
+                      )}
                       {recoveryIssue("form")}
                       <fieldset
                         disabled={state.saving || formReviewOpen}
@@ -3644,34 +3692,6 @@ export function CareerWorkspace({
                         ) : activeResume &&
                           scope.startsWith("resume-layout/") ? (
                           <>
-                            {presetNotice === scope && controller.isDirty() && (
-                              <p
-                                role="status"
-                                className="text-sm text-muted-foreground"
-                              >
-                                Preset loaded into unsaved layout. Save to keep
-                                these changes.
-                              </p>
-                            )}
-                            <PresetPicker
-                              document={documentValue}
-                              values={state.draft.values}
-                              onChange={(values) => controller.change(values)}
-                              navigate={navigate}
-                              capture={capturePreset}
-                              savedValues={activeResume.layout}
-                              onLoaded={() => setPresetNotice(scope)}
-                            />
-                            <Button
-                              id="use-layout-for-blank-resumes"
-                              variant="outline"
-                              className="h-auto min-h-8 max-w-full self-start py-1 text-start whitespace-normal"
-                              onClick={() =>
-                                reviewLayoutAsDefaults(activeResume.id)
-                              }
-                            >
-                              Use this layout for new blank resumes…
-                            </Button>
                             <LayoutFields
                               focusField={
                                 issueFocus?.scope === "resume-layout"
@@ -3762,7 +3782,11 @@ export function CareerWorkspace({
                                 state.saveStatus.reason === "offline"))) && (
                             <Button
                               variant="outline"
-                              onClick={() => void controller.save(true)}
+                              onClick={() =>
+                                void controller.save(true).then((saved) => {
+                                  if (saved) setPresetNotice(null);
+                                })
+                              }
                             >
                               Save in this tab only
                             </Button>
@@ -3886,30 +3910,31 @@ export function CareerWorkspace({
                         disabled={!controller.isDirty() || state.saving}
                         onClick={() =>
                           void controller.save().then((saved) => {
-                            if (saved)
-                              navigate(
-                                typeof evidenceReturn === "string"
-                                  ? `entry/${evidenceReturn}`
-                                  : scope.startsWith("resume/")
-                                    ? controller
-                                        .getSnapshot()
-                                        .head!.document.resumes.some(
-                                          (resume) => resume.id === scopeId,
-                                        )
-                                      ? `resume-content/${scopeId}`
-                                      : "resumes"
-                                    : scope.startsWith("preset/")
-                                      ? "presets"
-                                      : scope.startsWith("starter/")
-                                        ? "starters"
-                                        : scope.startsWith("starter-create/")
-                                          ? `resume-content/${scopeId}`
-                                          : activeResume
-                                            ? destination
-                                            : contextSection
-                                              ? `list/${contextSection.id}`
-                                              : "overview",
-                              );
+                            if (!saved) return;
+                            setPresetNotice(null);
+                            navigate(
+                              typeof evidenceReturn === "string"
+                                ? `entry/${evidenceReturn}`
+                                : scope.startsWith("resume/")
+                                  ? controller
+                                      .getSnapshot()
+                                      .head!.document.resumes.some(
+                                        (resume) => resume.id === scopeId,
+                                      )
+                                    ? `resume-content/${scopeId}`
+                                    : "resumes"
+                                  : scope.startsWith("preset/")
+                                    ? "presets"
+                                    : scope.startsWith("starter/")
+                                      ? "starters"
+                                      : scope.startsWith("starter-create/")
+                                        ? `resume-content/${scopeId}`
+                                        : activeResume
+                                          ? destination
+                                          : contextSection
+                                            ? `list/${contextSection.id}`
+                                            : "overview",
+                            );
                           })
                         }
                       >

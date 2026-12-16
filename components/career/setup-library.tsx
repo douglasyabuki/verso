@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowDown, ArrowUp, FileText, Palette, Pencil } from "lucide-react";
-import { useState } from "react";
+import { ArrowDown, ArrowUp, FileText, Palette, Pencil, X } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { LayoutFields, StyleSample } from "@/components/career/layout-editor";
 import { libraryItemQuickActions } from "@/components/career/quick-actions";
@@ -18,24 +18,15 @@ import {
 } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
   Dialog,
+  DialogCancel,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
-import {
-  DisclosureChevron,
-  DisclosureGuide,
-  DisclosureLabel,
-  disclosureTriggerClassName,
-} from "@/components/ui/disclosure";
 import {
   Empty,
   EmptyDescription,
@@ -251,7 +242,7 @@ export function SetupLibrary({
           <DialogHeader>
             <DialogTitle>Apply preset</DialogTitle>
             <DialogDescription>
-              Load appearance and entry arrangements into a resume’s Layout
+              Apply appearance and entry arrangements to a resume’s Layout
               draft, then Save to keep it. Content and wording stay unchanged.
             </DialogDescription>
           </DialogHeader>
@@ -304,7 +295,7 @@ export function SetupLibrary({
                   })
                 }
               >
-                Load into layout
+                Apply to draft
               </Button>
             ) : (
               <Button
@@ -642,161 +633,219 @@ function UnboundRulesNote({
   );
 }
 
-/** Offer optional preset reuse without requiring a preset to edit layout.
- * @param props Committed presets, current draft, guarded actions, and an optional load-announcement callback.
- * @returns A collapsed preset disclosure with a load status outside its contents.
- * @example <PresetPicker document={document} values={draft} onChange={change} navigate={navigate} capture={capture} />
+/** Apply a saved preset to a resume's Layout draft from a compact dialog.
+ * @param props Committed presets, the current draft, editing safeguards, and guarded follow-up actions.
+ * @returns A header trigger and a modal chooser; applying only changes the unsaved draft.
+ * @example <LayoutPresetsDialog document={document} values={draft} dirty={dirty} disabled={saving} onApply={apply} onCapture={capture} onManage={manage} />
  */
-export function PresetPicker({
+export function LayoutPresetsDialog({
   document,
   values,
-  onChange,
-  navigate,
-  capture,
-  savedValues,
-  onLoaded,
+  dirty,
+  disabled,
+  onApply,
+  onCapture,
+  onManage,
 }: {
   document: CareerDocument;
   values: unknown;
-  onChange: (value: unknown) => void;
-  navigate: Navigate;
-  capture: () => void;
-  savedValues?: unknown;
-  onLoaded?: () => void;
+  dirty: boolean;
+  disabled: boolean;
+  onApply: (layout: unknown, name: string) => void;
+  onCapture: () => void;
+  onManage: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState("");
-  const [loaded, setLoaded] = useState(false);
-  const item = document.presets.find((item) => item.id === selected);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const chooser = useRef<HTMLButtonElement>(null);
+  const capture = useRef<HTMLButtonElement>(null);
+  const followUp = useRef<(() => void) | null>(null);
+  // A Save or recovery review closes the dialog, matching the form's disabled fieldset.
+  if (open && disabled) {
+    setOpen(false);
+    setSelected("");
+  }
+  const close = (next?: () => void) => {
+    followUp.current = next ?? null;
+    setOpen(false);
+    setSelected("");
+  };
+  const item = document.presets.find((preset) => preset.id === selected);
   const parsed = resumeLayoutSchema.safeParse(values);
   const appearance = parsed.success
     ? layoutAppearance(parsed.data, document.sections)
     : null;
   const matching =
     appearance &&
-    document.presets.find((item) => sameAppearance(item.layout, appearance));
+    document.presets.find((preset) =>
+      sameAppearance(preset.layout, appearance),
+    );
+  const next =
+    item && parsed.success
+      ? layoutFromPreset(item.layout, document.sections, parsed.data)
+      : null;
+  const unchanged = next !== null && sameLayout(next, values);
+  const full = document.presets.length >= 100;
+  const name = (preset: Setup) => preset.name || "Untitled preset";
   return (
-    <>
-      <p className="text-sm text-muted-foreground">
-        Adjust layout below, or optionally load a preset.
-      </p>
-      {!onLoaded &&
-        loaded &&
-        (savedValues === undefined ||
-          JSON.stringify(savedValues) !== JSON.stringify(values)) && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Preset loaded into unsaved layout. Save to keep these changes.
-          </p>
-        )}
-      <Collapsible defaultOpen={false}>
-        <CollapsibleTrigger
-          render={<Button variant="ghost" />}
-          className={disclosureTriggerClassName}
+    <Dialog
+      open={open && !disabled}
+      onOpenChange={(value) => {
+        if (value) setOpen(true);
+        else close();
+      }}
+      onOpenChangeComplete={(value) => {
+        if (value) return;
+        const action = followUp.current;
+        followUp.current = null;
+        action?.();
+      }}
+    >
+      <DialogTrigger
+        ref={trigger}
+        disabled={disabled}
+        render={<Button variant="outline" size="sm" className="shrink-0" />}
+      >
+        <Palette data-icon="inline-start" />
+        Layout presets…
+      </DialogTrigger>
+      <DialogContent
+        className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 data-[size=default]:max-w-md data-[size=default]:sm:max-w-md"
+        initialFocus={document.presets.length ? chooser : capture}
+        finalFocus={trigger}
+      >
+        <div className="flex shrink-0 items-start justify-between gap-2 border-b p-4">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <DialogTitle>Layout presets</DialogTitle>
+            <DialogDescription>
+              Apply a saved appearance to this resume’s unsaved layout.
+            </DialogDescription>
+          </div>
+          <DialogCancel
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close layout presets"
+          >
+            <X aria-hidden="true" />
+          </DialogCancel>
+        </div>
+        <div
+          data-preset-dialog-body=""
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
         >
-          <DisclosureChevron />
-          <DisclosureLabel>Layout presets (optional)</DisclosureLabel>
-        </CollapsibleTrigger>
-        <CollapsibleContent keepMounted>
-          <DisclosureGuide>
-            <Card size="sm">
-              <CardHeader>
-                <CardTitle>Saved appearance</CardTitle>
-                <CardDescription>
-                  {matching
-                    ? `Current appearance matches ${matching.name || "Untitled preset"}. `
-                    : ""}
-                  Loading sets layout defaults for this resume. Save as preset
-                  captures saved appearance and section arrangements.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                {document.presets.length ? (
-                  <FieldGroup>
-                    <Field>
-                      <FieldLabel htmlFor="layout-preset">
-                        Layout preset
-                      </FieldLabel>
-                      <Select
-                        items={document.presets.map((preset) => ({
-                          value: preset.id,
-                          label: preset.name || "Untitled preset",
-                        }))}
-                        value={selected || null}
-                        onValueChange={(value) => {
-                          setSelected(value ?? "");
-                        }}
-                      >
-                        <SelectTrigger id="layout-preset">
-                          <SelectValue placeholder="Choose a preset to load" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            {document.presets.map((preset) => (
-                              <SelectItem key={preset.id} value={preset.id}>
-                                {preset.name || "Untitled preset"}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    {item && (
-                      <>
-                        <StyleSample values={item.layout} />
-                        <UnboundRulesNote
-                          layout={item.layout}
-                          document={document}
-                        />
-                      </>
-                    )}
-                  </FieldGroup>
-                ) : (
-                  <Empty>
-                    <EmptyHeader>
-                      <EmptyTitle>No saved presets yet</EmptyTitle>
-                      <EmptyDescription>
-                        Edit layout directly below. You can save its appearance
-                        as a preset for reuse.
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                )}
-              </CardContent>
-              <CardFooter>
-                <Button variant="ghost" onClick={() => navigate("presets")}>
-                  Manage presets
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={document.presets.length >= 100}
-                  onClick={capture}
+          {document.presets.length ? (
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="layout-preset">Layout preset</FieldLabel>
+                <Select
+                  items={document.presets.map((preset) => ({
+                    value: preset.id,
+                    label: name(preset),
+                  }))}
+                  value={selected || null}
+                  onValueChange={(value) => setSelected(value ?? "")}
                 >
-                  Save as preset…
-                </Button>
-                {document.presets.length > 0 && (
-                  <Button
-                    variant="outline"
-                    disabled={!item}
-                    onClick={() => {
-                      if (!item) return;
-                      const next = layoutFromPreset(
-                        item.layout,
-                        document.sections,
-                        parsed.data,
-                      );
-                      if (sameLayout(next, values)) return;
-                      onChange(next);
-                      setLoaded(true);
-                      onLoaded?.();
-                    }}
+                  <SelectTrigger id="layout-preset" ref={chooser}>
+                    <SelectValue placeholder="Choose a preset" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {document.presets.map((preset) => (
+                        <SelectItem key={preset.id} value={preset.id}>
+                          {name(preset)}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+              {matching && !item && (
+                <p className="text-sm text-muted-foreground">
+                  Current layout matches {name(matching)}.
+                </p>
+              )}
+              {item && (
+                <>
+                  <StyleSample values={item.layout} />
+                  <div
+                    id="layout-preset-notes"
+                    className="flex flex-col gap-2 text-sm text-muted-foreground"
                   >
-                    Load into layout
-                  </Button>
-                )}
-              </CardFooter>
-            </Card>
-          </DisclosureGuide>
-        </CollapsibleContent>
-      </Collapsible>
-    </>
+                    {!parsed.success ? (
+                      <p>
+                        Fix the invalid layout values before applying a preset.
+                      </p>
+                    ) : (
+                      dirty &&
+                      !unchanged && (
+                        <p>
+                          Applying replaces this draft’s layout settings,
+                          including section arrangements and page breaks.
+                          Per-entry arrangements and colors are kept.
+                        </p>
+                      )
+                    )}
+                    <UnboundRulesNote
+                      layout={item.layout}
+                      document={document}
+                    />
+                    {unchanged && <p>Already matches the current draft.</p>}
+                  </div>
+                </>
+              )}
+            </FieldGroup>
+          ) : (
+            <Empty className="p-4">
+              <EmptyHeader>
+                <EmptyTitle>No layout presets yet</EmptyTitle>
+                <EmptyDescription>
+                  Save this resume’s layout to reuse it.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
+          {full && (
+            <p
+              id="layout-preset-limit"
+              className="text-sm text-muted-foreground"
+            >
+              Limit of 100 presets reached.
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-wrap-reverse items-center justify-end gap-2 border-t bg-muted/50 p-4">
+          <Button
+            variant="ghost"
+            className="me-auto"
+            onClick={() => close(onManage)}
+          >
+            Manage presets
+          </Button>
+          <Button
+            ref={capture}
+            variant={document.presets.length ? "outline" : "default"}
+            disabled={full}
+            aria-describedby={full ? "layout-preset-limit" : undefined}
+            onClick={() => close(onCapture)}
+          >
+            Save layout as preset…
+          </Button>
+          {document.presets.length > 0 && (
+            <Button
+              disabled={!item || !next || unchanged}
+              aria-describedby={item ? "layout-preset-notes" : undefined}
+              onClick={() => {
+                if (!item || !next || unchanged) return;
+                onApply(next, name(item));
+                close();
+              }}
+            >
+              Apply to draft
+            </Button>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

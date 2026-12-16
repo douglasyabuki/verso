@@ -223,9 +223,12 @@ export function ResumeManager({
   getResume,
   getDocument,
   saveStarter,
+  useLayoutForBlankResumes,
 }: {
   getDocument: () => CareerDocument;
   saveStarter: (resume: CareerResume) => void;
+  /** Review a resume's saved layout as the workspace default for new blank resumes. */
+  useLayoutForBlankResumes?: (resume: CareerResume) => void;
   getResume: (id: string) => CareerResume | undefined;
   guard: (action: () => void) => void;
   children: (actions: ResumeActions) => ReactNode;
@@ -325,6 +328,7 @@ export function ResumeManager({
   const actions: ResumeActions = {
     saving,
     saveStarter,
+    useLayoutForBlankResumes,
     edit: (resume) => navigate(`resume-details/${resume.id}`),
     compare: (resume) => {
       if (getDocument().resumes.length < 2 || !getResume(resume.id)) return;
@@ -781,6 +785,7 @@ export type ResumeActions = {
   copy: (resume: CareerResume) => void;
   delete: (resume: CareerResume) => void;
   saveStarter?: (resume: CareerResume) => void;
+  useLayoutForBlankResumes?: (resume: CareerResume) => void;
 };
 
 /** Resume "…" menu; Delete is grouped last after a divider.

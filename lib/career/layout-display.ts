@@ -59,6 +59,37 @@ export function templateDimensionDisplay(key: string): string | number {
   return templateDimensions[key] ?? "Automatic spacing";
 }
 
+/** Font-relative template dimensions: em factor and the control's unit. */
+const fontRelative: Record<string, { em: number; unit: "pt" | "mm" }> = {
+  entryTitleSize: { em: 1, unit: "pt" },
+  entrySubtitleSize: { em: 1, unit: "pt" },
+  entryGap: { em: 0.7, unit: "pt" },
+  bulletIndent: { em: 2, unit: "mm" },
+  bulletTextGap: { em: 0.5, unit: "mm" },
+};
+
+/** Resolve the number an automatic dimension currently produces, for display only.
+ * Content-dependent spacing has no single value and stays undefined.
+ * @param key Appearance dimension key.
+ * @param fontSize Current body text size in points, when it is a valid number.
+ * @returns The value in the control's unit, rounded to two decimals, or undefined.
+ * @example templateDimensionValue("entryGap", 10) // 7
+ */
+export function templateDimensionValue(
+  key: string,
+  fontSize: unknown,
+): number | undefined {
+  const fixed = templateDimensions[key];
+  if (typeof fixed === "number") return fixed;
+  const relative = fontRelative[key];
+  if (!relative || typeof fontSize !== "number" || !Number.isFinite(fontSize))
+    return undefined;
+  const points = fontSize * relative.em;
+  return Number(
+    (relative.unit === "mm" ? (points * 25.4) / 72.27 : points).toFixed(2),
+  );
+}
+
 /** Explain relative template behavior in user-facing language.
  * @param key Appearance dimension key.
  * @returns An explanation when the value needs context, otherwise undefined.

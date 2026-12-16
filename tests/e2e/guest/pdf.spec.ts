@@ -274,7 +274,7 @@ test("previews color changes and keeps saved PDF colors and link destinations th
   await seed(page, document, `resume-layout/${resume.id}`);
   const output = page.getByRole("region", { name: "Resume PDF output" });
   const form = page.getByRole("region", { name: "Editing form" });
-  const colors = form.getByRole("button", { name: "Colors", exact: true });
+  const colors = form.getByRole("button", { name: "Text", exact: true });
   const openColors = async () => {
     if ((await colors.getAttribute("aria-expanded")) !== "true")
       await colors.click();
@@ -539,8 +539,11 @@ test("keeps entry arrangement drafts separate from saved downloads on mobile", a
     exact: true,
   });
   const viewer = page.getByRole("region", { name: "Resume PDF output" });
-  // Cancel and reload remount the form with the Entries group collapsed.
-  const entries = form.getByRole("button", { name: "Entries", exact: true });
+  // Cancel and reload remount the form with the arrangement group collapsed.
+  const entries = form.getByRole("button", {
+    name: "Arrangement & page breaks",
+    exact: true,
+  });
   const openEntries = async () => {
     if ((await entries.getAttribute("aria-expanded")) !== "true")
       await entries.click();
@@ -1142,7 +1145,7 @@ test("previews, saves, and resets header contact layout", async ({ page }) => {
       .getByRole("button", { name: "Header & contacts", exact: true })
       .click();
   const nameRight = form.getByRole("button", {
-    name: "Name alignment: right",
+    name: "Name alignment: Right",
     exact: true,
   });
   const spread = form.getByRole("button", {
@@ -1157,13 +1160,15 @@ test("previews, saves, and resets header contact layout", async ({ page }) => {
 
   await seed(page, document, `resume-layout/${resume.id}`);
   await openContacts();
-  await expect(gap).toHaveValue("Template spacing");
+  await expect(gap).toHaveValue("");
   await nameRight.click();
   await spread.click();
   await gap.fill("25");
   await expect(gap).toHaveAttribute("aria-invalid", "true");
-  await form.getByRole("button", { name: "Use template spacing" }).click();
-  await expect(gap).toHaveValue("Template spacing");
+  await form
+    .getByRole("button", { name: "Use automatic Between contact items" })
+    .click();
+  await expect(gap).toHaveValue("");
   await gap.fill("6.5");
   await output.getByRole("button", { name: "Update preview" }).click();
   await expect(
@@ -1189,7 +1194,7 @@ test("previews, saves, and resets header contact layout", async ({ page }) => {
     .click();
   await expect(nameRight).toHaveAttribute("aria-pressed", "false");
   await expect(spread).toHaveAttribute("aria-pressed", "false");
-  await expect(gap).toHaveValue("Template spacing");
+  await expect(gap).toHaveValue("");
 });
 
 test("links the PDF phone to WhatsApp per resume and respects contact icons", async ({
@@ -1214,7 +1219,7 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
     form
       .getByRole("button", { name: "Header & contacts", exact: true })
       .click();
-  const whatsapp = form.getByRole("checkbox", {
+  const whatsapp = form.getByRole("switch", {
     name: "Link phone to WhatsApp",
   });
   const save = form.getByRole("button", { name: "Save", exact: true });
@@ -1249,7 +1254,7 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   await expect(whatsapp).not.toBeChecked();
   await whatsapp.check();
   await form
-    .getByRole("checkbox", { name: "Contact icons", exact: true })
+    .getByRole("switch", { name: "Contact icons", exact: true })
     .uncheck();
   await save.click();
   await expect(save).toBeDisabled();
@@ -1487,7 +1492,9 @@ test("keeps each Experience entry on one page in draft, saved and compared PDFs,
   ).toBe(true);
   await expect(output.getByText(warning)).toHaveCount(0);
 
-  await form.getByRole("button", { name: "Entries", exact: true }).click();
+  await form
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
   await form
     .getByRole("button", {
       name: "Page breaks: Keep each entry together",

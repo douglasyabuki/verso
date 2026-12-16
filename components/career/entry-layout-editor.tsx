@@ -1602,13 +1602,13 @@ function PlacementChip({
                   </ToggleGroup>
                   <FieldDescription>
                     Title and Subtitle use the entry title and subtitle settings
-                    in Typography.
+                    in Entries › Titles.
                   </FieldDescription>
                 </Field>
               )}
               {fieldKey === "url" ? (
                 <p className="text-xs text-muted-foreground">
-                  Links use Link color in Layout › Colors.
+                  Links use Link color in Layout › Text.
                 </p>
               ) : (
                 color && (

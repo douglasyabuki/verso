@@ -13,6 +13,7 @@ export default defineConfig({
       "pdfjs-dist",
       "pdfjs-dist/web/pdf_viewer.mjs",
       "@base-ui/react/avatar",
+      "@base-ui/react/switch",
     ],
   },
   resolve: { alias: { "@": path.resolve(".") } },

@@ -380,7 +380,8 @@ export function LayoutColorPicker({
         </ColorChoicePopover>
       </div>
       <FieldDescription id={`${id}-description`}>
-        {selected.label}. Default: {baseline.label}.
+        {selected.label}.
+        {selected.label !== baseline.label && ` Default: ${baseline.label}.`}
         {disabled &&
           " Enable its related feature to use this color; the value is retained."}
       </FieldDescription>

@@ -5,8 +5,14 @@ import { cleanup, render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
 import { LayoutFields } from "@/components/career/layout-editor";
+import { Toaster } from "@/components/ui/toast";
 import { layoutAppearance } from "@/lib/career/layout";
-import { createCareerDocument, readScope } from "@/lib/career/model";
+import {
+  createCareerDocument,
+  createEntry,
+  readScope,
+  resumeLayoutSchema,
+} from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
 import { captureStarter, prepareStarterResume } from "@/lib/career/starters";
 import { CareerController } from "@/stores/career/controller";
@@ -84,6 +90,170 @@ it("keeps invalid layout values visible and reveals their group", async () => {
     .toHaveValue("3, 2");
 });
 
+it.each([
+  {
+    group: "Header & contacts",
+    name: "Contact icons",
+    dependentLabel: "Icon color",
+    initiallyChecked: true,
+  },
+  {
+    group: "Section headings",
+    name: "Section divider",
+    dependentLabel: "Divider color",
+    initiallyChecked: true,
+  },
+  {
+    group: "Page & margins",
+    name: "Show page numbers",
+    dependentLabel: "Numbering alignment",
+    initiallyChecked: false,
+  },
+])(
+  "keeps focus and animates when toggling $name",
+  async ({ group, name, dependentLabel, initiallyChecked }) => {
+    const { document } = fixture();
+    function Form() {
+      const [values, setValues] = useState<unknown>(document.defaults);
+      return <LayoutFields values={values} onChange={setValues} />;
+    }
+
+    await render(<Form />);
+    const trigger = page.getByRole("button", { name: group, exact: true });
+    if (trigger.element().getAttribute("aria-expanded") === "false") {
+      await trigger.click();
+    }
+
+    const control = page.getByRole("switch", { name, exact: true });
+    const dependent = page.getByText(dependentLabel, { exact: true });
+    await expect.element(control).toBeVisible();
+    const thumb = control
+      .element()
+      .querySelector<HTMLElement>('[data-slot="switch-thumb"]')!;
+    let translations = 0;
+    thumb.addEventListener("transitionend", (event) => {
+      if (event.propertyName === "translate") translations += 1;
+    });
+
+    control.element().focus();
+    for (const [index, checked] of [
+      !initiallyChecked,
+      initiallyChecked,
+    ].entries()) {
+      await userEvent.keyboard(" ");
+      await expect
+        .element(control)
+        .toHaveAttribute("aria-checked", String(checked));
+      await expect.element(control).toHaveFocus();
+      if (checked) await expect.element(dependent).toBeVisible();
+      else await expect.element(dependent).not.toBeInTheDocument();
+      await expect.poll(() => translations).toBe(index + 1);
+    }
+  },
+);
+
+it("steps, resets, and nests layout settings with per-group change counts", async () => {
+  const { document } = fixture();
+  const edits: Record<string, unknown>[] = [];
+  function Form() {
+    const [values, setValues] = useState<unknown>(document.defaults);
+    return (
+      <LayoutFields
+        values={values}
+        onChange={(value) => {
+          edits.push(value as Record<string, unknown>);
+          setValues(value);
+        }}
+      />
+    );
+  }
+  await render(<Form />);
+  const header = page.getByRole("button", {
+    name: "Header & contacts",
+    exact: true,
+  });
+  await header.click();
+  const size = page.getByRole("textbox", {
+    name: "Name size (pt)",
+    exact: true,
+  });
+  const increase = page.getByRole("button", { name: "Increase Name size" });
+  // The template's automatic 20 pt is shown, not stored.
+  await expect.element(size).toHaveValue("");
+  await expect.element(size).toHaveAttribute("placeholder", "20");
+  await increase.click();
+  await expect.element(size).toHaveValue("20.1");
+  expect(edits.at(-1)?.nameSize).toBe(20.1);
+  await expect
+    .element(header)
+    .toHaveAccessibleDescription("1 changed from defaults");
+
+  const reset = page.getByRole("button", {
+    name: "Reset Name size to Auto (20 pt)",
+  });
+  await reset.click();
+  await expect.element(size).toHaveValue("");
+  expect(edits.at(-1)?.nameSize).toBe("template-default");
+  await expect.element(reset).not.toBeInTheDocument();
+  await expect.element(header).not.toHaveAccessibleDescription();
+
+  // Steps stop at the 36 pt maximum; Auto returns to the template value.
+  await size.fill("35.95");
+  await increase.click();
+  await expect.element(size).toHaveValue("36");
+  await expect.element(increase).toBeDisabled();
+  await page.getByRole("button", { name: "Use automatic Name size" }).click();
+  await expect.element(size).toHaveValue("");
+  expect(edits.at(-1)?.nameSize).toBe("template-default");
+
+  // Icon color belongs to Contact icons and is hidden while icons are off.
+  const iconColor = page.getByRole("button", { name: /^Icon color:/ });
+  await expect.element(iconColor).toBeVisible();
+  await page
+    .getByRole("switch", { name: "Contact icons", exact: true })
+    .click();
+  expect(edits.at(-1)?.contactIcons).toBe("off");
+  await expect.element(iconColor).not.toBeInTheDocument();
+
+  // Font-relative Auto values show what they produce at the current body size.
+  const body = document.defaults.fontSize;
+  await page.getByRole("button", { name: "Entries", exact: true }).click();
+  const titleSize = page.getByRole("textbox", {
+    name: "Title / organization size (pt)",
+    exact: true,
+  });
+  await expect.element(titleSize).toHaveValue("");
+  await expect.element(titleSize).toHaveAttribute("placeholder", String(body));
+  await expect
+    .element(page.getByRole("textbox", { name: "Entry spacing (pt)" }))
+    .toHaveAttribute("placeholder", String(Number((body * 0.7).toFixed(2))));
+
+  // Entries options reset apart from entry arrangements.
+  await page
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Date format: Month first", exact: true })
+    .click();
+  await expect
+    .element(page.getByRole("button", { name: "Entries", exact: true }))
+    .toHaveAccessibleDescription("1 changed from defaults");
+  await expect
+    .element(
+      page.getByRole("button", {
+        name: "Reset Arrangement & page breaks to app defaults",
+      }),
+    )
+    .toBeDisabled();
+  await page
+    .getByRole("button", { name: "Reset Entries to app defaults" })
+    .click();
+  expect(edits.at(-1)).toMatchObject({
+    dateFormat: "year-first",
+    contactIcons: "off",
+  });
+});
+
 /** Supply saved reusable configurations without coupling UI expectations to their implementation. */
 function libraryFixture() {
   const { document, resume } = fixture();
@@ -117,7 +287,9 @@ it("offers the recommended colors in role order and keeps current and reset colo
   resume.layout.linkColor = "#31546D";
   resume.layout.defaults = { ...document.defaults, linkColor: "dark-teal" };
   await libraryWorkspace(document, `resume-layout/${resume.id}`);
-  await page.getByRole("button", { name: "Colors", exact: true }).click();
+  // Text opens by default; the other colors sit with the parts they color.
+  for (const group of ["Header & contacts", "Section headings"])
+    await page.getByRole("button", { name: group, exact: true }).click();
   const palettes = [
     [
       "Section color",
@@ -182,7 +354,9 @@ it("applies custom hex from the submenu and updates inherited contrast on a narr
     `resume-layout/${resume.id}`,
   );
   await page.viewport(390, 844);
-  await page.getByRole("button", { name: "Colors", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Section headings", exact: true })
+    .click();
   const save = page
     .getByRole("region", { name: "Editing form" })
     .getByRole("button", { name: "Save", exact: true });
@@ -415,7 +589,7 @@ it.each([
   },
 );
 
-it("loads a library preset only into a chosen resume draft and preserves committed content until Save", async () => {
+it("applies a library preset only to a chosen resume draft and preserves committed content until Save", async () => {
   const { document, resume } = libraryFixture();
   const controller = await libraryWorkspace(document, "presets");
   await page
@@ -423,32 +597,17 @@ it("loads a library preset only into a chosen resume draft and preserves committ
     .click();
   const dialog = page.getByRole("dialog");
   await expect
-    .element(dialog.getByRole("button", { name: "Load into layout" }))
+    .element(dialog.getByRole("button", { name: "Apply to draft" }))
     .toBeDisabled();
   await dialog.getByRole("combobox", { name: "Resume", exact: true }).click();
   await page.getByRole("option", { name: "Application", exact: true }).click();
-  await dialog.getByRole("button", { name: "Load into layout" }).click();
+  await dialog.getByRole("button", { name: "Apply to draft" }).click();
   await expect
     .element(
       page.getByRole("textbox", { name: "Left margin (mm)", exact: true }),
     )
     .toHaveValue("18");
-  await expect
-    .element(
-      page.getByRole("button", {
-        name: "Layout presets (optional)",
-        exact: true,
-      }),
-    )
-    .toHaveAttribute("aria-expanded", "false");
-  await expect
-    .element(
-      page.getByText(
-        "Preset loaded into unsaved layout. Save to keep these changes.",
-        { exact: true },
-      ),
-    )
-    .toBeVisible();
+  await expect.element(page.getByText(presetNotice("Compact"))).toBeVisible();
   expect(controller.getSnapshot().head?.document).toEqual(document);
   expect(controller.getSnapshot().undoCount).toBe(0);
   await expect
@@ -484,22 +643,378 @@ it("loads a library preset only into a chosen resume draft and preserves committ
   expect(controller.getSnapshot().undoCount).toBe(0);
 });
 
-it("reviews a saved layout before setting defaults for future blank resumes", async () => {
+const presetNotice = (name: string) =>
+  `${name} applied to unsaved changes. Save to keep it.`;
+
+/** The resume Layout form, its header trigger, and the presets dialog. */
+function layoutEditor() {
+  const form = page.getByRole("region", { name: "Editing form" });
+  return {
+    form,
+    trigger: form.getByRole("button", { name: "Layout presets…", exact: true }),
+    dialog: page.getByRole("dialog", { name: "Layout presets", exact: true }),
+    margin: form.getByRole("textbox", {
+      name: "Left margin (mm)",
+      exact: true,
+    }),
+    save: form.getByRole("button", { name: "Save", exact: true }),
+    cancel: form.getByRole("button", { name: "Cancel", exact: true }),
+  };
+}
+
+async function choosePreset(name: string) {
+  const { dialog } = layoutEditor();
+  await dialog
+    .getByRole("combobox", { name: "Layout preset", exact: true })
+    .click();
+  await page.getByRole("option", { name, exact: true }).click();
+}
+
+it("starts a resume Layout with its settings and opens presets from the header by keyboard", async () => {
+  const { document, resume } = fixture();
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  const { form, trigger, dialog } = layoutEditor();
+  await expect.element(trigger).toBeVisible();
+  expect(
+    form
+      .element()
+      .querySelector("fieldset button[aria-expanded]")
+      ?.textContent?.trim(),
+  ).toBe("Page & margins");
+  for (const retired of [
+    "Style sample",
+    "Layout presets (optional)",
+    "Use this layout for new blank resumes…",
+  ])
+    await expect
+      .element(form.getByText(retired, { exact: true }))
+      .not.toBeInTheDocument();
+
+  (trigger.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(dialog.getByText("No layout presets yet", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(
+      dialog.getByRole("button", {
+        name: "Save layout as preset…",
+        exact: true,
+      }),
+    )
+    .toHaveFocus();
+  await expect
+    .element(dialog.getByRole("button", { name: "Apply to draft" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+  expect(controller.isDirty()).toBe(false);
+
+  await page.viewport(320, 800);
+  await expect.element(trigger).toBeInViewport({ ratio: 0.99 });
+  await expect
+    .element(page.getByRole("tab", { name: "PDF preview", exact: true }))
+    .toBeVisible();
+});
+
+it("applies a preset only to the draft and clears its notice once Save or Cancel resolves it", async () => {
+  const { document, resume } = libraryFixture();
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  const { trigger, dialog, margin, save, cancel } = layoutEditor();
+  const notice = page.getByText(presetNotice("Compact"), { exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply to draft" });
+
+  await trigger.click();
+  await expect
+    .element(dialog.getByRole("combobox", { name: "Layout preset" }))
+    .toHaveFocus();
+  await expect.element(apply).toBeDisabled();
+  await choosePreset("Compact");
+  await expect
+    .element(dialog.getByText("Style sample: illustrative", { exact: false }))
+    .toBeVisible();
+  expect(controller.isDirty()).toBe(false);
+  await apply.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(margin).toHaveValue("18");
+  await expect.element(notice).toBeVisible();
+  await expect.element(trigger).toHaveFocus();
+  expect(controller.getSnapshot().head?.document).toEqual(document);
+  expect(controller.getSnapshot().undoCount).toBe(0);
+
+  await trigger.click();
+  await choosePreset("Compact");
+  await expect
+    .element(dialog.getByText("Already matches the current draft."))
+    .toBeVisible();
+  await expect.element(apply).toBeDisabled();
+  await dialog.getByRole("button", { name: "Close layout presets" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(controller.isDirty()).toBe(true);
+
+  // A failed Save keeps the draft, so the preset is still unsaved; the retry
+  // reuses the prepared request.
+  vi.spyOn(CareerStorage.prototype, "commit").mockRejectedValueOnce(
+    new DOMException("Unavailable", "AbortError"),
+  );
+  await save.click();
+  await expect
+    .poll(() => controller.getSnapshot().saveStatus.kind)
+    .toBe("failed");
+  await expect.element(notice).toBeVisible();
+  expect(controller.isDirty()).toBe(true);
+
+  await save.click();
+  await expect
+    .poll(
+      () =>
+        controller.getSnapshot().head?.document.resumes[0].layout.marginLeft,
+    )
+    .toBe(18);
+  await expect.element(notice).not.toBeInTheDocument();
+  await margin.fill("17");
+  await expect.element(margin).toHaveValue("17");
+  await expect.element(notice).not.toBeInTheDocument();
+
+  // Restoring the saved layout leaves nothing to Save, so there is no notice.
+  await trigger.click();
+  await choosePreset("Compact");
+  await apply.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(margin).toHaveValue("18");
+  expect(controller.isDirty()).toBe(false);
+  await expect.element(notice).not.toBeInTheDocument();
+
+  await margin.fill("17");
+  await save.click();
+  await expect
+    .poll(
+      () =>
+        controller.getSnapshot().head?.document.resumes[0].layout.marginLeft,
+    )
+    .toBe(17);
+  await trigger.click();
+  await choosePreset("Compact");
+  await apply.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(notice).toBeVisible();
+  await cancel.click();
+  await expect.element(margin).toHaveValue("17");
+  await expect.element(notice).not.toBeInTheDocument();
+  await margin.fill("16");
+  await expect.element(margin).toHaveValue("16");
+  await expect.element(notice).not.toBeInTheDocument();
+});
+
+it("clears the preset notice when a Save succeeds while newer edits keep the draft open", async () => {
+  const { document, resume } = libraryFixture();
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  const { trigger, dialog, save } = layoutEditor();
+  const notice = page.getByText(presetNotice("Compact"), { exact: true });
+  await trigger.click();
+  await choosePreset("Compact");
+  await dialog.getByRole("button", { name: "Apply to draft" }).click();
+  await expect.element(notice).toBeVisible();
+  const draftId = controller.getSnapshot().draft?.draftId;
+
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = CareerStorage.prototype.commit;
+  vi.spyOn(CareerStorage.prototype, "commit").mockImplementation(
+    async function (this: CareerStorage, id) {
+      await gate;
+      return original.call(this, id);
+    },
+  );
+  await save.click();
+  await expect.poll(() => controller.getSnapshot().saving).toBe(true);
+  // A Save or recovery review disables the header trigger like the form.
+  await expect.element(trigger).toBeDisabled();
+  controller.change({
+    ...(controller.getSnapshot().draft!.values as object),
+    marginLeft: 15,
+  });
+  release();
+  await expect.poll(() => controller.getSnapshot().saving).toBe(false);
+  expect(
+    controller.getSnapshot().head?.document.resumes[0].layout,
+  ).toMatchObject({ marginLeft: 18 });
+  expect(controller.getSnapshot().draft?.draftId).toBe(draftId);
+  expect(controller.isDirty()).toBe(true);
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(trigger).toBeEnabled();
+});
+
+it("keeps per-entry overrides when applying a preset and refuses invalid drafts", async () => {
+  const { document, resume } = libraryFixture();
+  const section = document.sections.find(({ kind }) => kind === "experience")!;
+  const entry = createEntry("experience");
+  section.entries.push(entry);
+  resume.selection = [
+    {
+      sectionId: section.id,
+      entryIds: [entry.id],
+      fieldIds: entry.fields.map(({ id }) => id),
+      achievementIds: [],
+      linkIds: [],
+    },
+  ];
+  resume.layout.entryLayouts = {
+    version: 1,
+    sections: [],
+    entries: [{ sectionId: section.id, entryId: entry.id, rule: "standard" }],
+    entryColors: [
+      {
+        sectionId: section.id,
+        entryId: entry.id,
+        colors: { organization: "dark-teal" },
+      },
+    ],
+  };
+  const overrides = structuredClone(resume.layout.entryLayouts);
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  const { trigger, dialog, margin } = layoutEditor();
+  const apply = dialog.getByRole("button", { name: "Apply to draft" });
+  const draftLayout = () =>
+    controller.getSnapshot().draft?.values as typeof resume.layout;
+
+  await margin.fill("20");
+  await trigger.click();
+  await choosePreset("Compact");
+  await expect
+    .element(
+      dialog.getByText(
+        "Applying replaces this draft’s layout settings, including section arrangements and page breaks. Per-entry arrangements and colors are kept.",
+      ),
+    )
+    .toBeVisible();
+  await apply.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(margin).toHaveValue("18");
+  expect(draftLayout().entryLayouts?.entries).toEqual(overrides.entries);
+  expect(draftLayout().entryLayouts?.entryColors).toEqual(
+    overrides.entryColors,
+  );
+  expect(draftLayout().entryLayouts?.sections).toEqual([]);
+
+  await margin.fill("bad");
+  await expect.element(margin).toHaveValue("bad");
+  await trigger.click();
+  await choosePreset("Compact");
+  await expect
+    .element(
+      dialog.getByText(
+        "Fix the invalid layout values before applying a preset.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(apply).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(resumeLayoutSchema.safeParse(draftLayout()).success).toBe(false);
+  expect(draftLayout().entryLayouts?.entries).toEqual(overrides.entries);
+  expect(draftLayout().entryLayouts?.entryColors).toEqual(
+    overrides.entryColors,
+  );
+});
+
+it("resolves pending edits before saving the saved layout as a preset", async () => {
   const { document, resume } = fixture();
   resume.layout.marginLeft = 22;
   const controller = await libraryWorkspace(
     document,
     `resume-layout/${resume.id}`,
   );
-  const layout = page.getByRole("region", { name: "Editing form" });
-  const action = layout.getByRole("button", {
-    name: "Use this layout for new blank resumes…",
+  const { trigger, dialog, margin } = layoutEditor();
+  const guard = page.getByRole("dialog", { name: "Unsaved form", exact: true });
+  const capture = dialog.getByRole("button", {
+    name: "Save layout as preset…",
     exact: true,
   });
-  const margin = layout.getByRole("textbox", {
-    name: "Left margin (mm)",
-    exact: true,
-  });
+
+  await margin.fill("18");
+  await trigger.click();
+  await capture.click();
+  await guard.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(guard).not.toBeInTheDocument();
+  await expect.element(margin).toHaveValue("18");
+  await expect.element(trigger).toHaveFocus();
+
+  await trigger.click();
+  await capture.click();
+  await guard.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect
+    .element(page.getByRole("textbox", { name: "Left margin (mm)" }))
+    .toHaveValue("22");
+  await expect
+    .element(page.getByText("Style sample: illustrative", { exact: false }))
+    .toBeVisible();
+  expect(controller.getSnapshot().draft?.scope).toMatch(/^preset\//);
+  expect(controller.getSnapshot().head?.document).toEqual(document);
+});
+
+it("saves pending edits through the guard before managing presets", async () => {
+  const { document, resume } = libraryFixture();
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  const { trigger, dialog, margin } = layoutEditor();
+  await margin.fill("19");
+  await trigger.click();
+  await dialog
+    .getByRole("button", { name: "Manage presets", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Unsaved form", exact: true })
+    .getByRole("button", { name: "Save", exact: true })
+    .click();
+  await expect
+    .element(page.getByRole("heading", { name: "Layout presets", exact: true }))
+    .toBeVisible();
+  expect(
+    controller.getSnapshot().head?.document.resumes[0].layout.marginLeft,
+  ).toBe(19);
+});
+
+/** Run the resume "…" menu shortcut from the page header. */
+async function useSavedLayout(name = "Application") {
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: `Actions for ${name}`, exact: true })
+    .click();
+  await page
+    .getByRole("menuitem", {
+      name: "Use saved layout for new blank resumes…",
+      exact: true,
+    })
+    .click();
+}
+
+it("reviews a saved layout from the resume menu before setting defaults for future blank resumes", async () => {
+  const { document, resume } = fixture();
+  resume.layout.marginLeft = 22;
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  await render(<Toaster />);
+  const { margin } = layoutEditor();
   const guard = page.getByRole("dialog", { name: "Unsaved form", exact: true });
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const defaultMargin = settings.getByRole("textbox", {
@@ -514,16 +1029,12 @@ it("reviews a saved layout before setting defaults for future blank resumes", as
     name: "Close settings",
   });
 
-  await page.viewport(320, 800);
-  await expect.element(action).toBeInViewport({ ratio: 0.99 });
-  await page.viewport(1440, 900);
-
   await margin.fill("18");
-  await action.click();
+  await useSavedLayout();
   await guard.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.element(margin).toHaveValue("18");
   await expect.element(settings).not.toBeInTheDocument();
-  await action.click();
+  await useSavedLayout();
   await guard.getByRole("button", { name: "Discard", exact: true }).click();
   await expect
     .element(
@@ -539,7 +1050,7 @@ it("reviews a saved layout before setting defaults for future blank resumes", as
   await expect.element(margin).toHaveValue("22");
 
   await margin.fill("16");
-  await action.click();
+  await useSavedLayout();
   await guard.getByRole("button", { name: "Save", exact: true }).click();
   await expect.element(defaultMargin).toHaveValue("16");
   const savedLayout = { ...resume.layout, marginLeft: 16 };
@@ -561,8 +1072,15 @@ it("reviews a saved layout before setting defaults for future blank resumes", as
   );
   expect(controller.getSnapshot().undoCount).toBe(2);
   await closeSettings.click();
-  await action.click();
+  await useSavedLayout();
   await expect.element(saveDefaults).toBeDisabled();
+  await expect
+    .element(
+      page.getByText(
+        "Application’s saved layout already matches Resume defaults",
+      ),
+    )
+    .toBeVisible();
   await closeSettings.click();
   await expect.element(margin).toHaveValue("16");
 
@@ -598,6 +1116,146 @@ it("reviews a saved layout before setting defaults for future blank resumes", as
       name: "Uses saved defaults",
       layout: { marginLeft: 16, defaults: { marginLeft: 16 } },
     });
+});
+
+it("reads the chosen resume's saved layout from the sidebar menu and ignores a preset only selected", async () => {
+  const { document, resume } = libraryFixture();
+  const other = createResume(document, "en-US");
+  other.name = "Portfolio";
+  other.layout.marginLeft = 24;
+  document.resumes.push(other);
+  await libraryWorkspace(document, `resume-layout/${resume.id}`);
+  const { trigger, dialog } = layoutEditor();
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await trigger.click();
+  await choosePreset("Compact");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  await page
+    .getByRole("navigation", { name: "Workspace navigation" })
+    .getByRole("button", { name: "Actions for Portfolio", exact: true })
+    .click();
+  await page
+    .getByRole("menuitem", {
+      name: "Use saved layout for new blank resumes…",
+      exact: true,
+    })
+    .click();
+  await expect
+    .element(settings.getByRole("textbox", { name: "Left margin (mm)" }))
+    .toHaveValue("24");
+});
+
+it("uses the resume's saved layout for defaults whichever way the guard resolves an applied preset", async () => {
+  const { document, resume } = libraryFixture();
+  resume.layout.marginLeft = 22;
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  const { trigger, dialog, margin } = layoutEditor();
+  const notice = page.getByText(presetNotice("Compact"), { exact: true });
+  const guard = page.getByRole("dialog", { name: "Unsaved form", exact: true });
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  const defaultMargin = settings.getByRole("textbox", {
+    name: "Left margin (mm)",
+    exact: true,
+  });
+  const applyCompact = async () => {
+    await trigger.click();
+    await choosePreset("Compact");
+    await dialog.getByRole("button", { name: "Apply to draft" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(margin).toHaveValue("18");
+  };
+  const savedMargin = () =>
+    controller.getSnapshot().head?.document.resumes[0].layout.marginLeft;
+
+  await applyCompact();
+  await useSavedLayout();
+  await guard.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(settings).not.toBeInTheDocument();
+  await expect.element(margin).toHaveValue("18");
+  await expect.element(notice).toBeVisible();
+  expect(controller.getSnapshot().head?.document).toEqual(document);
+
+  await useSavedLayout();
+  await guard.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect.element(defaultMargin).toHaveValue("22");
+  expect(savedMargin()).toBe(22);
+  await settings.getByRole("button", { name: "Cancel", exact: true }).click();
+  await settings.getByRole("button", { name: "Close settings" }).click();
+  await expect.element(margin).toHaveValue("22");
+  await expect.element(notice).not.toBeInTheDocument();
+
+  await applyCompact();
+  await useSavedLayout();
+  await guard.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.element(defaultMargin).toHaveValue("18");
+  expect(savedMargin()).toBe(18);
+  expect(controller.getSnapshot().undoCount).toBe(1);
+  expect(controller.getSnapshot().head?.document.defaults).toEqual(
+    document.defaults,
+  );
+});
+
+it("keeps the close button and Apply to draft reachable on short phones with a preset selected", async () => {
+  const { document, resume } = libraryFixture();
+  document.presets[0].layout.entryRules = {
+    version: 1,
+    rules: [{ kind: "custom", label: "Volunteer work", rule: "standard" }],
+  };
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  const { trigger, dialog, margin } = layoutEditor();
+  const close = dialog.getByRole("button", { name: "Close layout presets" });
+  const apply = dialog.getByRole("button", { name: "Apply to draft" });
+  const notes = dialog.getByText("No section matches", { exact: false });
+  await margin.fill("20");
+  // Portrait, then landscape, where the sample and notes must scroll.
+  for (const [width, height] of [
+    [320, 568],
+    [568, 320],
+  ]) {
+    await page.viewport(width, height);
+    await trigger.click();
+    await choosePreset("Compact");
+    await expect
+      .element(dialog.getByText("Per-entry arrangements and colors are kept."))
+      .toBeInTheDocument();
+    await expect.element(close).toBeInViewport({ ratio: 0.99 });
+    await expect.element(apply).toBeInViewport({ ratio: 0.99 });
+    notes.element().scrollIntoView({ block: "nearest" });
+    await expect.element(notes).toBeInViewport({ ratio: 0.99 });
+    await expect.element(close).toBeInViewport({ ratio: 0.99 });
+    await expect.element(apply).toBeInViewport({ ratio: 0.99 });
+    if (height === 320) {
+      const body = dialog
+        .element()
+        .querySelector<HTMLElement>("[data-preset-dialog-body]")!;
+      expect(body.scrollHeight).toBeGreaterThan(body.clientHeight);
+      expect(body.scrollTop).toBeGreaterThan(0);
+      break;
+    }
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+  }
+
+  (
+    dialog
+      .getByRole("combobox", { name: "Layout preset" })
+      .element() as HTMLElement
+  ).focus();
+  for (let step = 0; step < 6 && !apply.element().matches(":focus"); step++)
+    await userEvent.keyboard("{Tab}");
+  await expect.element(apply).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(margin).toHaveValue("18");
+  expect(controller.isDirty()).toBe(true);
 });
 
 it("blocks starter creation when the chosen starter is deleted while reviewing", async () => {

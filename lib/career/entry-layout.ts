@@ -365,7 +365,7 @@ export function fieldColorsError(
   const supported = new Set(colorableFieldKeys(kind));
   for (const fieldKey of Object.keys(colors)) {
     if (fieldKey === "url")
-      return "Links use Link color in Layout › Colors; a field color can't apply to url.";
+      return "Links use Link color in Layout › Text; a field color can't apply to url.";
     if (!supported.has(fieldKey))
       return `This section can't color ${fieldKey}.`;
   }

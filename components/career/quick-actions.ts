@@ -111,6 +111,18 @@ export function resumeQuickActions(
           },
         ]
       : []),
+    ...(actions.useLayoutForBlankResumes
+      ? [
+          {
+            key: "blank-defaults",
+            label: "Use saved layout for new blank resumes…",
+            icon: Settings2,
+            disabled: actions.saving,
+            hint: busyHint,
+            onSelect: () => actions.useLayoutForBlankResumes?.(resume),
+          },
+        ]
+      : []),
     {
       key: "delete",
       label: "Delete resume",

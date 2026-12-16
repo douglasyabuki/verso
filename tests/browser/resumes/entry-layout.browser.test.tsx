@@ -56,7 +56,9 @@ it("arranges entries with suggestions, chip moves, the tray, a separately arrang
   }
   const screen = await render(<Harness />);
   const rule = () => edited.at(-1)?.entryLayouts?.sections[0]?.rule;
-  await screen.getByRole("button", { name: "Entries" }).click();
+  await screen
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
   const company = screen.getByRole("button", {
     name: "Arrangement: Company first",
   });
@@ -134,7 +136,9 @@ it("arranges entries with suggestions, chip moves, the tray, a separately arrang
   expect(edited.at(-1)?.entryLayouts?.entries).toEqual([]);
 
   await screen
-    .getByRole("button", { name: "Reset Entries to layout defaults" })
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
     .click();
   expect(edited.at(-1)?.entryLayouts).toBeUndefined();
   await expect
@@ -188,7 +192,10 @@ async function mountColors(
     );
   }
   const screen = await render(<Harness />);
-  await screen.getByRole("button", { name: "Entries" }).click();
+  await screen
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
+  await screen.getByRole("button", { name: "Entries", exact: true }).click();
   return { screen, section, entry, resume, edited };
 }
 
@@ -205,7 +212,7 @@ it("uses the draft date settings in the entry sample and restores frozen Entries
   });
   const format = (name: string) =>
     screen.getByRole("button", { name: `Date format: ${name}`, exact: true });
-  const day = screen.getByRole("checkbox", { name: "Show day when available" });
+  const day = screen.getByRole("switch", { name: "Show day when available" });
   const reset = screen.getByRole("button", {
     name: "Reset Entries to layout defaults",
   });
@@ -377,7 +384,9 @@ it("keeps a colored, deselected field reachable and resets colors with the group
     title: "dark-teal",
   });
   await screen
-    .getByRole("button", { name: "Reset Entries to layout defaults" })
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
     .click();
   expect(edited.at(-1)?.entryLayouts?.sections).toEqual([
     {
@@ -410,7 +419,7 @@ it("sets section page breaks apart from separate entry arrangement and restores 
     screen.getByRole("button", { name: `Page breaks: ${name}`, exact: true });
   const description = screen.getByText(/^If this section would be split/);
   const reset = screen.getByRole("button", {
-    name: "Reset Entries to layout defaults",
+    name: "Reset Arrangement & page breaks to layout defaults",
   });
   await expect
     .element(option("Keep section together"))

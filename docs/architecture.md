@@ -216,10 +216,11 @@ owns frozen defaults, exact layout/library scopes, and atomic starter creation.
 Resume resets use frozen layout defaults; preset/starter resets use app defaults.
 Keep automatic/relative dimensions as sentinels until explicitly edited. Hidden
 dependent values remain stored and invalid values remain actionable. Resets and
-color picks stay drafts. The fictional style sample does not compile or predict
-pagination. Page warnings describe the PDF being viewed, including retained PDFs.
+color picks stay drafts. The fictional style sample (presets dialog, Library
+editors, starter cards, Resume defaults) does not compile or predict pagination;
+a resume's Layout relies on the draft PDF preview instead. Page warnings describe the PDF being viewed, including retained PDFs.
 
-The Layout **Entries** group owns the position and style of selected entry
+The Layout **Arrangement & page breaks** group owns the position and style of selected entry
 content. **Standard** uses the existing title, subtitle, details, and language
 evidence treatments. Suggested arrangements style by position: the field that
 leads the entry is Title and the next one is Subtitle, so **Company first**
@@ -319,14 +320,29 @@ Navigation actions use
 guarded navigation. Commands such as Archive section resolve open drafts first
 and commit through the controller. Negative actions sit last, after a divider.
 
-Resume Layout is directly editable. Its initially collapsed optional preset
-disclosure offers an explanatory empty state or explicit selection/load/capture/
-manage actions. Selection alone does not load; loading opens an uncommitted draft
-and its announcement stays visible outside the disclosure. Applying from Library
-requires an explicit target, dirty-draft resolution, and identity rechecks. Missing
-targets/configurations must not silently create a blank resume. **Use this layout
-for new blank resumes…** resolves pending edits and opens Settings › Resume
-defaults with the source resume’s saved appearance for review and Save.
+Resume Layout is directly editable and starts with its settings. **Layout
+presets…** in the form header opens a modal dialog (empty state, or a preset
+picker with the selected preset's style sample and applicability notes). The
+trigger and its actions are disabled while a Save or recovery review runs, like
+the form's fieldset. Selection alone does not apply; **Apply to draft** changes
+only the open Layout draft through `layoutFromPreset`, keeping per-entry
+arrangements and colors, and is disabled while the draft is invalid or already
+matches. Focus returns to the trigger, and a status region outside the dialog
+announces the applied preset. The announcement is bound to that draft's
+identity: a successful Save, Cancel, or Discard clears it, a failed Save keeps
+it, and later edits never revive it. Applying from Library requires an explicit
+target, dirty-draft resolution, and identity rechecks, and shares the
+announcement. **Save layout as preset…** and **Manage presets** close the dialog
+before resolving pending edits; capture reads the committed layout. Missing
+targets/configurations must not silently create a blank resume.
+
+**Use saved layout for new blank resumes…** is a resume quick action, so every
+resume **…** menu (page header, sidebar row and context menu, Resumes cards)
+offers it. It resolves pending edits, then opens Settings › Resume defaults with
+the source resume’s saved appearance for review and Save; an applied but unsaved
+preset is a pending edit like any other. When the saved appearance already
+matches the defaults, Settings opens without a draft and a toast says so. The
+`defaults` scope never changes existing resumes.
 
 The Create resume dialog shows only the blank form until a saved starter exists.
 With starters available, it offers From starter and a mapping review. Library

@@ -174,6 +174,12 @@ function ResumeSidebarCollection({
       setOpenMobile(false);
       resumeActions.compare(resume);
     },
+    ...(resumeActions.useLayoutForBlankResumes && {
+      useLayoutForBlankResumes: (resume) => {
+        setOpenMobile(false);
+        resumeActions.useLayoutForBlankResumes?.(resume);
+      },
+    }),
   };
   return (
     <SidebarCollection

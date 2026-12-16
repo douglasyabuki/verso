@@ -52,9 +52,19 @@ resumes, customize each resume, and generate PDFs in the browser.
   excluded, and re-selecting an entry keeps those choices. In **Languages**,
   choose details and links explicitly. Attached test and certificate selections
   are independent.
-- **Layout › Colors** offers print-friendly swatches and **Custom color** for
-  section headings, body text, secondary text, links, icons, and divider rules.
-  Open the **Custom color** submenu to enter a six-digit hex color or use the
+- **Layout** groups settings by the part of the resume they change: **Page &
+  margins**, **Text**, **Header & contacts**, **Section headings**, **Entries**,
+  **Bullet lists**, and **Arrangement & page breaks**. Each group shows how many
+  settings differ from the layout defaults, and each changed setting has its
+  own reset. Sizes and spacings show their unit, step with − and +, and use
+  **Auto** for the template's automatic value; an Auto field shows the value it
+  currently produces, including sizes that follow the body text size, or
+  "Varies" for content-dependent spacing. Settings that depend on another,
+  such as divider thickness and color, appear under it while it is on.
+- Color settings sit with the text they color (body, secondary, and link color
+  in **Text**; icon color in **Header & contacts**; section and divider color in
+  **Section headings**). Each offers print-friendly swatches and **Custom
+  color**. Open the **Custom color** submenu to enter a six-digit hex color or use the
   native picker. Choose **Apply color** or press Enter in the hex field to
   update the draft PDF. **Save** commits the layout. **Automatic** links follow
   the section color. With black body text, the editor recommends **Link blue**
@@ -67,7 +77,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   Turn off **Show day when available** to print only the month and year of a
   full date while keeping the saved day. Year-only dates print as years in
   every format. Presets, starters, and Resume defaults carry both settings.
-- In a resume's **Layout › Entries**, choose how each section's entries print:
+- In a resume's **Layout › Arrangement & page breaks**, choose how each
+  section's entries print:
   **Standard**, a suggested arrangement such as **Company first**, or your own,
   shown as **Custom** once you change a preset. Choosing a preset replaces a
   custom arrangement; until you leave the page, **Custom** brings it back.
@@ -82,12 +93,14 @@ resumes, customize each resume, and generate PDFs in the browser.
   A chip's **Color** colors that field for every entry in the section or only
   for the previewed entry, in Standard or any arrangement, and the color stays
   with the field when you move or restyle it. Links keep Link color.
-  **Reset group** restores the date settings, each section's arrangement, and
-  field colors from creation or the last loaded preset and clears entry colors.
+  **Reset group** restores each section's arrangement, page breaks, and field
+  colors from creation or the last applied preset and clears entry arrangements
+  and colors; **Entries › Reset group** restores the date settings separately.
   Presets, starters, and blank-resume defaults carry section arrangements and
-  field colors. Loading binds each one to the section with the same name, or to
+  field colors. Applying binds each one to the section with the same name, or to
   the only section of its kind, and names any that no section receives.
-- **Page breaks** in a resume's **Layout › Entries** sets how each section may
+- **Page breaks** in a resume's **Layout › Arrangement & page breaks** sets how
+  each section may
   split across PDF pages. **Automatic** (the default) breaks wherever the text
   reaches the bottom margin. **Keep each entry together** moves an entry that
   would be split to the next page, and the first entry takes the section heading
@@ -99,7 +112,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   Save, download, or publishing. The setting applies to the whole section, also
   while an entry is arranged separately. **Reset group**, presets, starters,
   and blank-resume defaults carry it like section arrangements; a section a
-  loaded preset does not cover returns to Automatic.
+  applied preset does not cover returns to Automatic.
 - Career details supports optional localized **Field of study** (Education) and
   **Technologies** (Projects). Choose the fields to print in **Content & order**
   and customize their text in **Wording**. **Layout › Entries › Label credential
@@ -123,10 +136,21 @@ resumes, customize each resume, and generate PDFs in the browser.
   resumes on narrow screens. Each PDF keeps its reading position while you check
   **Content**. Appearance presets, empty-structure
   starters, duplication, and a fictional sample workspace help reuse existing setups.
+- A resume's **Layout** opens on its settings, starting with **Page & margins**;
+  the PDF preview (the **PDF preview** tab on phones) shows the result.
+  **Layout presets…** in the Layout header opens a dialog: choose a preset to
+  see its style sample and which sections receive its arrangements, then
+  **Apply to draft**. Applying changes only the unsaved Layout draft and keeps
+  per-entry arrangements and colors; fix invalid values first. **Save** keeps
+  it and **Cancel** discards it. **Save layout as preset…** captures the saved
+  layout, and **Manage presets** opens Library › Layout presets; both first ask
+  about unsaved edits.
 - **Create resume** shows a blank form until you save a starter in Library ›
-  Resume starters. In a resume’s Layout, **Use this layout for new blank resumes…**
-  opens Settings › Resume defaults for review and Save. New Library presets and
-  starters created from scratch use the built-in appearance.
+  Resume starters. In a resume’s **…** menu (page header, sidebar, or Resumes
+  collection), **Use saved layout for new blank resumes…** asks about unsaved
+  edits, then opens Settings › Resume defaults with that resume's saved layout
+  for review and Save. Existing resumes keep their layouts. New Library presets
+  and starters created from scratch use the built-in appearance.
 - In Settings › **Content languages**, search the offline catalog by English
   language name or exact tag, select an option, then choose **Add language**.
   The catalog bundles all 766 CLDR 48.0.0 locales and nine additional regional
@@ -382,8 +406,9 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   that support those features. Workspace and backup files are capped at 4 MiB.
   Recovery files are capped at 32 MiB, with an 8-MiB draft limit and separate
   raw-salvage export for oversized drafts.
-- Layout uses the supported single-column template and bundled fonts. A style sample
-  approximates appearance; the rendered PDF determines pagination. Characters
+- Layout uses the supported single-column template and bundled fonts. A fictional
+  style sample in presets, starters, and Resume defaults approximates
+  appearance; the PDF preview shows a resume's own wrapping and pagination. Characters
   outside the verified repertoire (emoji, vertical forms, rare Han extensions, and
   others listed in the compiler reference) block PDF generation until they are
   replaced; hidden content never blocks it. No PDF/UA or universal ATS compatibility

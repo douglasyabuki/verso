@@ -235,7 +235,9 @@ test("publishes a saved entry arrangement and preserves the bytes of its earlier
   const first = await publish();
   const url = `${accountsTestEnv.BETTER_AUTH_URL}${await latestUrl(userId)}`;
   const original = await publicBytes(url);
-  await page.getByRole("button", { name: "Entries", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Arrangement: Company first", exact: true })
     .click();

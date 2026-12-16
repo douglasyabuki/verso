@@ -1,26 +1,34 @@
 "use client";
 
-import {
-  ArrowDownUp,
-  ContactRound,
-  File,
-  Mail,
-  Palette,
-  Phone,
-  RotateCcw,
-  Rows3,
-  TextAlignCenter,
-  TextAlignEnd,
-  TextAlignStart,
-  Type,
-} from "lucide-react";
-import { useId, useState } from "react";
+import { Mail, Phone, RotateCcw } from "lucide-react";
+import { Fragment, type ReactNode, useId, useState } from "react";
 
 import { EntryArrangementFields } from "@/components/career/entry-layout-editor";
+import {
+  ChangedMark,
+  LayoutChoiceGroup,
+  LayoutFieldReset,
+  LayoutNumberInput,
+} from "@/components/career/layout/layout-controls";
+import {
+  ARRANGEMENT_GROUP,
+  automaticKeys,
+  choices,
+  dependentFields,
+  extraLabels,
+  friendly,
+  groupKeys,
+  layoutGroups,
+  type LayoutRow,
+  optionalDefaults,
+  switches,
+} from "@/components/career/layout/layout-groups";
 import { LayoutColorPicker } from "@/components/career/layout-color-picker";
 import { LinkIcon } from "@/components/content/link-icon";
 import { LayoutFieldGrid } from "@/components/output/layout/layout-field-grid";
+import { layoutSettingIcons } from "@/components/output/layout/layout-icon";
 import { MarginGuide } from "@/components/output/layout/margin-guide";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -36,9 +44,12 @@ import {
 } from "@/components/ui/disclosure";
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldError,
   FieldLabel,
+  FieldLegend,
+  FieldSet,
 } from "@/components/ui/field";
 import { InfoHint } from "@/components/ui/info-hint";
 import { Input } from "@/components/ui/input";
@@ -50,7 +61,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Switch } from "@/components/ui/switch";
 import {
   canonicalFieldColors,
   emptySectionItem,
@@ -65,6 +76,7 @@ import {
   resolvedLayoutColor,
   templateDimensionDisplay,
   templateDimensionExplanation,
+  templateDimensionValue,
 } from "@/lib/career/layout-display";
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
 import { canonicalPdfColors, type PdfColorRole } from "@/lib/output/colors";
@@ -72,189 +84,18 @@ import type {
   CareerDocument,
   CareerResume,
 } from "@/types-and-constants/career";
-import {
-  appLayoutDefaults,
-  CONTACT_ALIGNMENT_LABEL,
-  CONTACT_ITEM_GAP_LABEL,
-  CREDENTIAL_CAPTIONS_LABEL,
-  DATE_FORMAT_LABEL,
-  DATE_FORMATS,
-  dateAppearanceDefaults,
-  NAME_ALIGNMENT_LABEL,
-  PHONE_WHATSAPP_LABEL,
-  SHOW_DATE_DAY_LABEL,
-} from "@/types-and-constants/layout";
+import { appLayoutDefaults } from "@/types-and-constants/layout";
 import {
   numericLayoutControls,
   templateSettingLabels,
+  type TemplateSettings,
 } from "@/types-and-constants/output";
 
-const choices: Record<string, readonly string[]> = {
-  paper: ["a4", "letter"],
-  font: ["inter", "source-sans", "source-serif"],
-  headerAlignment: ["left", "center", "right"],
-  nameWeight: ["regular", "bold", "black"],
-  contactIcons: ["on", "off"],
-  contactRows: ["auto", "1", "2", "3", "4", "custom"],
-  contactAlignment: ["match-name", "left", "center", "right", "space-between"],
-  contactSeparator: ["space", "dot", "bar"],
-  contactLocation: ["separate", "combined"],
-  sectionWeight: ["regular", "bold", "black"],
-  sectionCasing: ["original", "uppercase"],
-  sectionDivider: ["on", "off"],
-  entryTitleWeight: ["regular", "bold", "black"],
-  entrySubtitleWeight: ["regular", "bold", "black"],
-  dateFormat: DATE_FORMATS,
-  bulletMarker: ["disc", "dash", "hollow-circle"],
-  pageNumbering: ["hidden", "shown"],
-  pageNumberAlignment: ["left", "center", "right"],
-  pageNumberFormat: ["page-x", "page-x-of-y"],
-};
-const entryOptions = ["dateFormat", "showDateDay", "credentialDateCaptions"];
-
-const groups = [
-  {
-    name: "Typography",
-    icon: Type,
-    keys: [
-      "font",
-      "fontSize",
-      "lineHeight",
-      "sectionSize",
-      "sectionWeight",
-      "sectionCasing",
-      "sectionDivider",
-      "dividerThickness",
-      "entryTitleSize",
-      "entryTitleWeight",
-      "entrySubtitleSize",
-      "entrySubtitleWeight",
-    ],
-  },
-
-  {
-    name: "Page & margins",
-    icon: File,
-    keys: [
-      "paper",
-      "marginTop",
-      "marginBottom",
-      "marginLeft",
-      "marginRight",
-      "pageNumbering",
-      "pageNumberAlignment",
-      "pageNumberFormat",
-      "targetPages",
-    ],
-  },
-  {
-    name: "Header & contacts",
-    icon: ContactRound,
-    keys: [
-      "nameSize",
-      "nameWeight",
-      "headerAlignment",
-      "nameContactGap",
-      "headerGap",
-      "contactIcons",
-      "phoneWhatsApp",
-      "contactRows",
-      "contactRowSizes",
-      "contactAlignment",
-      "contactRowGap",
-      "contactSeparator",
-      "contactItemGap",
-      "contactLocation",
-    ],
-  },
-  {
-    name: "Entries",
-    icon: Rows3,
-    keys: ["entryLayouts", "entryRules", ...entryOptions],
-  },
-  {
-    name: "Spacing & details",
-    icon: ArrowDownUp,
-    keys: [
-      "sectionGap",
-      "sectionBelow",
-      "headingSubtitleGap",
-      "beforeDetailsGap",
-      "entryGap",
-      "paragraphGap",
-      "bulletMarker",
-      "bulletIndent",
-      "bulletTextGap",
-      "bulletGap",
-      "listAbove",
-      "listBelow",
-    ],
-  },
-  {
-    name: "Colors",
-    icon: Palette,
-    keys: [
-      "headingColor",
-      "bodyColor",
-      "secondaryColor",
-      "linkColor",
-      "iconColor",
-      "dividerColor",
-    ],
-  },
-];
-const dependentFields: Record<string, readonly string[]> = {
-  sectionDivider: ["dividerThickness"],
-  pageNumbering: ["pageNumberAlignment", "pageNumberFormat"],
-  contactRows: ["contactRowSizes"],
-  contactSeparator: ["contactItemGap"],
-};
-const dependentKeys = Object.values(dependentFields).flat();
-
-const extraLabels: Record<string, string> = {
-  paper: "Paper",
-  font: "Font family",
-  headerAlignment: NAME_ALIGNMENT_LABEL,
-  contactAlignment: CONTACT_ALIGNMENT_LABEL,
-  contactItemGap: CONTACT_ITEM_GAP_LABEL,
-  contactRows: "Contacts per row",
-  contactRowSizes: "Custom row sizes",
-  contactRowGap: "Between contact rows (pt)",
-  contactSeparator: "Contact separator",
-  contactLocation: "City & country",
-  dateFormat: DATE_FORMAT_LABEL,
-};
-const friendly: Record<string, string> = {
-  a4: "A4",
-  letter: "US Letter",
-  inter: "Inter",
-  "source-sans": "Source Sans 3",
-  "source-serif": "Source Serif 4",
-  auto: "Automatic wrapping",
-  custom: "Custom rows",
-  "match-name": "Match name",
-  "space-between": "Space between",
-  regular: "Regular",
-  bold: "Bold",
-  black: "Black",
-  original: "Original casing",
-  uppercase: "Uppercase",
-  "page-x": "Page X",
-  "page-x-of-y": "Page X of Y",
-  "hollow-circle": "Hollow circle",
-  separate: "Separate",
-  combined: "Combined",
-  "year-first": "Year first",
-  "day-first": "Day first",
-  "month-first": "Month first",
-};
-
-const optionalDefaults: Record<string, string> = {
-  contactAlignment: "match-name",
-  contactItemGap: "template-default",
-  phoneWhatsApp: "off",
-  credentialDateCaptions: "off",
-  ...dateAppearanceDefaults,
+const hints: Record<string, string> = {
+  targetPages:
+    "Warning threshold only; content is never removed or automatically fitted.",
+  contactLocation:
+    "Combined prints city and country as one location item, in their Content & order sequence.",
 };
 
 export function LayoutResetButton({
@@ -283,7 +124,19 @@ export function LayoutResetButton({
   );
 }
 
-/** Render draft appearance with group resets; only the caller can commit or compile it.
+/** Split a label's trailing unit, such as "Left margin (mm)", so the unit can sit in the input. */
+function splitUnit(label: string, fallback?: string) {
+  const match = /^(.*?)\s*\(([^)]+)\)$/.exec(label);
+  return match
+    ? { label: match[1], unit: match[2] }
+    : { label, unit: fallback };
+}
+
+function optionName(option: string) {
+  return friendly[option] ?? option[0].toUpperCase() + option.slice(1);
+}
+
+/** Render draft appearance grouped by resume part, with group and setting resets; only the caller can commit or compile it.
  * @param props Draft values, immutable reset defaults, and optional guarded content navigation.
  * @returns Shared controls for resume, preset, and starter appearance editors.
  * @example <LayoutFields values={draft} defaults={savedDefaults} onChange={change} resumeLayout />
@@ -305,7 +158,7 @@ export function LayoutFields({
   defaults?: CareerResume["layout"];
   resumeLayout?: boolean;
   focusField?: string;
-  /** Resume context for the Entries group; omitted for presets and starters. */
+  /** Resume context for entry arrangements; omitted for presets and starters. */
   entries?: {
     document: CareerDocument;
     resume: CareerResume;
@@ -314,8 +167,8 @@ export function LayoutFields({
 }) {
   const id = useId();
   const [opened, setOpened] = useState<Record<string, boolean>>({
-    Typography: true,
     "Page & margins": true,
+    Text: true,
   });
   const [hovered, setHovered] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
@@ -341,6 +194,9 @@ export function LayoutFields({
   const comparedBaseline = canonicalPdfColors(baseline);
   const comparisonValue = (layout: Record<string, unknown>, key: string) =>
     layout[key] === undefined ? optionalDefaults[key] : layout[key];
+  const changed = (key: string) =>
+    JSON.stringify(comparisonValue(comparedData, key)) !==
+    JSON.stringify(comparisonValue(comparedBaseline, key));
   const changeLayout = (updates: Record<string, unknown>) => {
     // Display fallbacks are independent of the values the user edits.
     const next = { ...raw, ...updates };
@@ -358,9 +214,8 @@ export function LayoutFields({
   const entryLayouts = entryLayoutsSchema
     .optional()
     .safeParse(data.entryLayouts).data;
-  /** Restore frozen Entries options, section rules, colors, and page breaks,
-   * and clear entry overrides. */
-  const resetEntries = () => {
+  /** Restore frozen section arrangements, colors, and page breaks, and clear entry overrides. */
+  const resetArrangement = () => {
     const sections = (entryLayouts?.sections ?? []).flatMap(
       ({ colors: _colors, keep: _keep, ...item }) => {
         void _colors;
@@ -378,25 +233,21 @@ export function LayoutFields({
       entryLayouts: sections.length
         ? { version: 1, sections, entries: [] }
         : undefined,
-      ...Object.fromEntries(entryOptions.map((key) => [key, baseline[key]])),
     });
   };
   const sortedColors = (colors: object | undefined) =>
     JSON.stringify(
       Object.entries(canonicalFieldColors(colors ?? {}) as object).sort(),
     );
-  const entriesAtDefaults =
-    !entryLayouts?.entries.length &&
-    !entryLayouts?.entryColors?.length &&
-    (entryLayouts?.sections ?? []).every(
+  const arrangementChanges =
+    (entryLayouts?.entries.length ?? 0) +
+    (entryLayouts?.entryColors?.length ?? 0) +
+    (entryLayouts?.sections ?? []).filter(
       (item) =>
-        JSON.stringify(item.rule) === JSON.stringify(item.defaults) &&
-        sortedColors(item.colors) === sortedColors(item.defaultColors) &&
-        item.keep === item.defaultKeep,
-    ) &&
-    entryOptions.every(
-      (key) => comparisonValue(data, key) === comparisonValue(baseline, key),
-    );
+        JSON.stringify(item.rule) !== JSON.stringify(item.defaults) ||
+        sortedColors(item.colors) !== sortedColors(item.defaultColors) ||
+        item.keep !== item.defaultKeep,
+    ).length;
   const reusableRules = layoutSchema.shape.entryRules.safeParse(
     data.entryRules,
   ).data;
@@ -410,25 +261,83 @@ export function LayoutFields({
   });
   const display = (key: string, value: unknown) =>
     value === "template-default"
-      ? templateDimensionDisplay(key)
+      ? String(templateDimensionDisplay(key))
       : Array.isArray(value)
-        ? value.length
-          ? value.join(", ")
-          : ""
+        ? value.join(", ")
         : String(value ?? "");
-  const checks: Record<string, { label: string; on: string; off: string }> = {
-    sectionDivider: { label: "Section divider", on: "on", off: "off" },
-    pageNumbering: { label: "Show page numbers", on: "shown", off: "hidden" },
-    contactIcons: { label: "Contact icons", on: "on", off: "off" },
-    phoneWhatsApp: { label: PHONE_WHATSAPP_LABEL, on: "on", off: "off" },
-    showDateDay: { label: SHOW_DATE_DAY_LABEL, on: "on", off: "off" },
-    credentialDateCaptions: {
-      label: CREDENTIAL_CAPTIONS_LABEL,
-      on: "on",
-      off: "off",
-    },
+  /** Readable default for reset names and tooltips. */
+  const describe = (key: string, value: unknown, unit?: string) => {
+    if (switches[key]) return value === switches[key].on ? "On" : "Off";
+    if (value === "template-default") {
+      const rule = templateDimensionDisplay(key);
+      const resolved = templateDimensionValue(key, data.fontSize);
+      const amount =
+        resolved === undefined ? "" : `${resolved}${unit ? ` ${unit}` : ""}`;
+      return typeof rule === "number"
+        ? `Auto (${amount})`
+        : amount
+          ? `${rule} (${amount})`
+          : rule;
+    }
+    if (choices[key] && typeof value === "string") return optionName(value);
+    if (Array.isArray(value)) return value.length ? value.join(", ") : "None";
+    return `${String(value ?? "")}${unit && typeof value === "number" ? ` ${unit}` : ""}`;
   };
-  const renderField = (key: string) => {
+  const isInactive = (key: string) =>
+    (key === "iconColor" && data.contactIcons === "off") ||
+    (["dividerThickness", "dividerColor"].includes(key) &&
+      data.sectionDivider === "off") ||
+    (["pageNumberAlignment", "pageNumberFormat"].includes(key) &&
+      data.pageNumbering === "hidden") ||
+    (key === "contactRowSizes" && data.contactRows !== "custom");
+
+  /** Choose new contact rows by marking the contacts that start one. */
+  const rowBreaks = (sizes: number[]) => {
+    let total = 0;
+    const breaks = sizes
+      .map((size) => (total += size))
+      .filter((index) => index < contacts.length);
+    return (
+      <FieldSet className="gap-2">
+        <FieldLegend variant="label" className="mb-0">
+          Start a new row before
+        </FieldLegend>
+        {contacts.slice(1).map((contact, offset) => {
+          const position = offset + 1;
+          return (
+            <Field key={position} orientation="horizontal">
+              <Checkbox
+                id={`${id}-row-${position}`}
+                checked={breaks.includes(position)}
+                onCheckedChange={(checked) => {
+                  const next = [
+                    ...new Set(
+                      checked
+                        ? [...breaks, position]
+                        : breaks.filter((index) => index !== position),
+                    ),
+                  ].sort((a, b) => a - b);
+                  const bounds = [0, ...next, contacts.length];
+                  change(
+                    "contactRowSizes",
+                    bounds.slice(1).map((end, index) => end - bounds[index]),
+                  );
+                }}
+              />
+              <FieldLabel
+                htmlFor={`${id}-row-${position}`}
+                className="font-normal"
+              >
+                {contact}
+              </FieldLabel>
+            </Field>
+          );
+        })}
+      </FieldSet>
+    );
+  };
+
+  const renderField = (key: string): ReactNode => {
     if (key === "entryLayouts" || key === "entryRules") return null;
     if (
       key === "credentialDateCaptions" &&
@@ -438,30 +347,23 @@ export function LayoutFields({
     )
       return null;
     const error = issues.find((issue) => issue.path[0] === key)?.message;
+    const inactive = isInactive(key);
+    if (inactive && !error) return null;
     const numeric = numericLayoutControls.find(
       (control) => control.key === key,
     );
-    const color = key.endsWith("Color");
-    const inactive =
-      (key === "iconColor" && data.contactIcons === "off") ||
-      (["dividerThickness", "dividerColor"].includes(key) &&
-        data.sectionDivider === "off") ||
-      (["pageNumberAlignment", "pageNumberFormat"].includes(key) &&
-        data.pageNumbering === "hidden") ||
-      (key === "contactRowSizes" && data.contactRows !== "custom");
-    if (inactive && !color && !error) return null;
-    const label =
-      checks[key]?.label ??
+    const fullLabel =
+      switches[key]?.label ??
       extraLabels[key] ??
       templateSettingLabels[key as keyof typeof templateSettingLabels] ??
       key;
     const fieldId = `${id}-${key}`;
-    if (color)
+    if (key.endsWith("Color"))
       return (
         <LayoutColorPicker
           key={key}
           id={fieldId}
-          label={label}
+          label={fullLabel}
           setting={key as PdfColorRole}
           layout={data as CareerResume["layout"]}
           defaults={baseline as CareerResume["layout"]}
@@ -470,22 +372,239 @@ export function LayoutFields({
           change={(value) => change(key, value)}
         />
       );
-    const options = choices[key];
+    const { label, unit } = splitUnit(
+      fullLabel,
+      key === "contactItemGap" ? "pt" : numeric?.unit,
+    );
     const current = comparisonValue(data, key);
     const value = comparisonValue(baseline, key);
-    const shownDefault =
-      value === "template-default"
-        ? templateDimensionDisplay(key)
-        : (friendly[String(value)] ?? display(key, value));
-    const unit = key === "contactItemGap" ? "pt" : numeric?.unit;
-    const defaultText = `${shownDefault}${unit && (typeof value === "number" || typeof shownDefault === "number") ? ` ${unit}` : ""}`;
-    const AlignmentIcon = key.toLowerCase().includes("alignment")
-      ? {
-          left: TextAlignStart,
-          center: TextAlignCenter,
-          right: TextAlignEnd,
-        }
+    const isChanged = changed(key);
+    const reset = () => change(key, structuredClone(value));
+    const automaticRule = automaticKeys.has(key)
+      ? templateDimensionDisplay(key)
       : undefined;
+    const automaticValue = automaticKeys.has(key)
+      ? templateDimensionValue(key, data.fontSize)
+      : undefined;
+    // The input shows the number Auto produces now; the hint keeps its rule.
+    const automatic = automaticValue ?? automaticRule;
+    const hint =
+      [
+        typeof automaticRule === "string" &&
+          (automaticValue === undefined
+            ? `Auto: ${automaticRule}.`
+            : `Auto: ${automaticRule}, currently ${automaticValue}${unit ? ` ${unit}` : ""}.`),
+        hints[key] ??
+          templateDimensionExplanation(key) ??
+          (numeric && "description" in numeric
+            ? numeric.description
+            : undefined),
+      ]
+        .filter(Boolean)
+        .join(" ") || undefined;
+    const notes = [
+      key === "phoneWhatsApp" &&
+        "Include the country code in the phone number in Profile.",
+      key === "credentialDateCaptions" &&
+        "Adds “Issued” and “Expires” before certification dates. Edit the labels in Wording.",
+      key === "contactAlignment" &&
+        current === "space-between" &&
+        "Spreads each row across the page between the margins.",
+      key === "contactItemGap" &&
+        data.contactAlignment === "space-between" &&
+        "Minimum gap when contacts are spread across the row.",
+      inactive &&
+        error &&
+        "This retained value needs correction before Save, even while its feature is disabled.",
+    ].filter((note): note is string => !!note);
+    const sizes =
+      Array.isArray(data.contactRowSizes) &&
+      data.contactRowSizes.every((size) => Number.isInteger(size))
+        ? (data.contactRowSizes as number[])
+        : undefined;
+    const checklist = key === "contactRowSizes" && contacts.length > 1 && sizes;
+    if (key === "contactRowSizes" && !checklist)
+      notes.push(
+        "Items in each row, e.g. 3, 2. Extra contacts wrap in a final row; unused rows are ignored.",
+      );
+    const describedBy =
+      [
+        notes.length ? `${fieldId}-description` : undefined,
+        error ? `${fieldId}-error` : undefined,
+      ]
+        .filter(Boolean)
+        .join(" ") || undefined;
+    const description = notes.length > 0 && (
+      <FieldDescription id={`${fieldId}-description`}>
+        {notes.join(" ")}
+      </FieldDescription>
+    );
+    const errorText = error && (
+      <FieldError id={`${fieldId}-error`}>{error}</FieldError>
+    );
+    const margin = key.startsWith("margin");
+    const Icon = numeric
+      ? layoutSettingIcons[key as keyof TemplateSettings]
+      : undefined;
+
+    let body: ReactNode;
+    if (switches[key]) {
+      body = (
+        <Field data-invalid={!!error} orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor={fieldId} className="items-center">
+              {label}
+              {isChanged && <ChangedMark />}
+            </FieldLabel>
+            {description}
+            {errorText}
+          </FieldContent>
+          <Switch
+            id={fieldId}
+            checked={current === switches[key].on}
+            aria-invalid={!!error}
+            aria-describedby={describedBy}
+            onCheckedChange={(checked) =>
+              change(key, checked ? switches[key].on : switches[key].off)
+            }
+          />
+        </Field>
+      );
+    } else if (checklist) {
+      body = (
+        <Field data-invalid={!!error}>
+          <div className="flex min-h-6 min-w-0 items-center gap-1.5">
+            {isChanged && <ChangedMark />}
+            {isChanged && (
+              <LayoutFieldReset
+                label={label}
+                defaultText={describe(key, value)}
+                onReset={reset}
+              />
+            )}
+          </div>
+          {rowBreaks(checklist)}
+          {description}
+          {errorText}
+        </Field>
+      );
+    } else {
+      const options = choices[key];
+      let control: ReactNode;
+      if (key === "contactRows")
+        control = (
+          <Select
+            items={options.map((option) => ({
+              value: option,
+              label: optionName(option),
+            }))}
+            value={String(data[key] ?? "")}
+            onValueChange={(next) => next && change(key, next)}
+          >
+            <SelectTrigger
+              id={fieldId}
+              aria-invalid={!!error}
+              aria-describedby={describedBy}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {options.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {optionName(option)}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        );
+      else if (options)
+        control = (
+          <LayoutChoiceGroup
+            id={fieldId}
+            settingKey={key}
+            label={label}
+            options={options}
+            name={optionName}
+            value={String(current ?? "")}
+            describedBy={describedBy}
+            onChange={(next) => change(key, next)}
+          />
+        );
+      else if (key === "contactRowSizes")
+        control = (
+          <Input
+            id={fieldId}
+            aria-invalid={!!error}
+            aria-describedby={describedBy}
+            value={display(key, current)}
+            onChange={(event) => {
+              const text = event.target.value;
+              change(
+                key,
+                text.trim() &&
+                  text.split(",").every((part) => /^\s*\d+\s*$/.test(part))
+                  ? text.split(",").map(Number)
+                  : text.trim()
+                    ? text
+                    : [],
+              );
+            }}
+          />
+        );
+      else
+        control = (
+          <LayoutNumberInput
+            id={fieldId}
+            label={label}
+            unit={unit}
+            value={current}
+            control={numeric}
+            automatic={automatic}
+            invalid={!!error}
+            describedBy={describedBy}
+            onChange={(next) => change(key, next)}
+          />
+        );
+      body = (
+        <Field
+          data-invalid={!!error}
+          onMouseEnter={() => margin && setHovered(key)}
+          onMouseLeave={() => margin && setHovered(null)}
+          onFocusCapture={() => margin && setFocused(key)}
+          onBlurCapture={(event) => {
+            if (margin && !event.currentTarget.contains(event.relatedTarget))
+              setFocused(null);
+          }}
+        >
+          <div className="flex min-h-6 min-w-0 items-center gap-1.5">
+            <FieldLabel htmlFor={fieldId} className="min-w-0 items-center">
+              {Icon && (
+                <Icon
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+              )}
+              {label}
+              {unit && <span className="sr-only"> ({unit})</span>}
+            </FieldLabel>
+            {hint && <InfoHint label={label}>{hint}</InfoHint>}
+            {isChanged && <ChangedMark />}
+            {isChanged && (
+              <LayoutFieldReset
+                label={label}
+                defaultText={describe(key, value, unit)}
+                onReset={reset}
+              />
+            )}
+          </div>
+          {control}
+          {description}
+          {errorText}
+        </Field>
+      );
+    }
     return (
       <div
         key={key}
@@ -494,219 +613,7 @@ export function LayoutFields({
           key === "paper" ? "col-span-full flex flex-col gap-4" : "min-w-0"
         }
       >
-        <Field
-          data-invalid={!!error}
-          onMouseEnter={() => key.startsWith("margin") && setHovered(key)}
-          onMouseLeave={() => key.startsWith("margin") && setHovered(null)}
-          onFocusCapture={() => key.startsWith("margin") && setFocused(key)}
-          onBlurCapture={(event) => {
-            if (
-              key.startsWith("margin") &&
-              !event.currentTarget.contains(event.relatedTarget)
-            )
-              setFocused(null);
-          }}
-        >
-          {checks[key] ? (
-            <FieldLabel htmlFor={fieldId}>
-              <Checkbox
-                id={fieldId}
-                checked={current === checks[key].on}
-                aria-invalid={!!error}
-                aria-describedby={`${fieldId}-description`}
-                onCheckedChange={(checked) =>
-                  change(key, checked ? checks[key].on : checks[key].off)
-                }
-              />
-              {label}
-            </FieldLabel>
-          ) : (
-            <>
-              <div className="flex min-w-0 items-center gap-1.5">
-                <FieldLabel htmlFor={fieldId}>
-                  {label}
-                  {numeric && !label.includes("(") ? ` (${numeric.unit})` : ""}
-                </FieldLabel>
-                {key === "targetPages" && (
-                  <InfoHint label={label}>
-                    Warning threshold only; content is never removed or
-                    automatically fitted.
-                  </InfoHint>
-                )}
-              </div>
-              {key === "contactRows" ? (
-                <Select
-                  items={options.map((value) => ({
-                    value,
-                    label: friendly[value] ?? value,
-                  }))}
-                  value={String(data[key] ?? "")}
-                  onValueChange={(value) => value && change(key, value)}
-                >
-                  <SelectTrigger
-                    id={fieldId}
-                    aria-invalid={!!error}
-                    aria-describedby={`${fieldId}-description`}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {options.map((value) => (
-                        <SelectItem key={value} value={value}>
-                          {friendly[value] ?? value}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              ) : options ? (
-                <ToggleGroup
-                  multiple={false}
-                  aria-label={label}
-                  id={fieldId}
-                  variant="outline"
-                  size="sm"
-                  aria-describedby={`${fieldId}-description`}
-                  value={[String(current ?? "")]}
-                  onValueChange={(value) =>
-                    value.length && change(key, value[0])
-                  }
-                  className="max-w-full flex-wrap"
-                >
-                  {options.map((option) => {
-                    const Icon =
-                      AlignmentIcon?.[option as "left" | "center" | "right"];
-                    return (
-                      <ToggleGroupItem
-                        key={option}
-                        value={option}
-                        aria-label={`${label}: ${friendly[option] ?? option}`}
-                      >
-                        {Icon && <Icon aria-hidden="true" />}
-                        {key === "bulletMarker" && (
-                          <span aria-hidden="true">
-                            {
-                              {
-                                disc: "\u2022",
-                                dash: "\u2014",
-                                "hollow-circle": "\u25cb",
-                              }[option]
-                            }
-                          </span>
-                        )}
-                        {friendly[option] ??
-                          option[0].toUpperCase() + option.slice(1)}
-                      </ToggleGroupItem>
-                    );
-                  })}
-                </ToggleGroup>
-              ) : (
-                <Input
-                  id={fieldId}
-                  aria-invalid={!!error}
-                  aria-describedby={`${fieldId}-description${error ? ` ${fieldId}-error` : ""}`}
-                  inputMode={key === "contactRowSizes" ? "text" : "decimal"}
-                  value={display(key, current)}
-                  onFocus={(event) => {
-                    if (current === "template-default")
-                      event.currentTarget.select();
-                  }}
-                  onClick={(event) => {
-                    if (current === "template-default")
-                      event.currentTarget.select();
-                  }}
-                  onChange={(event) => {
-                    const text = event.target.value;
-                    change(
-                      key,
-                      key === "contactRowSizes"
-                        ? text.trim() &&
-                          text
-                            .split(",")
-                            .every((part) => /^\s*\d+\s*$/.test(part))
-                          ? text.split(",").map(Number)
-                          : text.trim()
-                            ? text
-                            : []
-                        : text.trim() &&
-                            !text.endsWith(".") &&
-                            Number.isFinite(Number(text))
-                          ? Number(text)
-                          : text,
-                    );
-                  }}
-                />
-              )}
-            </>
-          )}
-          <FieldDescription id={`${fieldId}-description`}>
-            Default:{" "}
-            {checks[key]
-              ? value === checks[key].on
-                ? "Enabled"
-                : "Disabled"
-              : defaultText}
-            .
-            {key === "phoneWhatsApp" && (
-              <> Include the country code in the phone number in Profile.</>
-            )}
-            {key === "credentialDateCaptions" && (
-              <>
-                {" "}
-                Adds “Issued” and “Expires” before certification dates. Edit the
-                labels in Wording.
-              </>
-            )}
-            {(current === "template-default" ||
-              value === "template-default") && (
-              <> {templateDimensionExplanation(key)}</>
-            )}
-            {key === "contactAlignment" && current === "space-between" && (
-              <> Spreads each row across the page between the margins.</>
-            )}
-            {key === "contactItemGap" &&
-              data.contactAlignment === "space-between" && (
-                <> Minimum gap when contacts are spread across the row.</>
-              )}
-          </FieldDescription>
-          {key === "contactItemGap" && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              className="self-start"
-              disabled={current === "template-default"}
-              onClick={(event) => {
-                event.currentTarget.ownerDocument
-                  .getElementById(fieldId)
-                  ?.focus();
-                change(key, "template-default");
-              }}
-            >
-              Use template spacing
-            </Button>
-          )}
-          {key === "contactLocation" && (
-            <FieldDescription>
-              Combined prints city and country as one location item, in their
-              Content &amp; order sequence.
-            </FieldDescription>
-          )}
-          {key === "contactRowSizes" && (
-            <FieldDescription>
-              Items in each row, e.g. 3, 2. Extra contacts wrap in a final row;
-              unused rows are ignored.
-            </FieldDescription>
-          )}
-          {inactive && error && (
-            <FieldDescription>
-              This retained value needs correction before Save, even while its
-              feature is disabled.
-            </FieldDescription>
-          )}
-          {error && <FieldError id={`${fieldId}-error`}>{error}</FieldError>}
-        </Field>
+        {body}
         {key === "paper" &&
           (guide.success ? (
             <MarginGuide
@@ -718,151 +625,170 @@ export function LayoutFields({
               Correct paper and margin values to show the margin guide.
             </p>
           ))}
-        {key === "contactRowSizes" &&
-          data.contactRows === "custom" &&
-          parsed.success &&
-          contacts.length > 1 && (
-            <fieldset className="mt-3 flex flex-col gap-2">
-              <legend className="mb-2 text-sm font-medium">
-                Start a new row before
-              </legend>
-              {contacts.slice(1).map((contact, offset) => {
-                const position = offset + 1;
-                let total = 0;
-                const breaks = parsed.data.contactRowSizes
-                  .map((size) => (total += size))
-                  .filter((index) => index < contacts.length);
-                return (
-                  <Field key={position}>
-                    <FieldLabel>
-                      <Checkbox
-                        checked={breaks.includes(position)}
-                        onCheckedChange={(checked) => {
-                          const next = [
-                            ...new Set(
-                              checked
-                                ? [...breaks, position]
-                                : breaks.filter((index) => index !== position),
-                            ),
-                          ].sort((a, b) => a - b);
-                          const bounds = [0, ...next, contacts.length];
-                          change(
-                            "contactRowSizes",
-                            bounds
-                              .slice(1)
-                              .map((end, index) => end - bounds[index]),
-                          );
-                        }}
-                      />
-                      {contact}
-                    </FieldLabel>
-                  </Field>
-                );
-              })}
-            </fieldset>
-          )}
       </div>
     );
   };
+
+  const renderRow = (row: LayoutRow): ReactNode => {
+    if (typeof row !== "string") {
+      const fields = row.map(renderField).filter(Boolean);
+      return (
+        fields.length > 0 && (
+          <div
+            key={row.join("/")}
+            className="col-span-full grid min-w-0 grid-cols-1 items-start gap-4 @min-[22rem]/layout-fields:grid-cols-2"
+          >
+            {fields}
+          </div>
+        )
+      );
+    }
+    const field = renderField(row);
+    const dependents = dependentFields[row];
+    if (!dependents) return field;
+    const nested = dependents.map(renderField).filter(Boolean);
+    // Keep the parent control mounted while its dependent fields appear or disappear.
+    return (
+      <div key={row} className="flex min-w-0 flex-col gap-3">
+        {field}
+        {nested.length > 0 && (
+          <div className="flex min-w-0 flex-col gap-4 border-s border-border ps-4">
+            {nested}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col gap-5">
-      <StyleSample values={values} />
+      {!resumeLayout && <StyleSample values={values} />}
       {issues.some((issue) => issue.path[0] === "defaults") && (
         <FieldError>
-          Layout defaults are invalid. Load a valid preset or reconcile this
+          Layout defaults are invalid. Apply a valid preset or reconcile this
           draft before saving.
         </FieldError>
       )}
-      {groups.map((group) => (
-        <Collapsible
-          key={group.name}
-          open={
-            opened[group.name] ||
-            (focusField !== undefined && group.keys.includes(focusField)) ||
-            issues.some((issue) => group.keys.includes(String(issue.path[0])))
-          }
-          onOpenChange={(value) =>
-            setOpened({ ...opened, [group.name]: value })
-          }
-        >
-          <CollapsibleTrigger
-            render={<Button variant="ghost" />}
-            className={disclosureTriggerClassName}
+      {layoutGroups.map((group, groupIndex) => {
+        const keys = groupKeys(group);
+        const arrangement = resumeLayout && group.name === ARRANGEMENT_GROUP;
+        const changes = arrangement
+          ? arrangementChanges
+          : keys.filter(changed).length;
+        const countId = `${id}-group-${groupIndex}-changes`;
+        return (
+          <Collapsible
+            key={group.name}
+            open={
+              opened[group.name] ||
+              (focusField !== undefined && keys.includes(focusField)) ||
+              issues.some((issue) => keys.includes(String(issue.path[0])))
+            }
+            onOpenChange={(value) =>
+              setOpened({ ...opened, [group.name]: value })
+            }
           >
-            <DisclosureChevron />
-            <group.icon aria-hidden="true" />
-            <DisclosureLabel>{group.name}</DisclosureLabel>
-          </CollapsibleTrigger>
-          <CollapsibleContent keepMounted>
-            <DisclosureGuide>
-              <div className="mb-4 flex justify-end">
-                <LayoutResetButton
-                  label={resumeLayout ? "Reset group" : "Reset to app defaults"}
-                  description={`Reset ${group.name} to ${resumeLayout ? "layout" : "app"} defaults`}
-                  disabled={
-                    resumeLayout && group.name === "Entries"
-                      ? entriesAtDefaults
-                      : group.keys.every(
-                          (key) =>
-                            JSON.stringify(
-                              comparisonValue(comparedData, key),
-                            ) ===
-                            JSON.stringify(
-                              comparisonValue(comparedBaseline, key),
-                            ),
-                        )
-                  }
-                  onReset={() =>
-                    resumeLayout && group.name === "Entries"
-                      ? resetEntries()
-                      : changeLayout(
-                          Object.fromEntries(
-                            group.keys.map((key) => [
-                              key,
-                              structuredClone(comparisonValue(baseline, key)),
-                            ]),
-                          ),
-                        )
-                  }
-                />
-              </div>
-              {group.name === "Header & contacts" && (
-                <p className="mb-4 text-xs text-muted-foreground">
-                  Full name is required. Selected contacts:{" "}
-                  {contacts.join(" / ") || "None"}. Empty values are omitted.
-                  {editContacts && (
-                    <>
-                      {" "}
-                      <Button
-                        type="button"
-                        variant="link"
-                        size="xs"
-                        onClick={editContacts}
-                      >
-                        Edit profile content
-                      </Button>
-                    </>
-                  )}
-                </p>
+            <CollapsibleTrigger
+              render={<Button variant="ghost" />}
+              className={disclosureTriggerClassName}
+              aria-describedby={changes ? countId : undefined}
+            >
+              <DisclosureChevron />
+              <group.icon aria-hidden="true" />
+              <DisclosureLabel>{group.name}</DisclosureLabel>
+              {changes > 0 && (
+                <Badge variant="secondary" aria-hidden="true">
+                  {changes} changed
+                </Badge>
               )}
-              <LayoutFieldGrid layout="pair">
-                {group.keys
-                  .filter((key) => !dependentKeys.includes(key))
-                  .map((key) => {
-                    const children = dependentFields[key];
-                    return children ? (
-                      <div key={key} className="flex min-w-0 flex-col gap-4">
-                        {renderField(key)}
-                        {children.map(renderField)}
-                      </div>
-                    ) : (
-                      renderField(key)
-                    );
-                  })}
-              </LayoutFieldGrid>
-              {group.name === "Entries" &&
-                (entries ? (
-                  <div className="mt-5">
+            </CollapsibleTrigger>
+            {changes > 0 && (
+              <span id={countId} className="sr-only">
+                {changes} changed from defaults
+              </span>
+            )}
+            <CollapsibleContent keepMounted>
+              <DisclosureGuide className="flex flex-col gap-5">
+                <div className="flex justify-end">
+                  <LayoutResetButton
+                    label={
+                      resumeLayout ? "Reset group" : "Reset to app defaults"
+                    }
+                    description={`Reset ${group.name} to ${resumeLayout ? "layout" : "app"} defaults`}
+                    disabled={changes === 0}
+                    onReset={() =>
+                      arrangement
+                        ? resetArrangement()
+                        : changeLayout(
+                            Object.fromEntries(
+                              keys.map((key) => [
+                                key,
+                                structuredClone(comparisonValue(baseline, key)),
+                              ]),
+                            ),
+                          )
+                    }
+                  />
+                </div>
+                {group.name === "Header & contacts" && (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground">
+                        Contacts:
+                      </span>
+                      {contacts.length ? (
+                        contacts.map((contact, index) => (
+                          <Badge
+                            key={index}
+                            variant="outline"
+                            className="max-w-full"
+                          >
+                            <span className="truncate">{contact}</span>
+                          </Badge>
+                        ))
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          None selected
+                        </span>
+                      )}
+                      {editContacts && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="xs"
+                          onClick={editContacts}
+                        >
+                          Edit profile content
+                        </Button>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Full name is required. Empty values are omitted.
+                    </p>
+                  </div>
+                )}
+                {group.sections.map((section, index) => {
+                  const rows = section.rows.map(renderRow).filter(Boolean);
+                  if (!rows.length) return null;
+                  const grid = (
+                    <LayoutFieldGrid layout="pair">{rows}</LayoutFieldGrid>
+                  );
+                  return section.title ? (
+                    <FieldSet key={section.title} className="gap-3">
+                      <FieldLegend
+                        variant="label"
+                        className="mb-0 text-xs text-muted-foreground"
+                      >
+                        {section.title}
+                      </FieldLegend>
+                      {grid}
+                    </FieldSet>
+                  ) : (
+                    <Fragment key={index}>{grid}</Fragment>
+                  );
+                })}
+                {group.name === ARRANGEMENT_GROUP &&
+                  (entries ? (
                     <EntryArrangementFields
                       document={entries.document}
                       resume={entries.resume}
@@ -873,18 +799,18 @@ export function LayoutFields({
                       }
                       onDraggingChange={entries.onDraggingChange}
                     />
-                  </div>
-                ) : (
-                  <p className="mt-4 text-xs text-muted-foreground">
-                    {reusableRules?.rules.length
-                      ? `Includes entry arrangements and page breaks for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change them in a resume’s Layout.`
-                      : "Arrange entries and set page breaks in a resume’s Layout. Save as preset captures each section’s arrangement and page breaks."}
-                  </p>
-                ))}
-            </DisclosureGuide>
-          </CollapsibleContent>
-        </Collapsible>
-      ))}
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      {reusableRules?.rules.length
+                        ? `Includes entry arrangements and page breaks for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change them in a resume’s Layout.`
+                        : "Arrange entries and set page breaks in a resume’s Layout. Save layout as preset… captures each section’s arrangement and page breaks."}
+                    </p>
+                  ))}
+              </DisclosureGuide>
+            </CollapsibleContent>
+          </Collapsible>
+        );
+      })}
     </div>
   );
 }
