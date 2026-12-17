@@ -195,7 +195,7 @@ export class DocumentJob {
       enter(target);
       const span = part.style >= 0 ? options.spans[part.style] : undefined;
       const url = span?.url ?? options.url;
-      let link;
+      let link = options.linkId;
       if (url) {
         const key = span?.url ? (span.linkRun ?? part.style) : "field";
         if (!linkStyles.has(key)) linkStyles.set(key, this.link(url));

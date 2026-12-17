@@ -214,17 +214,21 @@ export function LayoutFields({
   const entryLayouts = entryLayoutsSchema
     .optional()
     .safeParse(data.entryLayouts).data;
-  /** Restore frozen section arrangements, colors, and page breaks, and clear entry overrides. */
+  /** Restore frozen section settings and clear entry overrides. */
   const resetArrangement = () => {
     const sections = (entryLayouts?.sections ?? []).flatMap(
-      ({ colors: _colors, keep: _keep, ...item }) => {
+      ({ colors: _colors, keep: _keep, linkAppearance: _links, ...item }) => {
         void _colors;
         void _keep;
+        void _links;
         const restored = {
           ...item,
           rule: structuredClone(item.defaults),
           ...(item.defaultColors && { colors: { ...item.defaultColors } }),
           ...(item.defaultKeep && { keep: item.defaultKeep }),
+          ...(item.defaultLinkAppearance && {
+            linkAppearance: { ...item.defaultLinkAppearance },
+          }),
         };
         return emptySectionItem(restored) ? [] : [restored];
       },
@@ -247,7 +251,16 @@ export function LayoutFields({
         JSON.stringify(item.rule) !== JSON.stringify(item.defaults) ||
         sortedColors(item.colors) !== sortedColors(item.defaultColors) ||
         item.keep !== item.defaultKeep,
-    ).length;
+    ).length +
+    (entryLayouts?.sections ?? []).reduce(
+      (count, { linkAppearance, defaultLinkAppearance }) =>
+        count +
+        Number(linkAppearance?.icons !== defaultLinkAppearance?.icons) +
+        Number(
+          linkAppearance?.arrangement !== defaultLinkAppearance?.arrangement,
+        ),
+      0,
+    );
   const reusableRules = layoutSchema.shape.entryRules.safeParse(
     data.entryRules,
   ).data;
@@ -803,7 +816,7 @@ export function LayoutFields({
                     <p className="text-xs text-muted-foreground">
                       {reusableRules?.rules.length
                         ? `Includes entry arrangements and page breaks for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change them in a resume’s Layout.`
-                        : "Arrange entries and set page breaks in a resume’s Layout. Save layout as preset… captures each section’s arrangement and page breaks."}
+                        : "Use Save layout as preset… in a resume’s Layout to capture section arrangements, page breaks, and project link settings."}
                     </p>
                   ))}
               </DisclosureGuide>

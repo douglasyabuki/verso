@@ -51,6 +51,9 @@ export default defineConfig({
             enabled: true,
             provider: playwright(),
             headless: true,
+            // Vitest's default (63315) is inside Windows' dynamic port range, where
+            // Hyper-V/WinNAT reservations can make listen fail with EACCES.
+            api: { port: 43315 },
             instances: [{ browser: "chromium" }],
           },
         },

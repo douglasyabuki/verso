@@ -268,6 +268,24 @@ export function draftChanges(
     if (sameScope(before, after)) return;
     const a = asRecord(before);
     const b = asRecord(after);
+    if (key === "linkAppearance" || key === "defaultLinkAppearance") {
+      const prefix = key === "defaultLinkAppearance" ? "Default " : "";
+      if (a?.icons !== b?.icons)
+        add(
+          append(label, `${prefix}Link icons`),
+          "Changed",
+          a?.icons ? "On" : "Off",
+          b?.icons ? "On" : "Off",
+        );
+      if (a?.arrangement !== b?.arrangement)
+        add(
+          append(label, `${prefix}Link arrangement`),
+          "Changed",
+          a?.arrangement ? "Side by side" : "Stacked",
+          b?.arrangement ? "Side by side" : "Stacked",
+        );
+      return;
+    }
     if ((a || b) && (before == null || a) && (after == null || b)) {
       const localized = ["wording", "heading", "label"].includes(key);
       const overrides = key === "overrides";
@@ -304,7 +322,11 @@ export function draftChanges(
           a?.[property],
           b?.[property],
           property,
-          name ? append(label, name) : label,
+          name &&
+            property !== "linkAppearance" &&
+            property !== "defaultLinkAppearance"
+            ? append(label, name)
+            : label,
         );
       }
       return;

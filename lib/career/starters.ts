@@ -40,7 +40,7 @@ export function captureStarter(
         resume.layout.entryLayouts,
         section.id,
       );
-      const { colors, keep } =
+      const { colors, keep, linkAppearance } =
         resume.layout.entryLayouts?.sections.find(
           (item) => item.sectionId === section.id,
         ) ?? {};
@@ -50,12 +50,13 @@ export function captureStarter(
         icon: section.icon,
         label: section.name || section.kind,
         hidden: selection.hidden ?? false,
-        ...((entryRule !== "standard" || colors || keep) && {
+        ...((entryRule !== "standard" || colors || keep || linkAppearance) && {
           entryRule: {
             version: 1,
             rule: structuredClone(entryRule),
             ...(colors && { colors: { ...colors } }),
             ...(keep && { keep }),
+            ...(linkAppearance && { linkAppearance: { ...linkAppearance } }),
           },
         }),
         visibleFields: selection.fieldDefaults
@@ -147,7 +148,10 @@ export function prepareStarterResume(
   resume.layout = layoutFromPreset(starter.layout, allSections);
   const rules = starter.sections.flatMap(({ entryRule }, index) =>
     entryRule &&
-    (entryRule.rule !== "standard" || entryRule.colors || entryRule.keep)
+    (entryRule.rule !== "standard" ||
+      entryRule.colors ||
+      entryRule.keep ||
+      entryRule.linkAppearance)
       ? [
           {
             sectionId: resume.selection[index].sectionId,
@@ -160,6 +164,10 @@ export function prepareStarterResume(
             ...(entryRule.keep && {
               keep: entryRule.keep,
               defaultKeep: entryRule.keep,
+            }),
+            ...(entryRule.linkAppearance && {
+              linkAppearance: { ...entryRule.linkAppearance },
+              defaultLinkAppearance: { ...entryRule.linkAppearance },
             }),
           },
         ]

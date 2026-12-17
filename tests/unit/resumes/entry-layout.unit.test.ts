@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   effectiveEntryRule,
   effectiveFieldColor,
+  emptySectionItem,
   entryArrangements,
   type EntryItem,
   type EntryLayouts,
@@ -11,6 +12,7 @@ import {
   entryRuleError,
   findPlacement,
   hasEntryArrangements,
+  type LinkAppearance,
   moveEntryField,
   moveEntryItem,
   scopeFieldColor,
@@ -107,6 +109,303 @@ function output(document: CareerDocument) {
   expect(result.issues).toEqual([]);
   return result.input!.sections[0].entries;
 }
+
+describe("project link appearance", () => {
+  const optedIn = { icons: "on", arrangement: "side-by-side" } as const;
+  const chain = ["FontAwesome5Free-Solid-900", 0xf0c1];
+  const brand = ["FontAwesome6Brands-Regular-400", 0xf09b];
+  const standardItem = (sectionId: string) => ({
+    sectionId,
+    rule: "standard" as const,
+    defaults: "standard" as const,
+  });
+
+  it.each<{ appearance?: LinkAppearance }>([
+    {},
+    { appearance: { icons: "on" } },
+    { appearance: { arrangement: "side-by-side" } },
+    { appearance: optedIn },
+  ])("renders the saved links in order with $appearance", ({ appearance }) => {
+    const { document, resume, section, entry } = fixture("projects", "pt-BR");
+    section.name = "Showcase";
+    entry.links = [
+      {
+        id: "website",
+        archived: false,
+        url: "https://example.com/showcase",
+        label: { "pt-BR": "Site" },
+      },
+      {
+        id: "github",
+        archived: false,
+        url: "https://github.com/example/showcase",
+        label: { "pt-BR": "GitHub" },
+      },
+    ];
+    resume.selection[0].linkIds = ["github", "website"];
+    if (appearance)
+      resume.layout.entryLayouts = {
+        version: 1,
+        sections: [{ ...standardItem(section.id), linkAppearance: appearance }],
+        entries: [],
+      };
+    const input = resolveResumeOutput(document, resume.id, 5).input!;
+    expect(input.sections[0].linkArrangement).toBe(appearance?.arrangement);
+    expect(input.sections[0].entries[0].links).toEqual([
+      {
+        url: entry.links[1].url,
+        label: "GitHub",
+        ...(appearance?.icons && { glyph: brand }),
+      },
+      {
+        url: entry.links[0].url,
+        label: "Site",
+        ...(appearance?.icons && { glyph: chain }),
+      },
+    ]);
+  });
+
+  it("keeps the scalar Website in its field slot until a localized Links-block item takes precedence", () => {
+    const { document, resume, section, entry, field } = fixture(
+      "projects",
+      "pt-BR",
+    );
+    const url = "https://example.com/";
+    field("url", url);
+    entry.links = [
+      {
+        id: "website",
+        archived: false,
+        url: "https://EXAMPLE.com:443",
+        label: { "pt-BR": "Site" },
+        icon: "github",
+      },
+      {
+        id: "github",
+        archived: false,
+        url: "https://github.com/example",
+        label: {},
+        icon: "website",
+      },
+      {
+        id: "duplicate",
+        archived: false,
+        url,
+        label: { "pt-BR": "Duplicado" },
+      },
+    ];
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [{ ...standardItem(section.id), linkAppearance: optedIn }],
+      entries: [
+        {
+          sectionId: section.id,
+          entryId: entry.id,
+          rule: [
+            { id: "link-block", type: "block", block: "links" },
+            {
+              id: "url-field",
+              type: "line",
+              start: [{ fieldKey: "url", style: "secondary" }],
+              end: [],
+              separator: "space",
+            },
+          ],
+        },
+      ],
+    };
+    const rendered = () =>
+      resolveResumeOutput(document, resume.id, 5).input!.sections[0];
+    expect(rendered().linkArrangement).toBeUndefined();
+    expect(rendered().entries[0].rows?.[0]).toMatchObject({
+      type: "inline",
+      start: { fields: [{ text: url, url }] },
+    });
+    resume.selection[0].linkIds = ["website", "github", "duplicate"];
+    expect(rendered().linkArrangement).toBe("side-by-side");
+    expect(rendered().entries[0].rows?.[0]).toEqual({
+      type: "links",
+      items: [
+        { label: "Site", url: entry.links[0].url, glyph: brand },
+        { label: "", url: entry.links[1].url, glyph: chain },
+      ],
+    });
+    expect(rendered().entries[0].rows).toHaveLength(2); // Links, then the unplaced title.
+  });
+
+  it("carries Standard section settings through presets, workspace defaults, starters, backups and recovery", () => {
+    const { document, resume, section } = fixture("projects");
+    section.name = "Showcase";
+    const older = layoutAppearance(resume.layout, document.sections);
+    const envelope = {
+      format: "verso.workspace",
+      schemaVersion: 2,
+      template: document.template,
+      workspaceId: "workspace",
+      exportedAt: new Date().toISOString(),
+      document,
+    };
+    expect(parsePortable(JSON.stringify(envelope), "workspace")).toEqual(
+      envelope,
+    );
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [{ ...standardItem(section.id), linkAppearance: optedIn }],
+      entries: [],
+    };
+    const preset = layoutAppearance(resume.layout, document.sections);
+    expect(preset.entryRules?.rules).toEqual([
+      {
+        kind: "projects",
+        label: "Showcase",
+        rule: "standard",
+        linkAppearance: optedIn,
+      },
+    ]);
+    const bound = layoutFromPreset(preset, document.sections, resume.layout);
+    const expected = {
+      ...standardItem(section.id),
+      linkAppearance: optedIn,
+      defaultLinkAppearance: optedIn,
+    };
+    const scope = `resume-layout/${resume.id}` as const;
+    const saved = applyScope(document, scope, bound);
+    expect(saved.resumes[0].layout.entryLayouts?.sections).toEqual([expected]);
+    expect(
+      layoutFromPreset(older, document.sections, bound).entryLayouts,
+    ).toBeUndefined();
+    document.defaults = preset;
+    expect(
+      createResume(document, resume.language).layout.entryLayouts?.sections,
+    ).toEqual([expected]);
+    const starter = captureStarter(document, resume);
+    const prepared = prepareStarterResume(
+      document,
+      starter,
+      ["new"],
+      resume.language,
+    );
+    expect(starter.sections[0].entryRule).toEqual({
+      version: 1,
+      rule: "standard",
+      linkAppearance: optedIn,
+    });
+    expect(prepared.resume.layout.entryLayouts?.sections).toEqual([
+      { ...expected, sectionId: prepared.sections[0].id },
+    ]);
+    const frozen = {
+      ...standardItem(section.id),
+      defaultLinkAppearance: optedIn,
+    };
+    expect(emptySectionItem(frozen)).toBe(false);
+    const cleared = {
+      ...bound,
+      entryLayouts: { version: 1, sections: [frozen], entries: [] },
+    };
+    const values = applyScope(saved, scope, cleared);
+    expect(
+      parsePortable(
+        JSON.stringify({ ...envelope, document: values }),
+        "workspace",
+      ),
+    ).toMatchObject({ document: { resumes: [{ layout: cleared }] } });
+    const draft = {
+      draftId: "draft",
+      draftVersion: 1,
+      workspaceId: "workspace",
+      generation: 0,
+      baselineRevision: 1,
+      scope,
+      baseline: bound,
+      values: cleared,
+    };
+    expect(
+      parsePortable(
+        JSON.stringify({
+          format: "verso.recovery",
+          schemaVersion: 1,
+          template: document.template,
+          exportedAt: envelope.exportedAt,
+          sourceWorkspaceId: "workspace",
+          drafts: [draft],
+        }),
+        "recovery",
+      ),
+    ).toMatchObject({ drafts: [draft] });
+  });
+
+  it("rejects non-opt-in values and foreign section kinds during Save and import", () => {
+    const { document, resume, section } = fixture("projects");
+    for (const record of [
+      { ...standardItem(section.id), linkAppearance: { icons: "off" } },
+      {
+        ...standardItem(section.id),
+        linkAppearance: { arrangement: "stacked" },
+      },
+      { ...standardItem(section.id), linkAppearance: {} },
+      {
+        ...standardItem(document.sections[0].id),
+        defaultLinkAppearance: optedIn,
+      },
+    ]) {
+      const layout = {
+        ...resume.layout,
+        entryLayouts: { version: 1, sections: [record], entries: [] },
+      };
+      expect(() =>
+        applyScope(document, `resume-layout/${resume.id}`, layout),
+      ).toThrow();
+      expect(() =>
+        parsePortable(
+          JSON.stringify({
+            format: "verso.workspace",
+            schemaVersion: 2,
+            template: document.template,
+            workspaceId: "workspace",
+            exportedAt: new Date().toISOString(),
+            document: { ...document, resumes: [{ ...resume, layout }] },
+          }),
+          "workspace",
+        ),
+      ).toThrow();
+    }
+    const preset = layoutAppearance(resume.layout);
+    const foreignRule = {
+      kind: "experience",
+      label: "Work",
+      rule: "standard",
+      linkAppearance: optedIn,
+    };
+    expect(() =>
+      applyScope(document, "defaults", {
+        ...preset,
+        entryRules: { version: 1, rules: [foreignRule] },
+      }),
+    ).toThrow(/Projects/);
+    const starter = captureStarter(document, resume);
+    expect(() =>
+      validateDocument({
+        ...document,
+        starters: [
+          {
+            ...starter,
+            sections: [
+              {
+                ...starter.sections[0],
+                kind: "experience",
+                entryRule: {
+                  version: 1,
+                  rule: "standard",
+                  linkAppearance: optedIn,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow(/Projects/);
+  });
+});
 
 describe("current Experience dates", () => {
   it.each([false, true])(

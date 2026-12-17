@@ -5,6 +5,13 @@ import type { TemplateSettings } from "@/types-and-constants/output";
 /** Literal text, optionally formatted, exactly as the renderer receives it. */
 export type RendererRich = RichText;
 
+export type RendererLink = {
+  url: string;
+  label: string;
+  /** Bundled icon face and code point, when the section shows link icons. */
+  glyph?: [string, number];
+};
+
 /** One detail value. Direction "auto" follows its first strong character. */
 export type RendererText = {
   text: string;
@@ -32,7 +39,7 @@ export type RendererEntry = {
   leadColor?: HexColor;
   details?: RendererText[];
   achievements?: RendererRich[];
-  links?: { url: string; label: string }[];
+  links?: RendererLink[];
   /** Small indented lines beneath the entry, such as attached certificates. */
   notes?: RendererText[][];
   /** Present for custom arrangements, in logical row and group order. */
@@ -53,7 +60,7 @@ export type RendererEntryRow =
     }
   | { type: "details"; items: RendererRich[] }
   | { type: "evidence"; items: RendererText[][] }
-  | { type: "links"; items: NonNullable<RendererEntry["links"]> };
+  | { type: "links"; items: RendererLink[] };
 
 export type RendererContact = {
   kind: "email" | "phone" | "place" | "link";
@@ -90,6 +97,8 @@ export type RendererResume = {
     /** Keep each entry, or the whole section, on one page when it fits; omitted
      * for Automatic, where pages break wherever the text reaches the margin. */
     keep?: "entries" | "section";
+    /** Pack visible Links blocks in order. Omitted stacks each link. */
+    linkArrangement?: "side-by-side";
     entries: RendererEntry[];
   }[];
   contacts: RendererContact[];

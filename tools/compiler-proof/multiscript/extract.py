@@ -3,11 +3,13 @@
 Pass --targets with a colored geometry twin to print the painted extent of each
 selection target. The twin's text encoding is never used as evidence. Pass
 --glyphs to list every painted glyph with its text fill, origin, and page.
+Pass --link-geometry to inspect annotation rectangles and colored vector paths.
 
 Usage: python tools/compiler-proof/multiscript/extract.py PDF
        python tools/compiler-proof/multiscript/extract.py --targets PDF
        python tools/compiler-proof/multiscript/extract.py --fills PDF
        python tools/compiler-proof/multiscript/extract.py --glyphs PDF
+       python tools/compiler-proof/multiscript/extract.py --link-geometry PDF
 
 Spawned by the proof runners. Needs PyMuPDF. Prints JSON and writes
 PDF.page-N.png renders beside the PDF.
@@ -122,6 +124,35 @@ def fills(path):
         })
 
 
+def link_geometry(path):
+    """Return annotations and vector paths in bottom-left PDF coordinates."""
+    with pymupdf.open(path) as pdf:
+        return [
+            {
+                "links": [
+                    {"url": link["uri"], "rect": pdf_rect(page, link["from"])}
+                    for link in page.get_links()
+                    if "uri" in link
+                ],
+                "paths": [
+                    {
+                        "fill": "#" + "".join(
+                            f"{round(value * 255):02X}" for value in draw["fill"]
+                        ),
+                        "rect": pdf_rect(page, draw["rect"]),
+                    }
+                    for draw in page.get_drawings()
+                    if draw.get("fill") is not None
+                ],
+            }
+            for page in pdf
+        ]
+
+
+def pdf_rect(page, rect):
+    return list(rect * ~page.transformation_matrix)
+
+
 if __name__ == "__main__":
     # The Windows console encoding can omit code points present in a failed PDF.
     if sys.argv[1] == "--targets":
@@ -130,5 +161,7 @@ if __name__ == "__main__":
         print(json.dumps(glyphs(Path(sys.argv[2]))))
     elif sys.argv[1] == "--fills":
         print(json.dumps(fills(Path(sys.argv[2]))))
+    elif sys.argv[1] == "--link-geometry":
+        print(json.dumps(link_geometry(Path(sys.argv[2]))))
     else:
         print(json.dumps(describe(Path(sys.argv[1]))))

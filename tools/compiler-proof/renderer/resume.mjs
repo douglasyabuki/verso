@@ -79,6 +79,44 @@ const contactLineCommands = command`
   \endgroup
 }`;
 
+// Keep whole links in a line box. Oversized links use the same measured word
+// boundaries and emergency grapheme breaks as custom entry fields.
+const entryLinkCommands = command`
+\newbox\VersoLinkLine
+\newbox\VersoLinkBox
+\newdimen\VersoLinkSpace
+\def\VersoLinkFlush{%
+  \ifvoid\VersoLinkLine\else\noindent\box\VersoLinkLine\par\fi}
+\def\VersoLinkParagraph#1{%
+  \VersoLinkFlush
+  \begingroup
+  \ifnum\VersoEntryMaxSpan>\numexpr\number\linewidth/16\relax\VersoEntryEmergencytrue\fi
+  \noindent#1\par
+  \endgroup}
+\def\VersoLinkItem#1#2{%
+  \VersoEntryMeasureGroup{#2}%
+  % Avoid boxing a potentially huge URL or label before checking its width.
+  \ifnum\VersoEntryNatural>\numexpr\number\dimexpr\linewidth+1pt\relax/16\relax
+    \VersoLinkParagraph{#1}%
+  \else
+    \setbox\VersoLinkBox=\hbox{#1}%
+    \ifdim\wd\VersoLinkBox>\linewidth
+      \VersoLinkParagraph{#1}%
+    \else
+      \ifdim\dimexpr\wd\VersoLinkLine+\VersoLinkSpace+\wd\VersoLinkBox\relax>\linewidth
+        \VersoLinkFlush
+      \fi
+      \setbox\VersoLinkLine=\hbox{%
+        \ifvoid\VersoLinkLine\else\unhbox\VersoLinkLine\space\fi
+        \box\VersoLinkBox}%
+    \fi
+  \fi}
+\def\VersoLinkRow#1{%
+  \begingroup
+  \setbox\VersoLinkBox=\hbox{\space}\VersoLinkSpace=\wd\VersoLinkBox
+  #1\VersoLinkFlush
+  \endgroup}`;
+
 // TeX measures the boxes with the same NFSS styles and spacing used to place
 // them. Coordinates stay in logical order on the mirrored DVI page.
 const entryRowCommands = command`
@@ -317,12 +355,13 @@ export function buildResume(resume, facesFor, iconFace) {
     });
     return text(plain, { spans, paragraph });
   };
-  const link = ({ url, label }, contact = false) =>
+  const link = ({ url, label }, contact = false, options) =>
     text(label?.trim() || url, {
       url: validLink(url),
       breakUrl: !label?.trim() || label === url,
       direction: !label?.trim() || label === url ? "ltr" : "auto",
       contact,
+      ...options,
     });
   // The application cases headings with pinned Unicode data before rendering.
   const casing = (value) =>
@@ -434,6 +473,34 @@ export function buildResume(resume, facesFor, iconFace) {
   const evidenceLine = (note) =>
     command`\noindent\hspace*{1em}{\small ${note.map(run).join(dot)}}\par`;
   const linkLine = (item) => command`\noindent ${link(item)}\par`;
+  let entryLinks = false;
+  const linksBlock = (items, arrangement) => {
+    if (!items.length) return [];
+    const sideBySide = arrangement === "side-by-side";
+    if (!sideBySide && !items.some(({ glyph }) => glyph))
+      return items.map(linkLine);
+    entryLinks = true;
+    const links = items.map((item) => {
+      const linkId = job.link(validLink(item.url));
+      const segments = [];
+      const label = link(item, false, { url: undefined, linkId, segments });
+      const icon = item.glyph
+        ? command`{\color{icnclr}${job.icon(...item.glyph, linkId)}}\VN{}`
+        : "";
+      const measure = [
+        ...(icon ? [command`\VersoEntryMeasure{${icon}}`] : []),
+        ...segments.map(({ kind, body }) =>
+          kind === "boundary"
+            ? command`\VersoEntryBoundary{}`
+            : command`\VersoEntry${kind === "space" ? "Space" : "Measure"}{${body}}`,
+        ),
+      ].join("");
+      return sideBySide
+        ? command`\VersoLinkItem{${icon}${label}}{${measure}}`
+        : command`\VersoEntrySingle{0}{${icon}${label}}{${measure}}`;
+    });
+    return sideBySide ? [command`\VersoLinkRow{${links.join("")}}`] : links;
+  };
   const gap = (section) => {
     const { entryGap } = resume.settings;
     return command`\par\vspace{${entryGap === "template-default" ? (section.compact ? "0.3em" : "0.7em") : `${entryGap}pt`}}`;
@@ -460,7 +527,7 @@ export function buildResume(resume, facesFor, iconFace) {
   let entryRows = false;
   let kept = false;
   /** One entry's paragraphs, without the gap that follows it. */
-  const entryParts = (entry) => {
+  const entryParts = (entry, section) => {
     const parts = [];
     if (entry.rows) {
       entryRows = true;
@@ -481,7 +548,7 @@ export function buildResume(resume, facesFor, iconFace) {
         } else if (row.type === "details") parts.push(detailBlock(row.items));
         else if (row.type === "evidence")
           parts.push(...row.items.map(evidenceLine));
-        else parts.push(...row.items.map(linkLine));
+        else parts.push(...linksBlock(row.items, section.linkArrangement));
       }
       return parts;
     }
@@ -513,12 +580,12 @@ export function buildResume(resume, facesFor, iconFace) {
     )
       parts.push(command`\vspace{${beforeDetailsGap}pt}`);
     if (entry.achievements?.length) parts.push(detailBlock(entry.achievements));
-    parts.push(...(entry.links ?? []).map(linkLine));
+    parts.push(...linksBlock(entry.links ?? [], section.linkArrangement));
     return parts;
   };
   for (const [sectionIndex, section] of resume.sections.entries()) {
     const head = heading(section.heading);
-    const entries = section.entries.map(entryParts);
+    const entries = section.entries.map((entry) => entryParts(entry, section));
     if (!section.keep || !entries.length) {
       body.push(head);
       for (const parts of entries) body.push(...parts, gap(section));
@@ -691,7 +758,7 @@ ${counterCommands}
 ${numbers.join("\n")}
 ${digitCommands.join("\n")}
 ${job.definitions()}
-${entryRows ? entryRowCommands : ""}${kept ? keepCommands : ""}
+${entryRows || entryLinks ? entryRowCommands : ""}${entryLinks ? entryLinkCommands : ""}${kept ? keepCommands : ""}
 ${
   measured
     ? command`${contactLineCommands}

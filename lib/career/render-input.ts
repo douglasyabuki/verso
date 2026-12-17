@@ -65,6 +65,7 @@ import type {
   RendererEntry,
   RendererEntryGroup,
   RendererEntryRow,
+  RendererLink,
   RendererResume,
   RendererText,
 } from "@/types-and-constants/renderer";
@@ -467,6 +468,9 @@ export function resolveResumeOutput(
     const section = document.sections.find(
       (item) => item.id === selection.sectionId,
     )!;
+    const linkAppearance = resume.layout.entryLayouts?.sections.find(
+      ({ sectionId }) => sectionId === section.id,
+    )?.linkAppearance;
     const label = section.name || section.kind;
     const heading = plain(section.id, section.heading, true);
     if (!heading)
@@ -642,9 +646,17 @@ export function resolveResumeOutput(
       });
       if (resolvedAchievements.length) item.achievements = resolvedAchievements;
       if (links.length)
-        item.links = links.map((value) => {
+        item.links = links.map<RendererLink>((value) => {
           const run = linkRun(value);
-          return { url: run.url!, label: run.text };
+          const result: RendererLink = { url: run.url!, label: run.text };
+          if (linkAppearance?.icons) {
+            const icon = resolveLinkIcon(value);
+            result.glyph =
+              icon === "website"
+                ? ["FontAwesome5Free-Solid-900", 0xf0c1]
+                : [brandFace, parseInt(LINK_BRAND_CODEPOINTS[icon], 16)];
+          }
+          return result;
         });
       const rule = effectiveEntryRule(
         resume.layout.entryLayouts,
@@ -669,11 +681,19 @@ export function resolveResumeOutput(
     }
     // Automatic omits `keep`, so its input and fingerprint stay unchanged.
     const keep = sectionKeep(resume.layout.entryLayouts, section.id);
+    const sideBySide =
+      linkAppearance?.arrangement === "side-by-side" &&
+      entries.some(
+        (entry) =>
+          entry.links?.length ||
+          entry.rows?.some(({ type }) => type === "links"),
+      );
     if (entries.length || !hasEntryArrangements(resume.layout.entryLayouts))
       sections.push({
         heading,
         ...(section.kind === "languages" ? { compact: true } : {}),
         ...(keep && { keep }),
+        ...(sideBySide && { linkArrangement: "side-by-side" }),
         entries,
       });
   }

@@ -32,6 +32,15 @@ export const entryRuleSchema = z.union([
 /** Page-break protection for a section; an absent value is Automatic. */
 export const ENTRY_KEEP_MODES = ["entries", "section"] as const;
 export const entryKeepSchema = z.enum(ENTRY_KEEP_MODES);
+/** Project Links block opt-ins. An absent setting is Off or Stacked. */
+export const linkAppearanceSchema = z
+  .strictObject({
+    icons: z.literal("on").optional(),
+    arrangement: z.literal("side-by-side").optional(),
+  })
+  .refine(({ icons, arrangement }) => !!(icons || arrangement), {
+    error: "Store link appearance only when a setting is enabled.",
+  });
 /** Dark text presets a field may use; an absent key inherits its style color. */
 export const FIELD_COLOR_TOKENS = [
   "black",
@@ -61,12 +70,16 @@ export const reusableEntryRulesSchema = z
           rule: entryRuleSchema,
           colors: fieldColorsSchema.optional(),
           keep: entryKeepSchema.optional(),
+          linkAppearance: linkAppearanceSchema.optional(),
         }),
       )
       .max(100),
   })
   .superRefine(({ rules }, ctx) => {
-    for (const [index, { kind, rule, colors }] of rules.entries()) {
+    for (const [
+      index,
+      { kind, rule, colors, linkAppearance },
+    ] of rules.entries()) {
       const error = entryRuleError(kind, rule);
       if (error)
         ctx.addIssue({
@@ -80,6 +93,13 @@ export const reusableEntryRulesSchema = z
           code: "custom",
           path: ["rules", index, "colors"],
           message: colorError,
+        });
+      const linkError = linkAppearanceError(kind, linkAppearance);
+      if (linkError)
+        ctx.addIssue({
+          code: "custom",
+          path: ["rules", index, "linkAppearance"],
+          message: linkError,
         });
     }
   });
@@ -96,6 +116,8 @@ export const entryLayoutsSchema = z.strictObject({
         defaultColors: fieldColorsSchema.optional(),
         keep: entryKeepSchema.optional(),
         defaultKeep: entryKeepSchema.optional(),
+        linkAppearance: linkAppearanceSchema.optional(),
+        defaultLinkAppearance: linkAppearanceSchema.optional(),
       }),
     )
     .max(100),
@@ -137,6 +159,7 @@ export type EntryLayouts = z.infer<typeof entryLayoutsSchema>;
 export type FieldColor = z.infer<typeof fieldColorSchema>;
 export type FieldColors = z.infer<typeof fieldColorsSchema>;
 export type EntryKeep = z.infer<typeof entryKeepSchema>;
+export type LinkAppearance = z.infer<typeof linkAppearanceSchema>;
 /** Where a field color is stored: every entry of a section, or one entry. */
 export type FieldColorScope = { sectionId: string; entryId?: string };
 /** Where a moved field goes: a position on a line, a new line, or off every line. */
@@ -210,6 +233,20 @@ export function entryRuleError(
   }
 }
 
+/** Validate which section can store project link appearance.
+ * @param kind Owning section kind.
+ * @param appearance Current or frozen link opt-ins, if present.
+ * @returns {string | undefined} An ownership error for opt-ins outside Projects, or undefined.
+ * @example linkAppearanceError("projects", { icons: "on" }) // undefined
+ */
+export function linkAppearanceError(
+  kind: Kind,
+  appearance: LinkAppearance | undefined,
+): string | undefined {
+  if (appearance && kind !== "projects")
+    return "Link appearance applies only to Projects sections.";
+}
+
 /** Return the semantic placements in a line or block.
  * @param item Line or full-width block.
  * @returns Block key, or field keys in start-then-end order.
@@ -273,11 +310,17 @@ export function checkEntryLayouts(
       const error = entryRuleError(section.kind, rule);
       if (error) issue(error);
     }
-    if ("defaults" in item)
+    if ("defaults" in item) {
       for (const colors of [item.colors, item.defaultColors]) {
         const error = fieldColorsError(section.kind, colors);
         if (error) issue(error);
       }
+      const error = linkAppearanceError(
+        section.kind,
+        item.linkAppearance ?? item.defaultLinkAppearance,
+      );
+      if (error) issue(error);
+    }
   }
   const colored = new Set<string>();
   for (const item of layouts.entryColors ?? []) {
@@ -419,7 +462,7 @@ export function effectiveFieldColor(
 
 /** Report whether a section item stores nothing beyond Standard and Automatic.
  * @param item Section item of the resume-local extension.
- * @returns {boolean} True when its rule and defaults are Standard and it holds no colors, default colors, page-break setting, or default page-break setting; otherwise false.
+ * @returns {boolean} True when both rules are Standard and there are no current or frozen settings for colors, page breaks, or links.
  * @example emptySectionItem({ sectionId: "work", rule: "standard", defaults: "standard" }) // true
  */
 export function emptySectionItem(item: EntryLayouts["sections"][number]) {
@@ -429,7 +472,9 @@ export function emptySectionItem(item: EntryLayouts["sections"][number]) {
     !item.colors &&
     !item.defaultColors &&
     !item.keep &&
-    !item.defaultKeep
+    !item.defaultKeep &&
+    !item.linkAppearance &&
+    !item.defaultLinkAppearance
   );
 }
 

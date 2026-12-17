@@ -189,6 +189,7 @@ node tools/compiler-proof/multiscript/packs.mjs archive   # deployment cache arc
 node tools/compiler-proof/multiscript/fixture-gate.mjs verso chromium     # or firefox, webkit
 node tools/compiler-proof/multiscript/contract.mjs all chromium
 node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
+node tools/compiler-proof/multiscript/contract.mjs entryLinks chromium
 node tools/compiler-proof/multiscript/contract.mjs fieldColors chromium
 node tools/compiler-proof/multiscript/contract.mjs pagination chromium
 node tools/compiler-proof/multiscript/contract.mjs contents firefox   # or webkit
@@ -241,6 +242,19 @@ whose colored end field contains spaces stays paired, and lowercase hex is
 rejected. Entry-row measures omit the color command: `\color` ends with
 `\ignorespaces`, which would drop a measured space segment and narrow the
 allocation.
+
+The `entryLinks` contract exercises project Links blocks in Standard and custom
+placements. The renderer sets small link groups at the current font size and
+packs whole links up to `\linewidth` with one ordinary space. An oversized link
+starts and ends its own paragraph, with word and URL breaks and emergency
+grapheme breaks. The icon stays with the start of the label. Each link gets one
+destination ID used by the icon and all shaped label fragments. The exporter
+paints the icon in Icon color, keeps the label selectable in Link color, and
+writes annotation rectangles for both. It leaves the space between links inert.
+The contract checks English, Portuguese, and mixed Arabic–Latin RTL pages, using
+PDF.js selection and independent PyMuPDF extraction, rasterization, and hit rectangles.
+The renderer asset hash participates in browser and server fingerprints under
+`yabuki-reference@2.0.0`. Existing public releases retain their stored PDF bytes.
 
 Sections with `keep` load the keep macros only when some section is kept, so
 Automatic source is byte-identical. `\VersoKeep{<id>}{...}` sets a block once in a

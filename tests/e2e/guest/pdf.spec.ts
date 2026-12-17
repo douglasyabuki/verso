@@ -3,8 +3,14 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 
 import { entryArrangements } from "@/lib/career/entry-layout";
+import { layoutAppearance } from "@/lib/career/layout";
 import { createCareerDocument, createEntry } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
+import {
+  showcaseLinkAppearance,
+  showcaseUrls,
+  showcaseWorkspace,
+} from "@/tests/fixtures/showcase";
 import {
   installHarness,
   installPdfInspector,
@@ -13,6 +19,7 @@ import {
   capturePreviewPdfs,
   chooseSavedPdfAction,
   inspectLatestPreview,
+  pdfLinkLayout,
 } from "@/tests/support/e2e/pdf-actions";
 import type { CareerDocument } from "@/types-and-constants/career";
 import { CURRENT_ROLE_WORDING } from "@/types-and-constants/career";
@@ -97,6 +104,139 @@ function textColor(
       .map((run) => run.color),
   );
 }
+
+test("applies, previews, saves, compares and resets project link appearance", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document, resume, section } = showcaseWorkspace("pt-BR");
+  const layout = {
+    ...resume.layout,
+    entryLayouts: {
+      version: 1 as const,
+      sections: [
+        {
+          sectionId: section.id,
+          rule: "standard" as const,
+          defaults: "standard" as const,
+          linkAppearance: showcaseLinkAppearance,
+        },
+      ],
+      entries: [],
+    },
+  };
+  document.presets = [
+    {
+      id: "showcase-preset",
+      name: "Packed links",
+      template: document.template,
+      layout: layoutAppearance(layout, document.sections),
+    },
+  ];
+  const baseline = {
+    ...structuredClone(resume),
+    id: "stacked-showcase",
+    name: "Stacked showcase",
+    overrides: { [section.entries[0].fields[0].id]: "Comparison project" },
+  };
+  document.resumes.push(baseline);
+  const path = `/app/resume-layout/${resume.id}`;
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const form = page.getByRole("region", { name: "Editing form" });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const arrangement = form.getByRole("button", {
+    name: "Arrangement & page breaks",
+    exact: true,
+  });
+  const icons = form.getByRole("switch", { name: "Link icons", exact: true });
+  const stacked = form.getByRole("button", {
+    name: "Link arrangement: Stacked",
+  });
+  const sideBySide = form.getByRole("button", {
+    name: "Link arrangement: Side by side",
+  });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+
+  const compare = async () => {
+    await page.goto(`/app/resume-compare/${resume.id}`);
+    await page.getByRole("tab", { name: "PDFs", exact: true }).click();
+    for (const side of ["Left", "Right"])
+      await expect(
+        page.getByRole("region", { name: new RegExp(`^${side} PDF pages`) }),
+      ).toContainText("GitHub", { timeout: 150_000 });
+    return pdfLinkLayout(await inspectLatestPreview(page, "Atlas"));
+  };
+  const before = pdfLinkLayout(await downloadSaved(page));
+  expect(before[0].urls).toEqual(showcaseUrls);
+  expect(await compare()).toEqual(before);
+  await page.goto(path);
+
+  await form
+    .getByRole("button", { name: "Layout presets…", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Layout presets",
+    exact: true,
+  });
+  await dialog.getByRole("combobox", { name: "Layout preset" }).click();
+  await page.getByRole("option", { name: "Packed links" }).click();
+  await dialog.getByRole("button", { name: "Apply to draft" }).click();
+  await arrangement.click();
+  await expect(
+    form.getByRole("combobox", { name: "Section", exact: true }),
+  ).toContainText("Showcase");
+  await expect(icons).toBeChecked();
+  await expect(sideBySide).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    form.getByRole("button", { name: "Arrangement: Standard" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  const draft = pdfLinkLayout(await inspectLatestPreview(page));
+  expect(draft[0].text).toContain("Site GitHub");
+  expect(draft[0].urls).toEqual([...showcaseUrls, ...showcaseUrls]);
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(before);
+  await save.click();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(draft);
+  expect(await compare()).toEqual(draft);
+
+  await page.goto(path);
+  await arrangement.click();
+  await icons.click();
+  await stacked.click();
+  await expect(arrangement).toHaveAccessibleDescription(
+    "2 changed from defaults",
+  );
+  await save.click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await arrangement.click();
+  await expect(icons).not.toBeChecked();
+  await expect(stacked).toHaveAttribute("aria-pressed", "true");
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(before);
+  await form
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
+    .click();
+  await expect(icons).toBeChecked();
+  await expect(sideBySide).toHaveAttribute("aria-pressed", "true");
+  await save.click();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(draft);
+});
 
 test("prints current Experience wording separately in English and Portuguese", async ({
   page,
@@ -566,8 +706,8 @@ test("keeps entry arrangement drafts separate from saved downloads on mobile", a
   await arrangement.click();
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await expect(
-    form.getByRole("button", { name: "Save", exact: true }),
-  ).toBeDisabled();
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
   await page.reload();
   await editor.click();
   await openEntries();

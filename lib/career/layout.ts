@@ -203,11 +203,10 @@ export function layoutAppearance(
   } = layout as CareerResume["layout"];
   void _defaults;
   const rules = (entryLayouts?.sections ?? []).flatMap(
-    ({ sectionId, rule, colors, keep }) => {
+    ({ sectionId, rule, colors, keep, linkAppearance }) => {
       const section = sections.find(({ id }) => id === sectionId);
-      // A Standard rule is still reusable when the section colors its fields
-      // or protects it from page breaks.
-      return section && (rule !== "standard" || colors || keep)
+      return section &&
+        (rule !== "standard" || colors || keep || linkAppearance)
         ? [
             {
               kind: section.kind,
@@ -215,6 +214,7 @@ export function layoutAppearance(
               rule,
               ...(colors && { colors: { ...colors } }),
               ...(keep && { keep }),
+              ...(linkAppearance && { linkAppearance: { ...linkAppearance } }),
             },
           ]
         : [];
@@ -368,6 +368,10 @@ export function layoutFromPreset(
         defaultColors: structuredClone(source.colors),
       }),
       ...(source.keep && { keep: source.keep, defaultKeep: source.keep }),
+      ...(source.linkAppearance && {
+        linkAppearance: { ...source.linkAppearance },
+        defaultLinkAppearance: { ...source.linkAppearance },
+      }),
     });
   }
   // Entry arrangements and entry colors are resume-local and survive a load.

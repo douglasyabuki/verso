@@ -1,6 +1,6 @@
 /** Full renderer contract: typed resumes through the application template.
  *
- * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|fieldColors|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|entryLinks|fieldColors|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
  *
  * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
  * VERSO_PROOF_PYTHON with PyMuPDF.
@@ -143,7 +143,7 @@ function layoutProblems(value, layout) {
   const problems = [];
   const headings = new Set(
     [
-      value.summary.heading,
+      value.summary?.heading,
       ...value.sections.flatMap(({ heading, entries }) => [
         heading,
         ...entries.flatMap(({ title, subtitle }) => [title, subtitle]),
@@ -1836,12 +1836,241 @@ async function pagination() {
   }
 }
 
+/** Check whole project links, wrapped fragments, and their clickable areas. */
+async function entryLinks() {
+  const home = "https://example.com/showcase";
+  const repository = "https://github.com/example/showcase";
+  const raw = `https://example.com/${"wide".repeat(65)}/final`;
+  const chain = ["FontAwesome5Free-Solid-900", 0xf0c1];
+  const github = ["FontAwesome6Brands-Regular-400", 0xf09b];
+  const iconColor = "#234567";
+  const longLabel = `Guide ${"and project documentation ".repeat(9)}Complete`;
+  const cases = [
+    { name: "English default", labels: ["Website", "GitHub"] },
+    { name: "English icons", labels: ["Website", "GitHub"], icons: true },
+    { name: "English side by side", labels: ["Website", "GitHub"], side: true },
+    {
+      name: "English both",
+      labels: ["Website", "GitHub"],
+      icons: true,
+      side: true,
+    },
+    {
+      name: "Portuguese custom",
+      tag: "pt-BR",
+      labels: ["Site", "GitHub"],
+      icons: true,
+      side: true,
+      custom: true,
+    },
+    {
+      name: "Portuguese narrow",
+      tag: "pt-BR",
+      labels: ["M".repeat(26), "W".repeat(26)],
+      icons: true,
+      side: true,
+      custom: true,
+      narrow: true,
+      wraps: true,
+    },
+    {
+      name: "English long label",
+      labels: [longLabel, "GitHub"],
+      icons: true,
+      side: true,
+      wraps: true,
+      oversize: true,
+    },
+    {
+      name: "English raw URL",
+      labels: ["", "GitHub"],
+      icons: true,
+      side: true,
+      custom: true,
+      wraps: true,
+      oversize: true,
+    },
+    {
+      name: "Arabic mixed label",
+      tag: "ar-SA",
+      labels: ["موقع Atlas", "GitHub"],
+      icons: true,
+      side: true,
+      custom: true,
+    },
+  ];
+  for (const [
+    index,
+    {
+      name,
+      tag = "en-US",
+      labels,
+      icons,
+      side,
+      custom,
+      narrow,
+      wraps,
+      oversize,
+    },
+  ] of cases.entries()) {
+    const value = resume(tag === "pt-BR" ? "en-US" : tag, {
+      entries: 1,
+      settings: {
+        iconColor,
+        linkColor: "#154E9C",
+        ...(narrow && { fontSize: 12, marginLeft: 35, marginRight: 35 }),
+      },
+    });
+    value.language = tag;
+    delete value.summary;
+    value.contacts = [];
+    const url = labels[0] ? home : raw;
+    const items = [
+      { label: labels[0], url, ...(icons && { glyph: chain }) },
+      { label: labels[1], url: repository, ...(icons && { glyph: github }) },
+    ];
+    const entries = [
+      custom
+        ? {
+            rows: [
+              {
+                type: "inline",
+                alignment: "start",
+                start: {
+                  separator: "space",
+                  fields: [{ text: "Atlas", style: "title" }],
+                },
+              },
+              { type: "links", items },
+              { type: "details", items: ["Following detail"] },
+            ],
+          }
+        : { title: "Atlas", links: items },
+    ];
+    value.sections = [
+      {
+        heading: tag === "ar-SA" ? "المشاريع" : "Showcase",
+        entries,
+        ...(side && { linkArrangement: "side-by-side" }),
+      },
+    ];
+    const result = await render(value);
+    const file = `${output}/links-${index}.pdf`;
+    await writeFile(file, result.bytes);
+    const independent = extract(file);
+    const [geometry] = extract(file, "--link-geometry");
+    const [read] = (await inspect("shipped", result.bytes)).pages;
+    const problems = layoutProblems(value, result.layout);
+    const [page] = result.layout;
+    const linkedLines = page.lines.filter(({ atoms }) =>
+      atoms.some(({ link }) => link !== undefined),
+    );
+    const [first, second] = items.map((_, id) =>
+      linkedLines.filter(({ atoms }) => atoms.some(({ link }) => link === id)),
+    );
+    if (
+      (oversize ? first.length < 2 : first.length !== 1) ||
+      second.length !== 1
+    )
+      problems.push(
+        `unexpected lines per link: ${first.length}, ${second.length}`,
+      );
+    if ((first.at(-1) === second[0]) !== Boolean(side && !wraps))
+      problems.push("wrong shared baseline");
+    if (
+      first.at(-1)?.y < second[0]?.y ||
+      (custom &&
+        !page.lines.some(
+          ({ text, y }) =>
+            text.trim().endsWith("Following detail") && y < second[0]?.y,
+        ))
+    )
+      problems.push("Links block order");
+    const expected = labels[0] || raw;
+    const normalize = (text) => text.replace(/\s+/gu, " ").trim();
+    const joined = (text) => normalize(text).replaceAll(" ", "");
+    for (const [kind, text] of [
+      ["reader", read.text],
+      ["selection", read.copy],
+      ["extractor", independent.pages[0]],
+    ]) {
+      if (
+        !(oversize
+          ? joined(text).includes(joined(`${expected}${labels[1]}`))
+          : normalize(text).includes(`${expected} ${labels[1]}`))
+      )
+        problems.push(`${kind} link wording or order: ${JSON.stringify(text)}`);
+    }
+    const contains = ([left, bottom, right, top], x, y) =>
+      left <= x && x <= right && bottom <= y && y <= top;
+    const destinations = (x, y) =>
+      geometry.links
+        .filter(({ rect }) => contains(rect, x, y))
+        .map(({ url }) => url);
+    for (const { atoms, y } of linkedLines)
+      for (const { left, right, link } of atoms) {
+        if (link === undefined) continue;
+        const expectedUrl = items[link].url;
+        for (const fraction of [0.05, 0.5, 0.95]) {
+          const hits = destinations(left + (right - left) * fraction, y);
+          if (hits.length !== 1 || hits[0] !== expectedUrl) {
+            problems.push("label fragment hit target");
+            break;
+          }
+        }
+      }
+    const paths = geometry.paths.filter(({ fill }) => fill === iconColor);
+    if (paths.length !== (icons ? 2 : 0))
+      problems.push("unexpected icon count or color");
+    const rtl = tag === "ar-SA";
+    for (const [
+      id,
+      {
+        rect: [left, bottom, right, top],
+      },
+    ] of paths.entries()) {
+      const hits = destinations((left + right) / 2, (bottom + top) / 2);
+      if (hits.length !== 1 || hits[0] !== items[id].url)
+        problems.push("icon hit target");
+      const line = [first, second][id][0];
+      const label = line?.atoms.filter(({ link }) => link === id) ?? [];
+      if (!(
+        bottom <= line?.y + 3 &&
+        top >= line?.y &&
+        (rtl
+          ? left >= Math.max(...label.map(({ right }) => right))
+          : right <= Math.min(...label.map(({ left }) => left)))
+      ))
+        problems.push("icon must lead its label on the first line");
+    }
+    if (side && !wraps && first[0] && second[0]) {
+      const bounds = items.map(({ url }) => {
+        const boxes = geometry.links
+          .filter((link) => link.url === url)
+          .map(({ rect }) => rect);
+        return [
+          Math.min(...boxes.map(([left]) => left)),
+          Math.max(...boxes.map(([, , right]) => right)),
+        ];
+      });
+      const [left, right] = rtl ? bounds.slice().reverse() : bounds;
+      if (
+        !(left[1] < right[0]) ||
+        destinations((left[1] + right[0]) / 2, first[0].y).length
+      )
+        problems.push("link order or clickable separator");
+    }
+    report(`entry links: ${name}`, !problems.length, problems.join("; "));
+  }
+}
+
 try {
   const parts = {
     contents,
     boundaries,
     layouts,
     entryRows,
+    entryLinks,
     fieldColors,
     oversized,
     numericFooters,

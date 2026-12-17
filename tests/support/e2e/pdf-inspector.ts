@@ -68,9 +68,12 @@ export async function inspectPdf(source: string | Blob) {
         if (last?.face === face) last.text += value;
         else runs.push({ text: value, face });
       }
-      const links = (await page.getAnnotations()).flatMap((annotation) => {
+      const linkRects = (await page.getAnnotations()).flatMap((annotation) => {
         if (!annotation.url) return [];
         const [left, bottom, right, top] = annotation.rect as number[];
+        return [{ url: annotation.url as string, left, bottom, right, top }];
+      });
+      const links = linkRects.map(({ url, left, bottom, right, top }) => {
         const label = text.items
           .flatMap((item) => {
             if (!("str" in item)) return [];
@@ -85,7 +88,7 @@ export async function inspectPdf(source: string | Blob) {
           .join(" ")
           .replace(/\s+/g, " ")
           .trim();
-        return [{ url: annotation.url as string, label }];
+        return { url, label };
       });
       pages.push({
         width,
@@ -95,6 +98,7 @@ export async function inspectPdf(source: string | Blob) {
         text: runs.map(({ text }) => text).join(""),
         urls: links.map(({ url }) => url),
         links,
+        linkRects,
         fonts,
         runs,
         positions: text.items.flatMap((item) => {

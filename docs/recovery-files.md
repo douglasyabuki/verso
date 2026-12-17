@@ -345,8 +345,8 @@ Field colors share the extension's version. A section item may hold `colors`
 and frozen `defaultColors`, maps from a field key to a dark preset token
 (`black`, `dark-gray`, `dark-navy`, `dark-teal`, `dark-burgundy`) or six-digit
 hex; an absent key inherits, so `template-default` is not stored. A section item
-whose rule and defaults are both `standard` exists only while it holds colors
-or page-break values.
+whose rule and defaults are both `standard` is retained while it holds current
+or frozen colors, page breaks, or project link settings.
 Optional top-level `entryColors` stores per-entry maps by owning section and
 entry ID, independently of separately arranged `entries`. A map holds at most
 30 keys. Validation rejects `url` (links use Link color), keys the section kind
@@ -359,15 +359,27 @@ and frozen `defaultKeep`, each `entries` or `section`; absence is Automatic, so
 older files load unchanged without a write. Unknown values are rejected on
 preview, Save, and import, as other entry-layout values are.
 
+Projects section items can carry `linkAppearance` and frozen
+`defaultLinkAppearance`. Both contain at least one opt-in, `icons: "on"` or
+`arrangement: "side-by-side"`. Omitted values mean Off and Stacked. Save and
+workspace validation require Projects ownership. Backups and recovery round-trip
+current and frozen values. Recovery checks structured values at import and checks
+resume section ownership against the workspace when the draft is applied.
+A Standard section keeps its frozen values even when both current choices are
+cleared, so the group can restore them after Save and reload. Backups containing
+opt-ins require a build that understands these values.
+
 Version-1 reusable `entryRules` in presets and workspace defaults carry kind,
-source label, rule, optional section field `colors`, and optional `keep`; a
-`standard` rule is captured when the section has colors or page breaks. Loading binds each rule to the active section with the
+source label, rule, and optional section `colors`, `keep`, and `linkAppearance`.
+Capture includes Standard sections with any of those saved values. Loading binds each rule to the active section with the
 same kind and name, or else to the only active section of its kind (custom
 sections bind by name only). Rules without a unique destination are skipped and
-named before loading. Loading freezes the bound rules, colors, and page breaks
-as `defaults`, `defaultColors`, and `defaultKeep` (sections without a bound rule
-return to Automatic) and keeps separately arranged entries and entry colors. A
-captured starter stores its versioned rule, section colors, and page breaks on its own
+named before loading. Loading freezes the bound rules, colors, page breaks, and
+link settings as `defaults`, `defaultColors`, `defaultKeep`, and
+`defaultLinkAppearance`. Uncovered sections use Automatic page breaks and Off / Stacked
+links. Older rules without link settings also apply Off / Stacked. Separately
+arranged entries and entry colors stay intact. A captured starter stores its
+versioned rule and section settings on its own
 structural section row, so the reviewed starter mapping applies the rule even
 when creation allocates a new career section. Duplication independently copies
 both bound defaults and overrides.

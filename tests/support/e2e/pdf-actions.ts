@@ -28,13 +28,31 @@ export function capturePreviewPdfs(page: Page) {
   });
 }
 
-/** Inspect the latest PDF blob after the preview has rendered the expected version. */
-export async function inspectLatestPreview(page: Page) {
+/** Inspect the latest PDF blob, optionally matching text unique to one comparison pane. */
+export async function inspectLatestPreview(page: Page, text?: string) {
   await installPdfInspector(page);
-  return page.evaluate(() => {
+  return page.evaluate(async (text) => {
     const { previewPdfs } = window as typeof window & { previewPdfs?: Blob[] };
-    const latest = previewPdfs?.at(-1);
-    if (!latest) throw new Error("The viewer did not receive a PDF.");
-    return window.careerPdf.inspectPdf(latest);
-  });
+    for (const pdf of previewPdfs?.toReversed() ?? []) {
+      const result = await window.careerPdf.inspectPdf(pdf);
+      if (!text || result.pages.some((page) => page.text.includes(text)))
+        return result;
+    }
+    throw new Error(
+      `The viewer did not receive a matching PDF (${text ?? "any PDF"}).`,
+    );
+  }, text);
+}
+
+/** Compare rendered text and link geometry across independently opened PDFs. */
+export function pdfLinkLayout({
+  pages,
+}: Awaited<ReturnType<typeof window.careerPdf.inspectPdf>>) {
+  return pages.map(({ text, urls, positions, links, linkRects }) => ({
+    text,
+    urls,
+    positions,
+    links,
+    linkRects,
+  }));
 }

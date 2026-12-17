@@ -30,6 +30,11 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import {
+  ChangedMark,
+  LayoutChoiceGroup,
+  LayoutFieldReset,
+} from "@/components/career/layout/layout-controls";
 import { ColorChoicePopover } from "@/components/career/layout-color-picker";
 import { OrderButtons } from "@/components/editor/order-buttons";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
@@ -44,6 +49,7 @@ import {
 } from "@/components/ui/empty";
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldGroup,
   FieldLabel,
@@ -66,6 +72,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { credentialCaptions } from "@/lib/career/credential-captions";
 import { joinDateRange } from "@/lib/career/date";
@@ -94,6 +101,7 @@ import {
   type FieldColor,
   findPlacement,
   itemKeys,
+  type LinkAppearance,
   moveEntryField,
   moveEntryItem,
   sameEntryRule,
@@ -461,6 +469,36 @@ export function EntryArrangementFields({
         ? next
         : undefined,
     );
+  const writeSection = (updated: EntryLayouts["sections"][number]) =>
+    emit({
+      ...layouts,
+      sections: emptySectionItem(updated)
+        ? layouts.sections.filter((item) => item !== sectionItem)
+        : sectionItem
+          ? layouts.sections.map((item) =>
+              item === sectionItem ? updated : item,
+            )
+          : [...layouts.sections, updated],
+    });
+  const sectionRecord = {
+    sectionId: section.id,
+    rule: "standard" as const,
+    defaults: "standard" as const,
+    ...sectionItem,
+  };
+  const writeLinkAppearance = (change: LinkAppearance) => {
+    const { linkAppearance, ...item } = sectionRecord;
+    const { icons, arrangement } = { ...linkAppearance, ...change };
+    writeSection({
+      ...item,
+      ...((icons || arrangement) && {
+        linkAppearance: {
+          ...(icons && { icons }),
+          ...(arrangement && { arrangement }),
+        },
+      }),
+    });
+  };
   const write = (next: EntryRule) => {
     if (separate && preview) {
       emit({
@@ -473,25 +511,7 @@ export function EntryArrangementFields({
       });
       return;
     }
-    const defaults = sectionItem?.defaults ?? "standard";
-    // Field colors and page breaks share the section item and survive
-    // arrangement changes.
-    const updated = {
-      ...sectionItem,
-      sectionId: section.id,
-      rule: next,
-      defaults,
-    };
-    emit({
-      ...layouts,
-      sections: emptySectionItem(updated)
-        ? layouts.sections.filter((item) => item !== sectionItem)
-        : sectionItem
-          ? layouts.sections.map((item) =>
-              item === sectionItem ? updated : item,
-            )
-          : [...layouts.sections, updated],
-    });
+    writeSection({ ...sectionRecord, rule: next });
   };
   const setItems = (next: EntryItem[]) => {
     if (next === items) return;
@@ -651,6 +671,14 @@ export function EntryArrangementFields({
         defaultValue={sectionKeep(layouts, section.id, true)}
         onChange={(keep) => onChange(setSectionKeep(layouts, section.id, keep))}
       />
+      {section.kind === "projects" && (
+        <LinkAppearanceFields
+          id={`${id}-links`}
+          value={sectionItem?.linkAppearance}
+          defaults={sectionItem?.defaultLinkAppearance}
+          onChange={writeLinkAppearance}
+        />
+      )}
       <Field>
         <FieldLabel htmlFor={`${id}-arrangement`}>Arrangement</FieldLabel>
         <ToggleGroup
@@ -820,6 +848,81 @@ function PageBreaksField({
         Default: {PAGE_BREAK_LABELS[defaultValue ?? "automatic"]}.
       </FieldDescription>
     </Field>
+  );
+}
+
+function LinkAppearanceFields({
+  id,
+  value,
+  defaults,
+  onChange,
+}: {
+  id: string;
+  value?: LinkAppearance;
+  defaults?: LinkAppearance;
+  onChange: (change: LinkAppearance) => void;
+}) {
+  const icons = value?.icons;
+  const arrangement = value?.arrangement;
+  const arrangementName = (option?: string) =>
+    option === "side-by-side" ? "Side by side" : "Stacked";
+  return (
+    <FieldGroup className="grid min-w-0 gap-4 @lg:grid-cols-2">
+      <Field orientation="horizontal">
+        <FieldContent>
+          <div className="flex min-h-6 items-center gap-1.5">
+            <FieldLabel htmlFor={`${id}-icons`}>Link icons</FieldLabel>
+            {icons !== defaults?.icons && (
+              <>
+                <ChangedMark />
+                <LayoutFieldReset
+                  label="Link icons"
+                  defaultText={defaults?.icons ? "On" : "Off"}
+                  onReset={() => onChange({ icons: defaults?.icons })}
+                />
+              </>
+            )}
+          </div>
+        </FieldContent>
+        <Switch
+          id={`${id}-icons`}
+          checked={icons === "on"}
+          onCheckedChange={(checked) =>
+            onChange({ icons: checked ? "on" : undefined })
+          }
+        />
+      </Field>
+      <Field>
+        <div className="flex min-h-6 items-center gap-1.5">
+          <FieldLabel htmlFor={`${id}-arrangement`}>
+            Link arrangement
+          </FieldLabel>
+          {arrangement !== defaults?.arrangement && (
+            <>
+              <ChangedMark />
+              <LayoutFieldReset
+                label="Link arrangement"
+                defaultText={arrangementName(defaults?.arrangement)}
+                onReset={() => onChange({ arrangement: defaults?.arrangement })}
+              />
+            </>
+          )}
+        </div>
+        <LayoutChoiceGroup
+          id={`${id}-arrangement`}
+          settingKey="linkArrangement"
+          label="Link arrangement"
+          options={["stacked", "side-by-side"]}
+          name={arrangementName}
+          value={arrangement ?? "stacked"}
+          onChange={(next) =>
+            onChange({
+              arrangement: next === "side-by-side" ? next : undefined,
+            })
+          }
+        />
+      </Field>
+    </FieldGroup>
   );
 }
 

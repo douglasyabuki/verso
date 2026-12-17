@@ -899,7 +899,7 @@ it("keeps per-entry overrides when applying a preset and refuses invalid drafts"
   await expect
     .element(
       dialog.getByText(
-        "Applying replaces this draft’s layout settings, including section arrangements and page breaks. Per-entry arrangements and colors are kept.",
+        "Applying replaces this draft’s layout settings, including section arrangements, page breaks, and project link settings. Per-entry arrangements and colors are kept.",
       ),
     )
     .toBeVisible();

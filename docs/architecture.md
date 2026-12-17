@@ -247,10 +247,11 @@ are independent of **Arrange this entry separately**. Colors of deselected
 fields stay dormant, and a colored field that is off every line keeps a chip in
 the tray so its color can be cleared. The renderer closes each color group
 around the field's own text, so separators and neighbors keep their colors and
-line breaks do not change. **Reset group** restores every section's frozen
-arrangement and field colors, **Label credential dates**, **Date format**, and
-**Show day when available** from creation or the most recent preset load, and
-clears separately arranged entries and all entry colors. **Arrange this entry
+line breaks do not change. **Arrangement & page breaks › Reset group** restores
+each section's frozen arrangement, field colors, page breaks, and project link
+settings from creation or the most recent preset load. It clears separately
+arranged entries and all entry colors. The **Entries** reset restores **Label
+credential dates**, **Date format**, and **Show day when available**. **Arrange this entry
 separately** copies the section arrangement for the previewed entry; clearing it
 returns the entry to the section. **Preview with** changes only the illustration.
 The draft PDF uses all included entries. The mobile preview switch preserves
@@ -269,6 +270,17 @@ per-entry protection). It reports those blocks with the PDF bytes as
 `targetPages`. Each PDF view (draft, saved, and both comparison panes) shows them
 in a status strip separate from the page-count warning; they are not readiness
 issues. **Reset group** restores `keep` from the frozen `defaultKeep`.
+
+In Projects, **Link icons** and **Link arrangement** control the section's Links
+blocks, including those in separately arranged entries. The section kind controls
+availability, so renaming it Showcase preserves both controls. Content & order
+and Wording still determine which links print, their order, and their labels.
+Rendering deduplicates destinations before adding any icon, with selected Links
+items taking precedence over an equivalent scalar Website. An independently
+selected Website remains in its field's position. The resolver adds bundled glyphs
+after wording resolution and sends Side by side only for sections with visible
+Links-block content. Draft previews project the unsaved Layout values, while
+download, PDF comparison, and publication resolve the committed values.
 
 Content & order owns profile inclusion and sequence. Layout owns positional contact
 row sizes, name and contact alignment, icons, separators, spacing, and optional

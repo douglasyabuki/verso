@@ -9,6 +9,8 @@ import {
   entryRuleSchema,
   fieldColorsError,
   fieldColorsSchema,
+  linkAppearanceError,
+  linkAppearanceSchema,
   normalizeEntryLayouts,
   reusableEntryRulesSchema,
 } from "@/lib/career/entry-layout";
@@ -73,6 +75,7 @@ const starterEntryRuleSchema = z.strictObject({
   rule: entryRuleSchema,
   colors: fieldColorsSchema.optional(),
   keep: entryKeepSchema.optional(),
+  linkAppearance: linkAppearanceSchema.optional(),
 });
 const date = z
   .string()
@@ -326,6 +329,16 @@ export const starterSectionSchema = sectionIdentitySchema
         code: "custom",
         path: ["entryRule", "colors"],
         message: colorError,
+      });
+    const linkError = linkAppearanceError(
+      section.kind,
+      section.entryRule?.linkAppearance,
+    );
+    if (linkError)
+      ctx.addIssue({
+        code: "custom",
+        path: ["entryRule", "linkAppearance"],
+        message: linkError,
       });
     if (
       new Set(section.visibleFields).size !== section.visibleFields.length ||
@@ -1082,7 +1095,9 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
           .parse(record(section)?.entryRule);
         const kind = z.enum(SECTION_KINDS).safeParse(record(section)?.kind);
         const error =
-          kind.success && fieldColorsError(kind.data, entryRule?.colors);
+          kind.success &&
+          (fieldColorsError(kind.data, entryRule?.colors) ??
+            linkAppearanceError(kind.data, entryRule?.linkAppearance));
         if (error) throw new Error(error);
       }
   }
