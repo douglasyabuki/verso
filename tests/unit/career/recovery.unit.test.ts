@@ -371,3 +371,94 @@ describe("page breaks in backups and recovery", () => {
     ).toBe("entries");
   });
 });
+
+describe("project link gaps in backups and recovery", () => {
+  const projects = (gapPt?: number | string, defaultGapPt?: number) => ({
+    version: 1,
+    sections: [
+      {
+        sectionId: "projects",
+        rule: "standard",
+        defaults: "standard",
+        ...(gapPt !== undefined && { linkAppearance: { gapPt } }),
+        ...(defaultGapPt !== undefined && {
+          defaultLinkAppearance: {
+            arrangement: "side-by-side",
+            gapPt: defaultGapPt,
+          },
+        }),
+      },
+    ],
+    entries: [],
+  });
+  const setup = () => {
+    const document = createCareerDocument();
+    const section = document.sections.find(({ kind }) => kind === "projects")!;
+    section.id = "projects";
+    const resume = createResume(document, "en-US");
+    document.resumes = [resume];
+    return { document, resume };
+  };
+
+  it("round-trips a gap kept while Stacked in the current workspace format", () => {
+    const { document, resume } = setup();
+    resume.layout.entryLayouts = projects(6, 8) as EntryLayouts;
+    const envelope = {
+      format: "verso.workspace",
+      template: document.template,
+      schemaVersion: 2,
+      workspaceId: "workspace",
+      exportedAt: new Date(now).toISOString(),
+      document,
+    };
+    expect(parsePortable(JSON.stringify(envelope), "workspace")).toEqual(
+      envelope,
+    );
+  });
+
+  it("recovers an unfinished gap for correction and lists current and frozen changes", () => {
+    const { document, resume } = setup();
+    const saved = {
+      ...draft("link-gap", `resume-layout/${resume.id}`),
+      baseline: { ...resume.layout, entryLayouts: projects(6) },
+      values: { ...resume.layout, entryLayouts: projects("1.", 8) },
+    };
+    const exported = (drafts: unknown[]) =>
+      JSON.stringify({
+        format: "verso.recovery",
+        schemaVersion: 1,
+        template: document.template,
+        exportedAt: new Date(now).toISOString(),
+        sourceWorkspaceId: saved.workspaceId,
+        drafts,
+      });
+    expect(parsePortable(exported([saved]), "recovery")).toMatchObject({
+      drafts: [saved],
+    });
+    expect(draftChanges(saved, { language: "en-US" })).toEqual([
+      expect.objectContaining({
+        label: expect.stringMatching(/· Between links \(pt\)$/),
+        before: "6",
+        after: "1.",
+      }),
+      expect.objectContaining({
+        label: expect.stringMatching(/· Default Link arrangement$/),
+      }),
+      expect.objectContaining({
+        label: expect.stringMatching(/· Default Between links \(pt\)$/),
+        before: "Auto",
+        after: "8",
+      }),
+    ]);
+    expect(() =>
+      previewResumeScope(document, resume, "resume-layout", saved.values),
+    ).toThrow();
+    // A committed baseline never holds unfinished input.
+    expect(() =>
+      parsePortable(
+        exported([{ ...saved, baseline: saved.values }]),
+        "recovery",
+      ),
+    ).toThrow();
+  });
+});

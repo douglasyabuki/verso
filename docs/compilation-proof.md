@@ -190,6 +190,7 @@ node tools/compiler-proof/multiscript/fixture-gate.mjs verso chromium     # or f
 node tools/compiler-proof/multiscript/contract.mjs all chromium
 node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
 node tools/compiler-proof/multiscript/contract.mjs entryLinks chromium
+node tools/compiler-proof/multiscript/contract.mjs linkGaps chromium
 node tools/compiler-proof/multiscript/contract.mjs fieldColors chromium
 node tools/compiler-proof/multiscript/contract.mjs pagination chromium
 node tools/compiler-proof/multiscript/contract.mjs contents firefox   # or webkit
@@ -255,6 +256,31 @@ The contract checks English, Portuguese, and mixed Arabic–Latin RTL pages, usi
 PDF.js selection and independent PyMuPDF extraction, rasterization, and hit rectangles.
 The renderer asset hash participates in browser and server fingerprints under
 `yabuki-reference@2.0.0`. Existing public releases retain their stored PDF bytes.
+
+A section's optional `linkGapPt` replaces the space in `\VersoLinkRow{<gap>}`;
+an empty gap measures one space, so Auto output is unchanged. The same
+`\VersoLinkSpace` decides whether the next link fits and is inserted only between
+links on one line, so a wrapped line starts at the printable start edge. The
+`linkGaps` contract probes 0, 0.5, 1, 1.5, and 2 pt (continuing in 0.5 pt steps
+through 6 pt if 2 pt fails) with both links on one line in Inter, Source Sans 3,
+and Source Serif 4 at 10 and 12 pt. Each probe requires distinct labels in shipped
+PDF.js extraction and selection and in PyMuPDF, one destination per label
+fragment, and an inert positive gap. Gaps of 0–1 pt fail in all six combinations:
+the exporter infers a separator between different fields only beyond 0.12 em, so
+readers join the labels (`WebsiteGitHub`). Changing that would alter separator
+inference for every field boundary rather than only between adjacent links, so the
+shared minimum (`LINK_GAP.min` in `types-and-constants/layout.ts`) is 1.5 pt, the
+lowest probe that passes everywhere with all higher probes passing. Body text is
+at most 12 pt, so it holds for every allowed size. The contract fails if the
+measured minimum and `LINK_GAP.min` differ. It also checks 1.55, 6, and 24 pt in
+all six combinations, measures each gap between hit areas, and covers Auto and
+6 pt with icons on and off in Standard and custom rows, a single link, RTL, a
+near-margin pair that wraps flush, and an oversized link whose fragments keep
+their destination. Link settings apply to every section kind, and the renderer
+formats Links blocks the same way in each; the contract adds Auto, the minimum,
+and 6 pt, with icons on and off, for a titled entry with achievements (the
+Experience, Education, Certifications, and Custom shape) and a compact spoken
+language with an evidence note.
 
 Sections with `keep` load the keep macros only when some section is kept, so
 Automatic source is byte-identical. `\VersoKeep{<id>}{...}` sets a block once in a

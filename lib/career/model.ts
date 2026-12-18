@@ -4,12 +4,12 @@ import { careerDateIssue } from "@/lib/career/date";
 import {
   checkEntryLayouts,
   entryKeepSchema,
+  entryLayoutsDraftSchema,
   entryLayoutsSchema,
   entryRuleError,
   entryRuleSchema,
   fieldColorsError,
   fieldColorsSchema,
-  linkAppearanceError,
   linkAppearanceSchema,
   normalizeEntryLayouts,
   reusableEntryRulesSchema,
@@ -329,16 +329,6 @@ export const starterSectionSchema = sectionIdentitySchema
         code: "custom",
         path: ["entryRule", "colors"],
         message: colorError,
-      });
-    const linkError = linkAppearanceError(
-      section.kind,
-      section.entryRule?.linkAppearance,
-    );
-    if (linkError)
-      ctx.addIssue({
-        code: "custom",
-        path: ["entryRule", "linkAppearance"],
-        message: linkError,
       });
     if (
       new Set(section.visibleFields).size !== section.visibleFields.length ||
@@ -1073,6 +1063,9 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
       : undefined;
   for (const value of [draft.baseline, draft.values]) {
     const item = record(value);
+    // Only the edited values may hold an unfinished link gap.
+    const layoutsSchema =
+      value === draft.values ? entryLayoutsDraftSchema : entryLayoutsSchema;
     const layout =
       scope === "defaults" || scope === "resume-layout"
         ? item
@@ -1082,7 +1075,7 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
             ? record(item?.layout)
             : undefined;
     if (layout) {
-      entryLayoutsSchema.optional().parse(layout.entryLayouts);
+      layoutsSchema.optional().parse(layout.entryLayouts);
       reusableEntryRulesSchema.optional().parse(layout.entryRules);
       reusableEntryRulesSchema
         .optional()
@@ -1095,9 +1088,7 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
           .parse(record(section)?.entryRule);
         const kind = z.enum(SECTION_KINDS).safeParse(record(section)?.kind);
         const error =
-          kind.success &&
-          (fieldColorsError(kind.data, entryRule?.colors) ??
-            linkAppearanceError(kind.data, entryRule?.linkAppearance));
+          kind.success && fieldColorsError(kind.data, entryRule?.colors);
         if (error) throw new Error(error);
       }
   }

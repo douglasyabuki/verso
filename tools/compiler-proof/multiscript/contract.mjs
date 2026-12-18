@@ -1,6 +1,6 @@
 /** Full renderer contract: typed resumes through the application template.
  *
- * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|entryLinks|fieldColors|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|entryLinks|linkGaps|fieldColors|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
  *
  * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
  * VERSO_PROOF_PYTHON with PyMuPDF.
@@ -2064,6 +2064,305 @@ async function entryLinks() {
   }
 }
 
+/** Check side-by-side link gaps: the shared minimum across fonts and sizes, exact
+ * placement, inert gaps, and one destination per icon and label fragment. */
+async function linkGaps() {
+  const home = "https://example.com/showcase";
+  const repository = "https://github.com/example/showcase";
+  const chain = ["FontAwesome5Free-Solid-900", 0xf0c1];
+  const github = ["FontAwesome6Brands-Regular-400", 0xf09b];
+  const iconColor = "#234567";
+  const shipped = Number(
+    /\bmin:\s*([\d.]+)/u.exec(
+      await readFile("types-and-constants/layout.ts", "utf8"),
+    )?.[1],
+  );
+  const fonts = ["inter", "source-sans-3", "source-serif-4"];
+  const sizes = [10, 12];
+  const matrix = fonts.flatMap((fontFamily) =>
+    sizes.map((fontSize) => ({ fontFamily, fontSize })),
+  );
+  let index = 0;
+  /** Render one Links block and return its problems and measured gap. */
+  const probe = async ({
+    gap,
+    fontFamily = "inter",
+    fontSize = 10,
+    tag = "en-US",
+    labels = ["Website", "GitHub"],
+    icons = false,
+    custom = false,
+    shape = "projects",
+    narrow = false,
+    wraps = false,
+    oversize = false,
+  }) => {
+    const value = resume(tag, {
+      entries: 1,
+      settings: {
+        fontFamily,
+        fontSize,
+        iconColor,
+        linkColor: "#154E9C",
+        ...(narrow && { marginLeft: 35, marginRight: 35 }),
+      },
+    });
+    delete value.summary;
+    value.contacts = [];
+    const glyphs = [chain, github];
+    const items = labels.map((label, at) => ({
+      label,
+      url: [home, repository][at],
+      ...(icons && { glyph: glyphs[at] }),
+    }));
+    const entry = custom
+      ? {
+          rows: [
+            {
+              type: "inline",
+              alignment: "start",
+              start: {
+                separator: "space",
+                fields: [{ text: "Atlas", style: "title" }],
+              },
+            },
+            { type: "links", items },
+            { type: "details", items: ["Following detail"] },
+          ],
+        }
+      : shape === "language"
+        ? // A spoken language: bold lead, level, an evidence note, then links.
+          {
+            lead: "Portuguese",
+            details: [{ text: "Native" }],
+            notes: [[{ text: "Language certificate" }]],
+            links: items,
+          }
+        : shape === "experience"
+          ? {
+              title: "Designer",
+              subtitle: "Northwind",
+              details: [{ text: "Recife" }],
+              achievements: ["Led research"],
+              links: items,
+            }
+          : { title: "Atlas", links: items };
+    value.sections = [
+      {
+        heading: tag === "ar-SA" ? "المشاريع" : "Showcase",
+        ...(shape === "language" && { compact: true }),
+        linkArrangement: "side-by-side",
+        ...(gap !== undefined && { linkGapPt: gap }),
+        entries: [entry],
+      },
+    ];
+    const result = await render(value);
+    const file = `${output}/link-gap-${index++}.pdf`;
+    await writeFile(file, result.bytes);
+    const independent = extract(file);
+    const [geometry] = extract(file, "--link-geometry");
+    const [read] = (await inspect("shipped", result.bytes)).pages;
+    const problems = layoutProblems(value, result.layout);
+    const [page] = result.layout;
+    const linked = page.lines.filter(({ atoms }) =>
+      atoms.some(({ link }) => link !== undefined),
+    );
+    const lines = items.map((_, id) =>
+      linked.filter(({ atoms }) => atoms.some(({ link }) => link === id)),
+    );
+    const [first, second = []] = lines;
+    if (
+      (oversize ? first.length < 2 : first.length !== 1) ||
+      (items.length > 1 && second.length !== 1)
+    )
+      problems.push(`lines per link: ${lines.map(({ length }) => length)}`);
+    if (items.length > 1 && (first.at(-1) === second[0]) === wraps)
+      problems.push(wraps ? "pair did not wrap" : "pair is not on one line");
+    const normalize = (text) => text.replace(/\s+/gu, " ").trim();
+    const joined = (text) => normalize(text).replaceAll(" ", "");
+    const expected = labels.join(" ");
+    for (const [kind, text] of [
+      ["reader", read.text],
+      ["selection", read.copy],
+      ["extractor", independent.pages[0]],
+    ])
+      if (
+        !(oversize
+          ? joined(text).includes(joined(expected)) &&
+            normalize(text).includes(` ${labels.at(-1)}`)
+          : normalize(text).includes(expected))
+      )
+        problems.push(`${kind} labels: ${JSON.stringify(normalize(text))}`);
+    const contains = ([left, bottom, right, top], x, y) =>
+      left <= x && x <= right && bottom <= y && y <= top;
+    const destinations = (x, y) =>
+      geometry.links
+        .filter(({ rect }) => contains(rect, x, y))
+        .map(({ url }) => url);
+    for (const { atoms, y } of linked)
+      for (const { left, right, link } of atoms) {
+        if (link === undefined) continue;
+        for (const fraction of [0.05, 0.5, 0.95]) {
+          const hits = destinations(left + (right - left) * fraction, y);
+          if (hits.length !== 1 || hits[0] !== items[link].url) {
+            problems.push("label hit area");
+            break;
+          }
+        }
+      }
+    const paths = geometry.paths.filter(({ fill }) => fill === iconColor);
+    if (paths.length !== (icons ? items.length : 0))
+      problems.push("icon count or color");
+    for (const [
+      id,
+      {
+        rect: [left, bottom, right, top],
+      },
+    ] of paths.entries()) {
+      const hits = destinations((left + right) / 2, (bottom + top) / 2);
+      if (hits.length !== 1 || hits[0] !== items[id].url)
+        problems.push("icon hit area");
+    }
+    const rtl = tag === "ar-SA";
+    const bounds = items.map(({ url }) => {
+      const boxes = geometry.links
+        .filter((link) => link.url === url)
+        .map(({ rect }) => rect);
+      return [
+        Math.min(...boxes.map(([left]) => left)),
+        Math.max(...boxes.map(([, , right]) => right)),
+      ];
+    });
+    let measured;
+    if (items.length > 1 && !wraps) {
+      const [left, right] = rtl ? bounds.slice().reverse() : bounds;
+      measured = right[0] - left[1];
+      if (measured < -0.01) problems.push("hit areas overlap");
+      if (
+        measured > 0.01 &&
+        destinations((left[1] + right[0]) / 2, first[0].y).length
+      )
+        problems.push("clickable gap");
+      if (gap !== undefined && Math.abs(measured - gap * pt) > 0.02)
+        problems.push(`gap ${measured.toFixed(3)} bp, expected ${gap} pt`);
+    }
+    if (wraps && second[0]) {
+      // A wrapped link starts at the printable start edge, with no gap before it.
+      const [start] = bounds[1];
+      const edge = rtl
+        ? (value.settings.pageSize === "a4" ? 210 : 215.9) * mm -
+          value.settings.marginRight * mm
+        : value.settings.marginLeft * mm;
+      const lead = rtl ? bounds[1][1] : start;
+      if (Math.abs(lead - edge) > 0.6)
+        problems.push(`wrapped link starts ${(lead - edge).toFixed(2)} bp off`);
+    }
+    return { problems, measured };
+  };
+
+  // The minimum: every font and size, both links on one line, no icons.
+  const candidates = [0, 0.5, 1, 1.5, 2];
+  const passed = new Map();
+  for (let at = 0; at < candidates.length; at++) {
+    const gap = candidates[at];
+    const failures = [];
+    for (const combination of matrix) {
+      const { problems } = await probe({ gap, ...combination });
+      if (problems.length)
+        failures.push(
+          `${combination.fontFamily} ${combination.fontSize} pt: ${problems.join("; ")}`,
+        );
+    }
+    passed.set(gap, !failures.length);
+    console.log(
+      `${failures.length ? "fails" : "passes"} · link gap ${gap} pt${failures.length ? ` · ${failures.join(" | ")}` : ""}`,
+    );
+    if (gap === candidates.at(-1) && failures.length && gap < 6)
+      candidates.push(gap + 0.5);
+  }
+  const minimum = candidates.find((gap) =>
+    candidates
+      .filter((other) => other >= gap)
+      .every((other) => passed.get(other)),
+  );
+  report(
+    "link gaps: shared minimum",
+    minimum !== undefined && minimum === shipped,
+    `lowest passing ${minimum ?? "none through 6"} pt; LINK_GAP.min is ${shipped} pt`,
+  );
+
+  // Every font and size at a typed decimal just above the minimum, 6, and 24 pt.
+  for (const gap of [Number((shipped + 0.05).toFixed(2)), 6, 24])
+    for (const combination of matrix) {
+      const { problems } = await probe({ gap, ...combination });
+      report(
+        `link gaps: ${gap} pt ${combination.fontFamily} ${combination.fontSize} pt`,
+        !problems.length,
+        problems.join("; "),
+      );
+    }
+
+  const cases = [
+    ...[undefined, 6].flatMap((gap) =>
+      [false, true].flatMap((icons) =>
+        [false, true].map((custom) => ({
+          name: `${gap === undefined ? "Auto" : `${gap} pt`}${icons ? " icons" : ""}${custom ? " custom" : ""}`,
+          gap,
+          icons,
+          custom,
+        })),
+      ),
+    ),
+    { name: "single link", gap: 6, labels: ["Website"], icons: true },
+    // Link settings apply to every section kind; the renderer sees two entry
+    // shapes besides Projects: titled entries (Experience, Education,
+    // Certifications, Custom) and compact spoken languages.
+    ...["experience", "language"].flatMap((shape) =>
+      [undefined, shipped, 6].flatMap((gap) =>
+        [false, true].map((icons) => ({
+          name: `${shape} ${gap === undefined ? "Auto" : `${gap} pt`}${icons ? " icons" : ""}`,
+          shape,
+          gap,
+          icons,
+        })),
+      ),
+    ),
+    {
+      name: "Arabic",
+      gap: 6,
+      tag: "ar-SA",
+      labels: ["موقع Atlas", "GitHub"],
+      icons: true,
+      custom: true,
+    },
+    {
+      name: "near-margin pair wraps flush",
+      gap: 6,
+      fontSize: 12,
+      labels: ["M".repeat(26), "W".repeat(26)],
+      icons: true,
+      custom: true,
+      narrow: true,
+      wraps: true,
+    },
+    {
+      name: "oversized link",
+      gap: 6,
+      labels: [
+        `Guide ${"and project documentation ".repeat(9)}Complete`,
+        "GitHub",
+      ],
+      icons: true,
+      wraps: true,
+      oversize: true,
+    },
+  ];
+  for (const { name, ...options } of cases) {
+    const { problems } = await probe(options);
+    report(`link gaps: ${name}`, !problems.length, problems.join("; "));
+  }
+}
+
 try {
   const parts = {
     contents,
@@ -2071,6 +2370,7 @@ try {
     layouts,
     entryRows,
     entryLinks,
+    linkGaps,
     fieldColors,
     oversized,
     numericFooters,

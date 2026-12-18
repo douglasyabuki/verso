@@ -238,6 +238,87 @@ test("applies, previews, saves, compares and resets project link appearance", as
   expect(pdfLinkLayout(await downloadSaved(page))).toEqual(draft);
 });
 
+test("previews, saves and reloads a custom gap between side-by-side project links", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document, resume, section } = showcaseWorkspace();
+  const appearance = { arrangement: "side-by-side" } as const;
+  resume.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        rule: "standard",
+        defaults: "standard",
+        linkAppearance: appearance,
+        defaultLinkAppearance: appearance,
+      },
+    ],
+    entries: [],
+  };
+  /** Points between the Website and GitHub hit areas on the first page. */
+  const linkGap = ({ pages }: Awaited<ReturnType<typeof downloadSaved>>) => {
+    const [website, github] = showcaseUrls.map((url) =>
+      pages[0].linkRects.filter((rect) => rect.url === url),
+    );
+    expect(website.length * github.length).toBeGreaterThan(0);
+    return (
+      Math.min(...github.map(({ left }) => left)) -
+      Math.max(...website.map(({ right }) => right))
+    );
+  };
+  // TeX points to PDF points.
+  const sixPoints = (6 * 72) / 72.27;
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const form = page.getByRole("region", { name: "Editing form" });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const arrangement = form.getByRole("button", {
+    name: "Arrangement & page breaks",
+    exact: true,
+  });
+  const gap = form.getByRole("textbox", {
+    name: "Between links (pt)",
+    exact: true,
+  });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+
+  const before = await downloadSaved(page);
+  const automatic = linkGap(before);
+  expect(automatic).toBeGreaterThan(0);
+  expect(Math.abs(automatic - sixPoints)).toBeGreaterThan(0.5);
+  await arrangement.click();
+  await expect(gap).toHaveValue("");
+  await expect(
+    form.getByRole("button", { name: "Use automatic Between links" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await gap.fill("6");
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  const draft = pdfLinkLayout(await inspectLatestPreview(page, "Atlas"));
+  expect(draft[0].text).toContain("Website GitHub");
+  expect(linkGap({ pages: draft } as never)).toBeCloseTo(sixPoints, 1);
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(
+    pdfLinkLayout(before),
+  );
+
+  await save.click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await arrangement.click();
+  await expect(gap).toHaveValue("6");
+  const saved = await downloadSaved(page);
+  expect(saved.pages[0].text).toContain("Website GitHub");
+  expect(linkGap(saved)).toBeCloseTo(sixPoints, 1);
+});
+
 test("prints current Experience wording separately in English and Portuguese", async ({
   page,
 }, testInfo) => {

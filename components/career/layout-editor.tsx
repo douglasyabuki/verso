@@ -65,7 +65,7 @@ import { Switch } from "@/components/ui/switch";
 import {
   canonicalFieldColors,
   emptySectionItem,
-  entryLayoutsSchema,
+  entryLayoutsDraftSchema,
 } from "@/lib/career/entry-layout";
 import {
   contactRows,
@@ -211,7 +211,8 @@ export function LayoutFields({
   };
   const change = (key: string, value: unknown) =>
     changeLayout({ [key]: value });
-  const entryLayouts = entryLayoutsSchema
+  // An unfinished link gap keeps the other arrangements counted and resettable.
+  const entryLayouts = entryLayoutsDraftSchema
     .optional()
     .safeParse(data.entryLayouts).data;
   /** Restore frozen section settings and clear entry overrides. */
@@ -258,7 +259,8 @@ export function LayoutFields({
         Number(linkAppearance?.icons !== defaultLinkAppearance?.icons) +
         Number(
           linkAppearance?.arrangement !== defaultLinkAppearance?.arrangement,
-        ),
+        ) +
+        Number(linkAppearance?.gapPt !== defaultLinkAppearance?.gapPt),
       0,
     );
   const reusableRules = layoutSchema.shape.entryRules.safeParse(
@@ -816,7 +818,7 @@ export function LayoutFields({
                     <p className="text-xs text-muted-foreground">
                       {reusableRules?.rules.length
                         ? `Includes entry arrangements and page breaks for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change them in a resume’s Layout.`
-                        : "Use Save layout as preset… in a resume’s Layout to capture section arrangements, page breaks, and project link settings."}
+                        : "Use Save layout as preset… in a resume’s Layout to capture section arrangements, page breaks, and link settings."}
                     </p>
                   ))}
               </DisclosureGuide>

@@ -483,3 +483,252 @@ it("prunes the section item when Automatic is chosen without frozen defaults", a
   await option("Automatic").click();
   expect(edited.at(-1)?.entryLayouts).toBeUndefined();
 });
+
+async function mountLinkGap(frozenGap?: number) {
+  await page.viewport(520, 1000);
+  const document = createCareerDocument();
+  const projects = document.sections.find(({ kind }) => kind === "projects")!;
+  const archive = {
+    ...structuredClone(projects),
+    id: "archive",
+    name: "Archive",
+    entries: [],
+  };
+  document.sections.push(archive);
+  const entry = createEntry("projects");
+  entry.name = "Atlas";
+  const title = entry.fields.find(({ key }) => key === "title")!;
+  if (title.type === "text") title.wording["en-US"] = "Atlas";
+  projects.entries.push(entry);
+  const resume = createResume(document, "en-US");
+  resume.selection = [
+    {
+      sectionId: projects.id,
+      entryIds: [entry.id],
+      fieldIds: entry.fields.map(({ id }) => id),
+      achievementIds: [],
+      linkIds: [],
+    },
+  ];
+  const frozen = {
+    arrangement: "side-by-side" as const,
+    ...(frozenGap !== undefined && { gapPt: frozenGap }),
+  };
+  const other = {
+    sectionId: archive.id,
+    rule: "standard" as const,
+    defaults: "standard" as const,
+    keep: "section" as const,
+    linkAppearance: { icons: "on" as const, gapPt: 12 },
+  };
+  const separate = {
+    sectionId: projects.id,
+    entryId: entry.id,
+    rule: "standard" as const,
+  };
+  resume.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: projects.id,
+        rule: "standard",
+        defaults: "standard",
+        linkAppearance: { ...frozen },
+        defaultLinkAppearance: frozen,
+      },
+      other,
+    ],
+    entries: [separate],
+  };
+  const edited: unknown[] = [];
+  function Harness() {
+    const [values, setValues] = useState<unknown>(resume.layout);
+    return (
+      <LayoutFields
+        resumeLayout
+        values={values}
+        onChange={(value: unknown) => {
+          edited.push(structuredClone(value));
+          setValues(value);
+        }}
+        entries={{ document, resume }}
+      />
+    );
+  }
+  const screen = await render(<Harness />);
+  await screen
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
+  const layouts = () => (edited.at(-1) as CareerResume["layout"]).entryLayouts!;
+  const current = () => layouts().sections[0].linkAppearance;
+  /** The other section and the separately arranged entry survive every edit. */
+  const expectOthersKept = () => {
+    expect(layouts().sections[1]).toEqual(other);
+    expect(layouts().entries).toEqual([separate]);
+  };
+  const gap = screen.getByRole("textbox", { name: "Between links (pt)" });
+  const option = (name: string) =>
+    screen.getByRole("button", { name: `Link arrangement: ${name}` });
+  return { screen, gap, option, current, expectOthersKept, edited };
+}
+
+it("keeps an unfinished gap while Stacked, resets it in place, and restores it when side by side again", async () => {
+  const { screen, gap, option, current, expectOthersKept, edited } =
+    await mountLinkGap(6);
+  // The other section's settings and the separate entry already count.
+  await expect
+    .element(screen.getByText("4 changed", { exact: true }))
+    .toBeVisible();
+  await expect.element(gap).toHaveValue("6");
+  await expect.element(gap).toBeEnabled();
+
+  await gap.fill("1.");
+  expect(current()).toEqual({ arrangement: "side-by-side", gapPt: "1." });
+  expect(resumeLayoutSchema.safeParse(edited.at(-1)).success).toBe(false);
+  expectOthersKept();
+  const error = screen.getByText("Enter a number from 1.5 to 24.");
+  await expect.element(error).toBeVisible();
+  // Group counts and resets keep working while the gap is unfinished.
+  await expect
+    .element(screen.getByText("5 changed", { exact: true }))
+    .toBeVisible();
+
+  await option("Stacked").click();
+  expect(current()).toEqual({ gapPt: "1." });
+  expectOthersKept();
+  await expect.element(gap).toBeDisabled();
+  await expect.element(error).toBeVisible();
+  await expect
+    .element(
+      screen.getByRole("button", { name: "Use automatic Between links" }),
+    )
+    .toBeDisabled();
+
+  const reset = screen.getByRole("button", {
+    name: "Reset Between links to 6 pt",
+  });
+  await expect.element(reset).toBeEnabled();
+  await reset.click();
+  expect(current()).toEqual({ gapPt: 6 });
+  expect(resumeLayoutSchema.safeParse(edited.at(-1)).success).toBe(true);
+  expectOthersKept();
+  await expect.element(error).not.toBeInTheDocument();
+  await expect.element(gap).toBeDisabled();
+  await expect
+    .element(option("Stacked"))
+    .toHaveAttribute("aria-pressed", "true");
+
+  await option("Side by side").click();
+  await expect.element(gap).toBeEnabled();
+  await gap.fill("8.5");
+  await option("Stacked").click();
+  expect(current()).toEqual({ gapPt: 8.5 });
+  await option("Side by side").click();
+  expect(current()).toEqual({ arrangement: "side-by-side", gapPt: 8.5 });
+  await expect.element(gap).toHaveValue("8.5");
+  await userEvent.click(gap);
+  await userEvent.keyboard("{ArrowUp}");
+  expect(current()?.gapPt).toBe(9);
+  expectOthersKept();
+
+  await screen
+    .getByRole("button", { name: "Use automatic Between links" })
+    .click();
+  expect(current()).toEqual({ arrangement: "side-by-side" });
+  await expect.element(gap).toHaveValue("");
+  await expect
+    .element(screen.getByRole("button", { name: /^Use \d/ }))
+    .not.toBeInTheDocument();
+  await userEvent.click(gap);
+  await userEvent.keyboard("{ArrowDown}");
+  expect(current()).toEqual({ arrangement: "side-by-side", gapPt: 6 });
+  expectOthersKept();
+});
+
+it("resets the gap to Auto, and the group reset restores the frozen gap", async () => {
+  const { screen, gap, current, expectOthersKept } = await mountLinkGap();
+  await expect.element(gap).toHaveValue("");
+  await screen.getByRole("button", { name: "Increase Between links" }).click();
+  expect(current()).toEqual({ arrangement: "side-by-side", gapPt: 6 });
+  await screen
+    .getByRole("button", { name: "Reset Between links to Auto" })
+    .click();
+  expect(current()).toEqual({ arrangement: "side-by-side" });
+  expectOthersKept();
+
+  await gap.fill("3");
+  await screen
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
+    .click();
+  expect(current()).toEqual({ arrangement: "side-by-side" });
+});
+
+it.each([
+  { kind: "experience", linked: true },
+  { kind: "skills", linked: false },
+] as const)(
+  "shows link settings in a $kind section only while its entries have links",
+  async ({ kind, linked }) => {
+    const document = createCareerDocument();
+    const section = document.sections.find((item) => item.kind === kind)!;
+    const entry = createEntry(kind);
+    entry.name = "Entry";
+    if (linked)
+      entry.links = [
+        {
+          id: "site",
+          archived: false,
+          url: "https://example.com",
+          label: { "en-US": "Site" },
+        },
+      ];
+    section.entries.push(entry);
+    const resume = createResume(document, "en-US");
+    resume.selection = [
+      {
+        sectionId: section.id,
+        entryIds: [entry.id],
+        fieldIds: entry.fields.map(({ id }) => id),
+        achievementIds: [],
+        linkIds: entry.links.map(({ id }) => id),
+      },
+    ];
+    const edited: CareerResume["layout"][] = [];
+    function Harness() {
+      const [values, setValues] = useState<unknown>(resume.layout);
+      return (
+        <LayoutFields
+          resumeLayout
+          values={values}
+          onChange={(value: unknown) => {
+            edited.push(resumeLayoutSchema.parse(value));
+            setValues(value);
+          }}
+          entries={{ document, resume }}
+        />
+      );
+    }
+    const screen = await render(<Harness />);
+    await screen
+      .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+      .click();
+    const sideBySide = screen.getByRole("button", {
+      name: "Link arrangement: Side by side",
+    });
+    if (!linked) {
+      await expect
+        .element(screen.getByRole("switch", { name: "Link icons" }))
+        .not.toBeInTheDocument();
+      return;
+    }
+    await sideBySide.click();
+    expect(edited.at(-1)?.entryLayouts?.sections).toEqual([
+      expect.objectContaining({
+        sectionId: section.id,
+        linkAppearance: { arrangement: "side-by-side" },
+      }),
+    ]);
+  },
+);

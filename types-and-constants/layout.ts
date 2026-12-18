@@ -11,6 +11,16 @@ export const SHOW_DATE_DAY_LABEL = "Show day when available";
 export const NAME_ALIGNMENT_LABEL = "Name alignment";
 export const CONTACT_ALIGNMENT_LABEL = "Contact alignment";
 export const CONTACT_ITEM_GAP_LABEL = "Between contact items (pt)";
+export const LINK_GAP_LABEL = "Between links (pt)";
+/** Side-by-side link gap. The minimum is the lowest gap whose labels stay
+ * distinct and whose hit areas stay separate in every font at 10 and 12 pt
+ * (see docs/compilation-proof.md). Auto, stored as absence, uses one space. */
+export const LINK_GAP = {
+  min: 1.5,
+  max: 24,
+  increment: 0.5,
+  starting: 6,
+} as const;
 export const PAGE_BREAKS_LABEL = "Page breaks";
 /** Page-break choices for a section in Layout › Entries; Automatic is stored as absence. */
 export const PAGE_BREAK_LABELS = {

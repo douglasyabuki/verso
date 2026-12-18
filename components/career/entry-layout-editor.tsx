@@ -34,6 +34,7 @@ import {
   ChangedMark,
   LayoutChoiceGroup,
   LayoutFieldReset,
+  LayoutNumberInput,
 } from "@/components/career/layout/layout-controls";
 import { ColorChoicePopover } from "@/components/career/layout-color-picker";
 import { OrderButtons } from "@/components/editor/order-buttons";
@@ -51,6 +52,7 @@ import {
   Field,
   FieldContent,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
@@ -90,8 +92,8 @@ import {
   type EntryFieldTarget,
   type EntryItem,
   type EntryKeep,
-  type EntryLayouts,
-  entryLayoutsSchema,
+  type EntryLayoutsDraft,
+  entryLayoutsDraftSchema,
   type EntryLine,
   type EntryRule,
   entryRuleError,
@@ -101,7 +103,8 @@ import {
   type FieldColor,
   findPlacement,
   itemKeys,
-  type LinkAppearance,
+  type LinkAppearanceDraft,
+  linkGapSchema,
   moveEntryField,
   moveEntryItem,
   sameEntryRule,
@@ -139,6 +142,8 @@ import type {
 } from "@/types-and-constants/career";
 import { CREDENTIAL_CAPTIONS } from "@/types-and-constants/career";
 import {
+  LINK_GAP,
+  LINK_GAP_LABEL,
   PAGE_BREAK_LABELS,
   PAGE_BREAKS_LABEL,
 } from "@/types-and-constants/layout";
@@ -366,12 +371,13 @@ export function EntryArrangementFields({
   resume: CareerResume;
   value: unknown;
   layout: EntrySampleLayout;
-  onChange: (value: EntryLayouts | undefined) => void;
+  onChange: (value: EntryLayoutsDraft | undefined) => void;
   onDraggingChange?: (dragging: boolean) => void;
 }) {
   const id = useId();
-  const parsed = entryLayoutsSchema.optional().safeParse(value);
-  const layouts: EntryLayouts = parsed.data ?? {
+  // Draft parsing keeps every arrangement editable while a link gap is unfinished.
+  const parsed = entryLayoutsDraftSchema.optional().safeParse(value);
+  const layouts: EntryLayoutsDraft = parsed.data ?? {
     version: 1,
     sections: [],
     entries: [],
@@ -463,13 +469,13 @@ export function EntryArrangementFields({
       ? "Standard"
       : (choices.find((choice) => sameEntryRule(choice.rule, candidate))
           ?.label ?? "Custom");
-  const emit = (next: EntryLayouts) =>
+  const emit = (next: EntryLayoutsDraft) =>
     onChange(
       next.sections.length || next.entries.length || next.entryColors?.length
         ? next
         : undefined,
     );
-  const writeSection = (updated: EntryLayouts["sections"][number]) =>
+  const writeSection = (updated: EntryLayoutsDraft["sections"][number]) =>
     emit({
       ...layouts,
       sections: emptySectionItem(updated)
@@ -486,15 +492,17 @@ export function EntryArrangementFields({
     defaults: "standard" as const,
     ...sectionItem,
   };
-  const writeLinkAppearance = (change: LinkAppearance) => {
+  /** Change one link setting of this section; the others, including a gap kept while Stacked, are retained. */
+  const writeLinkAppearance = (change: LinkAppearanceDraft) => {
     const { linkAppearance, ...item } = sectionRecord;
-    const { icons, arrangement } = { ...linkAppearance, ...change };
+    const { icons, arrangement, gapPt } = { ...linkAppearance, ...change };
     writeSection({
       ...item,
-      ...((icons || arrangement) && {
+      ...((icons || arrangement || gapPt !== undefined) && {
         linkAppearance: {
           ...(icons && { icons }),
           ...(arrangement && { arrangement }),
+          ...(gapPt !== undefined && { gapPt }),
         },
       }),
     });
@@ -671,7 +679,13 @@ export function EntryArrangementFields({
         defaultValue={sectionKeep(layouts, section.id, true)}
         onChange={(keep) => onChange(setSectionKeep(layouts, section.id, keep))}
       />
-      {section.kind === "projects" && (
+      {/* Link settings appear where links can print: entries with links,
+          the sample entry while the section is empty, or stored settings
+          that still need a reset. */}
+      {(section.entries.some((entry) => entry.links.length) ||
+        (!section.entries.length && !!samples[section.kind].links) ||
+        !!sectionItem?.linkAppearance ||
+        !!sectionItem?.defaultLinkAppearance) && (
         <LinkAppearanceFields
           id={`${id}-links`}
           value={sectionItem?.linkAppearance}
@@ -851,6 +865,7 @@ function PageBreaksField({
   );
 }
 
+/** Section-wide Links block settings: icons, arrangement, and the gap between side-by-side links. */
 function LinkAppearanceFields({
   id,
   value,
@@ -858,17 +873,30 @@ function LinkAppearanceFields({
   onChange,
 }: {
   id: string;
-  value?: LinkAppearance;
-  defaults?: LinkAppearance;
-  onChange: (change: LinkAppearance) => void;
+  value?: LinkAppearanceDraft;
+  defaults?: LinkAppearanceDraft;
+  onChange: (change: LinkAppearanceDraft) => void;
 }) {
   const icons = value?.icons;
   const arrangement = value?.arrangement;
+  const gap = value?.gapPt;
   const arrangementName = (option?: string) =>
     option === "side-by-side" ? "Side by side" : "Stacked";
+  const gapName = (option: unknown) =>
+    option === undefined ? "Auto" : `${String(option)} pt`;
+  const gapLabel = LINK_GAP_LABEL.replace(/\s*\(pt\)$/, "");
+  const gapError =
+    gap === undefined ? undefined : linkGapSchema.safeParse(gap).error;
+  const stacked = arrangement !== "side-by-side";
+  const describedBy = [
+    `${id}-gap-description`,
+    gapError ? `${id}-gap-error` : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <FieldGroup className="grid min-w-0 gap-4 @lg:grid-cols-2">
-      <Field orientation="horizontal">
+      <Field orientation="horizontal" className="@lg:col-span-2">
         <FieldContent>
           <div className="flex min-h-6 items-center gap-1.5">
             <FieldLabel htmlFor={`${id}-icons`}>Link icons</FieldLabel>
@@ -921,6 +949,56 @@ function LinkAppearanceFields({
             })
           }
         />
+      </Field>
+      <Field data-invalid={!!gapError} data-disabled={stacked || undefined}>
+        <div className="flex min-h-6 items-center gap-1.5">
+          <FieldLabel htmlFor={`${id}-gap`}>
+            {gapLabel}
+            <span className="sr-only"> (pt)</span>
+          </FieldLabel>
+          {gap !== defaults?.gapPt && (
+            <>
+              <ChangedMark />
+              {/* Reset stays available while Stacked so an invalid gap can be cleared. */}
+              <LayoutFieldReset
+                label={gapLabel}
+                defaultText={gapName(defaults?.gapPt)}
+                onReset={() => onChange({ gapPt: defaults?.gapPt })}
+              />
+            </>
+          )}
+        </div>
+        <LayoutNumberInput
+          id={`${id}-gap`}
+          label={gapLabel}
+          unit="pt"
+          value={gap ?? "template-default"}
+          control={LINK_GAP}
+          automatic="One space"
+          placeholder="Auto"
+          starting={LINK_GAP.starting}
+          disabled={stacked}
+          invalid={!!gapError}
+          describedBy={describedBy}
+          onChange={(next) =>
+            onChange({
+              gapPt:
+                next === "template-default"
+                  ? undefined
+                  : (next as number | string),
+            })
+          }
+        />
+        <FieldDescription id={`${id}-gap-description`}>
+          {stacked
+            ? "Applies when links are side by side; the value is kept while Stacked."
+            : `Auto uses one space at the body text size. ${LINK_GAP.min}–${LINK_GAP.max} pt.`}
+        </FieldDescription>
+        {gapError && (
+          <FieldError id={`${id}-gap-error`}>
+            {gapError.issues[0]?.message}
+          </FieldError>
+        )}
       </Field>
     </FieldGroup>
   );

@@ -94,21 +94,30 @@ resumes, customize each resume, and generate PDFs in the browser.
   for the previewed entry, in Standard or any arrangement, and the color stays
   with the field when you move or restyle it. Links keep Link color.
   **Reset group** restores each section's arrangement, page breaks, field
-  colors, and project link settings from creation or the last applied preset and clears entry arrangements
+  colors, and link settings from creation or the last applied preset and clears entry arrangements
   and colors; **Entries › Reset group** restores the date settings separately.
   Presets, starters, and blank-resume defaults carry section arrangements and
   field colors. Applying binds each one to the section with the same name, or to
   the only section of its kind, and names any that no section receives.
-- For a **Projects** section, including one renamed **Showcase**, set **Link
-  icons** and **Link arrangement** in **Layout › Arrangement & page breaks**.
-  Icons are off and links are stacked by default. Turn icons on for the saved
+- For any section whose entries have links, set **Link icons** and **Link
+  arrangement** in **Layout › Arrangement & page breaks**; the controls appear
+  once a selected section has an entry with links (or, while it is empty, when
+  its sample shows one). Icons are off and links are stacked by default. Turn icons on for the saved
   brand choice, a detected platform icon, or the generic chain. **Side by side**
-  fits links on each line in saved order, with one space between them. A long
-  link starts on its own line and wraps when necessary. The icon and the full
-  label open the same destination. These settings apply to Links blocks in
-  Standard and separately arranged entries. The standalone **Website** field
-  keeps its usual placement. Presets, starters, and blank-resume defaults carry
-  both options.
+  fits links on each line in saved order. **Between links (pt)**, beside Link
+  arrangement, sets the gap: **Auto** uses one space at the body text size, and
+  the steppers or arrow keys start custom spacing at 6 pt, moving in 0.5 pt
+  steps from 1.5 to 24 pt (typed decimals are kept). The gap appears only between links on the same line; a
+  wrapped line starts at the margin. A long link starts on its own line and
+  wraps when necessary. The icon and the full label open the same destination.
+  **Stacked** disables the gap field but keeps its value through Save and
+  reload, so switching back restores it. While Stacked, the field's reset stays
+  available, also for an invalid value that would block Save; it restores the
+  frozen gap and leaves Stacked selected. These settings apply to the selected
+  section's Links blocks in Standard and separately arranged entries.
+  **Entries › Spacing** applies across the resume. The standalone **Website**
+  field keeps its usual placement. Presets, starters, and blank-resume defaults
+  carry all three settings, including a gap kept while Stacked.
 - **Page breaks** in a resume's **Layout › Arrangement & page breaks** sets how
   each section may
   split across PDF pages. **Automatic** (the default) breaks wherever the text
@@ -412,7 +421,7 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   conversion, silent resets, or reseeding. A stored workspace in an older format opens
   a blocked screen that offers its stored data as JSON and **Delete workspace data**.
   Backups that use internal names, link icon choices, Languages, test results,
-  entry arrangements, project link settings, or newer header and date layout options require builds
+  entry arrangements, link settings, or newer header and date layout options require builds
   that support those features. Workspace and backup files are capped at 4 MiB.
   Recovery files are capped at 32 MiB, with an 8-MiB draft limit and separate
   raw-salvage export for oversized drafts.

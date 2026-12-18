@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { type HexColor, isHexColor } from "@/lib/output/colors";
 import { BUILTIN_FIELDS, SECTION_KINDS } from "@/types-and-constants/career";
+import { LINK_GAP } from "@/types-and-constants/layout";
 
 const identity = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);
 const key = z.string().min(1).max(80);
@@ -32,13 +33,39 @@ export const entryRuleSchema = z.union([
 /** Page-break protection for a section; an absent value is Automatic. */
 export const ENTRY_KEEP_MODES = ["entries", "section"] as const;
 export const entryKeepSchema = z.enum(ENTRY_KEEP_MODES);
-/** Project Links block opt-ins. An absent setting is Off or Stacked. */
-export const linkAppearanceSchema = z
-  .strictObject({
-    icons: z.literal("on").optional(),
-    arrangement: z.literal("side-by-side").optional(),
+export const linkGapSchema = z
+  .number({ error: `Enter a number from ${LINK_GAP.min} to ${LINK_GAP.max}.` })
+  .min(LINK_GAP.min, {
+    error: `Enter at least ${LINK_GAP.min} pt so links stay distinct.`,
   })
-  .refine(({ icons, arrangement }) => !!(icons || arrangement), {
+  .max(LINK_GAP.max, { error: `Enter at most ${LINK_GAP.max} pt.` });
+const linkAppearanceShape = {
+  icons: z.literal("on").optional(),
+  arrangement: z.literal("side-by-side").optional(),
+};
+const storedLinkAppearance = ({
+  icons,
+  arrangement,
+  gapPt,
+}: {
+  icons?: string;
+  arrangement?: string;
+  gapPt?: unknown;
+}) => !!(icons || arrangement || gapPt !== undefined);
+/** Links block opt-ins, in any section kind. An absent setting is Off, Stacked, or Auto.
+ * A gap is kept while Stacked so switching back restores it. */
+export const linkAppearanceSchema = z
+  .strictObject({ ...linkAppearanceShape, gapPt: linkGapSchema.optional() })
+  .refine(storedLinkAppearance, {
+    error: "Store link appearance only when a setting is enabled.",
+  });
+/** Current link appearance in an editing draft: the gap may be unfinished text. */
+const linkAppearanceDraftSchema = z
+  .strictObject({
+    ...linkAppearanceShape,
+    gapPt: z.union([z.number(), z.string().max(40)]).optional(),
+  })
+  .refine(storedLinkAppearance, {
     error: "Store link appearance only when a setting is enabled.",
   });
 /** Dark text presets a field may use; an absent key inherits its style color. */
@@ -76,10 +103,7 @@ export const reusableEntryRulesSchema = z
       .max(100),
   })
   .superRefine(({ rules }, ctx) => {
-    for (const [
-      index,
-      { kind, rule, colors, linkAppearance },
-    ] of rules.entries()) {
+    for (const [index, { kind, rule, colors }] of rules.entries()) {
       const error = entryRuleError(kind, rule);
       if (error)
         ctx.addIssue({
@@ -94,53 +118,56 @@ export const reusableEntryRulesSchema = z
           path: ["rules", index, "colors"],
           message: colorError,
         });
-      const linkError = linkAppearanceError(kind, linkAppearance);
-      if (linkError)
-        ctx.addIssue({
-          code: "custom",
-          path: ["rules", index, "linkAppearance"],
-          message: linkError,
-        });
     }
   });
 
-export const entryLayoutsSchema = z.strictObject({
-  version: z.literal(1),
-  sections: z
-    .array(
-      z.strictObject({
-        sectionId: identity,
-        rule: entryRuleSchema,
-        defaults: entryRuleSchema,
-        colors: fieldColorsSchema.optional(),
-        defaultColors: fieldColorsSchema.optional(),
-        keep: entryKeepSchema.optional(),
-        defaultKeep: entryKeepSchema.optional(),
-        linkAppearance: linkAppearanceSchema.optional(),
-        defaultLinkAppearance: linkAppearanceSchema.optional(),
-      }),
-    )
-    .max(100),
-  entries: z
-    .array(
-      z.strictObject({
-        sectionId: identity,
-        entryId: identity,
-        rule: entryRuleSchema,
-      }),
-    )
-    .max(2000),
-  entryColors: z
-    .array(
-      z.strictObject({
-        sectionId: identity,
-        entryId: identity,
-        colors: fieldColorsSchema,
-      }),
-    )
-    .max(2000)
-    .optional(),
-});
+const entryOverridesSchema = z
+  .array(
+    z.strictObject({
+      sectionId: identity,
+      entryId: identity,
+      rule: entryRuleSchema,
+    }),
+  )
+  .max(2000);
+const entryColorsSchema = z
+  .array(
+    z.strictObject({
+      sectionId: identity,
+      entryId: identity,
+      colors: fieldColorsSchema,
+    }),
+  )
+  .max(2000)
+  .optional();
+const entryLayoutsShape = <T extends z.ZodType>(currentLinks: T) =>
+  z.strictObject({
+    version: z.literal(1),
+    sections: z
+      .array(
+        z.strictObject({
+          sectionId: identity,
+          rule: entryRuleSchema,
+          defaults: entryRuleSchema,
+          colors: fieldColorsSchema.optional(),
+          defaultColors: fieldColorsSchema.optional(),
+          keep: entryKeepSchema.optional(),
+          defaultKeep: entryKeepSchema.optional(),
+          linkAppearance: currentLinks.optional(),
+          defaultLinkAppearance: linkAppearanceSchema.optional(),
+        }),
+      )
+      .max(100),
+    entries: entryOverridesSchema,
+    entryColors: entryColorsSchema,
+  });
+export const entryLayoutsSchema = entryLayoutsShape(linkAppearanceSchema);
+/** Parse an editing or recovery draft. Only the current link gap may be
+ * unfinished, so other arrangements stay editable while it is corrected; Save,
+ * preview, and import still require entryLayoutsSchema. */
+export const entryLayoutsDraftSchema = entryLayoutsShape(
+  linkAppearanceDraftSchema,
+);
 
 type Kind = (typeof SECTION_KINDS)[number];
 type SectionIdentity = {
@@ -160,6 +187,9 @@ export type FieldColor = z.infer<typeof fieldColorSchema>;
 export type FieldColors = z.infer<typeof fieldColorsSchema>;
 export type EntryKeep = z.infer<typeof entryKeepSchema>;
 export type LinkAppearance = z.infer<typeof linkAppearanceSchema>;
+export type EntryLayoutsDraft = z.infer<typeof entryLayoutsDraftSchema>;
+/** Current link settings while editing: the gap may be unfinished text. */
+export type LinkAppearanceDraft = z.infer<typeof linkAppearanceDraftSchema>;
 /** Where a field color is stored: every entry of a section, or one entry. */
 export type FieldColorScope = { sectionId: string; entryId?: string };
 /** Where a moved field goes: a position on a line, a new line, or off every line. */
@@ -233,20 +263,6 @@ export function entryRuleError(
   }
 }
 
-/** Validate which section can store project link appearance.
- * @param kind Owning section kind.
- * @param appearance Current or frozen link opt-ins, if present.
- * @returns {string | undefined} An ownership error for opt-ins outside Projects, or undefined.
- * @example linkAppearanceError("projects", { icons: "on" }) // undefined
- */
-export function linkAppearanceError(
-  kind: Kind,
-  appearance: LinkAppearance | undefined,
-): string | undefined {
-  if (appearance && kind !== "projects")
-    return "Link appearance applies only to Projects sections.";
-}
-
 /** Return the semantic placements in a line or block.
  * @param item Line or full-width block.
  * @returns Block key, or field keys in start-then-end order.
@@ -315,11 +331,6 @@ export function checkEntryLayouts(
         const error = fieldColorsError(section.kind, colors);
         if (error) issue(error);
       }
-      const error = linkAppearanceError(
-        section.kind,
-        item.linkAppearance ?? item.defaultLinkAppearance,
-      );
-      if (error) issue(error);
     }
   }
   const colored = new Set<string>();
@@ -371,7 +382,7 @@ export function normalizeEntryLayouts(layouts: EntryLayouts): EntryLayouts {
  * @example effectiveEntryRule(resume.layout.entryLayouts, section.id, entry.id)
  */
 export function effectiveEntryRule(
-  layouts: EntryLayouts | undefined,
+  layouts: EntryLayoutsDraft | undefined,
   sectionId: string,
   entryId?: string,
 ): EntryRule {
@@ -422,7 +433,7 @@ export function fieldColorsError(
  * @example scopeFieldColor(layouts, { sectionId: "work" }, "organization") // "dark-navy"
  */
 export function scopeFieldColor(
-  layouts: EntryLayouts | undefined,
+  layouts: EntryLayoutsDraft | undefined,
   scope: FieldColorScope,
   fieldKey: string,
 ): FieldColor | undefined {
@@ -447,7 +458,7 @@ export function scopeFieldColor(
  * @example effectiveFieldColor(layouts, "work", "acme", "organization")?.source
  */
 export function effectiveFieldColor(
-  layouts: EntryLayouts | undefined,
+  layouts: EntryLayoutsDraft | undefined,
   sectionId: string,
   entryId: string | undefined,
   fieldKey: string,
@@ -465,7 +476,7 @@ export function effectiveFieldColor(
  * @returns {boolean} True when both rules are Standard and there are no current or frozen settings for colors, page breaks, or links.
  * @example emptySectionItem({ sectionId: "work", rule: "standard", defaults: "standard" }) // true
  */
-export function emptySectionItem(item: EntryLayouts["sections"][number]) {
+export function emptySectionItem(item: EntryLayoutsDraft["sections"][number]) {
   return (
     item.rule === "standard" &&
     item.defaults === "standard" &&
@@ -486,7 +497,7 @@ export function emptySectionItem(item: EntryLayouts["sections"][number]) {
  * @example sectionKeep(resume.layout.entryLayouts, "work") // "entries"
  */
 export function sectionKeep(
-  layouts: EntryLayouts | undefined,
+  layouts: EntryLayoutsDraft | undefined,
   sectionId: string,
   baseline = false,
 ): EntryKeep | undefined {
@@ -498,15 +509,25 @@ export function sectionKeep(
  * @param layouts Current resume-local extension, if stored.
  * @param sectionId Career section.
  * @param keep `entries`, `section`, or undefined for Automatic.
- * @returns {EntryLayouts | undefined} An independent next extension, or undefined when nothing remains to store.
+ * @returns {EntryLayoutsDraft | undefined} An independent next extension of the same kind (validated or draft), or undefined when nothing remains to store.
  * @example setSectionKeep(undefined, "work", "entries")?.sections[0].keep // "entries"
  */
 export function setSectionKeep(
   layouts: EntryLayouts | undefined,
   sectionId: string,
   keep: EntryKeep | undefined,
-): EntryLayouts | undefined {
-  const next: EntryLayouts = layouts
+): EntryLayouts | undefined;
+export function setSectionKeep(
+  layouts: EntryLayoutsDraft | undefined,
+  sectionId: string,
+  keep: EntryKeep | undefined,
+): EntryLayoutsDraft | undefined;
+export function setSectionKeep(
+  layouts: EntryLayoutsDraft | undefined,
+  sectionId: string,
+  keep: EntryKeep | undefined,
+): EntryLayoutsDraft | undefined {
+  const next: EntryLayoutsDraft = layouts
     ? structuredClone(layouts)
     : { version: 1, sections: [], entries: [] };
   const index = next.sections.findIndex((item) => item.sectionId === sectionId);
@@ -536,7 +557,7 @@ export function setSectionKeep(
  * @param scope Section, or one entry of it.
  * @param fieldKey Semantic field key.
  * @param value Token or hex to store, or undefined to inherit again.
- * @returns {EntryLayouts | undefined} An independent next extension, or undefined when nothing remains to store.
+ * @returns {EntryLayoutsDraft | undefined} An independent next extension of the same kind (validated or draft), or undefined when nothing remains to store.
  * @example setFieldColor(undefined, { sectionId: "work" }, "location", "dark-teal")
  */
 export function setFieldColor(
@@ -544,8 +565,20 @@ export function setFieldColor(
   scope: FieldColorScope,
   fieldKey: string,
   value: FieldColor | undefined,
-): EntryLayouts | undefined {
-  const next: EntryLayouts = layouts
+): EntryLayouts | undefined;
+export function setFieldColor(
+  layouts: EntryLayoutsDraft | undefined,
+  scope: FieldColorScope,
+  fieldKey: string,
+  value: FieldColor | undefined,
+): EntryLayoutsDraft | undefined;
+export function setFieldColor(
+  layouts: EntryLayoutsDraft | undefined,
+  scope: FieldColorScope,
+  fieldKey: string,
+  value: FieldColor | undefined,
+): EntryLayoutsDraft | undefined {
+  const next: EntryLayoutsDraft = layouts
     ? structuredClone(layouts)
     : { version: 1, sections: [], entries: [] };
   const update = (colors: FieldColors | undefined) => {

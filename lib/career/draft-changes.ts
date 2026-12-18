@@ -18,6 +18,7 @@ import {
   CONTACT_ITEM_GAP_LABEL,
   CREDENTIAL_CAPTIONS_LABEL,
   DATE_FORMAT_LABEL,
+  LINK_GAP_LABEL,
   NAME_ALIGNMENT_LABEL,
   PAGE_BREAK_LABELS,
   PAGE_BREAKS_LABEL,
@@ -283,6 +284,16 @@ export function draftChanges(
           "Changed",
           a?.arrangement ? "Side by side" : "Stacked",
           b?.arrangement ? "Side by side" : "Stacked",
+        );
+      // Unfinished text is shown as typed so the review matches the field.
+      const gap = (value: unknown) =>
+        value === undefined ? "Auto" : String(value);
+      if (a?.gapPt !== b?.gapPt)
+        add(
+          append(label, `${prefix}${LINK_GAP_LABEL}`),
+          "Changed",
+          gap(a?.gapPt),
+          gap(b?.gapPt),
         );
       return;
     }

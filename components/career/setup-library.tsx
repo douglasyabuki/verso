@@ -781,9 +781,8 @@ export function LayoutPresetsDialog({
                       !unchanged && (
                         <p>
                           Applying replaces this draft’s layout settings,
-                          including section arrangements, page breaks, and
-                          project link settings. Per-entry arrangements and
-                          colors are kept.
+                          including section arrangements, page breaks, and link
+                          settings. Per-entry arrangements and colors are kept.
                         </p>
                       )
                     )}

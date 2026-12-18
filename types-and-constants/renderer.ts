@@ -99,6 +99,9 @@ export type RendererResume = {
     keep?: "entries" | "section";
     /** Pack visible Links blocks in order. Omitted stacks each link. */
     linkArrangement?: "side-by-side";
+    /** Points between side-by-side links on one line. Omitted for Auto, one
+     * space, and whenever no Links block has two visible links. */
+    linkGapPt?: number;
     entries: RendererEntry[];
   }[];
   contacts: RendererContact[];

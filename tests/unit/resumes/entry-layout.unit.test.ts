@@ -7,12 +7,15 @@ import {
   entryArrangements,
   type EntryItem,
   type EntryLayouts,
+  entryLayoutsDraftSchema,
+  entryLayoutsSchema,
   type EntryLine,
   type EntryRule,
   entryRuleError,
   findPlacement,
   hasEntryArrangements,
   type LinkAppearance,
+  linkGapSchema,
   moveEntryField,
   moveEntryItem,
   scopeFieldColor,
@@ -57,6 +60,7 @@ import type {
   CareerSection,
 } from "@/types-and-constants/career";
 import { CURRENT_ROLE_WORDING } from "@/types-and-constants/career";
+import { LINK_GAP } from "@/types-and-constants/layout";
 
 function fixture(kind: CareerSection["kind"], language = "en-US") {
   const document = createCareerDocument(language);
@@ -110,7 +114,7 @@ function output(document: CareerDocument) {
   return result.input!.sections[0].entries;
 }
 
-describe("project link appearance", () => {
+describe("link appearance", () => {
   const optedIn = { icons: "on", arrangement: "side-by-side" } as const;
   const chain = ["FontAwesome5Free-Solid-900", 0xf0c1];
   const brand = ["FontAwesome6Brands-Regular-400", 0xf09b];
@@ -334,7 +338,7 @@ describe("project link appearance", () => {
     ).toMatchObject({ drafts: [draft] });
   });
 
-  it("rejects non-opt-in values and foreign section kinds during Save and import", () => {
+  it("rejects non-opt-in values during Save and import", () => {
     const { document, resume, section } = fixture("projects");
     for (const record of [
       { ...standardItem(section.id), linkAppearance: { icons: "off" } },
@@ -343,10 +347,6 @@ describe("project link appearance", () => {
         linkAppearance: { arrangement: "stacked" },
       },
       { ...standardItem(section.id), linkAppearance: {} },
-      {
-        ...standardItem(document.sections[0].id),
-        defaultLinkAppearance: optedIn,
-      },
     ]) {
       const layout = {
         ...resume.layout,
@@ -369,41 +369,276 @@ describe("project link appearance", () => {
         ),
       ).toThrow();
     }
-    const preset = layoutAppearance(resume.layout);
-    const foreignRule = {
-      kind: "experience",
-      label: "Work",
-      rule: "standard",
-      linkAppearance: optedIn,
-    };
-    expect(() =>
-      applyScope(document, "defaults", {
-        ...preset,
-        entryRules: { version: 1, rules: [foreignRule] },
-      }),
-    ).toThrow(/Projects/);
-    const starter = captureStarter(document, resume);
-    expect(() =>
-      validateDocument({
-        ...document,
-        starters: [
-          {
-            ...starter,
-            sections: [
-              {
-                ...starter.sections[0],
-                kind: "experience",
-                entryRule: {
-                  version: 1,
-                  rule: "standard",
-                  linkAppearance: optedIn,
+  });
+
+  it.each(["experience", "custom", "certifications", "languages"] as const)(
+    "accepts and renders link settings in a %s section",
+    (kind) => {
+      const { document, resume, section, entry } = fixture(kind);
+      entry.links = ["website", "github"].map((id) => ({
+        id,
+        archived: false,
+        url: `https://example.com/${id}`,
+        label: { "en-US": id },
+      }));
+      resume.selection[0].linkIds = ["website", "github"];
+      // A language's own links print once its items are chosen explicitly.
+      if (kind === "languages")
+        resume.selection[0].languageItemsExplicit = true;
+      const appearance = { ...optedIn, gapPt: 6 } as const;
+      const layout = {
+        ...resume.layout,
+        entryLayouts: {
+          version: 1 as const,
+          sections: [
+            {
+              ...standardItem(section.id),
+              linkAppearance: appearance,
+              defaultLinkAppearance: { icons: "on" as const },
+            },
+          ],
+          entries: [],
+        },
+      };
+      const saved = applyScope(document, `resume-layout/${resume.id}`, layout);
+      expect(saved.resumes.at(-1)!.layout.entryLayouts).toEqual(
+        layout.entryLayouts,
+      );
+      const output = resolveResumeOutput(saved, resume.id, 5).input!;
+      const [printed] = output.sections;
+      expect(printed).toMatchObject({
+        linkArrangement: "side-by-side",
+        linkGapPt: 6,
+      });
+      expect(printed.entries[0].links).toEqual([
+        { url: entry.links[0].url, label: "website", glyph: chain },
+        { url: entry.links[1].url, label: "github", glyph: chain },
+      ]);
+
+      const rule = {
+        kind,
+        label: section.name,
+        rule: "standard",
+        linkAppearance: appearance,
+      };
+      expect(() =>
+        applyScope(document, "defaults", {
+          ...layoutAppearance(resume.layout),
+          entryRules: { version: 1, rules: [rule] },
+        }),
+      ).not.toThrow();
+      const starter = captureStarter(document, resume);
+      expect(() =>
+        validateDocument({
+          ...document,
+          starters: [
+            {
+              ...starter,
+              sections: [
+                {
+                  ...starter.sections[0],
+                  kind,
+                  entryRule: {
+                    version: 1,
+                    rule: "standard",
+                    linkAppearance: appearance,
+                  },
                 },
+              ],
+            },
+          ],
+        }),
+      ).not.toThrow();
+    },
+  );
+});
+
+describe("link gap", () => {
+  const projectsItem = (sectionId: string, extra: object = {}) => ({
+    sectionId,
+    rule: "standard" as const,
+    defaults: "standard" as const,
+    ...extra,
+  });
+  const linked = (language = "en-US") => {
+    const context = fixture("projects", language);
+    context.section.name = "Showcase";
+    context.entry.links = ["website", "github", "repeat"].map((id) => ({
+      id,
+      archived: false,
+      url: `https://example.com/${id === "repeat" ? "website" : id}`,
+      label: { [language]: id },
+    }));
+    context.resume.selection[0].linkIds = ["website", "github"];
+    return context;
+  };
+
+  it("shares its bounds between the editor and saved schema", () => {
+    expect(LINK_GAP).toEqual({
+      min: 1.5,
+      max: 24,
+      increment: 0.5,
+      starting: 6,
+    });
+    for (const gap of [LINK_GAP.min, 1.55, LINK_GAP.starting, LINK_GAP.max])
+      expect(linkGapSchema.safeParse(gap).success).toBe(true);
+    for (const gap of [LINK_GAP.min - 0.01, 0, LINK_GAP.max + 0.01, "6"])
+      expect(linkGapSchema.safeParse(gap).success).toBe(false);
+    // Only the current draft gap may hold unfinished text.
+    const item = projectsItem("projects", {
+      linkAppearance: { arrangement: "side-by-side", gapPt: "1." },
+      defaultLinkAppearance: { gapPt: 6 },
+    });
+    const draft = { version: 1, sections: [item], entries: [] };
+    expect(entryLayoutsDraftSchema.safeParse(draft).success).toBe(true);
+    expect(entryLayoutsSchema.safeParse(draft).success).toBe(false);
+    expect(
+      entryLayoutsDraftSchema.safeParse({
+        ...draft,
+        sections: [{ ...item, defaultLinkAppearance: { gapPt: "1." } }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("emits the gap only for side-by-side blocks with two visible links, in Standard and custom rows", () => {
+    const { document, resume, section, entry } = linked();
+    const sectionOutput = () =>
+      resolveResumeOutput(document, resume.id, 1).input!.sections[0];
+    const store = (linkAppearance: LinkAppearance, separate = false) => {
+      resume.layout.entryLayouts = {
+        version: 1,
+        sections: [projectsItem(section.id, { linkAppearance })],
+        entries: separate
+          ? [
+              {
+                sectionId: section.id,
+                entryId: entry.id,
+                rule: [{ id: "links", type: "block", block: "links" }],
               },
-            ],
-          },
-        ],
-      }),
-    ).toThrow(/Projects/);
+            ]
+          : [],
+      };
+    };
+    // An omitted gap is Auto.
+    store({ arrangement: "side-by-side" });
+    expect(sectionOutput()).toMatchObject({ linkArrangement: "side-by-side" });
+    expect(sectionOutput()).not.toHaveProperty("linkGapPt");
+    store({ arrangement: "side-by-side", gapPt: 6.5 });
+    expect(sectionOutput().linkGapPt).toBe(6.5);
+    store({ arrangement: "side-by-side", gapPt: 6.5 }, true);
+    expect(sectionOutput().entries[0].rows?.[0]).toMatchObject({
+      type: "links",
+      items: [{ label: "website" }, { label: "github" }],
+    });
+    expect(sectionOutput().linkGapPt).toBe(6.5);
+    // Stacked keeps the gap without using it.
+    store({ gapPt: 6.5 });
+    expect(sectionOutput()).not.toHaveProperty("linkGapPt");
+    store({ arrangement: "side-by-side", gapPt: 6.5 });
+    // A duplicate destination leaves one visible link.
+    resume.selection[0].linkIds = ["website", "repeat"];
+    expect(sectionOutput().entries[0].links).toHaveLength(1);
+    expect(sectionOutput()).not.toHaveProperty("linkGapPt");
+    resume.selection[0].linkIds = ["github"];
+    expect(sectionOutput()).not.toHaveProperty("linkGapPt");
+  });
+
+  it("validates the gap during Save and import, even while Stacked", () => {
+    const { document, resume, section } = linked();
+    const scope = `resume-layout/${resume.id}` as const;
+    const layoutWith = (item: object) => ({
+      ...resume.layout,
+      entryLayouts: { version: 1, sections: [item], entries: [] },
+    });
+    const valid = layoutWith(
+      projectsItem(section.id, { linkAppearance: { gapPt: 6 } }),
+    );
+    expect(
+      applyScope(document, scope, valid).resumes[0].layout.entryLayouts,
+    ).toEqual(valid.entryLayouts);
+    for (const item of [
+      projectsItem(section.id, { linkAppearance: { gapPt: "1." } }),
+      projectsItem(section.id, { linkAppearance: { gapPt: 1 } }),
+      projectsItem(section.id, { linkAppearance: { gapPt: 24.5 } }),
+      projectsItem(section.id, { defaultLinkAppearance: { gapPt: 1 } }),
+    ]) {
+      const layout = layoutWith(item);
+      expect(() => applyScope(document, scope, layout)).toThrow();
+      expect(() =>
+        previewResumeScope(document, resume, "resume-layout", layout),
+      ).toThrow();
+      expect(() =>
+        validateDocument({
+          ...document,
+          resumes: [{ ...resume, layout }],
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("captures the committed gap in presets, defaults, starters and copies while Stacked, freezing it when bound", () => {
+    const { document, resume, section, entry } = linked();
+    const stacked = { icons: "on", gapPt: 6 } as const;
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [projectsItem(section.id, { linkAppearance: stacked })],
+      entries: [],
+    };
+    const preset = layoutAppearance(resume.layout, document.sections);
+    expect(preset.entryRules?.rules).toEqual([
+      {
+        kind: "projects",
+        label: "Showcase",
+        rule: "standard",
+        linkAppearance: stacked,
+      },
+    ]);
+    const separate = {
+      sectionId: section.id,
+      entryId: entry.id,
+      rule: "standard" as const,
+    };
+    const bound = layoutFromPreset(preset, document.sections, {
+      entryLayouts: { version: 1, sections: [], entries: [separate] },
+    });
+    const expected = projectsItem(section.id, {
+      linkAppearance: stacked,
+      defaultLinkAppearance: stacked,
+    });
+    expect(bound.entryLayouts).toEqual({
+      version: 1,
+      sections: [expected],
+      entries: [separate],
+    });
+    document.defaults = preset;
+    expect(
+      createResume(document, resume.language).layout.entryLayouts?.sections,
+    ).toEqual([expected]);
+    resume.layout = bound;
+    const starter = captureStarter(document, resume);
+    expect(starter.sections[0].entryRule).toEqual({
+      version: 1,
+      rule: "standard",
+      linkAppearance: stacked,
+    });
+    const prepared = prepareStarterResume(
+      document,
+      starter,
+      ["new"],
+      resume.language,
+    );
+    expect(prepared.resume.layout.entryLayouts?.sections).toEqual([
+      { ...expected, sectionId: prepared.sections[0].id },
+    ]);
+    expect(
+      prepareStarterResume(document, starter, [section.id], resume.language)
+        .resume.layout.entryLayouts?.sections,
+    ).toEqual([expected]);
+    resume.layout.entryLayouts!.sections[0].linkAppearance = { gapPt: 8 };
+    expect(copyResume(resume).layout.entryLayouts?.sections[0]).toEqual({
+      ...expected,
+      linkAppearance: { gapPt: 8 },
+    });
   });
 });
 

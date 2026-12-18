@@ -346,7 +346,7 @@ and frozen `defaultColors`, maps from a field key to a dark preset token
 (`black`, `dark-gray`, `dark-navy`, `dark-teal`, `dark-burgundy`) or six-digit
 hex; an absent key inherits, so `template-default` is not stored. A section item
 whose rule and defaults are both `standard` is retained while it holds current
-or frozen colors, page breaks, or project link settings.
+or frozen colors, page breaks, or link settings.
 Optional top-level `entryColors` stores per-entry maps by owning section and
 entry ID, independently of separately arranged `entries`. A map holds at most
 30 keys. Validation rejects `url` (links use Link color), keys the section kind
@@ -359,10 +359,17 @@ and frozen `defaultKeep`, each `entries` or `section`; absence is Automatic, so
 older files load unchanged without a write. Unknown values are rejected on
 preview, Save, and import, as other entry-layout values are.
 
-Projects section items can carry `linkAppearance` and frozen
-`defaultLinkAppearance`. Both contain at least one opt-in, `icons: "on"` or
-`arrangement: "side-by-side"`. Omitted values mean Off and Stacked. Save and
-workspace validation require Projects ownership. Backups and recovery round-trip
+Section items of any kind can carry `linkAppearance` and frozen
+`defaultLinkAppearance`. Both contain at least one setting: `icons: "on"`,
+`arrangement: "side-by-side"`, or `gapPt`, a number from 1.5 to 24 points. Omitted
+values mean Off, Stacked, and Auto, so files without a gap load unchanged under
+the same workspace, recovery, entry recipe, and template versions. A gap-only
+record keeps the gap while Stacked. Layout recovery drafts may hold unfinished
+current gap text, such as `"1."`, so it can be corrected after recovery; the
+baseline, frozen values, Save, preview, and workspace import require a number in
+range. **Show changes** lists current and frozen gap changes. Any section kind
+may own the values; files written when only Projects could own them load
+unchanged. Backups and recovery round-trip
 current and frozen values. Recovery checks structured values at import and checks
 resume section ownership against the workspace when the draft is applied.
 A Standard section keeps its frozen values even when both current choices are

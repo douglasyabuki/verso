@@ -130,7 +130,7 @@ function parseNumber(text: string, automatic: boolean): unknown {
 
 /** Edit one numeric setting with its unit, optional steppers, and an optional automatic value.
  * Typed text is kept as-is until it is a complete number, so invalid drafts stay visible.
- * @param props Field identity, accessible label, unit, current value, bounds, automatic value, and change callback.
+ * @param props Field identity, accessible label, unit, current value, bounds, automatic value, optional stepper starting value from Auto, disabled state, and change callback.
  * @returns An input group; an empty input means the template's automatic value when one exists.
  * @example <LayoutNumberInput id="size" label="Name size" unit="pt" value={20} control={{ min: 14, max: 36, increment: 0.1 }} onChange={set} />
  */
@@ -141,6 +141,9 @@ export function LayoutNumberInput({
   value,
   control,
   automatic,
+  starting,
+  placeholder: placeholderText,
+  disabled = false,
   invalid,
   describedBy,
   onChange,
@@ -152,6 +155,12 @@ export function LayoutNumberInput({
   control?: { min: number; max: number; increment: number };
   /** What the template uses when no value is set (a number when it resolves to one); enables the Auto button. */
   automatic?: string | number;
+  /** The custom value the steppers and arrow keys set from Auto. */
+  starting?: number;
+  /** Placeholder for an empty input, replacing the automatic value. */
+  placeholder?: string;
+  /** Block every edit while the setting has no effect. */
+  disabled?: boolean;
   invalid: boolean;
   describedBy?: string;
   onChange: (value: unknown) => void;
@@ -166,8 +175,13 @@ export function LayoutNumberInput({
         : text.trim() && Number.isFinite(Number(text))
           ? Number(text)
           : undefined;
+  const offered = isAuto ? starting : undefined;
   const step = (direction: number) => {
-    if (!control || current === undefined) return;
+    if (disabled || !control) return;
+    if (current === undefined) {
+      if (offered !== undefined) onChange(offered);
+      return;
+    }
     // Arithmetic precision only: typed decimals are never quantized.
     onChange(
       Math.min(
@@ -182,11 +196,13 @@ export function LayoutNumberInput({
   // Show what Auto produces; content-dependent spacing has no single number,
   // so its rule is explained by the caller's hint.
   const placeholder =
-    automatic === undefined
+    placeholderText ??
+    (automatic === undefined
       ? undefined
       : typeof automatic === "number"
         ? String(automatic)
-        : "Varies";
+        : "Varies");
+  const stepFrom = current ?? offered;
   return (
     <InputGroup>
       <InputGroupInput
@@ -195,6 +211,7 @@ export function LayoutNumberInput({
         aria-describedby={describedBy}
         inputMode="decimal"
         autoComplete="off"
+        disabled={disabled}
         placeholder={placeholder}
         value={text}
         onChange={(event) =>
@@ -215,6 +232,7 @@ export function LayoutNumberInput({
         {automatic !== undefined && (
           <InputGroupButton
             variant={isAuto ? "secondary" : "ghost"}
+            disabled={disabled}
             aria-pressed={isAuto}
             aria-label={`Use automatic ${label}`}
             onClick={() => {
@@ -230,7 +248,9 @@ export function LayoutNumberInput({
             <InputGroupButton
               size="icon-xs"
               aria-label={`Decrease ${label}`}
-              disabled={current === undefined || current <= control.min}
+              disabled={
+                disabled || stepFrom === undefined || stepFrom <= control.min
+              }
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => step(-1)}
             >
@@ -239,7 +259,11 @@ export function LayoutNumberInput({
             <InputGroupButton
               size="icon-xs"
               aria-label={`Increase ${label}`}
-              disabled={current === undefined || current >= control.max}
+              disabled={
+                disabled ||
+                stepFrom === undefined ||
+                (current !== undefined && current >= control.max)
+              }
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => step(1)}
             >

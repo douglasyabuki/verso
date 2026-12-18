@@ -107,14 +107,19 @@ const entryLinkCommands = command`
         \VersoLinkFlush
       \fi
       \setbox\VersoLinkLine=\hbox{%
-        \ifvoid\VersoLinkLine\else\unhbox\VersoLinkLine\space\fi
+        \ifvoid\VersoLinkLine\else\unhbox\VersoLinkLine\hskip\VersoLinkSpace\relax\fi
         \box\VersoLinkBox}%
     \fi
   \fi}
-\def\VersoLinkRow#1{%
+% #1 is the gap between links on one line; empty uses one space.
+\def\VersoLinkRow#1#2{%
   \begingroup
-  \setbox\VersoLinkBox=\hbox{\space}\VersoLinkSpace=\wd\VersoLinkBox
-  #1\VersoLinkFlush
+  \if\relax\detokenize{#1}\relax
+    \setbox\VersoLinkBox=\hbox{\space}\VersoLinkSpace=\wd\VersoLinkBox
+  \else
+    \VersoLinkSpace=#1\relax
+  \fi
+  #2\VersoLinkFlush
   \endgroup}`;
 
 // TeX measures the boxes with the same NFSS styles and spacing used to place
@@ -474,9 +479,9 @@ export function buildResume(resume, facesFor, iconFace) {
     command`\noindent\hspace*{1em}{\small ${note.map(run).join(dot)}}\par`;
   const linkLine = (item) => command`\noindent ${link(item)}\par`;
   let entryLinks = false;
-  const linksBlock = (items, arrangement) => {
+  const linksBlock = (items, { linkArrangement, linkGapPt }) => {
     if (!items.length) return [];
-    const sideBySide = arrangement === "side-by-side";
+    const sideBySide = linkArrangement === "side-by-side";
     if (!sideBySide && !items.some(({ glyph }) => glyph))
       return items.map(linkLine);
     entryLinks = true;
@@ -499,7 +504,13 @@ export function buildResume(resume, facesFor, iconFace) {
         ? command`\VersoLinkItem{${icon}${label}}{${measure}}`
         : command`\VersoEntrySingle{0}{${icon}${label}}{${measure}}`;
     });
-    return sideBySide ? [command`\VersoLinkRow{${links.join("")}}`] : links;
+    const gap =
+      typeof linkGapPt === "number" && Number.isFinite(linkGapPt)
+        ? `${linkGapPt}pt`
+        : "";
+    return sideBySide
+      ? [command`\VersoLinkRow{${gap}}{${links.join("")}}`]
+      : links;
   };
   const gap = (section) => {
     const { entryGap } = resume.settings;
@@ -548,7 +559,7 @@ export function buildResume(resume, facesFor, iconFace) {
         } else if (row.type === "details") parts.push(detailBlock(row.items));
         else if (row.type === "evidence")
           parts.push(...row.items.map(evidenceLine));
-        else parts.push(...linksBlock(row.items, section.linkArrangement));
+        else parts.push(...linksBlock(row.items, section));
       }
       return parts;
     }
@@ -580,7 +591,7 @@ export function buildResume(resume, facesFor, iconFace) {
     )
       parts.push(command`\vspace{${beforeDetailsGap}pt}`);
     if (entry.achievements?.length) parts.push(detailBlock(entry.achievements));
-    parts.push(...linksBlock(entry.links ?? [], section.linkArrangement));
+    parts.push(...linksBlock(entry.links ?? [], section));
     return parts;
   };
   for (const [sectionIndex, section] of resume.sections.entries()) {

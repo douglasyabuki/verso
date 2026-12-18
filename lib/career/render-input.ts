@@ -688,12 +688,25 @@ export function resolveResumeOutput(
           entry.links?.length ||
           entry.rows?.some(({ type }) => type === "links"),
       );
+    // A gap matters only between two links that share a Links block; Auto,
+    // Stacked, and single links omit it so their input stays unchanged.
+    const gapped =
+      sideBySide &&
+      linkAppearance?.gapPt !== undefined &&
+      entries.some(
+        (entry) =>
+          (entry.links?.length ?? 0) > 1 ||
+          entry.rows?.some(
+            (row) => row.type === "links" && row.items.length > 1,
+          ),
+      );
     if (entries.length || !hasEntryArrangements(resume.layout.entryLayouts))
       sections.push({
         heading,
         ...(section.kind === "languages" ? { compact: true } : {}),
         ...(keep && { keep }),
         ...(sideBySide && { linkArrangement: "side-by-side" }),
+        ...(gapped && { linkGapPt: linkAppearance?.gapPt }),
         entries,
       });
   }

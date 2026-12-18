@@ -137,6 +137,62 @@ it("uses effective header alignment and item gap in saved output fingerprints", 
   expect(await fingerprint(document, 1)).toBe(singletons);
 });
 
+it("fingerprints an active project link gap and ignores gaps without effect", async () => {
+  const document = outputFixture();
+  const [resume] = document.resumes;
+  const [section] = document.sections;
+  const entry = createEntry("projects");
+  const title = entry.fields.find(({ key }) => key === "title")!;
+  if (title.type === "text") title.wording["en-US"] = "Atlas";
+  entry.links = ["website", "github"].map((id) => ({
+    id,
+    archived: false,
+    url: `https://example.com/${id}`,
+    label: { "en-US": id },
+  }));
+  Object.assign(section, { kind: "projects", entries: [entry] });
+  const selection = resume.selection[0];
+  Object.assign(selection, {
+    entryIds: [entry.id],
+    fieldIds: entry.fields.map(({ id }) => id),
+    achievementIds: [],
+    linkIds: ["website", "github"],
+  });
+  const store = (current?: object, frozen?: object) => {
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [
+        {
+          sectionId: section.id,
+          rule: "standard",
+          defaults: "standard",
+          ...(current && { linkAppearance: current }),
+          ...(frozen && { defaultLinkAppearance: frozen }),
+        },
+      ],
+      entries: [],
+    };
+  };
+  store({ arrangement: "side-by-side" });
+  const automatic = await fingerprint(document, 1);
+  store({ arrangement: "side-by-side" }, { gapPt: 6 });
+  expect(await fingerprint(document, 1)).toBe(automatic);
+  store({ arrangement: "side-by-side", gapPt: 6 });
+  expect(renderedInput(document, resume.id).sections[0].linkGapPt).toBe(6);
+  expect(await fingerprint(document, 1)).not.toBe(automatic);
+
+  store();
+  const stacked = await fingerprint(document, 1);
+  store({ gapPt: 6 });
+  expect(await fingerprint(document, 1)).toBe(stacked);
+
+  selection.linkIds = ["website"];
+  store({ arrangement: "side-by-side" });
+  const single = await fingerprint(document, 1);
+  store({ arrangement: "side-by-side", gapPt: 6 });
+  expect(await fingerprint(document, 1)).toBe(single);
+});
+
 it("fingerprints a bold-only change to the same saved resume on one renderer build", async () => {
   const document = outputFixture();
   const resume = document.resumes[0];
