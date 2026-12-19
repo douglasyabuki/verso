@@ -159,6 +159,37 @@ describe("Quick actions", () => {
       .toBe(false);
   });
 
+  it("switches between a section's entries and properties from its page menu", async () => {
+    const controller = new CareerController();
+    controllers.push(controller);
+    await controller.initialize();
+    const section = controller.getSnapshot().head!.document.sections[0];
+    await page.viewport(1280, 900);
+    window.history.replaceState(
+      { versoIndex: 0 },
+      "",
+      `?scope=list/${section.id}`,
+    );
+    await render(<CareerWorkspace controller={controller} />);
+    const menu = page.getByRole("button", { name: "Section actions" });
+
+    await menu.click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    expect(menuStructure()).toEqual(["Edit properties", "Archive section"]);
+    await page.getByRole("menuitem", { name: "Edit properties" }).click();
+    await expect
+      .poll(() => controller.getSnapshot().draft?.scope)
+      .toBe(`section/${section.id}`);
+
+    await menu.click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    expect(menuStructure()).toEqual(["Edit entries", "Archive section"]);
+    await page.getByRole("menuitem", { name: "Edit entries" }).click();
+    await expect
+      .poll(() => window.location.pathname)
+      .toBe(`/app/list/${section.id}`);
+  });
+
   it("requires two saved resumes for collection and individual Compare actions", async () => {
     const controller = new CareerController();
     controllers.push(controller);

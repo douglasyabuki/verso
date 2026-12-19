@@ -4,6 +4,7 @@ import { buildResume } from "./resume.mjs";
 import { harfBuzzVersion, ProofFace } from "./shaping.mjs";
 
 const weights = { r: 400, b: 700, k: 900 };
+const extraWeights = { el: 200, l: 300, sb: 600 };
 const latinFiles = {
   r: "Regular",
   b: "Bold",
@@ -12,6 +13,18 @@ const latinFiles = {
   bi: "BoldItalic",
   ki: "BlackItalic",
 };
+
+/** Load faces on first use and share them across jobs on the same worker. */
+function lazyFaces(spec, load) {
+  const faces = {};
+  for (const [style, source] of Object.entries(spec)) {
+    let face;
+    Object.defineProperty(faces, style, {
+      get: () => (face ??= load(source)),
+    });
+  }
+  return faces;
+}
 
 /** Own the fonts and the one job between preparation and export. */
 export class Engine {
@@ -30,21 +43,27 @@ export class Engine {
   /** Fonts a document needs before shaping. */
   addPack(script, bytes) {
     const face = ProofFace.load(bytes);
-    this.faces[script] = Object.fromEntries(
-      Object.entries(weights).map(([style, weight]) => [
-        style,
-        new ProofFace(`Noto-${script}-${weight}`, face, weight),
-      ]),
+    this.faces[script] = lazyFaces(
+      script === "arabic"
+        ? { ...weights, sb: 600 }
+        : { ...weights, ...extraWeights },
+      (weight) => new ProofFace(`Noto-${script}-${weight}`, face, weight),
     );
   }
 
   latin(family) {
     this.families ??= {};
-    this.families[family] ??= Object.fromEntries(
-      Object.entries(latinFiles).map(([style, suffix]) => {
+    this.families[family] ??= lazyFaces(
+      {
+        ...latinFiles,
+        el: "ExtraLight",
+        l: "Light",
+        sb: family === "Inter" ? "SemiBold" : "Semibold",
+      },
+      (suffix) => {
         const name = `${family}-${suffix}`;
-        return [style, new ProofFace(name, this.files.get(`${name}.otf`))];
-      }),
+        return new ProofFace(name, this.files.get(`${name}.otf`));
+      },
     );
     return this.families[family];
   }

@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { PdfViewportPosition } from "@/hooks/output/use-pdf-document";
+import { keepOverflowMessage } from "@/lib/career/output";
 import type { CareerHead } from "@/stores/career/persistence";
 import type {
   ComparisonPreview,
@@ -304,6 +305,14 @@ function ResumePdfSide({
           </div>
         )}
       </header>
+      {displayed?.keepOverflow?.length ? (
+        <p
+          role="status"
+          className="border-b bg-attention px-3 py-2 text-xs text-attention-foreground"
+        >
+          {keepOverflowMessage(displayed.keepOverflow)}
+        </p>
+      ) : null}
       <div className="relative h-[clamp(16rem,65dvh,60rem)] bg-preview-surface">
         {!displayed && (
           <div className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-muted-foreground">

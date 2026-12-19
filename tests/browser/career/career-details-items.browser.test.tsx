@@ -89,6 +89,86 @@ async function typeAprilDate(label: string, year: string) {
 }
 
 describe("career dates", () => {
+  it("retains the end date through current-role Save, keyboard toggles and draft recovery", async () => {
+    const controller = await controllerOwner();
+    const { entry, section } = await seedEntry(
+      controller,
+      "experience",
+      (value) => {
+        value.name = "Design role";
+        value.fields.find(({ key }) => key === "start")!.fact = "2023";
+        value.fields.find(({ key }) => key === "end")!.fact = "2024-04-09";
+      },
+    );
+    const owner = await storage();
+    const savedEntry = async () =>
+      (await owner.load()).document.sections.find(
+        ({ id }) => id === section.id,
+      )!.entries[0];
+    await page.viewport(390, 844);
+    window.history.replaceState({}, "", `?scope=entry/${entry.id}`);
+    const screen = await render(<CareerWorkspace controller={controller} />);
+    const working = form().getByRole("checkbox", {
+      name: "Currently working here",
+    });
+    const end = date("End date");
+    date("Start date").clear.element().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(working).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(end.year).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Space}");
+    await expect.element(working).toBeChecked();
+    await expect.element(working).toHaveFocus();
+    await expect.element(end.year).not.toBeInTheDocument();
+    await saveForm();
+    await expect.poll(async () => (await savedEntry()).ongoing).toBe(true);
+    await expect.poll(() => controller.getSnapshot().saving).toBe(false);
+    await page.getByRole("button", { name: "Edit Design role" }).click();
+    await expect.element(working).toBeChecked();
+    await working.click();
+    await expect.element(end.day).toHaveValue("09");
+    await end.year.fill("20");
+    await working.click();
+    await expect
+      .element(working)
+      .toHaveAccessibleDescription(
+        "Uncheck Currently working here to fix or clear the end date before saving.",
+      );
+    await saveForm();
+    await expect
+      .poll(() => controller.getSnapshot().error)
+      .toMatch(/valid .*date/);
+    await expect.poll(() => controller.getSnapshot().saving).toBe(false);
+    expect(
+      (await savedEntry()).fields.find(({ key }) => key === "end")?.fact,
+    ).toBe("2024-04-09");
+    await controller.flushRecovery();
+    await screen.unmount();
+    await controller.dispose();
+
+    const reloaded = await controllerOwner();
+    await render(<CareerWorkspace controller={reloaded} />);
+    await page
+      .getByRole("dialog", { name: /Continue editing Design role/ })
+      .getByRole("button", { name: "Continue editing", exact: true })
+      .click();
+    await expect.element(working).toBeChecked();
+    await expect.element(end.year).not.toBeInTheDocument();
+    await working.click();
+    await expect.element(end.year).toHaveValue("20");
+    await end.year.fill("2025");
+    await saveForm();
+    await expect
+      .poll(
+        async () =>
+          (await savedEntry()).fields.find(({ key }) => key === "end")?.fact,
+      )
+      .toBe("2025-04-09");
+    await expect.poll(() => reloaded.getSnapshot().saving).toBe(false);
+    expect((await savedEntry()).ongoing).toBeUndefined();
+  });
+
   it("saves each date at the chosen precision using the keyboard in a narrow editor", async () => {
     const controller = await controllerOwner();
     const { entry, section } = await seedEntry(controller, "experience");

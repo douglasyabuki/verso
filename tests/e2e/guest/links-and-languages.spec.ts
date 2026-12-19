@@ -187,7 +187,7 @@ test("formats shared certification dates independently in each resume and in dra
   const pages = output.getByRole("region", { name: "PDF document pages" });
   const draft = output.getByText("Draft PDF · Unsaved", { exact: true });
   const entries = form.getByRole("button", { name: "Entries", exact: true });
-  const showDay = form.getByRole("checkbox", {
+  const showDay = form.getByRole("switch", {
     name: "Show day when available",
   });
   const update = output.getByRole("button", { name: "Update preview" });

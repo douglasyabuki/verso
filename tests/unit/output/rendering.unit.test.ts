@@ -5,8 +5,11 @@ import {
   createCareerDocument,
   createEntry,
 } from "@/lib/career/model";
-import { outputFingerprint } from "@/lib/career/output";
-import { resolveResumeOutput } from "@/lib/career/render-input";
+import { keepOverflowMessage, outputFingerprint } from "@/lib/career/output";
+import {
+  resolveResumeOutput,
+  resumeUsesHanForms,
+} from "@/lib/career/render-input";
 import { coloredField as colored } from "@/lib/output/field-color";
 import { renderedInput, renderedText } from "@/tests/support/output";
 import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
@@ -135,6 +138,62 @@ it("uses effective header alignment and item gap in saved output fingerprints", 
   resume.layout.contactAlignment = "match-name";
   resume.layout.contactItemGap = 12;
   expect(await fingerprint(document, 1)).toBe(singletons);
+});
+
+it("fingerprints an active project link gap and ignores gaps without effect", async () => {
+  const document = outputFixture();
+  const [resume] = document.resumes;
+  const [section] = document.sections;
+  const entry = createEntry("projects");
+  const title = entry.fields.find(({ key }) => key === "title")!;
+  if (title.type === "text") title.wording["en-US"] = "Atlas";
+  entry.links = ["website", "github"].map((id) => ({
+    id,
+    archived: false,
+    url: `https://example.com/${id}`,
+    label: { "en-US": id },
+  }));
+  Object.assign(section, { kind: "projects", entries: [entry] });
+  const selection = resume.selection[0];
+  Object.assign(selection, {
+    entryIds: [entry.id],
+    fieldIds: entry.fields.map(({ id }) => id),
+    achievementIds: [],
+    linkIds: ["website", "github"],
+  });
+  const store = (current?: object, frozen?: object) => {
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [
+        {
+          sectionId: section.id,
+          rule: "standard",
+          defaults: "standard",
+          ...(current && { linkAppearance: current }),
+          ...(frozen && { defaultLinkAppearance: frozen }),
+        },
+      ],
+      entries: [],
+    };
+  };
+  store({ arrangement: "side-by-side" });
+  const automatic = await fingerprint(document, 1);
+  store({ arrangement: "side-by-side" }, { gapPt: 6 });
+  expect(await fingerprint(document, 1)).toBe(automatic);
+  store({ arrangement: "side-by-side", gapPt: 6 });
+  expect(renderedInput(document, resume.id).sections[0].linkGapPt).toBe(6);
+  expect(await fingerprint(document, 1)).not.toBe(automatic);
+
+  store();
+  const stacked = await fingerprint(document, 1);
+  store({ gapPt: 6 });
+  expect(await fingerprint(document, 1)).toBe(stacked);
+
+  selection.linkIds = ["website"];
+  store({ arrangement: "side-by-side" });
+  const single = await fingerprint(document, 1);
+  store({ arrangement: "side-by-side", gapPt: 6 });
+  expect(await fingerprint(document, 1)).toBe(single);
 });
 
 it("fingerprints a bold-only change to the same saved resume on one renderer build", async () => {
@@ -376,6 +435,23 @@ it("keeps the output fingerprint across revisions and unrelated Saves but change
   ).not.toBe(first);
 });
 
+it("applies Han forms only to resumes whose setting, language, or visible text needs them", () => {
+  const document = outputFixture();
+  const [resume] = document.resumes;
+  expect(resumeUsesHanForms(document, resume)).toBe(false);
+  expect(resumeUsesHanForms(document, { ...resume, language: "ja-JP" })).toBe(
+    true,
+  );
+  expect(resumeUsesHanForms(document, { ...resume, hanForms: "tc" })).toBe(
+    true,
+  );
+  // Wording in another language is not part of this resume's output.
+  document.profile.fields[0].wording["zh-CN"] = "漢字";
+  expect(resumeUsesHanForms(document, resume)).toBe(false);
+  document.profile.fields[0].wording["en-US"] = "Ana 漢字";
+  expect(resumeUsesHanForms(document, resume)).toBe(true);
+});
+
 it("binds the digest to selected font bytes and keeps output normalization revision independent", async () => {
   const document = outputFixture();
   document.profile.fields[0].wording["en-US"] = "Ana 漢字";
@@ -426,4 +502,33 @@ it("binds the digest to selected font bytes and keeps output normalization revis
   expect(renderedInput(document, "resume").summary?.text).toEqual([
     { text: "Café", emphasis: true, href: "" },
   ]);
+});
+
+it("names oversized kept blocks by printed label, position or section, at most three", () => {
+  expect(keepOverflowMessage(undefined)).toBe("");
+  expect(keepOverflowMessage([])).toBe("");
+  expect(
+    keepOverflowMessage([
+      { section: "Experience", position: 2, entry: "Senior Engineer" },
+    ]),
+  ).toBe(
+    "\u201cSenior Engineer\u201d in Experience is taller than one page, so it continues on the next page.",
+  );
+  expect(keepOverflowMessage([{ section: "Projects", position: 3 }])).toBe(
+    "Entry 3 in Projects is taller than one page, so it continues on the next page.",
+  );
+  expect(keepOverflowMessage([{ section: "Projects" }])).toBe(
+    "Projects is taller than one page, so it breaks between entries.",
+  );
+  expect(
+    keepOverflowMessage([
+      { section: "Experience", position: 1, entry: "Lead" },
+      { section: "Projects" },
+      { section: "Education", position: 2 },
+      { section: "Languages" },
+      { section: "Awards" },
+    ]),
+  ).toBe(
+    "These are taller than one page, so they break across pages: \u201cLead\u201d in Experience, Projects, Entry 2 in Education, and 2 more.",
+  );
 });

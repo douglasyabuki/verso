@@ -74,7 +74,9 @@ import {
   type PdfViewPosition,
   usePdfDocument,
 } from "@/hooks/output/use-pdf-document";
+import { keepOverflowMessage } from "@/lib/career/output";
 import type { PdfOutline, PdfSource } from "@/types-and-constants/pdf-preview";
+import type { KeepOverflow } from "@/types-and-constants/renderer";
 
 function Thumbnail({
   pdf,
@@ -298,19 +300,22 @@ const emptyViewer: ViewerState = {
   go: () => 1,
   find: () => {},
   closeFind: () => {},
-  goToDestination: () => {},
+  goToDestination: async () => {},
 };
 
 function ViewerChrome({
   source,
   pdf = emptyViewer,
   pageWarningThreshold,
+  keepOverflow,
   savedAction,
   children,
 }: {
   source?: PdfSource;
   pdf?: ViewerState;
   pageWarningThreshold?: number;
+  /** Kept blocks of the displayed PDF that broke because they exceed a page. */
+  keepOverflow?: readonly KeepOverflow[];
   savedAction?: () => void;
   children: ReactNode;
 }) {
@@ -343,6 +348,14 @@ function ViewerChrome({
         >
           This PDF has {count} pages, above its {pageWarningThreshold}-page
           warning threshold. Content has not been removed or fitted.
+        </p>
+      ) : null}
+      {count && keepOverflow?.length ? (
+        <p
+          role="status"
+          className="shrink-0 border-b bg-attention px-3 py-2 text-xs text-attention-foreground"
+        >
+          {keepOverflowMessage(keepOverflow)}
         </p>
       ) : null}
       <div
@@ -735,6 +748,7 @@ function ViewerChrome({
 export type StagedPdf = {
   source: PdfSource;
   targetPages: number;
+  keepOverflow?: readonly KeepOverflow[];
   onRendered: (position: PdfViewPosition) => void;
   onFailure: (message: string) => void;
 };
@@ -824,12 +838,14 @@ function PdfLayer({
 export default function PdfPreview({
   document,
   pageWarningThreshold,
+  keepOverflow,
   preservePosition = false,
   staging,
   savedAction,
 }: {
   document?: PdfSource;
   pageWarningThreshold?: number;
+  keepOverflow?: readonly KeepOverflow[];
   preservePosition?: boolean;
   staging?: {
     displayed: StagedPdf | null;
@@ -860,6 +876,7 @@ export default function PdfPreview({
       pageWarningThreshold={
         staging?.displayed?.targetPages ?? pageWarningThreshold
       }
+      keepOverflow={staging ? staging.displayed?.keepOverflow : keepOverflow}
       savedAction={savedAction}
     >
       {!source && (

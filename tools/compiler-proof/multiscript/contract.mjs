@@ -1,12 +1,13 @@
 /** Full renderer contract: typed resumes through the application template.
  *
- * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|fieldColors|oversized|numericFooters] [chromium|firefox|webkit] [language tag]
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|entryLinks|linkGaps|fieldColors|fieldWeights|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
  *
  * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
- * VERSO_PROOF_PYTHON with PyMuPDF.
+ * VERSO_PROOF_PYTHON with PyMuPDF. The fieldWeights check also needs fontTools.
  * Writes PDFs and results.json to .cache/compiler-proof/multiscript/contract-<engine>-<random>/. */
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { brotliDecompressSync } from "node:zlib";
 
 import { chromium, firefox, webkit } from "playwright";
 
@@ -67,7 +68,7 @@ async function render(value, withLayout = true, layoutProbe = "") {
           globalThis.proofRenderer = new Renderer();
           await globalThis.proofRenderer.initialize();
         }
-        const { bytes, pageCount, layout, timings, source } =
+        const { bytes, pageCount, layout, timings, source, keepOverflow } =
           await globalThis.proofRenderer.render(
             { resume: request, passes: 2, diagnostics: keep },
             { packs: requiredPacks(request, JSON.stringify(request)) },
@@ -89,6 +90,8 @@ async function render(value, withLayout = true, layoutProbe = "") {
           bytes: btoa(binary),
           layout: keep ? layout : Array.from({ length: pageCount }),
           timings,
+          keepOverflow,
+          source,
         };
       } catch (error) {
         globalThis.proofRenderer?.close();
@@ -141,7 +144,7 @@ function layoutProblems(value, layout) {
   const problems = [];
   const headings = new Set(
     [
-      value.summary.heading,
+      value.summary?.heading,
       ...value.sections.flatMap(({ heading, entries }) => [
         heading,
         ...entries.flatMap(({ title, subtitle }) => [title, subtitle]),
@@ -1350,15 +1353,1264 @@ async function numericFooters() {
   );
 }
 
+/** Fictional entries with distinct titles, links, and wrapping bullets. */
+const keepWording = {
+  "en-US": {
+    headings: ["Experience", "Projects"],
+    title: (index) => `Role ${index}`,
+    subtitle: "Example Publishing Company",
+    bullet: (index, at) =>
+      `Bullet ${index}.${at} coordinated accessible publishing releases across several international editorial teams and reviewed their results.`,
+    link: (index) => `Role ${index} site`,
+  },
+  "pt-BR": {
+    headings: ["Experiência", "Projetos"],
+    title: (index) => `Cargo ${index}`,
+    subtitle: "Editora Exemplo Ltda.",
+    bullet: (index, at) =>
+      `Item ${index}.${at} coordenou lançamentos de publicações acessíveis com várias equipes editoriais internacionais e revisou os resultados obtidos.`,
+    link: (index) => `Página do cargo ${index}`,
+  },
+};
+
+/** A two-section resume whose entries are easy to find in the layout. */
+function keepResume(
+  language,
+  {
+    counts = [4, 4],
+    bullets = 4,
+    long = {},
+    keep = [],
+    rows = false,
+    settings = {},
+  } = {},
+) {
+  const words = keepWording[language];
+  const value = resume("en-US", { entries: 2, settings });
+  value.language = language;
+  if (language === "pt-BR") value.labels = { page: "Página", of: "de" };
+  let index = 0;
+  value.sections = words.headings.map((heading, section) => ({
+    heading,
+    ...(keep[section] && { keep: keep[section] }),
+    entries: Array.from({ length: counts[section] }, () => {
+      index++;
+      const achievements = Array.from(
+        { length: long[index] ?? bullets },
+        (_, at) => words.bullet(index, at + 1),
+      );
+      const links = [
+        { url: `https://example.com/role-${index}`, label: words.link(index) },
+      ];
+      if (!rows)
+        return {
+          title: words.title(index),
+          subtitle: words.subtitle,
+          details: [{ text: "2020–2024", keepTogether: true }],
+          achievements,
+          links,
+        };
+      return {
+        rows: [
+          {
+            type: "inline",
+            alignment: "paired",
+            start: {
+              separator: "dot",
+              fields: [
+                { text: words.title(index), style: "title" },
+                { text: words.subtitle, style: "subtitle" },
+              ],
+            },
+            end: {
+              separator: "dot",
+              fields: [
+                { text: "2020–2024", style: "secondary", keepTogether: true },
+              ],
+            },
+          },
+          { type: "details", items: achievements },
+          { type: "links", items: links },
+        ],
+      };
+    }),
+  }));
+  return value;
+}
+
+/** Body lines in print order with their page, without footers. */
+function bodyLines(layout, value) {
+  const footer = /^(Page|Página) \d+/;
+  return flat(layout).filter(
+    (line) =>
+      !(value.settings.pageNumbering === "shown" && footer.test(line.text)),
+  );
+}
+
+/** The lines of each entry, keyed by entry number, from its title line until
+ * the next title or heading. */
+function entryGroups(lines, value) {
+  const headings = new Set(value.sections.map(({ heading }) => heading));
+  const groups = new Map();
+  let current;
+  for (const line of lines) {
+    // Custom rows print the title and subtitle on one line.
+    const title = /^(?:Role|Cargo) (\d+)(?: ·|$)/.exec(line.text.trim());
+    if (title) {
+      current = Number(title[1]);
+      groups.set(current, []);
+    } else if (headings.has(line.text.trim())) current = undefined;
+    if (current !== undefined) groups.get(current).push(line);
+  }
+  return groups;
+}
+
+const position = ({ page, y, text }) => `${page}:${y.toFixed(3)}:${text}`;
+const placement = ({ page, text }) => `${page}:${text}`;
+const split = (group) => new Set(group.map(({ page }) => page)).size > 1;
+
+/** Shared problems for a protected layout compared with its Automatic twin. */
+function keepProblems(value, kept, automatic) {
+  const problems = layoutProblems(value, kept);
+  for (const [index, page] of kept.entries())
+    if (!page.lines.length) problems.push(`blank page ${index + 1}`);
+  const keptLines = bodyLines(kept, value);
+  const autoLines = bodyLines(automatic, value);
+  // Everything before the first difference must print exactly as Automatic.
+  const first = keptLines.findIndex(
+    (line, at) => !autoLines[at] || position(line) !== position(autoLines[at]),
+  );
+  return { problems, keptLines, autoLines, first };
+}
+
+/** Outline destination pages and link annotations from the shipped reader. */
+async function readerPages(bytes) {
+  return readers.shipped.evaluate(
+    async (data) => {
+      // The reader module sets the worker for its PDF.js build.
+      await import("/multiscript-browser.mjs");
+      const { getDocument } = await import(
+        `/${globalThis.proofReader}/pdf.mjs`
+      );
+      const task = getDocument({
+        data: new Uint8Array(data),
+        isEvalSupported: false,
+      });
+      try {
+        const pdf = await task.promise;
+        const outline = await Promise.all(
+          ((await pdf.getOutline()) ?? []).map(async ({ title, dest }) => ({
+            title,
+            page: await pdf.getPageIndex(
+              (Array.isArray(dest) ? dest : await pdf.getDestination(dest))[0],
+            ),
+          })),
+        );
+        const links = [];
+        for (let page = 1; page <= pdf.numPages; page++)
+          for (const { url } of await (
+            await pdf.getPage(page)
+          ).getAnnotations())
+            if (url) links.push({ url, page: page - 1 });
+        return { outline, links };
+      } catch (error) {
+        return { error: String(error) };
+      } finally {
+        await task.destroy();
+      }
+    },
+    [...bytes],
+  );
+}
+
+/** Keep together: exact fit, moves, oversized blocks, sections, and readers. */
+async function pagination() {
+  const both = async (name, value) => {
+    const automatic = await render({
+      ...value,
+      sections: value.sections.map((section) => ({
+        ...section,
+        keep: undefined,
+      })),
+    });
+    const kept = await render(value);
+    await writeFile(`${output}/${name}-automatic.pdf`, automatic.bytes);
+    await writeFile(`${output}/${name}.pdf`, kept.bytes);
+    return { automatic, kept };
+  };
+
+  // Automatic output is unchanged: the same source never names a keep macro.
+  const { source: plainSource } = await render(
+    keepResume("en-US", { counts: [2, 1] }),
+    false,
+  );
+  report(
+    "keep: Automatic source has no keep commands",
+    !plainSource.includes("VersoKeep"),
+  );
+
+  // A weighted paired row wraps at real shaped widths and travels as one entry.
+  {
+    const value = keepResume("en-US", {
+      counts: [5, 5],
+      rows: true,
+      keep: ["entries", "entries"],
+    });
+    const continuation = "End of weighted subtitle";
+    for (const section of value.sections)
+      for (const entry of section.entries) {
+        const row = entry.rows[0];
+        Object.assign(row.start.fields[1], {
+          text: `${"International publishing operations ".repeat(5)}${continuation}`,
+          weight: "semibold",
+        });
+        row.end.fields[0].weight = "extra-light";
+      }
+    const { automatic, kept } = await both("keep-weighted-rows", value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const autoGroups = entryGroups(autoLines, value);
+    const groups = entryGroups(keptLines, value);
+    if (![...autoGroups.values()].some(split))
+      problems.push("Automatic has no split");
+    if (groups.size !== 10 || [...groups.values()].some(split))
+      problems.push("a protected entry is missing or split");
+    if (
+      keptLines.filter(
+        ({ text, face }) =>
+          text.includes(continuation) && face === "Inter-SemiBold",
+      ).length !== 10
+    )
+      problems.push("weighted continuations missing");
+    report(
+      "keep: a wrapping weighted pair travels with its entry",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // A block that fits stays exactly where normal flow puts it.
+  {
+    const value = keepResume("en-US", {
+      counts: [2, 1],
+      keep: ["entries", "section"],
+    });
+    const { automatic, kept } = await both("keep-no-move", value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    if (
+      keptLines.map(position).join("\n") !== autoLines.map(position).join("\n")
+    )
+      problems.push("positions differ from Automatic");
+    report(
+      "keep: blocks that fit print as Automatic",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // Entries that straddle a page move whole; earlier lines do not move.
+  for (const [language, rows] of [
+    ["en-US", false],
+    ["pt-BR", false],
+    ["en-US", true],
+  ]) {
+    const name = `keep-move-${language}${rows ? "-rows" : ""}`;
+    const value = keepResume(language, {
+      counts: [5, 5],
+      rows,
+      keep: ["entries", "entries"],
+    });
+    const { automatic, kept } = await both(name, value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const autoGroups = entryGroups(autoLines, value);
+    const keptGroups = entryGroups(keptLines, value);
+    const straddled = [...autoGroups].filter(([, group]) => split(group));
+    if (!straddled.length)
+      problems.push("no entry straddles a page in Automatic");
+    for (const [index, group] of keptGroups)
+      if (split(group)) problems.push(`entry ${index} still splits`);
+    const [moved] = straddled[0] ?? [];
+    const title = keptGroups.get(moved)?.[0];
+    const pageTop = autoLines.find((line) => line.page === title?.page);
+    if (!title || keptLines.find((line) => line.page === title.page) !== title)
+      problems.push(`entry ${moved} does not start its page`);
+    else if (Math.abs(title.y - pageTop.y) > 0.01)
+      problems.push(`entry ${moved} title baseline ${title.y} != ${pageTop.y}`);
+    // Earlier lines stay on their pages. Spacing may differ by the glue TeX
+    // shrinks on an overfull Automatic page; a kept block never shrinks.
+    const autoTitle = autoGroups.get(moved)?.[0];
+    for (const [at, line] of autoLines
+      .slice(0, autoLines.indexOf(autoTitle))
+      .entries())
+      if (placement(line) !== placement(keptLines[at]))
+        problems.push(`line ${at} before entry ${moved} moved: ${line.text}`);
+    if (kept.keepOverflow.length) problems.push("unexpected overflow");
+    // Links and bookmarks follow the moved block.
+    const { outline, links, error } = await readerPages(kept.bytes);
+    if (error) problems.push(error);
+    const link = links?.find(
+      ({ url }) => url === `https://example.com/role-${moved}`,
+    );
+    if (link?.page !== title?.page) problems.push(`link on page ${link?.page}`);
+    for (const { heading } of value.sections) {
+      const line = keptLines.find(({ text }) => text.trim() === heading);
+      const mark = outline?.find(({ title: label }) => label === heading);
+      if (!line || mark?.page !== line.page)
+        problems.push(`bookmark ${heading} on page ${mark?.page}`);
+    }
+    report(
+      `${name}: straddling entries move whole`,
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // Exact fit: at the threshold where a kept entry still fits, its last line
+  // sits on the bottom of the text area; a hair more margin moves it whole.
+  {
+    const base = keepResume("en-US", {
+      counts: [5, 5],
+      keep: ["entries", "entries"],
+    });
+    const target = 2;
+    const at = async (margin) => {
+      const value = structuredClone(base);
+      value.settings.marginBottom = margin;
+      const { layout } = await render(value);
+      return entryGroups(bodyLines(layout, value), value).get(target);
+    };
+    let low = 5;
+    let high = 150;
+    for (let step = 0; step < 16; step++) {
+      const middle = (low + high) / 2;
+      if ((await at(middle))[0].page === 0) low = middle;
+      else high = middle;
+    }
+    const problems = [];
+    const fits = await at(low);
+    const moves = await at(high);
+    const tolerance = (high - low) * mm + 0.01;
+    if (split(fits) || fits[0].page !== 0) problems.push("does not fit");
+    else if (Math.abs(fits.at(-1).y - low * mm) > tolerance)
+      problems.push(
+        `last baseline ${fits.at(-1).y} is not on the bottom margin ${low * mm}`,
+      );
+    if (split(moves) || moves[0].page !== 1) problems.push("does not move");
+    results["keep exact fit"] = { low, high };
+    report(
+      `keep: an entry that fits exactly stays (within ${tolerance.toFixed(3)} pt)`,
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // A heading near the bottom moves with the first entry.
+  {
+    const base = keepResume("en-US", {
+      counts: [3, 3],
+      keep: [undefined, "entries"],
+    });
+    const headingPage = (layout, value) =>
+      bodyLines(layout, value).find(({ text }) => text.trim() === "Projects")
+        .page;
+    let low = 5;
+    let high = 150;
+    const automaticAt = async (margin) => {
+      const value = structuredClone(base);
+      value.settings.marginBottom = margin;
+      delete value.sections[1].keep;
+      return { value, ...(await render(value)) };
+    };
+    for (let step = 0; step < 16; step++) {
+      const middle = (low + high) / 2;
+      const { value, layout } = await automaticAt(middle);
+      if (headingPage(layout, value) === 0) low = middle;
+      else high = middle;
+    }
+    const value = structuredClone(base);
+    value.settings.marginBottom = low;
+    const automatic = await automaticAt(low);
+    const kept = await render(value);
+    const problems = layoutProblems(value, kept.layout);
+    const autoLines = bodyLines(automatic.layout, value);
+    const keptLines = bodyLines(kept.layout, value);
+    const autoFirst = entryGroups(autoLines, value).get(4);
+    if (headingPage(automatic.layout, value) !== 0 || !split(autoFirst))
+      problems.push("Automatic does not leave the heading at the bottom");
+    const heading = keptLines.find(({ text }) => text.trim() === "Projects");
+    if (
+      heading.page !== 1 ||
+      keptLines.find(({ page }) => page === 1) !== heading
+    )
+      problems.push("heading stays behind");
+    if (split(entryGroups(keptLines, value).get(4)))
+      problems.push("first entry splits");
+    report(
+      "keep: a heading near the bottom moves with its first entry",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // An entry taller than a page breaks as Automatic and is named.
+  {
+    const value = keepResume("en-US", {
+      counts: [3, 2],
+      long: { 2: 40 },
+      keep: ["entries", "entries"],
+    });
+    const { automatic, kept } = await both("keep-oversized-entry", value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const autoGroup = entryGroups(autoLines, value).get(2);
+    const keptGroup = entryGroups(keptLines, value).get(2);
+    if (!split(keptGroup)) problems.push("oversized entry does not break");
+    if (keptGroup.map(placement).join() !== autoGroup.map(placement).join())
+      problems.push("oversized entry breaks unlike Automatic");
+    for (const [index, group] of entryGroups(keptLines, value))
+      if (index !== 2 && split(group)) problems.push(`entry ${index} splits`);
+    const expected = [{ section: "Experience", position: 2, entry: "Role 2" }];
+    if (JSON.stringify(kept.keepOverflow) !== JSON.stringify(expected))
+      problems.push(`overflow ${JSON.stringify(kept.keepOverflow)}`);
+    report(
+      "keep: an oversized entry breaks and is named",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // Keep section together: a section moves whole, or breaks between entries
+  // when it is taller than a page.
+  {
+    const value = keepResume("en-US", {
+      counts: [4, 3],
+      keep: [undefined, "section"],
+    });
+    const { automatic, kept } = await both("keep-section", value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const section = (lines) => {
+      const start = lines.findIndex(({ text }) => text.trim() === "Projects");
+      return lines.slice(start);
+    };
+    if (!split(section(autoLines))) problems.push("section fits in Automatic");
+    if (split(section(keptLines))) problems.push("kept section splits");
+    const [heading] = section(keptLines);
+    if (
+      heading.page !== section(autoLines)[0].page + 1 ||
+      keptLines.find(({ page }) => page === heading.page) !== heading
+    )
+      problems.push("section does not start the next page");
+    report(
+      "keep: a section that fits a page moves whole",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+  {
+    const value = keepResume("en-US", {
+      counts: [1, 9],
+      keep: [undefined, "section"],
+    });
+    const { automatic, kept } = await both("keep-section-oversized", value);
+    const { problems, keptLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const groups = entryGroups(keptLines, value);
+    for (const [index, group] of groups)
+      if (split(group)) problems.push(`entry ${index} splits`);
+    const start = keptLines.findIndex(({ text }) => text.trim() === "Projects");
+    if (new Set(keptLines.slice(start).map(({ page }) => page)).size < 2)
+      problems.push("section did not need to break");
+    if (keptLines[start].page !== groups.get(2)[0].page)
+      problems.push("heading is apart from its first entry");
+    if (
+      JSON.stringify(kept.keepOverflow) !==
+      JSON.stringify([{ section: "Projects" }])
+    )
+      problems.push(`overflow ${JSON.stringify(kept.keepOverflow)}`);
+    report(
+      "keep: an oversized section breaks only between entries and is named",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
+  // Page numbers count the pages the moved blocks produce.
+  {
+    const value = keepResume("en-US", {
+      counts: [6, 6],
+      keep: ["entries", "section"],
+      settings: { pageNumbering: "shown", pageNumberFormat: "page-x-of-y" },
+    });
+    const { kept } = await both("keep-page-numbers", value);
+    const problems = layoutProblems(value, kept.layout);
+    for (const [index, page] of kept.layout.entries())
+      if (
+        !page.lines.some(
+          ({ text }) =>
+            text.trim() === `Page ${index + 1} of ${kept.layout.length}`,
+        )
+      )
+        problems.push(`page ${index + 1} footer`);
+    report(
+      "keep: Page X of Y counts the moved pages",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+}
+
+/** Check whole project links, wrapped fragments, and their clickable areas. */
+async function entryLinks() {
+  const home = "https://example.com/showcase";
+  const repository = "https://github.com/example/showcase";
+  const raw = `https://example.com/${"wide".repeat(65)}/final`;
+  const chain = ["FontAwesome5Free-Solid-900", 0xf0c1];
+  const github = ["FontAwesome6Brands-Regular-400", 0xf09b];
+  const iconColor = "#234567";
+  const longLabel = `Guide ${"and project documentation ".repeat(9)}Complete`;
+  const cases = [
+    { name: "English default", labels: ["Website", "GitHub"] },
+    { name: "English icons", labels: ["Website", "GitHub"], icons: true },
+    { name: "English side by side", labels: ["Website", "GitHub"], side: true },
+    {
+      name: "English both",
+      labels: ["Website", "GitHub"],
+      icons: true,
+      side: true,
+    },
+    {
+      name: "Portuguese custom",
+      tag: "pt-BR",
+      labels: ["Site", "GitHub"],
+      icons: true,
+      side: true,
+      custom: true,
+    },
+    {
+      name: "Portuguese narrow",
+      tag: "pt-BR",
+      labels: ["M".repeat(26), "W".repeat(26)],
+      icons: true,
+      side: true,
+      custom: true,
+      narrow: true,
+      wraps: true,
+    },
+    {
+      name: "English long label",
+      labels: [longLabel, "GitHub"],
+      icons: true,
+      side: true,
+      wraps: true,
+      oversize: true,
+    },
+    {
+      name: "English raw URL",
+      labels: ["", "GitHub"],
+      icons: true,
+      side: true,
+      custom: true,
+      wraps: true,
+      oversize: true,
+    },
+    {
+      name: "Arabic mixed label",
+      tag: "ar-SA",
+      labels: ["موقع Atlas", "GitHub"],
+      icons: true,
+      side: true,
+      custom: true,
+    },
+  ];
+  for (const [
+    index,
+    {
+      name,
+      tag = "en-US",
+      labels,
+      icons,
+      side,
+      custom,
+      narrow,
+      wraps,
+      oversize,
+    },
+  ] of cases.entries()) {
+    const value = resume(tag === "pt-BR" ? "en-US" : tag, {
+      entries: 1,
+      settings: {
+        iconColor,
+        linkColor: "#154E9C",
+        ...(narrow && { fontSize: 12, marginLeft: 35, marginRight: 35 }),
+      },
+    });
+    value.language = tag;
+    delete value.summary;
+    value.contacts = [];
+    const url = labels[0] ? home : raw;
+    const items = [
+      { label: labels[0], url, ...(icons && { glyph: chain }) },
+      { label: labels[1], url: repository, ...(icons && { glyph: github }) },
+    ];
+    const entries = [
+      custom
+        ? {
+            rows: [
+              {
+                type: "inline",
+                alignment: "start",
+                start: {
+                  separator: "space",
+                  fields: [{ text: "Atlas", style: "title" }],
+                },
+              },
+              { type: "links", items },
+              { type: "details", items: ["Following detail"] },
+            ],
+          }
+        : { title: "Atlas", links: items },
+    ];
+    value.sections = [
+      {
+        heading: tag === "ar-SA" ? "المشاريع" : "Showcase",
+        entries,
+        ...(side && { linkArrangement: "side-by-side" }),
+      },
+    ];
+    const result = await render(value);
+    const file = `${output}/links-${index}.pdf`;
+    await writeFile(file, result.bytes);
+    const independent = extract(file);
+    const [geometry] = extract(file, "--link-geometry");
+    const [read] = (await inspect("shipped", result.bytes)).pages;
+    const problems = layoutProblems(value, result.layout);
+    const [page] = result.layout;
+    const linkedLines = page.lines.filter(({ atoms }) =>
+      atoms.some(({ link }) => link !== undefined),
+    );
+    const [first, second] = items.map((_, id) =>
+      linkedLines.filter(({ atoms }) => atoms.some(({ link }) => link === id)),
+    );
+    if (
+      (oversize ? first.length < 2 : first.length !== 1) ||
+      second.length !== 1
+    )
+      problems.push(
+        `unexpected lines per link: ${first.length}, ${second.length}`,
+      );
+    if ((first.at(-1) === second[0]) !== Boolean(side && !wraps))
+      problems.push("wrong shared baseline");
+    if (
+      first.at(-1)?.y < second[0]?.y ||
+      (custom &&
+        !page.lines.some(
+          ({ text, y }) =>
+            text.trim().endsWith("Following detail") && y < second[0]?.y,
+        ))
+    )
+      problems.push("Links block order");
+    const expected = labels[0] || raw;
+    const normalize = (text) => text.replace(/\s+/gu, " ").trim();
+    const joined = (text) => normalize(text).replaceAll(" ", "");
+    for (const [kind, text] of [
+      ["reader", read.text],
+      ["selection", read.copy],
+      ["extractor", independent.pages[0]],
+    ]) {
+      if (
+        !(oversize
+          ? joined(text).includes(joined(`${expected}${labels[1]}`))
+          : normalize(text).includes(`${expected} ${labels[1]}`))
+      )
+        problems.push(`${kind} link wording or order: ${JSON.stringify(text)}`);
+    }
+    const contains = ([left, bottom, right, top], x, y) =>
+      left <= x && x <= right && bottom <= y && y <= top;
+    const destinations = (x, y) =>
+      geometry.links
+        .filter(({ rect }) => contains(rect, x, y))
+        .map(({ url }) => url);
+    for (const { atoms, y } of linkedLines)
+      for (const { left, right, link } of atoms) {
+        if (link === undefined) continue;
+        const expectedUrl = items[link].url;
+        for (const fraction of [0.05, 0.5, 0.95]) {
+          const hits = destinations(left + (right - left) * fraction, y);
+          if (hits.length !== 1 || hits[0] !== expectedUrl) {
+            problems.push("label fragment hit target");
+            break;
+          }
+        }
+      }
+    const paths = geometry.paths.filter(({ fill }) => fill === iconColor);
+    if (paths.length !== (icons ? 2 : 0))
+      problems.push("unexpected icon count or color");
+    const rtl = tag === "ar-SA";
+    for (const [
+      id,
+      {
+        rect: [left, bottom, right, top],
+      },
+    ] of paths.entries()) {
+      const hits = destinations((left + right) / 2, (bottom + top) / 2);
+      if (hits.length !== 1 || hits[0] !== items[id].url)
+        problems.push("icon hit target");
+      const line = [first, second][id][0];
+      const label = line?.atoms.filter(({ link }) => link === id) ?? [];
+      if (!(
+        bottom <= line?.y + 3 &&
+        top >= line?.y &&
+        (rtl
+          ? left >= Math.max(...label.map(({ right }) => right))
+          : right <= Math.min(...label.map(({ left }) => left)))
+      ))
+        problems.push("icon must lead its label on the first line");
+    }
+    if (side && !wraps && first[0] && second[0]) {
+      const bounds = items.map(({ url }) => {
+        const boxes = geometry.links
+          .filter((link) => link.url === url)
+          .map(({ rect }) => rect);
+        return [
+          Math.min(...boxes.map(([left]) => left)),
+          Math.max(...boxes.map(([, , right]) => right)),
+        ];
+      });
+      const [left, right] = rtl ? bounds.slice().reverse() : bounds;
+      if (
+        !(left[1] < right[0]) ||
+        destinations((left[1] + right[0]) / 2, first[0].y).length
+      )
+        problems.push("link order or clickable separator");
+    }
+    report(`entry links: ${name}`, !problems.length, problems.join("; "));
+  }
+}
+
+/** Check side-by-side link gaps: the shared minimum across fonts and sizes, exact
+ * placement, inert gaps, and one destination per icon and label fragment. */
+async function linkGaps() {
+  const home = "https://example.com/showcase";
+  const repository = "https://github.com/example/showcase";
+  const chain = ["FontAwesome5Free-Solid-900", 0xf0c1];
+  const github = ["FontAwesome6Brands-Regular-400", 0xf09b];
+  const iconColor = "#234567";
+  const shipped = Number(
+    /\bmin:\s*([\d.]+)/u.exec(
+      await readFile("types-and-constants/layout.ts", "utf8"),
+    )?.[1],
+  );
+  const fonts = ["inter", "source-sans-3", "source-serif-4"];
+  const sizes = [10, 12];
+  const matrix = fonts.flatMap((fontFamily) =>
+    sizes.map((fontSize) => ({ fontFamily, fontSize })),
+  );
+  let index = 0;
+  /** Render one Links block and return its problems and measured gap. */
+  const probe = async ({
+    gap,
+    fontFamily = "inter",
+    fontSize = 10,
+    tag = "en-US",
+    labels = ["Website", "GitHub"],
+    icons = false,
+    custom = false,
+    shape = "projects",
+    narrow = false,
+    wraps = false,
+    oversize = false,
+  }) => {
+    const value = resume(tag, {
+      entries: 1,
+      settings: {
+        fontFamily,
+        fontSize,
+        iconColor,
+        linkColor: "#154E9C",
+        ...(narrow && { marginLeft: 35, marginRight: 35 }),
+      },
+    });
+    delete value.summary;
+    value.contacts = [];
+    const glyphs = [chain, github];
+    const items = labels.map((label, at) => ({
+      label,
+      url: [home, repository][at],
+      ...(icons && { glyph: glyphs[at] }),
+    }));
+    const entry = custom
+      ? {
+          rows: [
+            {
+              type: "inline",
+              alignment: "start",
+              start: {
+                separator: "space",
+                fields: [{ text: "Atlas", style: "title" }],
+              },
+            },
+            { type: "links", items },
+            { type: "details", items: ["Following detail"] },
+          ],
+        }
+      : shape === "language"
+        ? // A spoken language: bold lead, level, an evidence note, then links.
+          {
+            lead: "Portuguese",
+            details: [{ text: "Native" }],
+            notes: [[{ text: "Language certificate" }]],
+            links: items,
+          }
+        : shape === "experience"
+          ? {
+              title: "Designer",
+              subtitle: "Northwind",
+              details: [{ text: "Recife" }],
+              achievements: ["Led research"],
+              links: items,
+            }
+          : { title: "Atlas", links: items };
+    value.sections = [
+      {
+        heading: tag === "ar-SA" ? "المشاريع" : "Showcase",
+        ...(shape === "language" && { compact: true }),
+        linkArrangement: "side-by-side",
+        ...(gap !== undefined && { linkGapPt: gap }),
+        entries: [entry],
+      },
+    ];
+    const result = await render(value);
+    const file = `${output}/link-gap-${index++}.pdf`;
+    await writeFile(file, result.bytes);
+    const independent = extract(file);
+    const [geometry] = extract(file, "--link-geometry");
+    const [read] = (await inspect("shipped", result.bytes)).pages;
+    const problems = layoutProblems(value, result.layout);
+    const [page] = result.layout;
+    const linked = page.lines.filter(({ atoms }) =>
+      atoms.some(({ link }) => link !== undefined),
+    );
+    const lines = items.map((_, id) =>
+      linked.filter(({ atoms }) => atoms.some(({ link }) => link === id)),
+    );
+    const [first, second = []] = lines;
+    if (
+      (oversize ? first.length < 2 : first.length !== 1) ||
+      (items.length > 1 && second.length !== 1)
+    )
+      problems.push(`lines per link: ${lines.map(({ length }) => length)}`);
+    if (items.length > 1 && (first.at(-1) === second[0]) === wraps)
+      problems.push(wraps ? "pair did not wrap" : "pair is not on one line");
+    const normalize = (text) => text.replace(/\s+/gu, " ").trim();
+    const joined = (text) => normalize(text).replaceAll(" ", "");
+    const expected = labels.join(" ");
+    for (const [kind, text] of [
+      ["reader", read.text],
+      ["selection", read.copy],
+      ["extractor", independent.pages[0]],
+    ])
+      if (
+        !(oversize
+          ? joined(text).includes(joined(expected)) &&
+            normalize(text).includes(` ${labels.at(-1)}`)
+          : normalize(text).includes(expected))
+      )
+        problems.push(`${kind} labels: ${JSON.stringify(normalize(text))}`);
+    const contains = ([left, bottom, right, top], x, y) =>
+      left <= x && x <= right && bottom <= y && y <= top;
+    const destinations = (x, y) =>
+      geometry.links
+        .filter(({ rect }) => contains(rect, x, y))
+        .map(({ url }) => url);
+    for (const { atoms, y } of linked)
+      for (const { left, right, link } of atoms) {
+        if (link === undefined) continue;
+        for (const fraction of [0.05, 0.5, 0.95]) {
+          const hits = destinations(left + (right - left) * fraction, y);
+          if (hits.length !== 1 || hits[0] !== items[link].url) {
+            problems.push("label hit area");
+            break;
+          }
+        }
+      }
+    const paths = geometry.paths.filter(({ fill }) => fill === iconColor);
+    if (paths.length !== (icons ? items.length : 0))
+      problems.push("icon count or color");
+    for (const [
+      id,
+      {
+        rect: [left, bottom, right, top],
+      },
+    ] of paths.entries()) {
+      const hits = destinations((left + right) / 2, (bottom + top) / 2);
+      if (hits.length !== 1 || hits[0] !== items[id].url)
+        problems.push("icon hit area");
+    }
+    const rtl = tag === "ar-SA";
+    const bounds = items.map(({ url }) => {
+      const boxes = geometry.links
+        .filter((link) => link.url === url)
+        .map(({ rect }) => rect);
+      return [
+        Math.min(...boxes.map(([left]) => left)),
+        Math.max(...boxes.map(([, , right]) => right)),
+      ];
+    });
+    let measured;
+    if (items.length > 1 && !wraps) {
+      const [left, right] = rtl ? bounds.slice().reverse() : bounds;
+      measured = right[0] - left[1];
+      if (measured < -0.01) problems.push("hit areas overlap");
+      if (
+        measured > 0.01 &&
+        destinations((left[1] + right[0]) / 2, first[0].y).length
+      )
+        problems.push("clickable gap");
+      if (gap !== undefined && Math.abs(measured - gap * pt) > 0.02)
+        problems.push(`gap ${measured.toFixed(3)} bp, expected ${gap} pt`);
+    }
+    if (wraps && second[0]) {
+      // A wrapped link starts at the printable start edge, with no gap before it.
+      const [start] = bounds[1];
+      const edge = rtl
+        ? (value.settings.pageSize === "a4" ? 210 : 215.9) * mm -
+          value.settings.marginRight * mm
+        : value.settings.marginLeft * mm;
+      const lead = rtl ? bounds[1][1] : start;
+      if (Math.abs(lead - edge) > 0.6)
+        problems.push(`wrapped link starts ${(lead - edge).toFixed(2)} bp off`);
+    }
+    return { problems, measured };
+  };
+
+  // The minimum: every font and size, both links on one line, no icons.
+  const candidates = [0, 0.5, 1, 1.5, 2];
+  const passed = new Map();
+  for (let at = 0; at < candidates.length; at++) {
+    const gap = candidates[at];
+    const failures = [];
+    for (const combination of matrix) {
+      const { problems } = await probe({ gap, ...combination });
+      if (problems.length)
+        failures.push(
+          `${combination.fontFamily} ${combination.fontSize} pt: ${problems.join("; ")}`,
+        );
+    }
+    passed.set(gap, !failures.length);
+    console.log(
+      `${failures.length ? "fails" : "passes"} · link gap ${gap} pt${failures.length ? ` · ${failures.join(" | ")}` : ""}`,
+    );
+    if (gap === candidates.at(-1) && failures.length && gap < 6)
+      candidates.push(gap + 0.5);
+  }
+  const minimum = candidates.find((gap) =>
+    candidates
+      .filter((other) => other >= gap)
+      .every((other) => passed.get(other)),
+  );
+  report(
+    "link gaps: shared minimum",
+    minimum !== undefined && minimum === shipped,
+    `lowest passing ${minimum ?? "none through 6"} pt; LINK_GAP.min is ${shipped} pt`,
+  );
+
+  // Every font and size at a typed decimal just above the minimum, 6, and 24 pt.
+  for (const gap of [Number((shipped + 0.05).toFixed(2)), 6, 24])
+    for (const combination of matrix) {
+      const { problems } = await probe({ gap, ...combination });
+      report(
+        `link gaps: ${gap} pt ${combination.fontFamily} ${combination.fontSize} pt`,
+        !problems.length,
+        problems.join("; "),
+      );
+    }
+
+  const cases = [
+    ...[undefined, 6].flatMap((gap) =>
+      [false, true].flatMap((icons) =>
+        [false, true].map((custom) => ({
+          name: `${gap === undefined ? "Auto" : `${gap} pt`}${icons ? " icons" : ""}${custom ? " custom" : ""}`,
+          gap,
+          icons,
+          custom,
+        })),
+      ),
+    ),
+    { name: "single link", gap: 6, labels: ["Website"], icons: true },
+    // Link settings apply to every section kind; the renderer sees two entry
+    // shapes besides Projects: titled entries (Experience, Education,
+    // Certifications, Custom) and compact spoken languages.
+    ...["experience", "language"].flatMap((shape) =>
+      [undefined, shipped, 6].flatMap((gap) =>
+        [false, true].map((icons) => ({
+          name: `${shape} ${gap === undefined ? "Auto" : `${gap} pt`}${icons ? " icons" : ""}`,
+          shape,
+          gap,
+          icons,
+        })),
+      ),
+    ),
+    {
+      name: "Arabic",
+      gap: 6,
+      tag: "ar-SA",
+      labels: ["موقع Atlas", "GitHub"],
+      icons: true,
+      custom: true,
+    },
+    {
+      name: "near-margin pair wraps flush",
+      gap: 6,
+      fontSize: 12,
+      labels: ["M".repeat(26), "W".repeat(26)],
+      icons: true,
+      custom: true,
+      narrow: true,
+      wraps: true,
+    },
+    {
+      name: "oversized link",
+      gap: 6,
+      labels: [
+        `Guide ${"and project documentation ".repeat(9)}Complete`,
+        "GitHub",
+      ],
+      icons: true,
+      wraps: true,
+      oversize: true,
+    },
+  ];
+  for (const { name, ...options } of cases) {
+    const { problems } = await probe(options);
+    report(`link gaps: ${name}`, !problems.length, problems.join("; "));
+  }
+}
+
+/** Verify the faces and Arabic outlines actually embedded in the PDF. */
+async function fieldWeights() {
+  const weights = {
+    "extra-light": "ExtraLight",
+    light: "Light",
+    regular: "Regular",
+    semibold: "Semibold",
+    bold: "Bold",
+    black: "Black",
+  };
+  for (const [fontFamily, family] of [
+    ["inter", "Inter"],
+    ["source-sans-3", "SourceSans3"],
+    ["source-serif-4", "SourceSerif4"],
+  ]) {
+    for (const language of ["en-US", "pt-BR"]) {
+      for (const [weight, suffix] of Object.entries(weights)) {
+        const heading =
+          language === "pt-BR" ? "Seção de atuação" : "Work history";
+        const value = resume("en-US", {
+          settings: {
+            fontFamily,
+            nameWeight: weight,
+            sectionWeight: weight,
+            entryTitleWeight: weight,
+            entrySubtitleWeight: weight,
+          },
+        });
+        value.language = language;
+        if (language === "pt-BR") {
+          value.name = "João Gonçalves";
+          value.summary = {
+            heading: "Sobre mim",
+            text: "Produção de soluções acessíveis.",
+          };
+        }
+        value.sections = [
+          {
+            heading,
+            entries: [
+              { title: "Standard title", subtitle: "Standard subtitle" },
+              { lead: "Language name", details: [{ text: "Fluent" }] },
+              {
+                rows: [
+                  {
+                    type: "inline",
+                    alignment: "paired",
+                    start: {
+                      separator: "space",
+                      fields: [{ text: "Arranged title", style: "title" }],
+                    },
+                    end: {
+                      separator: "space",
+                      fields: [
+                        { text: "Weighted field", style: "secondary", weight },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ];
+        const { bytes, layout } = await render(value);
+        const file = `${output}/${fontFamily}-${language}-${weight}.pdf`;
+        await writeFile(file, bytes);
+        const face = `${family}-${family === "Inter" && weight === "semibold" ? "SemiBold" : suffix}`;
+        const lines = flat(layout);
+        const fonts = extract(file).fonts;
+        const checks = [
+          value.name,
+          value.summary.heading,
+          heading,
+          "Standard title",
+          "Standard subtitle",
+        ].every((text) =>
+          lines.some((line) => line.text === text && line.face === face),
+        );
+        const languageBold = lines.some(
+          (line) =>
+            line.text.startsWith("Language name") &&
+            line.face === `${family}-Bold`,
+        );
+        // Both sides of the arranged pair share one line in diagnostics.
+        const arranged = lines.some(
+          (line) =>
+            line.text.includes("Arranged title") &&
+            line.text.includes("Weighted field") &&
+            line.face === face,
+        );
+        report(
+          `weights: ${fontFamily} ${language} ${weight}`,
+          checks &&
+            languageBold &&
+            arranged &&
+            fonts.some((font) => font.endsWith(`+${face}`)),
+          JSON.stringify({ face, fonts, checks, languageBold, arranged }),
+        );
+      }
+    }
+  }
+
+  const decoded = `${output}/arabic.ttf`;
+  await writeFile(
+    decoded,
+    brotliDecompressSync(await readFile(`${directory}/packs/arabic.font.br`)),
+  );
+  const outlines = {};
+  for (const [weight, expected] of [
+    ["regular", 400],
+    ["extra-light", 400],
+    ["light", 400],
+    ["semibold", 600],
+    ["bold", 700],
+    ["black", 700],
+  ]) {
+    const sample = resume("ar-SA", { settings: { nameWeight: weight } });
+    Object.assign(sample, {
+      name: "ا",
+      sections: [],
+      summary: undefined,
+      contacts: [],
+    });
+    const file = `${output}/arabic-${weight}.pdf`;
+    await writeFile(file, (await render(sample)).bytes);
+    const { outline, ink, reference } = extract(decoded, "--weight-ink", file);
+    outlines[weight] = JSON.stringify(outline);
+    report(
+      `weights: Arabic ${weight} uses ${expected} outline`,
+      ink.every(
+        (size, index) => Math.abs(size - reference[expected][index]) < 0.002,
+      ),
+      JSON.stringify({ ink, expected: reference[expected] }),
+    );
+  }
+  report(
+    "weights: Arabic fallback contours match Regular and Semibold is distinct",
+    outlines["extra-light"] === outlines.regular &&
+      outlines.light === outlines.regular &&
+      outlines.semibold !== outlines.regular &&
+      outlines.semibold !== outlines.bold &&
+      outlines.black === outlines.bold,
+  );
+  for (const [weight, latin, cjk, arabic] of [
+    ["extra-light", "ExtraLight", 200, 400],
+    ["light", "Light", 300, 400],
+    ["semibold", "SemiBold", 600, 600],
+  ]) {
+    const text = "Atlas 日本 حَقّ";
+    const mixed = resume("en-US", {
+      settings: { nameWeight: weight, sectionWeight: weight },
+    });
+    const field = { text, style: "secondary", weight };
+    Object.assign(mixed, {
+      name: text,
+      form: "jp",
+      contacts: [],
+      summary: { ...mixed.summary, heading: text },
+      sections: [
+        {
+          heading: text,
+          entries: [
+            {
+              rows: [
+                {
+                  type: "inline",
+                  alignment: "start",
+                  start: { separator: "space", fields: [field] },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const file = `${output}/mixed-${weight}.pdf`;
+    await writeFile(file, (await render(mixed)).bytes);
+    const { fonts, pages } = extract(file);
+    report(
+      `weights: mixed name, headings and field at ${weight}`,
+      [`Inter-${latin}`, `Noto-jp-${cjk}`, `Noto-arabic-${arabic}`].every(
+        (face) => fonts.some((font) => font.endsWith(`+${face}`)),
+      ) &&
+        ["Atlas", "日本", "ح"].every((snippet) =>
+          pages.join("").includes(snippet),
+        ),
+      JSON.stringify({ fonts, pages }),
+    );
+  }
+}
+
 try {
   const parts = {
     contents,
     boundaries,
     layouts,
     entryRows,
+    entryLinks,
+    linkGaps,
     fieldColors,
+    fieldWeights,
     oversized,
     numericFooters,
+    pagination,
   };
   for (const [name, run] of Object.entries(parts))
     if (part === "all" || part === name) await run();

@@ -227,6 +227,7 @@ export function LiveOutput({
                 : "verso-unsaved-draft.pdf",
           },
           targetPages: output.targetPages,
+          keepOverflow: output.keepOverflow,
           onRendered: (next: PdfViewPosition) => {
             if (coordinator.promote(output)) position.current = next;
           },

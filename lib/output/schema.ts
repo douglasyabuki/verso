@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { type HexColor, isHexColor } from "@/lib/output/colors";
-import { textColors } from "@/types-and-constants/output";
+import { fontWeights, textColors } from "@/types-and-constants/output";
 
 /**
  * Validate an explicit dimension or the original template behavior.
@@ -12,7 +12,7 @@ import { textColors } from "@/types-and-constants/output";
  */
 const templateDimension = (min: number, max: number) =>
   z.union([z.literal("template-default"), z.number().min(min).max(max)]);
-const weightSchema = z.enum(["regular", "bold", "black"]);
+export const weightSchema = z.enum(fontWeights);
 const switchSchema = z.enum(["on", "off"]);
 const colorSchema = z.union(
   [z.enum(textColors), z.custom<HexColor>(isHexColor)],

@@ -3,11 +3,16 @@ import { z } from "zod";
 import { careerDateIssue } from "@/lib/career/date";
 import {
   checkEntryLayouts,
+  entryKeepSchema,
+  entryLayoutsDraftSchema,
   entryLayoutsSchema,
   entryRuleError,
   entryRuleSchema,
   fieldColorsError,
   fieldColorsSchema,
+  fieldWeightsError,
+  fieldWeightsSchema,
+  linkAppearanceSchema,
   normalizeEntryLayouts,
   reusableEntryRulesSchema,
 } from "@/lib/career/entry-layout";
@@ -26,6 +31,7 @@ import {
   CAREER_ENTRY_LIMIT,
   CAREER_TEMPLATE,
   CREDENTIAL_CAPTIONS,
+  CURRENT_ROLE_WORDING,
   DRAFT_BYTES,
   EVIDENCE_DETAIL_KEYS,
   EVIDENCE_LIMIT,
@@ -64,11 +70,15 @@ const wordingOverrideKey = z.union([
   id,
   z.literal(SUMMARY_HEADING),
   z.enum(CREDENTIAL_CAPTIONS),
+  z.literal(CURRENT_ROLE_WORDING),
 ]);
 const starterEntryRuleSchema = z.strictObject({
   version: z.literal(1),
   rule: entryRuleSchema,
   colors: fieldColorsSchema.optional(),
+  weights: fieldWeightsSchema.optional(),
+  keep: entryKeepSchema.optional(),
+  linkAppearance: linkAppearanceSchema.optional(),
 });
 const date = z
   .string()
@@ -154,6 +164,7 @@ export const entrySchema = z.strictObject({
   id,
   name: z.string().max(500),
   archived: z.boolean(),
+  ongoing: z.literal(true).optional(),
   fields: z.array(fieldSchema).max(30),
   achievements: z.array(achievementSchema).max(100),
   links: z.array(linkSchema).max(30),
@@ -322,6 +333,16 @@ export const starterSectionSchema = sectionIdentitySchema
         path: ["entryRule", "colors"],
         message: colorError,
       });
+    const weightError = fieldWeightsError(
+      section.kind,
+      section.entryRule?.weights,
+    );
+    if (weightError)
+      ctx.addIssue({
+        code: "custom",
+        path: ["entryRule", "weights"],
+        message: weightError,
+      });
     if (
       new Set(section.visibleFields).size !== section.visibleFields.length ||
       section.visibleFields.some(
@@ -447,6 +468,11 @@ export const careerDocumentSchema = z
       count += section.entries.length;
       for (const entry of section.entries) {
         addId(entry.id);
+        if (entry.ongoing && section.kind !== "experience")
+          ctx.addIssue({
+            code: "custom",
+            message: "Only Experience entries can be marked as current.",
+          });
         allFields.push(...entry.fields);
         allLinks.push(...entry.links);
         const later = LATER_FIELDS[section.kind] ?? [];
@@ -587,9 +613,11 @@ export function checkWordingReferences(
   issue: (message: string, id: string) => void,
 ) {
   for (const [id, value] of Object.entries(overrides)) {
-    const kind = (CREDENTIAL_CAPTIONS as readonly string[]).includes(id)
-      ? "plain"
-      : target(id);
+    const kind =
+      id === CURRENT_ROLE_WORDING ||
+      (CREDENTIAL_CAPTIONS as readonly string[]).includes(id)
+        ? "plain"
+        : target(id);
     if (!kind) issue(`Dangling wording customization: ${id}`, id);
     else if (kind === "plain" && typeof value !== "string")
       issue(
@@ -1048,6 +1076,9 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
       : undefined;
   for (const value of [draft.baseline, draft.values]) {
     const item = record(value);
+    // Only the edited values may hold an unfinished link gap.
+    const layoutsSchema =
+      value === draft.values ? entryLayoutsDraftSchema : entryLayoutsSchema;
     const layout =
       scope === "defaults" || scope === "resume-layout"
         ? item
@@ -1057,7 +1088,7 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
             ? record(item?.layout)
             : undefined;
     if (layout) {
-      entryLayoutsSchema.optional().parse(layout.entryLayouts);
+      layoutsSchema.optional().parse(layout.entryLayouts);
       reusableEntryRulesSchema.optional().parse(layout.entryRules);
       reusableEntryRulesSchema
         .optional()
@@ -1070,7 +1101,9 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
           .parse(record(section)?.entryRule);
         const kind = z.enum(SECTION_KINDS).safeParse(record(section)?.kind);
         const error =
-          kind.success && fieldColorsError(kind.data, entryRule?.colors);
+          kind.success &&
+          (fieldColorsError(kind.data, entryRule?.colors) ??
+            fieldWeightsError(kind.data, entryRule?.weights));
         if (error) throw new Error(error);
       }
   }

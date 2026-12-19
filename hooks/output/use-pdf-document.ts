@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 
+import { replayScroll, type ScrollPosition } from "@/lib/scroll";
 import type { PdfOutline, PdfSource } from "@/types-and-constants/pdf-preview";
 
 export type PdfViewPosition = { page: number; scale: string; offset?: number };
@@ -64,6 +65,9 @@ export function usePdfDocument({
   const [rendered, setRendered] = useState(false);
   const [viewportPaint, setViewportPaint] = useState(0);
   const [page, setPage] = useState(1);
+  // The requested page while a smooth scroll is still passing others.
+  const [arriving, setArriving] = useState<number | null>(null);
+  const endScroll = useRef<(() => void) | null>(null);
   const [scale, setScaleState] = useState({
     value: "page-width",
     percent: 100,
@@ -88,6 +92,8 @@ export function usePdfDocument({
       ? (initialPositionRef ?? positionRef).current
       : { page: 1, scale: "page-width" };
     const record = (position: PdfViewPosition) => {
+      // Keep the requested position, not the pages passed on the way to it.
+      if (endScroll.current) return;
       positionRef.current = position;
       if (activePositionRef?.current)
         activePositionRef.current.current = position;
@@ -239,7 +245,12 @@ export function usePdfDocument({
         "updateviewarea",
         (event: { location: { pageNumber: number } }) => {
           if (viewport) {
-            if (!viewport.presentation.current.active || cancelled) return;
+            if (
+              !viewport.presentation.current.active ||
+              cancelled ||
+              endScroll.current
+            )
+              return;
             const scroller = container.current;
             const page = event.location.pageNumber;
             const rect = viewer
@@ -359,6 +370,7 @@ export function usePdfDocument({
     });
     return () => {
       cancelled = true;
+      endScroll.current?.();
       abort.abort();
       observer?.disconnect();
       cancelAnimationFrame(frame);
@@ -367,6 +379,10 @@ export function usePdfDocument({
       // the viewer, its find controller, and link service before destroying it.
       viewer?.cleanup();
       viewer?.setDocument(null!);
+      // Detaching replaces the viewer's page promise with one nothing observes, and
+      // PDF.js rejects it if the first page was still loading. No public accessor
+      // reaches it once the document is detached.
+      viewer?._pagesCapability?.promise.catch(() => {});
       releaseLinks?.();
       const releaseWorker = () => {
         if (!port) return;
@@ -416,17 +432,66 @@ export function usePdfDocument({
     )
       instance.current.viewer.currentScaleValue = value;
   }, []);
+  // PDF.js only jumps, so replay its jump smoothly and settle on arrival.
+  const animateFrom = useCallback(
+    (start: ScrollPosition, page: number, settle?: () => void) => {
+      const scroller = container.current;
+      if (!scroller) return;
+      const { scrollLeft, scrollTop } = scroller;
+      if (!replayScroll(scroller, start)) return;
+      const abort = new AbortController();
+      const end = () => {
+        abort.abort();
+        clearTimeout(timer);
+        endScroll.current = null;
+        setArriving(null);
+      };
+      const arrive = () => {
+        end();
+        settle?.();
+      };
+      // Safari releases without `scrollend` settle on the timer instead.
+      const timer = setTimeout(arrive, 1000);
+      scroller.addEventListener(
+        "scrollend",
+        () => {
+          // A previous scroll can still report its end after this one starts.
+          if (
+            Math.abs(scroller.scrollLeft - scrollLeft) < 2 &&
+            Math.abs(scroller.scrollTop - scrollTop) < 2
+          )
+            arrive();
+        },
+        { signal: abort.signal },
+      );
+      for (const type of ["wheel", "touchstart", "pointerdown", "keydown"])
+        scroller.addEventListener(type, end, {
+          passive: true,
+          signal: abort.signal,
+        });
+      endScroll.current = end;
+      setArriving(page);
+    },
+    [container],
+  );
   const go = useCallback(
     (number: number) => {
       const next = Math.max(1, Math.min(pdf?.numPages ?? 1, number));
       const viewer = instance.current?.viewer;
-      if (pdf && viewer?.getPageView(next - 1)) {
-        viewer.scrollPageIntoView({ pageNumber: next });
-        if (viewport) viewer.update();
+      const scroller = container.current;
+      if (pdf && scroller && viewer?.getPageView(next - 1)) {
+        endScroll.current?.();
+        const start = { left: scroller.scrollLeft, top: scroller.scrollTop };
+        const show = () => {
+          viewer.scrollPageIntoView({ pageNumber: next });
+          if (viewport) viewer.update();
+        };
+        show();
+        animateFrom(start, next, show);
       }
       return next;
     },
-    [pdf, viewport],
+    [animateFrom, container, pdf, viewport],
   );
   const find = useCallback(
     (query: string, again = false, previous = false) =>
@@ -446,9 +511,19 @@ export function usePdfDocument({
     instance.current?.bus.dispatch("findbarclose", {});
     setMatches("");
   }, []);
-  const goToDestination = useCallback((destination: string | unknown[]) => {
-    void instance.current?.links.goToDestination(destination);
-  }, []);
+  const goToDestination = useCallback(
+    async (destination: string | unknown[]) => {
+      const current = instance.current;
+      const scroller = container.current;
+      if (!current || !scroller) return;
+      endScroll.current?.();
+      const start = { left: scroller.scrollLeft, top: scroller.scrollTop };
+      await current.links.goToDestination(destination);
+      if (instance.current === current)
+        animateFrom(start, current.viewer.currentPageNumber);
+    },
+    [animateFrom, container],
+  );
   return useMemo(
     () => ({
       pdf,
@@ -456,7 +531,7 @@ export function usePdfDocument({
       viewportPaint,
       prepareViewport,
       updateViewport,
-      page,
+      page: arriving ?? page,
       scale,
       outline,
       outlineError,
@@ -474,6 +549,7 @@ export function usePdfDocument({
       viewportPaint,
       prepareViewport,
       updateViewport,
+      arriving,
       page,
       scale,
       outline,

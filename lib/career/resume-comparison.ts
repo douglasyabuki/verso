@@ -3,6 +3,7 @@ import { diffArrays } from "diff";
 import { resolveEvidenceDetails } from "@/lib/career/evidence-details";
 import { careerFieldLabel } from "@/lib/career/labels";
 import {
+  currentRoleLabel,
   effectiveResume,
   resolveResumeWording,
   type ResumeFieldOwner,
@@ -20,6 +21,7 @@ import type {
   CareerResume,
 } from "@/types-and-constants/career";
 import {
+  CURRENT_ROLE_LABEL,
   EVIDENCE_DETAIL_KEYS,
   EVIDENCE_DETAIL_LABELS,
 } from "@/types-and-constants/career";
@@ -332,7 +334,10 @@ export function buildResumeComparison(
       const details = [
         ...entry.fields.map((field) => ({
           id: field.id,
-          label: sectionFieldLabel(field.key, section.kind),
+          label:
+            entry.ongoing && field.key === "end"
+              ? CURRENT_ROLE_LABEL
+              : sectionFieldLabel(field.key, section.kind),
         })),
         ...entry.achievements.map((item, index) => ({
           id: item.id,
@@ -399,7 +404,31 @@ export function buildResumeComparison(
     for (const entry of section.entries) {
       const attachments = evidenceRows(document, entry);
       const { rows } = entryGroups.get(entry.id)!;
-      rows.push(...factRows(entry.fields, entry.links, selected, attachments));
+      const end =
+        entry.ongoing && entry.fields.find(({ key }) => key === "end");
+      rows.push(
+        ...factRows(
+          entry.fields.filter((field) => field !== end),
+          entry.links,
+          selected,
+          attachments,
+        ),
+      );
+      if (end) {
+        rows.push(
+          comparisonRow(end.id, CURRENT_ROLE_LABEL, {
+            kind: "wording",
+            cells: mapPair(states, ({ effective, selected }) => {
+              const value = currentRoleLabel(effective);
+              return {
+                value,
+                included: selected.has(end.id) && !!value,
+                source: "custom",
+              };
+            }),
+          }),
+        );
+      }
       for (const { id, value, record } of attachments) {
         if (!record) continue;
         const { fields, links } = resolveEvidenceDetails(record, undefined);

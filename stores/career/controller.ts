@@ -935,31 +935,43 @@ export class CareerController {
       });
       return;
     }
-    const baseline = structuredClone(readScope(head.document, scope));
-    if (baseline === undefined) {
+    const draft = this.pristineDraft(head, scope);
+    if (!draft) {
       this.publishFor(target, {
         error: "Record not found. Return to Career details.",
       });
       return;
     }
     if (current) this.pristineDraftIds.delete(current.draftId);
-    const draftId = crypto.randomUUID();
-    this.pristineDraftIds.add(draftId);
     this.publishFor(target, {
-      draft: {
-        draftId,
-        draftVersion: 1,
-        workspaceId: head.workspaceId,
-        scope,
-        baseline,
-        baselineRevision: head.revision,
-        generation: head.generation,
-        values: structuredClone(baseline),
-        wordingLanguage: recoveryWordingLanguage(head, scope),
-      },
+      draft,
       error: "",
       recoveryStatus: "No unsaved changes",
     });
+  }
+
+  /** Create an untouched draft of one scope without publishing it.
+   * @param head Committed workspace that supplies the baseline.
+   * @param scope Existing scope path.
+   * @returns A draft equal to its baseline, or null when the record is missing.
+   * @example const draft = this.pristineDraft(head, "profile")
+   */
+  private pristineDraft(head: CareerHead, scope: string): CareerDraft | null {
+    const baseline = structuredClone(readScope(head.document, scope));
+    if (baseline === undefined) return null;
+    const draftId = crypto.randomUUID();
+    this.pristineDraftIds.add(draftId);
+    return {
+      draftId,
+      draftVersion: 1,
+      workspaceId: head.workspaceId,
+      scope,
+      baseline,
+      baselineRevision: head.revision,
+      generation: head.generation,
+      values: structuredClone(baseline),
+      wordingLanguage: recoveryWordingLanguage(head, scope),
+    };
   }
 
   /** Update only form values and schedule separate recovery; never mutate committed content or history.
@@ -1087,10 +1099,14 @@ export class CareerController {
 
   /** Resolve the exact open draft, then clean up its recovery independently.
    * @param target Only this lane is discarded (default form).
+   * @param reopen Replace the discarded draft with the saved values in the same update, keeping its form open.
    * @returns Confirmation for the resolved version, or a retained/refused outcome.
    * @example const result = await controller.cancel()
    */
-  async cancel(target: CareerDraftTarget = "form"): Promise<DiscardResult> {
+  async cancel(
+    target: CareerDraftTarget = "form",
+    reopen = false,
+  ): Promise<DiscardResult> {
     const draft = this.draftFor(target);
     if (!draft || this.state.saving) return { kind: "refused" };
     const { draftId, draftVersion } = draft;
@@ -1101,8 +1117,9 @@ export class CareerController {
         return false;
       delete this.pendingRecovery[target];
       this.recoveryRead++;
+      const { head } = this.state;
       this.publishFor(target, {
-        draft: null,
+        draft: reopen && head ? this.pristineDraft(head, draft.scope) : null,
         error: "",
         recoveryStatus: "",
         recovery: this.state.recovery.filter(
@@ -1163,18 +1180,20 @@ export class CareerController {
   /** Save one scope as one atomic history step, retrying the same immutable operation after an uncertain response.
    * @param memory Explicit session-only choice when durable commit is unavailable.
    * @param target Only this lane is saved; the other draft/baseline is retained (default form).
+   * @param reopen Replace the saved draft with the committed values in the same update, keeping its form open.
    * @returns {Promise<boolean>} True only after confirmed local completion (or explicit memory-only commit).
    * @example await controller.save()
    */
   async save(
     memory = false,
     target: CareerDraftTarget = "form",
+    reopen = false,
   ): Promise<boolean> {
     const draft = this.draftFor(target);
     const head = this.state.head;
     if (!draft || !head || this.state.saving) return false;
     if (!this.isDirty(target)) {
-      return (await this.cancel(target)).kind === "discarded";
+      return (await this.cancel(target, reopen)).kind === "discarded";
     }
     this.publishFor(target, {
       saving: true,
@@ -1345,7 +1364,8 @@ export class CareerController {
       this.publishFor(target, {
         head: next,
         ...(automaticRelease ? { automaticRelease } : {}),
-        draft: rebased,
+        draft:
+          rebased ?? (reopen ? this.pristineDraft(next, draft.scope) : null),
         saveStatus: memory
           ? { kind: "session", revision: next.revision }
           : cleanupPending
@@ -1446,13 +1466,14 @@ export class CareerController {
     return this.save();
   }
 
-  /** Undo/redo only committed scopes; dirty forms must be resolved first and invoked again separately.
+  /** Undo/redo only committed scopes; edited forms must be resolved first and invoked again separately.
+   * An untouched form stays open and adopts the resulting saved values.
    * @param direction History direction.
    * @returns {Promise<boolean>} True after one confirmed history operation; false on dirty/conflicting/failed state.
    * @example await controller.history("undo")
    */
   async history(direction: "undo" | "redo"): Promise<boolean> {
-    if (this.state.draft || this.state.orderDraft) {
+    if (this.hasPreviewDraft(this.state.draft) || this.state.orderDraft) {
       this.publish({
         error:
           "Resolve pending forms with Cancel, Discard, or Save, then invoke history separately. Undo after Save undoes that Save.",
@@ -1536,8 +1557,11 @@ export class CareerController {
       this.pendingHistory = null;
       source.pop();
       (direction === "undo" ? this.redo : this.undo).push(step);
+      const open = this.state.draft;
+      const untouched = open && this.pristineDraftIds.delete(open.draftId);
       this.publish({
         head: next,
+        ...(untouched ? { draft: this.pristineDraft(next, open.scope) } : {}),
         error: "",
         saveStatus: this.session
           ? { kind: "session", revision: next.revision }

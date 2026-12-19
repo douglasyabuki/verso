@@ -3,6 +3,7 @@ import { itemize, shapeAtom } from "./shaping.mjs";
 const command = String.raw;
 const millimeters = 72 / 25.4;
 const styles = ["r", "b", "k", "ri", "bi", "ki"];
+const extraWeightStyles = { "extra-light": "el", light: "l", semibold: "sb" };
 const graphemes = new Intl.Segmenter("und", { granularity: "grapheme" });
 const paper = { a4: [210, 297], letter: [215.9, 279.4] };
 
@@ -21,6 +22,7 @@ export const preamble = command`
 \@namedef{VS@bn}{b}\@namedef{VS@bit}{bi}\@namedef{VS@bsl}{bi}
 \@namedef{VS@bxn}{b}\@namedef{VS@bxit}{bi}\@namedef{VS@bxsl}{bi}
 \@namedef{VS@kn}{k}\@namedef{VS@kit}{ki}\@namedef{VS@ksl}{ki}
+\@namedef{VS@eln}{el}\@namedef{VS@ln}{l}\@namedef{VS@sbn}{sb}
 \DeclareRobustCommand\VA[2]{\leavevmode\edef\V@face{\V@style{\f@series\f@shape}}%
   \edef\V@metric{\csname VM@#2\ifcsname VM@#2\endcsname\else @\V@face\fi\endcsname}\expandafter\V@box\V@metric{#1}}
 \def\V@box#1#2#3#4{\hbox to#1\dimexpr\f@size pt\relax{\vrule width0pt height#2\dimexpr\f@size pt\relax depth#3\dimexpr\f@size pt\relax\special{verso:#4:\V@face:\f@size}\hss}}
@@ -51,9 +53,13 @@ export class DocumentJob {
 
   face(script, style) {
     // Arabic and CJK emphasis stays upright and moves one weight up.
-    const weight = style.endsWith("i")
+    const upright = style.endsWith("i")
       ? { r: "b", b: "k", k: "k" }[style[0]]
       : style;
+    const weight =
+      script === "arabic" && (upright === "el" || upright === "l")
+        ? "r"
+        : upright;
     const face =
       script === "latin"
         ? this.faces.latin[style]
@@ -71,24 +77,24 @@ export class DocumentJob {
       };
       return atom.shaped.icon;
     }
-    atom.shaped[style] ??= {
-      face: this.face(atom.script, style),
-      ...shapeAtom(this.face(atom.script, style), atom.text, atom),
-    };
+    if (!atom.shaped[style]) {
+      const face = this.face(atom.script, style);
+      atom.shaped[style] = { face, ...shapeAtom(face, atom.text, atom) };
+    }
     return atom.shaped[style];
   }
 
   /** Register one measured atom and return its metric key. */
-  metric(atom, id) {
+  metric(atom, id, extraStyle) {
     const value = atom.text.slice(atom.start, atom.end);
     const key =
       atom.script === "arabic"
         ? `a${id}`
-        : `${atom.script}|${atom.rtl}|${value}`;
+        : `${atom.script}|${atom.rtl}|${extraStyle ?? ""}|${value}`;
     const known = this.metrics.get(key);
     if (known) return known.id;
     const entry = { id: this.metrics.size, values: {} };
-    for (const style of styles) {
+    for (const style of extraStyle ? [extraStyle] : styles) {
       const { width, top, bottom } = this.shape(atom, style);
       entry.values[style] = [width, top, -bottom].map((v) => v.toFixed(5));
     }
@@ -123,6 +129,9 @@ export class DocumentJob {
   /** Encode one literal field. Spans carry structured emphasis and links. */
   text(value, options = {}) {
     if (!value) return "";
+    // The established styles can be selected by TeX context. New upright
+    // weights are explicit and only need their own metrics.
+    const extraStyle = extraWeightStyles[options.weight];
     const paragraph = options.paragraph ?? this.direction;
     const direction = options.direction ?? "auto";
     const { text, base, parts } = itemize(value, {
@@ -195,7 +204,7 @@ export class DocumentJob {
       enter(target);
       const span = part.style >= 0 ? options.spans[part.style] : undefined;
       const url = span?.url ?? options.url;
-      let link;
+      let link = options.linkId;
       if (url) {
         const key = span?.url ? (span.linkRun ?? part.style) : "field";
         if (!linkStyles.has(key)) linkStyles.set(key, this.link(url));
@@ -228,14 +237,16 @@ export class DocumentJob {
           : undefined,
       };
       this.atoms.push(atom);
-      const box = `\\VA{${id}}{${this.metric(atom, id)}}`;
+      const box = `\\VA{${id}}{${this.metric(atom, id, extraStyle)}}`;
       const italic = span?.italic ?? options.italic;
       const style = `${span?.bold ? "\\bfseries" : ""}${italic ? "\\itshape" : ""}`;
       let body = box;
       let measure = [box];
       if (options.segments && part.end - part.start > 1) {
         const width = Math.max(
-          ...["r", "b", "k"].map((style) => this.shape(atom, style).width),
+          ...(extraStyle ? [extraStyle] : ["r", "b", "k"]).map(
+            (style) => this.shape(atom, style).width,
+          ),
         );
         // Ordinary breaks preserve the original shaped token. The alternate
         // boxes are used only when its group has an oversized unbreakable span.
@@ -253,7 +264,7 @@ export class DocumentJob {
                 part.start + index + segment.length === part.end,
             };
             const id = this.atoms.push(fragment) - 1;
-            return `\\VA{${id}}{${this.metric(fragment, id)}}`;
+            return `\\VA{${id}}{${this.metric(fragment, id, extraStyle)}}`;
           });
           body = `\\ifVersoEntryEmergency ${alternate.join("\\VersoEntryBreak{}")}\\else${box}\\fi`;
           // Measure extremely long tokens in fragments to stay inside TeX's
@@ -311,6 +322,9 @@ export class DocumentJob {
 /** Empty metric files. TeX needs only the em, ex, and space of each face. */
 export function metricFonts(family) {
   const shapes = {
+    ExtraLight: "el}{n",
+    Light: "l}{n",
+    [family === "Inter" ? "SemiBold" : "Semibold"]: "sb}{n",
     Regular: "m}{n",
     Bold: "b}{n",
     Black: "k}{n",
@@ -330,7 +344,10 @@ ${Object.entries(shapes)
 \renewcommand\sfdefault{verso}
 \renewcommand\bfdefault{b}
 \fontencoding{T1}\fontfamily{verso}\selectfont
-\newcommand{\versoblack}{\fontseries{k}\selectfont}`;
+\newcommand{\versoblack}{\fontseries{k}\selectfont}
+\newcommand{\versoextralight}{\fontseries{el}\selectfont}
+\newcommand{\versolight}{\fontseries{l}\selectfont}
+\newcommand{\versosemibold}{\fontseries{sb}\selectfont}`;
 }
 
 const weight = {

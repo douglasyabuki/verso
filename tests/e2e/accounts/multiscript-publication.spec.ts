@@ -15,6 +15,7 @@ import { createEntry, validateDocument } from "@/lib/career/model";
 import { outputFingerprint } from "@/lib/career/output";
 import { resolveResumeOutput } from "@/lib/career/render-input";
 import { accountsTestEnv } from "@/playwright.accounts.config";
+import { showcaseUrls, showcaseWorkspace } from "@/tests/fixtures/showcase";
 import {
   database,
   latestUrl,
@@ -26,7 +27,12 @@ import {
 } from "@/tests/support/e2e/accounts";
 import { alternateRenderer } from "@/tests/support/e2e/alternate-renderer";
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
-import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
+import {
+  capturePreviewPdfs,
+  chooseSavedPdfAction,
+  inspectLatestPreview,
+  pdfLinkLayout,
+} from "@/tests/support/e2e/pdf-actions";
 import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 import { hanSpecimenBlocks } from "@/tools/compiler-proof/multiscript/resumes.mjs";
 import baselineLock from "@/tools/compiler-proof/renderer/assets.lock.json";
@@ -235,7 +241,9 @@ test("publishes a saved entry arrangement and preserves the bytes of its earlier
   const first = await publish();
   const url = `${accountsTestEnv.BETTER_AUTH_URL}${await latestUrl(userId)}`;
   const original = await publicBytes(url);
-  await page.getByRole("button", { name: "Entries", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Arrangement: Company first", exact: true })
     .click();
@@ -262,6 +270,77 @@ test("publishes a saved entry arrangement and preserves the bytes of its earlier
   expect((await publicBytes(`${url}/${first.number}`)).equals(original)).toBe(
     true,
   );
+});
+
+test("publishes reviewed Showcase links and preserves the prior pinned PDF", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document, resume } = showcaseWorkspace("pt-BR");
+  const { userId } = await signIn(page.context());
+  await seedWorkspace(userId, document);
+  await capturePreviewPdfs(page);
+  await page.goto(`/app/resume-layout/${resume.id}`);
+  const publish = async (expected: Buffer) => {
+    const review = await reviewPdf(page);
+    const href = await review
+      .getByRole("link", { name: "Open the saved PDF being reviewed" })
+      .getAttribute("href");
+    const reviewedHash = await page.evaluate(async (url) => {
+      const bytes = await (await fetch(url!)).arrayBuffer();
+      return Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+        (byte) => byte.toString(16).padStart(2, "0"),
+      ).join("");
+    }, href);
+    expect(reviewedHash).toBe(sha256(expected));
+    const request = page.waitForResponse(isReleasePost);
+    await review
+      .getByRole("button", { name: "Publish PDF", exact: true })
+      .click();
+    const response = await request;
+    expect(response.ok()).toBe(true);
+    const result = (await response.json()) as CreateReleaseResponse;
+    await page
+      .getByRole("dialog", { name: "PDF published" })
+      .getByRole("button", { name: "Done" })
+      .click();
+    return result.list.links[0].releases[0].number;
+  };
+
+  const before = await downloadPdf(page);
+  const first = await publish(before);
+  const publicUrl = new URL(
+    await latestUrl(userId),
+    accountsTestEnv.BETTER_AUTH_URL,
+  ).href;
+  const pinned = `${publicUrl}/${first}`;
+  expect((await publicBytes(pinned)).equals(before)).toBe(true);
+  expect((await inspect(page, before)).pages[0].urls).toEqual(showcaseUrls);
+
+  await page
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
+  await page.getByRole("switch", { name: "Link icons" }).click();
+  await page
+    .getByRole("button", { name: "Link arrangement: Side by side" })
+    .click();
+  await output(page).getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output(page).getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  const draft = pdfLinkLayout(await inspectLatestPreview(page));
+  expect(draft[0].text).toContain("Site GitHub");
+  expect((await downloadPdf(page)).equals(before)).toBe(true);
+  await saveButton(page).click();
+  await expect(status(page, /^Saved to account · revision 2$/)).toBeVisible();
+  const after = await downloadPdf(page);
+  expect(pdfLinkLayout(await inspect(page, after))).toEqual(draft);
+  const second = await publish(after);
+  const published = await publicBytes(`${publicUrl}/${second}`);
+  expect(published.equals(after)).toBe(true);
+  expect(pdfLinkLayout(await inspect(page, published))).toEqual(draft);
+  expect((await publicBytes(pinned)).equals(before)).toBe(true);
 });
 
 // Builds a second production app, so it runs only through `npm run test:e2e:renderer`.
@@ -401,10 +480,10 @@ test(
           })
           .click();
         await other
-          .getByRole("menuitem", { name: "Edit name & color", exact: true })
+          .getByRole("menuitem", { name: "Edit properties", exact: true })
           .click();
         await expect(
-          other.getByRole("heading", { name: "Edit name & color" }),
+          other.getByRole("heading", { name: "Edit properties" }),
         ).toBeVisible();
         const renamed = "Internal Arabic application name";
         await other

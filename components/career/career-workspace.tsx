@@ -75,8 +75,8 @@ import {
 import { SettingsDialog } from "@/components/career/settings-dialog";
 import { SettingsSection } from "@/components/career/settings-section";
 import {
+  LayoutPresetsDialog,
   LibraryOverview,
-  PresetPicker,
   SetupEditor,
   SetupLibrary,
 } from "@/components/career/setup-library";
@@ -86,6 +86,7 @@ import {
 } from "@/components/career/workspace-replacement-dialog";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { CareerSectionIconPicker } from "@/components/content/career-section-icon-picker";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -181,6 +182,7 @@ import {
 } from "@/lib/career/resumes";
 import { captureStarter } from "@/lib/career/starters";
 import { CAREER_TERMS } from "@/lib/career/terminology";
+import { focusAndReveal, scrollMotion, scrollToElement } from "@/lib/scroll";
 import type {
   AccountSession,
   AccountSessionStore,
@@ -228,6 +230,40 @@ function download(value: unknown, filename: string) {
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
+}
+
+function isEntryDestination(destination: string) {
+  return /^(?:new-)?entry\//.test(destination);
+}
+
+/** Scroll the open entry form to the top of the workspace and focus its title. */
+function revealEntryForm() {
+  const scroller = document.querySelector<HTMLElement>(
+    "[data-workspace-scroll]",
+  );
+  const heading = scroller?.querySelector<HTMLElement>(
+    "[data-editing-form-heading]",
+  );
+  const form = heading?.closest("section");
+  if (!scroller || !heading || !form) return false;
+  heading.focus({ preventScroll: true });
+  scrollToElement(scroller, form);
+  return true;
+}
+
+/** Return focus to the form title after Save or Cancel disables the pressed button.
+ * Focus the reader has already moved elsewhere is kept, and the page never scrolls.
+ * @example focusFormHeading()
+ */
+function focusFormHeading() {
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(":disabled"))
+      return;
+    document
+      .querySelector<HTMLElement>("[data-editing-form-heading]")
+      ?.focus({ preventScroll: true });
+  });
 }
 
 type WorkspaceRevision = Pick<
@@ -345,7 +381,8 @@ function DraftEditor({
       <ResumeIdentityFields
         values={values as { name: string; color?: CareerResume["color"] }}
         onChange={onChange}
-        language={resume.language}
+        document={document}
+        resume={resume}
       />
     );
   if (
@@ -454,7 +491,7 @@ function DraftEditor({
               <div className="flex flex-wrap items-center gap-2" key={id}>
                 <span>{entry?.name || "Untitled entry"}</span>
                 {(entry?.archived || section?.archived) && (
-                  <Badge>Archived</Badge>
+                  <ContentStatusBadge state="archived" />
                 )}
                 <Button
                   variant="outline"
@@ -707,7 +744,7 @@ function DraftEditor({
         {entries.map((entry, index) => (
           <div className="flex flex-wrap items-center gap-2" key={entry.id}>
             <span>{entry.name || "Untitled entry"}</span>
-            {entry.archived && <Badge>Archived</Badge>}
+            {entry.archived && <ContentStatusBadge state="archived" />}
             <Button
               variant="outline"
               disabled={!index}
@@ -941,8 +978,7 @@ export function CareerWorkspace({
           row?.querySelector<HTMLElement>(
             'button[data-wording-customize], button, [role="checkbox"], [role="combobox"]',
           ));
-      control?.focus({ preventScroll: true });
-      control?.scrollIntoView({ block: "center", behavior: "instant" });
+      if (control) focusAndReveal(control);
     });
     return () => cancelAnimationFrame(frame);
   }, [issueFocus]);
@@ -1043,7 +1079,14 @@ export function CareerWorkspace({
   const [libraryEditorRequest, setLibraryEditorRequest] = useState<
     object | null
   >(null);
-  const [presetNotice, setPresetNotice] = useState<string | null>(null);
+  // Bound to one draft: Save, Cancel, or Discard resolves it, so later edits never revive it.
+  const [presetNotice, setPresetNotice] = useState<{
+    scope: string;
+    name: string;
+    draftId: string;
+  } | null>(null);
+  if (presetNotice && state.draft?.draftId !== presetNotice.draftId)
+    setPresetNotice(null);
   const [rawExport, setRawExport] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [importPending, setImportPending] = useState<DataActionSection | null>(
@@ -1075,9 +1118,14 @@ export function CareerWorkspace({
   const workspaceViews = useRef(
     new Map<number, { scroll: number; focusId: string | undefined }>(),
   );
-  const restoreWorkspace = useRef<{ index: number; history: boolean } | null>(
-    null,
-  );
+  const restoreWorkspace = useRef<{
+    index: number;
+    history: boolean;
+    /** Entry form to bring into view once it is mounted. */
+    entry?: boolean;
+    /** Entry list shown when navigation began, and where the page was scrolled. */
+    from?: { list: Element | null; scroll: number };
+  } | null>(null);
   const rememberWorkspace = useCallback(() => {
     if (settingsPanel(route.current.destination)) return;
     const node = document.querySelector<HTMLElement>("[data-workspace-scroll]");
@@ -1101,7 +1149,14 @@ export function CareerWorkspace({
       const node = document.querySelector<HTMLElement>(
         "[data-workspace-scroll]",
       );
-      if (node) node.scrollTop = remembered?.scroll ?? 0;
+      const { from } = pending;
+      // The same list is still on screen, so the page moves instead of changing.
+      const samePage = !remembered && from?.list?.isConnected === true;
+      // Closing the previous form can shorten the page and shift its position.
+      if (node)
+        node.scrollTop = samePage ? from.scroll : (remembered?.scroll ?? 0);
+      if (!remembered && pending.entry && revealEntryForm()) return;
+      if (samePage) node?.scrollTo({ top: 0, behavior: scrollMotion() });
       const target =
         (remembered?.focusId
           ? document.getElementById(remembered.focusId)
@@ -1158,6 +1213,7 @@ export function CareerWorkspace({
     const [target, ...remaining] = guard.targets;
     if (save) {
       if (!(await controller.save(false, target))) return;
+      if (target === "form") setPresetNotice(null);
     } else {
       if ((await controller.cancel(target)).kind !== "discarded") return;
     }
@@ -1226,7 +1282,11 @@ export function CareerWorkspace({
           ? "overview"
           : background;
       if (!nextPanel)
-        restoreWorkspace.current = { index: route.current.index, history };
+        restoreWorkspace.current = {
+          index: route.current.index,
+          history,
+          entry: isEntryDestination(next),
+        };
       setView({
         index: route.current.index,
         destination: next,
@@ -1366,6 +1426,11 @@ export function CareerWorkspace({
     issueNavigation = false,
   ) => {
     const next = parseDestination(incoming);
+    const entry = isEntryDestination(next);
+    const from = {
+      list: document.querySelector("[data-career-entry-list]"),
+      scroll: document.querySelector("[data-workspace-scroll]")?.scrollTop ?? 0,
+    };
     const focusIssue = () =>
       setIssueFocus(
         focusFieldId
@@ -1422,6 +1487,8 @@ export function CareerWorkspace({
           history:
             settingsPanel(view.destination) !== null &&
             background === view.background,
+          entry,
+          from,
         };
       setView({ index: current.index, destination: next, background });
       const editing = destinationScope(next);
@@ -1453,9 +1520,40 @@ export function CareerWorkspace({
       initialValues === undefined
     ) {
       focusIssue();
+      if (entry && !focusFieldId) requestAnimationFrame(revealEntryForm);
       return;
     }
     resolveTargets(routeTargets(next), perform, issueNavigation);
+  };
+  /** Reopen the current destination's form after its draft was resolved in place. */
+  const reopenForm = () => {
+    const current = route.current.destination;
+    const editing = destinationScope(current);
+    const { head } = controller.getSnapshot();
+    if (
+      editing &&
+      !editing.startsWith("entries/") &&
+      head &&
+      destinationExists(head.document, current)
+    )
+      controller.open(editing);
+  };
+  /** Undo or redo with the current form still open; edited drafts are resolved first. */
+  const workspaceHistory = (direction: "undo" | "redo") => {
+    const targets = controller.navigationTargets();
+    if (targets.some((target) => controller.isDirty(target))) {
+      resolveTargets(targets, reopenForm);
+      return;
+    }
+    void (async () => {
+      for (const target of targets)
+        if (
+          (await controller.cancel(target, target === "form")).kind !==
+          "discarded"
+        )
+          return;
+      await controller.history(direction);
+    })();
   };
   const unconfirmedAccountWork =
     state.recovery.length +
@@ -1928,7 +2026,14 @@ export function CareerWorkspace({
   const comparingResumes = isResumeComparison(destination);
   const libraryKind = libraryDestinationKind(destination);
   const libraryDestination = libraryKind !== null;
+  const careerDetailsChild =
+    /^(?:(?:profile|summary|sections)$|(?:list|entry|entries|section|new-section|new-entry|language-evidence)\/)/.test(
+      destination,
+    );
   const scopeId = comparingResumes ? "" : scope.split("/")[1];
+  // These forms are their own page, so Save and Cancel keep them open.
+  const staysOpen =
+    /^(?:(?:profile|summary)$|(?:section|resume-details)\/)/.test(scope);
   // Creating a test or certificate always returns to its language entry.
   const evidenceReturn = scope.startsWith("language-evidence/")
     ? (state.draft?.values as { languageEntryId?: unknown } | undefined)
@@ -2069,6 +2174,14 @@ export function CareerWorkspace({
       });
     });
 
+  /** Announce a preset applied to the open draft until that draft is saved or discarded. */
+  const notePreset = (scope: string, name: string) => {
+    const draft = controller.getSnapshot().draft;
+    setPresetNotice(
+      draft?.scope === scope ? { scope, name, draftId: draft.draftId } : null,
+    );
+  };
+
   const capturePreset = () =>
     resolveTargets(controller.navigationTargets(), () => {
       const current = controller
@@ -2106,12 +2219,14 @@ export function CareerWorkspace({
         resume.layout,
         head.document.sections,
       );
-      navigate(
-        next,
-        sameAppearance(appearance, head.document.defaults)
-          ? undefined
-          : appearance,
-      );
+      const matches = sameAppearance(appearance, head.document.defaults);
+      navigate(next, matches ? undefined : appearance);
+      // Settings opens without a draft; say why there is nothing to Save.
+      if (matches)
+        toast.add({
+          type: "info",
+          title: `${resume.name || "Untitled resume"}’s saved layout already matches Resume defaults`,
+        });
     });
   };
 
@@ -2145,7 +2260,7 @@ export function CareerWorkspace({
       );
       const changed = !sameLayout(layout, resume.layout);
       navigate(next, changed ? layout : undefined);
-      setPresetNotice(changed ? next : null);
+      if (changed) notePreset(next, preset.name || "Untitled preset");
       setLibraryEditorRequest({});
       complete();
     });
@@ -2187,14 +2302,18 @@ export function CareerWorkspace({
           .head?.document.sections.find((section) => section.id === sectionId);
         if (!current) return;
         // Properties-only scope: entries are not part of `section/<id>`.
-        void controller.command(`section/${current.id}`, {
-          id: current.id,
-          kind: current.kind,
-          icon: current.icon,
-          name: current.name,
-          heading: current.heading,
-          archived: !current.archived,
-        });
+        void controller
+          .command(`section/${current.id}`, {
+            id: current.id,
+            kind: current.kind,
+            icon: current.icon,
+            name: current.name,
+            heading: current.heading,
+            archived: !current.archived,
+          })
+          .then((saved) => {
+            if (saved) reopenForm();
+          });
       }),
     createLibraryItem: (kind) => {
       const document = controller.getSnapshot().head!.document;
@@ -2246,7 +2365,7 @@ export function CareerWorkspace({
       const part = (
         {
           "resume-wording": "Wording",
-          "resume-details": "Name & color",
+          "resume-details": "Properties",
           "resume-layout": "Layout",
           "resume-content": "Content & order",
           selection: "Content & order",
@@ -2844,12 +2963,12 @@ export function CareerWorkspace({
               /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
           )
             return;
-          if (state.draft || state.orderDraft) {
+          if (controller.hasUnsavedChanges()) {
             event.stopPropagation();
             return;
           }
           event.preventDefault();
-          void controller.history(
+          workspaceHistory(
             event.key.toLowerCase() === "y" || event.shiftKey ? "redo" : "undo",
           );
         }
@@ -2901,6 +3020,7 @@ export function CareerWorkspace({
       <ResumeManager
         document={documentValue}
         saving={state.saving}
+        useLayoutForBlankResumes={(resume) => reviewLayoutAsDefaults(resume.id)}
         saveStarter={(resume) =>
           resolveTargets(controller.navigationTargets(), () => {
             const current = controller
@@ -2977,14 +3097,8 @@ export function CareerWorkspace({
             history={{
               canUndo: Boolean(state.undoCount) && !state.saving,
               canRedo: Boolean(state.redoCount) && !state.saving,
-              undo: () =>
-                state.draft || state.orderDraft
-                  ? resolveTargets(controller.navigationTargets(), () => {})
-                  : void controller.history("undo"),
-              redo: () =>
-                state.draft || state.orderDraft
-                  ? resolveTargets(controller.navigationTargets(), () => {})
-                  : void controller.history("redo"),
+              undo: () => workspaceHistory("undo"),
+              redo: () => workspaceHistory("redo"),
             }}
             onMobilePreview={preview.commands.mobile}
             output={(visible) =>
@@ -3088,6 +3202,7 @@ export function CareerWorkspace({
                   document={documentValue}
                   resume={activeResume}
                   actions={resumeActions}
+                  editing={destination === `resume-details/${activeResume.id}`}
                 />
               )}
               {(destination === "presets" || destination === "starters") && (
@@ -3123,6 +3238,7 @@ export function CareerWorkspace({
                           contextSection,
                           careerActions,
                           navigate,
+                          { openLabel: "Edit entries" },
                         ).filter(
                           // Omit the action for the page already open.
                           (action) =>
@@ -3151,33 +3267,16 @@ export function CareerWorkspace({
                 />
               )}
             </div>
-            {!activeResume &&
-              !libraryDestination &&
-              (state.draft ||
-                (destination === "backups" && state.orderDraft)) && (
-                <Button
-                  variant="ghost"
-                  className="self-start"
-                  onClick={() =>
-                    navigate(
-                      destination === "backups"
-                        ? (state.draft?.scope ??
-                            state.orderDraft?.scope ??
-                            "overview")
-                        : contextSection
-                          ? `list/${contextSection.id}`
-                          : "overview",
-                    )
-                  }
-                >
-                  <ArrowLeft data-icon="inline-start" />
-                  {destination === "backups"
-                    ? "Back to editing"
-                    : contextSection
-                      ? `Back to ${contextSection.name || contextSection.kind}`
-                      : "Back to Career details"}
-                </Button>
-              )}
+            {careerDetailsChild && !missingDestination && (
+              <Button
+                variant="ghost"
+                className="self-start"
+                onClick={() => navigate("overview")}
+              >
+                <ArrowLeft data-icon="inline-start" />
+                Back to Career details
+              </Button>
+            )}
             {rawExport && canExportDrafts && (
               <Button variant="outline" onClick={() => downloadRecovery(true)}>
                 Export raw recovery chunks
@@ -3539,10 +3638,15 @@ export function CareerWorkspace({
                   .safeParse(state.draft.values).success ? (
                 <Card>
                   <CardHeader>
-                    <CardTitle size="section">Edit name &amp; color</CardTitle>
+                    <CardTitle
+                      size="section"
+                      tabIndex={-1}
+                      data-editing-form-heading
+                    >
+                      Edit properties
+                    </CardTitle>
                     <CardDescription>
-                      Identify this resume in your workspace. Its language and
-                      PDF appearance stay independent.
+                      The name and color identify this resume in your workspace.
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
@@ -3556,7 +3660,8 @@ export function CareerWorkspace({
                           }
                         }
                         onChange={(values) => controller.change(values)}
-                        language={activeResume.language}
+                        document={documentValue}
+                        resume={activeResume}
                       />
                     </fieldset>
                   </CardContent>
@@ -3565,10 +3670,12 @@ export function CareerWorkspace({
                       variant="outline"
                       disabled={!controller.isDirty() || state.saving}
                       onClick={() =>
-                        void controller.cancel().then((outcome) => {
-                          if (outcome.kind === "discarded")
-                            navigate(`resume-overview/${activeResume.id}`);
-                        })
+                        void controller
+                          .cancel("form", staysOpen)
+                          .then((outcome) => {
+                            if (outcome.kind === "discarded")
+                              focusFormHeading();
+                          })
                       }
                     >
                       Cancel
@@ -3576,10 +3683,11 @@ export function CareerWorkspace({
                     <Button
                       disabled={!controller.isDirty() || state.saving}
                       onClick={() =>
-                        void controller.save().then((saved) => {
-                          if (saved)
-                            navigate(`resume-overview/${activeResume.id}`);
-                        })
+                        void controller
+                          .save(false, "form", staysOpen)
+                          .then((saved) => {
+                            if (saved) focusFormHeading();
+                          })
                       }
                     >
                       Save
@@ -3593,40 +3701,80 @@ export function CareerWorkspace({
                   data-live-preview-editor={keepPreviewCurrent ? "" : undefined}
                   onClickCapture={(event) => {
                     if (
-                      event.target instanceof HTMLElement &&
-                      event.target.closest("button")?.textContent?.trim() ===
+                      !(event.target instanceof HTMLElement) ||
+                      event.target.closest("button")?.textContent?.trim() !==
                         "Save"
                     )
-                      event.currentTarget
-                        .querySelector<HTMLElement>('[aria-invalid="true"]')
-                        ?.focus();
+                      return;
+                    const invalid =
+                      event.currentTarget.querySelector<HTMLElement>(
+                        '[aria-invalid="true"]',
+                      );
+                    if (invalid)
+                      focusAndReveal(
+                        invalid,
+                        "nearest",
+                        invalid.closest<HTMLElement>('[data-slot="field"]') ??
+                          invalid,
+                      );
                   }}
                 >
                   <Card>
-                    <CardHeader>
-                      <CardTitle
-                        size="section"
-                        className="flex flex-wrap items-center gap-2"
-                      >
-                        {formIconKind && (
-                          <CareerSectionIcon
-                            kind={formIconKind}
-                            icon={formIcon}
-                          />
-                        )}
-                        {formTitle}
-                      </CardTitle>
-                      <CardDescription>
-                        {activeResume
-                          ? `Editing this resume only · ${activeResume.language}`
-                          : libraryDestination
-                            ? "Reusable configuration only. Existing resumes keep independent copies."
-                            : scope === "profile"
-                              ? "Shared contact details"
-                              : "Shared text and facts. Individual resumes can use customized wording."}
-                      </CardDescription>
+                    <CardHeader className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
+                        <CardTitle
+                          size="section"
+                          className="flex flex-wrap items-center gap-2"
+                          tabIndex={-1}
+                          data-editing-form-heading
+                        >
+                          {formIconKind && (
+                            <CareerSectionIcon
+                              kind={formIconKind}
+                              icon={formIcon}
+                            />
+                          )}
+                          {formTitle}
+                        </CardTitle>
+                        <CardDescription>
+                          {activeResume
+                            ? `Editing this resume only · ${activeResume.language}`
+                            : libraryDestination
+                              ? "Reusable configuration only. Existing resumes keep independent copies."
+                              : scope === "profile"
+                                ? "Shared contact details"
+                                : "Shared text and facts. Individual resumes can use customized wording."}
+                        </CardDescription>
+                      </div>
+                      {activeResume && scope.startsWith("resume-layout/") && (
+                        <LayoutPresetsDialog
+                          document={documentValue}
+                          values={state.draft.values}
+                          dirty={controller.isDirty()}
+                          disabled={state.saving || formReviewOpen}
+                          onApply={(values, name) => {
+                            controller.change(values);
+                            // A preset that restores the saved layout leaves nothing to Save.
+                            if (controller.isDirty()) notePreset(scope, name);
+                            else setPresetNotice(null);
+                          }}
+                          onCapture={capturePreset}
+                          onManage={() => navigate("presets")}
+                        />
+                      )}
                     </CardHeader>
                     <CardContent className="flex flex-col gap-5">
+                      {activeResume && scope.startsWith("resume-layout/") && (
+                        <p
+                          role="status"
+                          className="text-sm text-muted-foreground empty:sr-only"
+                        >
+                          {presetNotice?.scope === scope &&
+                          presetNotice.draftId === state.draft.draftId
+                            ? `${presetNotice.name} applied to unsaved changes. Save to keep it.`
+                            : ""}
+                        </p>
+                      )}
                       {recoveryIssue("form")}
                       <fieldset
                         disabled={state.saving || formReviewOpen}
@@ -3644,34 +3792,6 @@ export function CareerWorkspace({
                         ) : activeResume &&
                           scope.startsWith("resume-layout/") ? (
                           <>
-                            {presetNotice === scope && controller.isDirty() && (
-                              <p
-                                role="status"
-                                className="text-sm text-muted-foreground"
-                              >
-                                Preset loaded into unsaved layout. Save to keep
-                                these changes.
-                              </p>
-                            )}
-                            <PresetPicker
-                              document={documentValue}
-                              values={state.draft.values}
-                              onChange={(values) => controller.change(values)}
-                              navigate={navigate}
-                              capture={capturePreset}
-                              savedValues={activeResume.layout}
-                              onLoaded={() => setPresetNotice(scope)}
-                            />
-                            <Button
-                              id="use-layout-for-blank-resumes"
-                              variant="outline"
-                              className="h-auto min-h-8 max-w-full self-start py-1 text-start whitespace-normal"
-                              onClick={() =>
-                                reviewLayoutAsDefaults(activeResume.id)
-                              }
-                            >
-                              Use this layout for new blank resumes…
-                            </Button>
                             <LayoutFields
                               focusField={
                                 issueFocus?.scope === "resume-layout"
@@ -3762,7 +3882,13 @@ export function CareerWorkspace({
                                 state.saveStatus.reason === "offline"))) && (
                             <Button
                               variant="outline"
-                              onClick={() => void controller.save(true)}
+                              onClick={() =>
+                                void controller
+                                  .save(true, "form", staysOpen)
+                                  .then((saved) => {
+                                    if (saved) setPresetNotice(null);
+                                  })
+                              }
                             >
                               Save in this tab only
                             </Button>
@@ -3779,7 +3905,9 @@ export function CareerWorkspace({
                             conflict={formConflict}
                             disabled={state.saving}
                             onKeepDraft={() => controller.reconcile()}
-                            onUseSaved={() => void controller.cancel()}
+                            onUseSaved={() =>
+                              void controller.cancel("form", staysOpen)
+                            }
                             onExport={exportRecovery}
                           />
                         )}
@@ -3858,26 +3986,30 @@ export function CareerWorkspace({
                         }
                         variant="outline"
                         onClick={() =>
-                          void controller.cancel().then((outcome) => {
-                            if (outcome.kind === "discarded")
-                              navigate(
-                                typeof evidenceReturn === "string"
-                                  ? `entry/${evidenceReturn}`
-                                  : scope.startsWith("resume/")
-                                    ? "resumes"
-                                    : scope.startsWith("preset/")
-                                      ? "presets"
-                                      : scope.startsWith("starter/")
-                                        ? "starters"
-                                        : scope.startsWith("starter-create/")
-                                          ? `resume-content/${scopeId}`
-                                          : activeResume
-                                            ? destination
-                                            : contextSection
-                                              ? `list/${contextSection.id}`
-                                              : "overview",
-                              );
-                          })
+                          void controller
+                            .cancel("form", staysOpen)
+                            .then((outcome) => {
+                              if (outcome.kind !== "discarded") return;
+                              if (staysOpen) focusFormHeading();
+                              else
+                                navigate(
+                                  typeof evidenceReturn === "string"
+                                    ? `entry/${evidenceReturn}`
+                                    : scope.startsWith("resume/")
+                                      ? "resumes"
+                                      : scope.startsWith("preset/")
+                                        ? "presets"
+                                        : scope.startsWith("starter/")
+                                          ? "starters"
+                                          : scope.startsWith("starter-create/")
+                                            ? `resume-content/${scopeId}`
+                                            : activeResume
+                                              ? destination
+                                              : contextSection
+                                                ? `list/${contextSection.id}`
+                                                : "overview",
+                                );
+                            })
                         }
                       >
                         {state.orderDraft ? "Cancel entry" : "Cancel"}
@@ -3885,32 +4017,37 @@ export function CareerWorkspace({
                       <Button
                         disabled={!controller.isDirty() || state.saving}
                         onClick={() =>
-                          void controller.save().then((saved) => {
-                            if (saved)
-                              navigate(
-                                typeof evidenceReturn === "string"
-                                  ? `entry/${evidenceReturn}`
-                                  : scope.startsWith("resume/")
-                                    ? controller
-                                        .getSnapshot()
-                                        .head!.document.resumes.some(
-                                          (resume) => resume.id === scopeId,
-                                        )
-                                      ? `resume-content/${scopeId}`
-                                      : "resumes"
-                                    : scope.startsWith("preset/")
-                                      ? "presets"
-                                      : scope.startsWith("starter/")
-                                        ? "starters"
-                                        : scope.startsWith("starter-create/")
-                                          ? `resume-content/${scopeId}`
-                                          : activeResume
-                                            ? destination
-                                            : contextSection
-                                              ? `list/${contextSection.id}`
-                                              : "overview",
-                              );
-                          })
+                          void controller
+                            .save(false, "form", staysOpen)
+                            .then((saved) => {
+                              if (!saved) return;
+                              setPresetNotice(null);
+                              if (staysOpen) focusFormHeading();
+                              else
+                                navigate(
+                                  typeof evidenceReturn === "string"
+                                    ? `entry/${evidenceReturn}`
+                                    : scope.startsWith("resume/")
+                                      ? controller
+                                          .getSnapshot()
+                                          .head!.document.resumes.some(
+                                            (resume) => resume.id === scopeId,
+                                          )
+                                        ? `resume-content/${scopeId}`
+                                        : "resumes"
+                                      : scope.startsWith("preset/")
+                                        ? "presets"
+                                        : scope.startsWith("starter/")
+                                          ? "starters"
+                                          : scope.startsWith("starter-create/")
+                                            ? `resume-content/${scopeId}`
+                                            : activeResume
+                                              ? destination
+                                              : contextSection
+                                                ? `list/${contextSection.id}`
+                                                : "overview",
+                                );
+                            })
                         }
                       >
                         {state.draft?.operationId &&

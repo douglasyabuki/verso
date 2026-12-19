@@ -8,6 +8,16 @@ export function careerDateParts(value: string): [string, string?, string?] {
   return [year, month, day.length ? day.join("-") : undefined];
 }
 
+/** Join visible date endpoints in chronological order.
+ * @param start Formatted start date or an empty value.
+ * @param end Formatted end date, current-role label, or an empty value.
+ * @returns A range, a lone endpoint, or an empty string.
+ * @example joinDateRange("08/2025", "Present") // "08/2025 – Present"
+ */
+export function joinDateRange(start = "", end = ""): string {
+  return [start, end].filter(Boolean).join(" – ");
+}
+
 /** Find the first invalid date component, checking its dependencies first.
  * @param value Shared date fact, including incomplete values retained in drafts.
  * @returns {{ part: "year" | "month" | "day"; message: string } | undefined} The control and error to show, or undefined for blank or valid dates.

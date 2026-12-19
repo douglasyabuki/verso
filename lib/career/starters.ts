@@ -40,20 +40,28 @@ export function captureStarter(
         resume.layout.entryLayouts,
         section.id,
       );
-      const colors = resume.layout.entryLayouts?.sections.find(
-        (item) => item.sectionId === section.id,
-      )?.colors;
+      const { colors, weights, keep, linkAppearance } =
+        resume.layout.entryLayouts?.sections.find(
+          (item) => item.sectionId === section.id,
+        ) ?? {};
       return {
         id: crypto.randomUUID(),
         kind: section.kind,
         icon: section.icon,
         label: section.name || section.kind,
         hidden: selection.hidden ?? false,
-        ...((entryRule !== "standard" || colors) && {
+        ...((entryRule !== "standard" ||
+          colors ||
+          weights ||
+          keep ||
+          linkAppearance) && {
           entryRule: {
             version: 1,
             rule: structuredClone(entryRule),
             ...(colors && { colors: { ...colors } }),
+            ...(weights && { weights: { ...weights } }),
+            ...(keep && { keep }),
+            ...(linkAppearance && { linkAppearance: { ...linkAppearance } }),
           },
         }),
         visibleFields: selection.fieldDefaults
@@ -144,7 +152,12 @@ export function prepareStarterResume(
   const allSections = [...document.sections, ...sections];
   resume.layout = layoutFromPreset(starter.layout, allSections);
   const rules = starter.sections.flatMap(({ entryRule }, index) =>
-    entryRule && (entryRule.rule !== "standard" || entryRule.colors)
+    entryRule &&
+    (entryRule.rule !== "standard" ||
+      entryRule.colors ||
+      entryRule.weights ||
+      entryRule.keep ||
+      entryRule.linkAppearance)
       ? [
           {
             sectionId: resume.selection[index].sectionId,
@@ -154,12 +167,25 @@ export function prepareStarterResume(
               colors: { ...entryRule.colors },
               defaultColors: { ...entryRule.colors },
             }),
+            ...(entryRule.weights && {
+              weights: { ...entryRule.weights },
+              defaultWeights: { ...entryRule.weights },
+            }),
+            ...(entryRule.keep && {
+              keep: entryRule.keep,
+              defaultKeep: entryRule.keep,
+            }),
+            ...(entryRule.linkAppearance && {
+              linkAppearance: { ...entryRule.linkAppearance },
+              defaultLinkAppearance: { ...entryRule.linkAppearance },
+            }),
           },
         ]
       : [],
   );
   if (rules.length) {
     const entryColors = resume.layout.entryLayouts?.entryColors;
+    const entryWeights = resume.layout.entryLayouts?.entryWeights;
     resume.layout.entryLayouts = {
       version: 1,
       sections: [
@@ -171,6 +197,7 @@ export function prepareStarterResume(
       ],
       entries: [],
       ...(entryColors && { entryColors }),
+      ...(entryWeights && { entryWeights }),
     };
   }
   resume.createdSectionIds = sections.map((section) => section.id);

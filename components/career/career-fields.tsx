@@ -14,8 +14,10 @@ import { LinkIcon } from "@/components/content/link-icon";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
 import { SortableList, SortableRow } from "@/components/editor/sortable-list";
 import { TextEditorCore } from "@/components/editor/text/text-editor-core";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldError,
   FieldGroup,
@@ -69,6 +72,7 @@ import {
   type CareerField,
   type CareerLink,
   type CareerSection,
+  CURRENTLY_WORKING_LABEL,
   EVIDENCE_LIMIT,
   LATER_FIELDS,
 } from "@/types-and-constants/career";
@@ -449,13 +453,18 @@ export function CareerFieldsEditor({
   onChange,
   profile = false,
   kind,
+  ongoing = false,
+  onOngoingChange,
 }: {
   fields: CareerField[];
   language: string;
   onChange: (fields: CareerField[]) => void;
   profile?: boolean;
   kind?: CareerSection["kind"];
+  ongoing?: boolean;
+  onOngoingChange?: (checked: boolean) => void;
 }) {
+  const ongoingId = useId();
   // Entry URLs belong in the link list. A saved Website value stays editable;
   // the decision is fixed when the form opens so clearing it never hides the input.
   const [showWebsite] = useState(() =>
@@ -525,6 +534,9 @@ export function CareerFieldsEditor({
       render(field)
     );
   const dates = visible.filter((field) => field.type === "date");
+  const endDate = dates.find((field) => field.key === "end");
+  const retainedEnd = ongoing ? (endDate?.fact ?? "") : "";
+  const invalidRetainedEnd = !!careerDateIssue(retainedEnd);
   const primaryKeys =
     kind === "experience"
       ? ["organization", "title"]
@@ -562,9 +574,42 @@ export function CareerFieldsEditor({
                   ? "Credential dates"
                   : "Dates"}
           </FieldLegend>
-          <FieldGroup className="grid gap-4 @3xl/field-group:grid-cols-2">
-            {dates.map(renderAny)}
-          </FieldGroup>
+          {kind === "experience" && onOngoingChange ? (
+            <FieldGroup className="gap-4">
+              {dates.filter((field) => field !== endDate).map(renderAny)}
+              <Field orientation="horizontal" data-invalid={invalidRetainedEnd}>
+                <Checkbox
+                  id={ongoingId}
+                  checked={ongoing}
+                  aria-invalid={invalidRetainedEnd || undefined}
+                  aria-describedby={
+                    retainedEnd ? `${ongoingId}-help` : undefined
+                  }
+                  onCheckedChange={onOngoingChange}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor={ongoingId}>
+                    {CURRENTLY_WORKING_LABEL}
+                  </FieldLabel>
+                  {invalidRetainedEnd ? (
+                    <FieldError id={`${ongoingId}-help`}>
+                      Uncheck Currently working here to fix or clear the end
+                      date before saving.
+                    </FieldError>
+                  ) : retainedEnd ? (
+                    <FieldDescription id={`${ongoingId}-help`}>
+                      Uncheck to edit the retained end date.
+                    </FieldDescription>
+                  ) : null}
+                </FieldContent>
+              </Field>
+              {!ongoing && endDate && renderAny(endDate)}
+            </FieldGroup>
+          ) : (
+            <FieldGroup className="grid gap-4 @3xl/field-group:grid-cols-2">
+              {dates.map(renderAny)}
+            </FieldGroup>
+          )}
         </FieldSet>
       )}
     </FieldGroup>
@@ -760,7 +805,7 @@ export function CareerLinksEditor({
                           </span>
                         )}
                         {link.archived && (
-                          <Badge variant="secondary">Archived</Badge>
+                          <ContentStatusBadge state="archived" />
                         )}
                       </span>
                       <div className="flex items-center gap-1">
@@ -937,7 +982,7 @@ function CareerDetailsEditor({
                           </span>
                         )}
                         {item.archived && (
-                          <Badge variant="secondary">Archived</Badge>
+                          <ContentStatusBadge state="archived" />
                         )}
                       </span>
                       <div className="flex items-center gap-1">
@@ -1130,7 +1175,7 @@ function CareerEvidenceEditor({
                     <Badge variant="secondary">Detached</Badge>
                   )}
                   {certification?.archived && (
-                    <Badge variant="secondary">Archived</Badge>
+                    <ContentStatusBadge state="archived" />
                   )}
                 </span>
                 <div className="flex items-center gap-1">
@@ -1236,6 +1281,13 @@ export function CareerEntryEditor({
         fields={entry.fields}
         language={language}
         kind={kind}
+        ongoing={entry.ongoing}
+        onOngoingChange={(checked) => {
+          const next = { ...entry };
+          if (checked) next.ongoing = true;
+          else delete next.ongoing;
+          onChange(next);
+        }}
         onChange={(fields) => onChange({ ...entry, fields })}
       />
       {groups.evidence && (

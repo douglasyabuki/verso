@@ -1,9 +1,19 @@
 import type { RichText } from "@/lib/career/wording";
 import type { HexColor } from "@/lib/output/colors";
-import type { TemplateSettings } from "@/types-and-constants/output";
+import type {
+  FontWeight,
+  TemplateSettings,
+} from "@/types-and-constants/output";
 
 /** Literal text, optionally formatted, exactly as the renderer receives it. */
 export type RendererRich = RichText;
+
+export type RendererLink = {
+  url: string;
+  label: string;
+  /** Bundled icon face and code point, when the section shows link icons. */
+  glyph?: [string, number];
+};
 
 /** One detail value. Direction "auto" follows its first strong character. */
 export type RendererText = {
@@ -17,22 +27,27 @@ export type RendererText = {
   url?: string;
   /** Uppercase field color; present only when the field overrides its style color. */
   color?: HexColor;
+  /** Explicit field weight after resolving section and entry overrides. */
+  weight?: FontWeight;
 };
 
 export type RendererEntry = {
   title?: string;
   /** Uppercase field color for the title, present only when overridden. */
   titleColor?: HexColor;
+  titleWeight?: FontWeight;
   subtitle?: string;
   /** Uppercase field color for the subtitle, present only when overridden. */
   subtitleColor?: HexColor;
+  subtitleWeight?: FontWeight;
   /** A bold lead before the details, used by spoken languages. */
   lead?: string;
   /** Uppercase field color for the lead, present only when overridden. */
   leadColor?: HexColor;
+  leadWeight?: FontWeight;
   details?: RendererText[];
   achievements?: RendererRich[];
-  links?: { url: string; label: string }[];
+  links?: RendererLink[];
   /** Small indented lines beneath the entry, such as attached certificates. */
   notes?: RendererText[][];
   /** Present for custom arrangements, in logical row and group order. */
@@ -53,7 +68,7 @@ export type RendererEntryRow =
     }
   | { type: "details"; items: RendererRich[] }
   | { type: "evidence"; items: RendererText[][] }
-  | { type: "links"; items: NonNullable<RendererEntry["links"]> };
+  | { type: "links"; items: RendererLink[] };
 
 export type RendererContact = {
   kind: "email" | "phone" | "place" | "link";
@@ -87,6 +102,14 @@ export type RendererResume = {
     heading: string;
     /** Spoken languages use the compact entry gap. */
     compact?: boolean;
+    /** Keep each entry, or the whole section, on one page when it fits; omitted
+     * for Automatic, where pages break wherever the text reaches the margin. */
+    keep?: "entries" | "section";
+    /** Pack visible Links blocks in order. Omitted stacks each link. */
+    linkArrangement?: "side-by-side";
+    /** Points between side-by-side links on one line. Omitted for Auto, one
+     * space, and whenever no Links block has two visible links. */
+    linkGapPt?: number;
     entries: RendererEntry[];
   }[];
   contacts: RendererContact[];
@@ -94,4 +117,13 @@ export type RendererResume = {
   headingsCased: true;
   /** Page labels are numeric; `of` separates the page from the total. */
   labels: { page: string; of: string };
+};
+
+/** A kept block taller than one page, which the renderer let break. Names the
+ * printed section heading and, for an entry, its 1-based position and printed
+ * label (title, lead, or first row field) when it has one. */
+export type KeepOverflow = {
+  section: string;
+  position?: number;
+  entry?: string;
 };

@@ -7,6 +7,9 @@ import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import { richTextSchema, wordingSpans } from "@/lib/career/wording";
 import type { CareerDraft, CareerSection } from "@/types-and-constants/career";
 import {
+  CURRENT_ROLE_LABEL,
+  CURRENT_ROLE_WORDING,
+  CURRENTLY_WORKING_LABEL,
   EVIDENCE_DETAIL_KEYS,
   EVIDENCE_DETAIL_LABELS,
 } from "@/types-and-constants/career";
@@ -15,7 +18,10 @@ import {
   CONTACT_ITEM_GAP_LABEL,
   CREDENTIAL_CAPTIONS_LABEL,
   DATE_FORMAT_LABEL,
+  LINK_GAP_LABEL,
   NAME_ALIGNMENT_LABEL,
+  PAGE_BREAK_LABELS,
+  PAGE_BREAKS_LABEL,
   PHONE_WHATSAPP_LABEL,
   SHOW_DATE_DAY_LABEL,
 } from "@/types-and-constants/layout";
@@ -48,7 +54,10 @@ const fieldNames: Record<string, string> = {
   contactRows: "Contacts per row",
   colors: "Field colors",
   defaultColors: "Default field colors",
+  defaultWeights: "Default field weights",
+  defaultKeep: `Default ${PAGE_BREAKS_LABEL.toLowerCase()}`,
   entryColors: "Entry field colors",
+  entryWeights: "Entry field weights",
   entryIds: "Entries",
   entryLayouts: "Entry arrangements",
   entryRule: "Entry arrangement",
@@ -62,9 +71,11 @@ const fieldNames: Record<string, string> = {
   headerAlignment: NAME_ALIGNMENT_LABEL,
   hiddenEntryIds: "Hidden entries",
   icon: "Icon",
+  keep: PAGE_BREAKS_LABEL,
   label: "Link label",
   languageItemsExplicit: "Explicit language details and links",
   linkIds: "Links",
+  ongoing: CURRENTLY_WORKING_LABEL,
   phoneWhatsApp: PHONE_WHATSAPP_LABEL,
   credentialDateCaptions: CREDENTIAL_CAPTIONS_LABEL,
   dateFormat: DATE_FORMAT_LABEL,
@@ -77,6 +88,7 @@ const fieldNames: Record<string, string> = {
   selection: "Sections",
   summaryIncluded: "Include summary",
   visibleFields: "Visible fields",
+  weights: "Field weights",
 };
 
 const metadata = new Set([
@@ -185,7 +197,7 @@ function itemsById(
     const record = asRecord(item);
     const id = byReference
       ? item
-      : (record?.id ?? record?.sectionId ?? record?.tag);
+      : (record?.id ?? record?.entryId ?? record?.sectionId ?? record?.tag);
     if (typeof id !== "string" || result.has(id)) return null;
     result.set(id, item);
   }
@@ -260,6 +272,34 @@ export function draftChanges(
     if (sameScope(before, after)) return;
     const a = asRecord(before);
     const b = asRecord(after);
+    if (key === "linkAppearance" || key === "defaultLinkAppearance") {
+      const prefix = key === "defaultLinkAppearance" ? "Default " : "";
+      if (a?.icons !== b?.icons)
+        add(
+          append(label, `${prefix}Link icons`),
+          "Changed",
+          a?.icons ? "On" : "Off",
+          b?.icons ? "On" : "Off",
+        );
+      if (a?.arrangement !== b?.arrangement)
+        add(
+          append(label, `${prefix}Link arrangement`),
+          "Changed",
+          a?.arrangement ? "Side by side" : "Stacked",
+          b?.arrangement ? "Side by side" : "Stacked",
+        );
+      // Unfinished text is shown as typed so the review matches the field.
+      const gap = (value: unknown) =>
+        value === undefined ? "Auto" : String(value);
+      if (a?.gapPt !== b?.gapPt)
+        add(
+          append(label, `${prefix}${LINK_GAP_LABEL}`),
+          "Changed",
+          gap(a?.gapPt),
+          gap(b?.gapPt),
+        );
+      return;
+    }
     if ((a || b) && (before == null || a) && (after == null || b)) {
       const localized = ["wording", "heading", "label"].includes(key);
       const overrides = key === "overrides";
@@ -272,7 +312,9 @@ export function draftChanges(
         // An unarchived new record has no archive edit to review.
         if (!a && property === "archived" && b?.[property] === false) continue;
         const name = overrides
-          ? (labels.reference?.(property) ?? "Unavailable wording")
+          ? property === CURRENT_ROLE_WORDING
+            ? CURRENT_ROLE_LABEL
+            : (labels.reference?.(property) ?? "Unavailable wording")
           : localized
             ? property === labels.language
               ? ""
@@ -294,7 +336,11 @@ export function draftChanges(
           a?.[property],
           b?.[property],
           property,
-          name ? append(label, name) : label,
+          name &&
+            property !== "linkAppearance" &&
+            property !== "defaultLinkAppearance"
+            ? append(label, name)
+            : label,
         );
       }
       return;
@@ -325,7 +371,9 @@ export function draftChanges(
                 valueText(asRecord(field.wording)?.[labels.language]) ||
                 valueText(field.fact);
               add(name, "Removed", text, "Removed");
-            } else add(label, "Removed", name, "Removed");
+            } else if (key === "entryWeights")
+              walk(field?.weights, undefined, "weights", append(label, name));
+            else add(label, "Removed", name, "Removed");
           } else if (!byReference) {
             walk(
               item,
@@ -339,7 +387,14 @@ export function draftChanges(
           if (from.has(id)) continue;
           const item = to.get(id);
           const name = itemLabel(key, id, item, index);
-          if (typeof asRecord(item)?.key === "string")
+          if (key === "entryWeights")
+            walk(
+              undefined,
+              asRecord(item)?.weights,
+              "weights",
+              append(label, name),
+            );
+          else if (typeof asRecord(item)?.key === "string")
             walk(undefined, item, key, name);
           else add(label, "Added", "Not present", name);
         }
@@ -374,6 +429,27 @@ export function draftChanges(
         }
         return;
       }
+    }
+    if (key === "ongoing") {
+      add(
+        label,
+        "Changed",
+        before === true ? "Yes" : "No",
+        after === true ? "Yes" : "No",
+      );
+      return;
+    }
+    if (key === "keep" || key === "defaultKeep") {
+      // Absence is Automatic, so clearing the choice reads as a change.
+      const choice = (value: unknown) =>
+        value === "entries" || value === "section"
+          ? PAGE_BREAK_LABELS[value]
+          : value == null
+            ? PAGE_BREAK_LABELS.automatic
+            : valueText(value);
+      if (choice(before) !== choice(after))
+        add(label, "Changed", choice(before), choice(after));
+      return;
     }
     const oldText = valueText(before);
     const newText = valueText(after);

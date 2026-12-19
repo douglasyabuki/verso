@@ -2,16 +2,16 @@
   "version": "verso-dvi-proof@2",
   "core": {
     "engine.mjs": {
-      "sha256": "42e44ca7efff31232ab55e780314dc0f43964fddaa6489943bf1722bebf94a7f",
-      "bytes": 109457
+      "sha256": "8f651e8a219e66353d47e2b88c872c836ff6ae1dcec57713a9baef25d6aa23ff",
+      "bytes": 115134
     },
     "harfbuzz.wasm": {
       "sha256": "6eeed8e1bc9ad7773038e48ff8f9e07e0ad228572c594b45e5357e9c2f7a0b2e",
       "bytes": 444394
     },
     "core.bundle": {
-      "sha256": "e1c44b6011121b709ffd408789f4712f0480a0721c663c916d9669dcde26a8a5",
-      "bytes": 5100257
+      "sha256": "6b41a7db90574285582da39e4e6457c8f4feb865f16a0aae2a3567a7b3bd79b8",
+      "bytes": 7543309
     },
     "layout.js": {
       "sha256": "deb2d363cb26678a33da6e34bbfe5fa4834f6514a89635c04335f6394572ff7d",
@@ -22,8 +22,8 @@
       "bytes": 1782913
     },
     "client.mjs": {
-      "sha256": "d3334762c934c0a3b4c8837017a4eb1272c1efc41edd8f465d20a7aa101cc438",
-      "bytes": 13348
+      "sha256": "55fa68013765ad4db8f814c45843072d03203fc8709dd0c368571ed1bc4d44c8",
+      "bytes": 14282
     },
     "repertoire.mjs": {
       "sha256": "91905e4ff1f2472c26c8607a49e338116847c4e0d3f106849e1fa194a10980d0",

@@ -345,7 +345,8 @@ Field colors share the extension's version. A section item may hold `colors`
 and frozen `defaultColors`, maps from a field key to a dark preset token
 (`black`, `dark-gray`, `dark-navy`, `dark-teal`, `dark-burgundy`) or six-digit
 hex; an absent key inherits, so `template-default` is not stored. A section item
-whose rule and defaults are both `standard` exists only while it holds colors.
+whose rule and defaults are both `standard` is retained while it holds current
+or frozen colors, page breaks, or link settings.
 Optional top-level `entryColors` stores per-entry maps by owning section and
 entry ID, independently of separately arranged `entries`. A map holds at most
 30 keys. Validation rejects `url` (links use Link color), keys the section kind
@@ -353,14 +354,39 @@ cannot show, malformed values, foreign owners, and a second map for one entry;
 it applies to resume layouts, reusable rules, starter rows, and recovery drafts
 alike. Comparisons treat hex case-insensitively without rewriting draft bytes.
 
+Page breaks also share the extension's version. A section item may hold `keep`
+and frozen `defaultKeep`, each `entries` or `section`; absence is Automatic, so
+older files load unchanged without a write. Unknown values are rejected on
+preview, Save, and import, as other entry-layout values are.
+
+Section items of any kind can carry `linkAppearance` and frozen
+`defaultLinkAppearance`. Both contain at least one setting: `icons: "on"`,
+`arrangement: "side-by-side"`, or `gapPt`, a number from 1.5 to 24 points. Omitted
+values mean Off, Stacked, and Auto, so files without a gap load unchanged under
+the same workspace, recovery, entry recipe, and template versions. A gap-only
+record keeps the gap while Stacked. Layout recovery drafts may hold unfinished
+current gap text, such as `"1."`, so it can be corrected after recovery; the
+baseline, frozen values, Save, preview, and workspace import require a number in
+range. **Show changes** lists current and frozen gap changes. Any section kind
+may own the values; files written when only Projects could own them load
+unchanged. Backups and recovery round-trip
+current and frozen values. Recovery checks structured values at import and checks
+resume section ownership against the workspace when the draft is applied.
+A Standard section keeps its frozen values even when both current choices are
+cleared, so the group can restore them after Save and reload. Backups containing
+opt-ins require a build that understands these values.
+
 Version-1 reusable `entryRules` in presets and workspace defaults carry kind,
-source label, rule, and optional section field `colors`; a `standard` rule is
-captured when the section has colors. Loading binds each rule to the active section with the
+source label, rule, and optional section `colors`, `keep`, and `linkAppearance`.
+Capture includes Standard sections with any of those saved values. Loading binds each rule to the active section with the
 same kind and name, or else to the only active section of its kind (custom
 sections bind by name only). Rules without a unique destination are skipped and
-named before loading. Loading freezes the bound rules and colors as `defaults`
-and `defaultColors` and keeps separately arranged entries and entry colors. A
-captured starter stores its versioned rule and section colors on its own
+named before loading. Loading freezes the bound rules, colors, page breaks, and
+link settings as `defaults`, `defaultColors`, `defaultKeep`, and
+`defaultLinkAppearance`. Uncovered sections use Automatic page breaks and Off / Stacked
+links. Older rules without link settings also apply Off / Stacked. Separately
+arranged entries and entry colors stay intact. A captured starter stores its
+versioned rule and section settings on its own
 structural section row, so the reviewed starter mapping applies the rule even
 when creation allocates a new career section. Duplication independently copies
 both bound defaults and overrides.
@@ -426,6 +452,8 @@ version change:
 - layout `credentialDateCaptions` and the plain-text Wording override identities
   `@credential-issued` and `@credential-expires`;
 - layout `dateFormat` and `showDateDay`;
+- Experience entry `ongoing` and the plain-text Wording override
+  `@current-role-label`;
 - optional localized field identifiers for field of study and technologies;
 - the `languages` section kind;
 - a certification `score` field. Older certifications without it remain valid.
@@ -448,6 +476,12 @@ components in their original positions, such as `-04-09`, `20-04-09`, and
 checking Year before Month and Day. Save requires a blank or valid Gregorian date
 in `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` form and preserves the committed date
 when validation fails.
+
+An Experience draft keeps its `ongoing` choice and the existing End date in the
+same entry scope. The editor hides End date while the role is current and points
+to it from the checkbox if validation needs attention. Reopening the draft or
+the saved entry restores that choice. Toggling it off reveals the retained date.
+The resume label is saved and recovered independently in its Wording scope.
 
 `starter-create/<resumeId>` holds one prepared composite request: the new resume,
 missing empty sections with preallocated IDs, and reviewed metadata for reused

@@ -56,7 +56,9 @@ it("arranges entries with suggestions, chip moves, the tray, a separately arrang
   }
   const screen = await render(<Harness />);
   const rule = () => edited.at(-1)?.entryLayouts?.sections[0]?.rule;
-  await screen.getByRole("button", { name: "Entries" }).click();
+  await screen
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
   const company = screen.getByRole("button", {
     name: "Arrangement: Company first",
   });
@@ -134,7 +136,9 @@ it("arranges entries with suggestions, chip moves, the tray, a separately arrang
   expect(edited.at(-1)?.entryLayouts?.entries).toEqual([]);
 
   await screen
-    .getByRole("button", { name: "Reset Entries to layout defaults" })
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
     .click();
   expect(edited.at(-1)?.entryLayouts).toBeUndefined();
   await expect
@@ -188,7 +192,10 @@ async function mountColors(
     );
   }
   const screen = await render(<Harness />);
-  await screen.getByRole("button", { name: "Entries" }).click();
+  await screen
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
+  await screen.getByRole("button", { name: "Entries", exact: true }).click();
   return { screen, section, entry, resume, edited };
 }
 
@@ -205,7 +212,7 @@ it("uses the draft date settings in the entry sample and restores frozen Entries
   });
   const format = (name: string) =>
     screen.getByRole("button", { name: `Date format: ${name}`, exact: true });
-  const day = screen.getByRole("checkbox", { name: "Show day when available" });
+  const day = screen.getByRole("switch", { name: "Show day when available" });
   const reset = screen.getByRole("button", {
     name: "Reset Entries to layout defaults",
   });
@@ -326,6 +333,81 @@ it("colors a field for its section or one entry, reflecting the scope being edit
   expect(edited.at(-1)?.entryLayouts).toBeUndefined();
 });
 
+it("shows the inherited weight at each scope and resets to the frozen section weight", async () => {
+  const { screen, section, edited } = await mountColors((resume, sectionId) => {
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [
+        {
+          sectionId,
+          rule: "standard",
+          defaults: "standard",
+          weights: { organization: "light" },
+          defaultWeights: { organization: "light" },
+        },
+      ],
+      entries: [],
+    };
+  });
+  await page.viewport(320, 800);
+  const subtitle = screen.getByRole("combobox", {
+    name: "Subtitle weight",
+    exact: true,
+  });
+  const control = subtitle.element() as HTMLSelectElement;
+  expect([...control.options].map(({ text }) => text)).toEqual([
+    "ExtraLight (200)",
+    "Light (300)",
+    "Regular (400)",
+    "Semibold (600)",
+    "Bold (700)",
+    "Black (900)",
+  ]);
+  control.focus();
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(subtitle).toHaveValue("semibold");
+
+  const chip = screen.getByRole("button", { name: /^Company:/ });
+  await chip.click();
+  const weight = page.getByRole("combobox", {
+    name: "Company weight",
+    exact: true,
+  });
+  await expect.element(weight).toHaveValue("light");
+  await weight.selectOptions("extra-light");
+  await page.getByRole("button", { name: "Weight for Designer" }).click();
+  const inherited = () =>
+    (weight.element() as HTMLSelectElement).selectedOptions[0].text;
+  expect(inherited()).toBe("Inherit · ExtraLight from section");
+  await weight.selectOptions("black");
+  expect(edited.at(-1)?.entryLayouts?.entryWeights?.[0].weights).toEqual({
+    organization: "black",
+  });
+  await weight.selectOptions("");
+  expect(inherited()).toBe("Inherit · ExtraLight from section");
+  expect(edited.at(-1)?.entryLayouts?.entryWeights).toBeUndefined();
+  await weight.selectOptions("semibold");
+  await userEvent.keyboard("{Escape}");
+  await screen
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
+    .click();
+  expect(edited.at(-1)?.entryLayouts).toEqual({
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        rule: "standard",
+        defaults: "standard",
+        weights: { organization: "light" },
+        defaultWeights: { organization: "light" },
+      },
+    ],
+    entries: [],
+  });
+});
+
 it("keeps a colored, deselected field reachable and resets colors with the group", async () => {
   const { screen, entry, edited } = await mountColors((resume, sectionId) => {
     // Dates are deselected and off every line, but keep a section color.
@@ -361,7 +443,7 @@ it("keeps a colored, deselected field reachable and resets colors with the group
   await screen.getByRole("button", { name: /^Dates:/ }).click();
   await expect
     .element(
-      page.getByText("Its color is kept and applies when you select it.", {
+      page.getByText("Its field settings apply when you select it.", {
         exact: false,
       }),
     )
@@ -377,7 +459,9 @@ it("keeps a colored, deselected field reachable and resets colors with the group
     title: "dark-teal",
   });
   await screen
-    .getByRole("button", { name: "Reset Entries to layout defaults" })
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
     .click();
   expect(edited.at(-1)?.entryLayouts?.sections).toEqual([
     {
@@ -389,3 +473,341 @@ it("keeps a colored, deselected field reachable and resets colors with the group
     },
   ]);
 });
+
+it("sets section page breaks apart from separate entry arrangement and restores them with the group", async () => {
+  const { screen, section, edited } = await mountColors((resume, sectionId) => {
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [
+        {
+          sectionId,
+          rule: "standard",
+          defaults: "standard",
+          keep: "section",
+          defaultKeep: "section",
+        },
+      ],
+      entries: [],
+    };
+  });
+  const option = (name: string) =>
+    screen.getByRole("button", { name: `Page breaks: ${name}`, exact: true });
+  const description = screen.getByText(/^If this section would be split/);
+  const reset = screen.getByRole("button", {
+    name: "Reset Arrangement & page breaks to layout defaults",
+  });
+  await expect
+    .element(option("Keep section together"))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(description).toHaveTextContent(/still breaks/);
+  await expect
+    .element(description)
+    .toHaveTextContent(/Default: Keep section together\.$/);
+  await expect.element(reset).toBeDisabled();
+
+  await option("Keep each entry together").click();
+  expect(edited.at(-1)?.entryLayouts?.sections).toEqual([
+    {
+      sectionId: section.id,
+      rule: "standard",
+      defaults: "standard",
+      keep: "entries",
+      defaultKeep: "section",
+    },
+  ]);
+  await expect.element(reset).toBeEnabled();
+
+  // Page breaks stay section-wide while an entry is arranged separately.
+  const separate = screen.getByRole("checkbox", {
+    name: "Arrange this entry separately",
+  });
+  await separate.click();
+  await expect
+    .element(
+      screen.getByText("Only Designer uses this arrangement.", {
+        exact: false,
+      }),
+    )
+    .toBeVisible();
+  await option("Automatic").click();
+  const last = edited.at(-1)!.entryLayouts!;
+  expect(last.sections[0]).not.toHaveProperty("keep");
+  expect(last.sections[0].defaultKeep).toBe("section");
+  expect(last.entries).toHaveLength(1);
+  await expect
+    .element(screen.getByText(/^Pages break wherever the text reaches/))
+    .not.toHaveTextContent(/still breaks/);
+  await separate.click();
+
+  await reset.click();
+  expect(edited.at(-1)?.entryLayouts?.sections[0]).toMatchObject({
+    keep: "section",
+    defaultKeep: "section",
+  });
+  await expect
+    .element(option("Keep section together"))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(reset).toBeDisabled();
+});
+
+it("prunes the section item when Automatic is chosen without frozen defaults", async () => {
+  const { screen, edited } = await mountColors();
+  const option = (name: string) =>
+    screen.getByRole("button", { name: `Page breaks: ${name}`, exact: true });
+  await expect
+    .element(option("Automatic"))
+    .toHaveAttribute("aria-pressed", "true");
+  await option("Keep each entry together").click();
+  expect(edited.at(-1)?.entryLayouts?.sections[0]?.keep).toBe("entries");
+  await option("Automatic").click();
+  expect(edited.at(-1)?.entryLayouts).toBeUndefined();
+});
+
+async function mountLinkGap(frozenGap?: number) {
+  await page.viewport(520, 1000);
+  const document = createCareerDocument();
+  const projects = document.sections.find(({ kind }) => kind === "projects")!;
+  const archive = {
+    ...structuredClone(projects),
+    id: "archive",
+    name: "Archive",
+    entries: [],
+  };
+  document.sections.push(archive);
+  const entry = createEntry("projects");
+  entry.name = "Atlas";
+  const title = entry.fields.find(({ key }) => key === "title")!;
+  if (title.type === "text") title.wording["en-US"] = "Atlas";
+  projects.entries.push(entry);
+  const resume = createResume(document, "en-US");
+  resume.selection = [
+    {
+      sectionId: projects.id,
+      entryIds: [entry.id],
+      fieldIds: entry.fields.map(({ id }) => id),
+      achievementIds: [],
+      linkIds: [],
+    },
+  ];
+  const frozen = {
+    arrangement: "side-by-side" as const,
+    ...(frozenGap !== undefined && { gapPt: frozenGap }),
+  };
+  const other = {
+    sectionId: archive.id,
+    rule: "standard" as const,
+    defaults: "standard" as const,
+    keep: "section" as const,
+    linkAppearance: { icons: "on" as const, gapPt: 12 },
+  };
+  const separate = {
+    sectionId: projects.id,
+    entryId: entry.id,
+    rule: "standard" as const,
+  };
+  resume.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: projects.id,
+        rule: "standard",
+        defaults: "standard",
+        linkAppearance: { ...frozen },
+        defaultLinkAppearance: frozen,
+      },
+      other,
+    ],
+    entries: [separate],
+  };
+  const edited: unknown[] = [];
+  function Harness() {
+    const [values, setValues] = useState<unknown>(resume.layout);
+    return (
+      <LayoutFields
+        resumeLayout
+        values={values}
+        onChange={(value: unknown) => {
+          edited.push(structuredClone(value));
+          setValues(value);
+        }}
+        entries={{ document, resume }}
+      />
+    );
+  }
+  const screen = await render(<Harness />);
+  await screen
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
+  const layouts = () => (edited.at(-1) as CareerResume["layout"]).entryLayouts!;
+  const current = () => layouts().sections[0].linkAppearance;
+  /** The other section and the separately arranged entry survive every edit. */
+  const expectOthersKept = () => {
+    expect(layouts().sections[1]).toEqual(other);
+    expect(layouts().entries).toEqual([separate]);
+  };
+  const gap = screen.getByRole("textbox", { name: "Between links (pt)" });
+  const option = (name: string) =>
+    screen.getByRole("button", { name: `Link arrangement: ${name}` });
+  return { screen, gap, option, current, expectOthersKept, edited };
+}
+
+it("keeps an unfinished gap while Stacked, resets it in place, and restores it when side by side again", async () => {
+  const { screen, gap, option, current, expectOthersKept, edited } =
+    await mountLinkGap(6);
+  // The other section's settings and the separate entry already count.
+  await expect
+    .element(screen.getByText("4 changed", { exact: true }))
+    .toBeVisible();
+  await expect.element(gap).toHaveValue("6");
+  await expect.element(gap).toBeEnabled();
+
+  await gap.fill("1.");
+  expect(current()).toEqual({ arrangement: "side-by-side", gapPt: "1." });
+  expect(resumeLayoutSchema.safeParse(edited.at(-1)).success).toBe(false);
+  expectOthersKept();
+  const error = screen.getByText("Enter a number from 1.5 to 24.");
+  await expect.element(error).toBeVisible();
+  // Group counts and resets keep working while the gap is unfinished.
+  await expect
+    .element(screen.getByText("5 changed", { exact: true }))
+    .toBeVisible();
+
+  await option("Stacked").click();
+  expect(current()).toEqual({ gapPt: "1." });
+  expectOthersKept();
+  await expect.element(gap).toBeDisabled();
+  await expect.element(error).toBeVisible();
+  await expect
+    .element(
+      screen.getByRole("button", { name: "Use automatic Between links" }),
+    )
+    .toBeDisabled();
+
+  const reset = screen.getByRole("button", {
+    name: "Reset Between links to 6 pt",
+  });
+  await expect.element(reset).toBeEnabled();
+  await reset.click();
+  expect(current()).toEqual({ gapPt: 6 });
+  expect(resumeLayoutSchema.safeParse(edited.at(-1)).success).toBe(true);
+  expectOthersKept();
+  await expect.element(error).not.toBeInTheDocument();
+  await expect.element(gap).toBeDisabled();
+  await expect
+    .element(option("Stacked"))
+    .toHaveAttribute("aria-pressed", "true");
+
+  await option("Side by side").click();
+  await expect.element(gap).toBeEnabled();
+  await gap.fill("8.5");
+  await option("Stacked").click();
+  expect(current()).toEqual({ gapPt: 8.5 });
+  await option("Side by side").click();
+  expect(current()).toEqual({ arrangement: "side-by-side", gapPt: 8.5 });
+  await expect.element(gap).toHaveValue("8.5");
+  await userEvent.click(gap);
+  await userEvent.keyboard("{ArrowUp}");
+  expect(current()?.gapPt).toBe(9);
+  expectOthersKept();
+
+  await screen
+    .getByRole("button", { name: "Use automatic Between links" })
+    .click();
+  expect(current()).toEqual({ arrangement: "side-by-side" });
+  await expect.element(gap).toHaveValue("");
+  await expect
+    .element(screen.getByRole("button", { name: /^Use \d/ }))
+    .not.toBeInTheDocument();
+  await userEvent.click(gap);
+  await userEvent.keyboard("{ArrowDown}");
+  expect(current()).toEqual({ arrangement: "side-by-side", gapPt: 6 });
+  expectOthersKept();
+});
+
+it("resets the gap to Auto, and the group reset restores the frozen gap", async () => {
+  const { screen, gap, current, expectOthersKept } = await mountLinkGap();
+  await expect.element(gap).toHaveValue("");
+  await screen.getByRole("button", { name: "Increase Between links" }).click();
+  expect(current()).toEqual({ arrangement: "side-by-side", gapPt: 6 });
+  await screen
+    .getByRole("button", { name: "Reset Between links to Auto" })
+    .click();
+  expect(current()).toEqual({ arrangement: "side-by-side" });
+  expectOthersKept();
+
+  await gap.fill("3");
+  await screen
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
+    .click();
+  expect(current()).toEqual({ arrangement: "side-by-side" });
+});
+
+it.each([
+  { kind: "experience", linked: true },
+  { kind: "skills", linked: false },
+] as const)(
+  "shows link settings in a $kind section only while its entries have links",
+  async ({ kind, linked }) => {
+    const document = createCareerDocument();
+    const section = document.sections.find((item) => item.kind === kind)!;
+    const entry = createEntry(kind);
+    entry.name = "Entry";
+    if (linked)
+      entry.links = [
+        {
+          id: "site",
+          archived: false,
+          url: "https://example.com",
+          label: { "en-US": "Site" },
+        },
+      ];
+    section.entries.push(entry);
+    const resume = createResume(document, "en-US");
+    resume.selection = [
+      {
+        sectionId: section.id,
+        entryIds: [entry.id],
+        fieldIds: entry.fields.map(({ id }) => id),
+        achievementIds: [],
+        linkIds: entry.links.map(({ id }) => id),
+      },
+    ];
+    const edited: CareerResume["layout"][] = [];
+    function Harness() {
+      const [values, setValues] = useState<unknown>(resume.layout);
+      return (
+        <LayoutFields
+          resumeLayout
+          values={values}
+          onChange={(value: unknown) => {
+            edited.push(resumeLayoutSchema.parse(value));
+            setValues(value);
+          }}
+          entries={{ document, resume }}
+        />
+      );
+    }
+    const screen = await render(<Harness />);
+    await screen
+      .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+      .click();
+    const sideBySide = screen.getByRole("button", {
+      name: "Link arrangement: Side by side",
+    });
+    if (!linked) {
+      await expect
+        .element(screen.getByRole("switch", { name: "Link icons" }))
+        .not.toBeInTheDocument();
+      return;
+    }
+    await sideBySide.click();
+    expect(edited.at(-1)?.entryLayouts?.sections).toEqual([
+      expect.objectContaining({
+        sectionId: section.id,
+        linkAppearance: { arrangement: "side-by-side" },
+      }),
+    ]);
+  },
+);

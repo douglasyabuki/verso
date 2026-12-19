@@ -189,7 +189,11 @@ node tools/compiler-proof/multiscript/packs.mjs archive   # deployment cache arc
 node tools/compiler-proof/multiscript/fixture-gate.mjs verso chromium     # or firefox, webkit
 node tools/compiler-proof/multiscript/contract.mjs all chromium
 node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
+node tools/compiler-proof/multiscript/contract.mjs entryLinks chromium
+node tools/compiler-proof/multiscript/contract.mjs linkGaps chromium
 node tools/compiler-proof/multiscript/contract.mjs fieldColors chromium
+node tools/compiler-proof/multiscript/contract.mjs fieldWeights chromium
+node tools/compiler-proof/multiscript/contract.mjs pagination chromium
 node tools/compiler-proof/multiscript/contract.mjs contents firefox   # or webkit
 node tools/compiler-proof/multiscript/repertoire.mjs
 node tools/compiler-proof/multiscript/adjacency.mjs all            # shipped reader
@@ -207,6 +211,13 @@ change to `renderer/*.mjs` or `lib/output/template.ts`, run
 `node tools/compiler-proof/multiscript/packs.mjs lock`, then `packs.mjs archive` and
 commit the Git LFS archive and its pin with the renderer lock. Run browser checks one at a
 time; they share the clipboard.
+
+The weight gate uses PyMuPDF and fontTools to inspect embedded Latin and CJK
+faces and check Arabic
+glyph outlines against the pinned variable font. New upright series shape only
+atoms using those weights. Arabic ExtraLight and Light use the Regular outline,
+and Arabic Semibold uses the 600 instance. The existing Arabic Black and rich
+text emphasis paths keep their prior behavior.
 
 The adjacency runner takes a fixture id or `all`, the reader (`shipped`, the default;
 `stock` for unpatched 5.5.207; or `fixed` for `4dfe24f`), and optionally `subpixel`.
@@ -240,6 +251,65 @@ whose colored end field contains spaces stays paired, and lowercase hex is
 rejected. Entry-row measures omit the color command: `\color` ends with
 `\ignorespaces`, which would drop a measured space segment and narrow the
 allocation.
+
+The `entryLinks` contract exercises project Links blocks in Standard and custom
+placements. The renderer sets small link groups at the current font size and
+packs whole links up to `\linewidth` with one ordinary space. An oversized link
+starts and ends its own paragraph, with word and URL breaks and emergency
+grapheme breaks. The icon stays with the start of the label. Each link gets one
+destination ID used by the icon and all shaped label fragments. The exporter
+paints the icon in Icon color, keeps the label selectable in Link color, and
+writes annotation rectangles for both. It leaves the space between links inert.
+The contract checks English, Portuguese, and mixed Arabic–Latin RTL pages, using
+PDF.js selection and independent PyMuPDF extraction, rasterization, and hit rectangles.
+The renderer asset hash participates in browser and server fingerprints under
+`yabuki-reference@2.0.0`. Existing public releases retain their stored PDF bytes.
+
+A section's optional `linkGapPt` replaces the space in `\VersoLinkRow{<gap>}`;
+an empty gap measures one space, so Auto output is unchanged. The same
+`\VersoLinkSpace` decides whether the next link fits and is inserted only between
+links on one line, so a wrapped line starts at the printable start edge. The
+`linkGaps` contract probes 0, 0.5, 1, 1.5, and 2 pt (continuing in 0.5 pt steps
+through 6 pt if 2 pt fails) with both links on one line in Inter, Source Sans 3,
+and Source Serif 4 at 10 and 12 pt. Each probe requires distinct labels in shipped
+PDF.js extraction and selection and in PyMuPDF, one destination per label
+fragment, and an inert positive gap. Gaps of 0–1 pt fail in all six combinations:
+the exporter infers a separator between different fields only beyond 0.12 em, so
+readers join the labels (`WebsiteGitHub`). Changing that would alter separator
+inference for every field boundary rather than only between adjacent links, so the
+shared minimum (`LINK_GAP.min` in `types-and-constants/layout.ts`) is 1.5 pt, the
+lowest probe that passes everywhere with all higher probes passing. Body text is
+at most 12 pt, so it holds for every allowed size. The contract fails if the
+measured minimum and `LINK_GAP.min` differ. It also checks 1.55, 6, and 24 pt in
+all six combinations, measures each gap between hit areas, and covers Auto and
+6 pt with icons on and off in Standard and custom rows, a single link, RTL, a
+near-margin pair that wraps flush, and an oversized link whose fragments keep
+their destination. Link settings apply to every section kind, and the renderer
+formats Links blocks the same way in each; the contract adds Auto, the minimum,
+and 6 pt, with icons on and off, for a titled entry with achievements (the
+Experience, Education, Certifications, and Custom shape) and a compact spoken
+language with an evidence note.
+
+Sections with `keep` load the keep macros only when some section is kept, so
+Automatic source is byte-identical. `\VersoKeep{<id>}{...}` sets a block once in a
+`\vbox` at the text width, after the copied `\lastskip` and `\prevdepth`. A block
+that fits the current page goes in as one box, so list (−51) and `\subsection`
+(−300) penalties inside it cannot split it. Otherwise it is `\vsplit` to the
+page top (`\splittopskip` is `\topskip`); a remainder no taller than `\vsize`
+follows a forced break (skipped on an empty page, so no blank page). A taller
+block restores titlesec state, writes `verso-keep-overflow:<id>` with
+`\typeout`, and is set again in normal flow. `\VersoKeepSection` falls back to
+its inner `\VersoKeepPart` entry blocks. `client.mjs` maps overflow ids to the
+printed heading and the entry's position and label as `keepOverflow`. Kept boxes
+use natural glue, while Automatic pages may shrink list glue, so a kept layout
+can differ by fractions of a point even when no block moves; "fits" means fits
+at natural spacing.
+
+The `pagination` contract compares kept and Automatic renders in en-US, pt-BR,
+and custom rows: no-move pages, moved entries starting at the page top with links
+and bookmarks on their pages, exact fit on the bottom margin, a heading near the
+bottom, an oversized entry and section (breaking as Automatic or between
+entries, with the overflow report), a section that moves, and Page X of Y.
 
 - **Build.** `npm run renderer:build` (part of `build` and `vercel-build`) runs
   `multiscript/packs.mjs publish`: it assembles the renderer assets from the prepared

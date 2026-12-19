@@ -30,6 +30,13 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import {
+  ChangedMark,
+  LayoutChoiceGroup,
+  LayoutFieldReset,
+  LayoutNumberInput,
+  LayoutWeightSelect,
+} from "@/components/career/layout/layout-controls";
 import { ColorChoicePopover } from "@/components/career/layout-color-picker";
 import { OrderButtons } from "@/components/editor/order-buttons";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
@@ -44,7 +51,9 @@ import {
 } from "@/components/ui/empty";
 import {
   Field,
+  FieldContent,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
@@ -66,22 +75,26 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { credentialCaptions } from "@/lib/career/credential-captions";
+import { joinDateRange } from "@/lib/career/date";
 import {
   colorableFieldKeys,
   defaultEntryStyle,
   effectiveEntryRule,
   effectiveFieldColor,
   emptyLine,
+  emptySectionItem,
   entryArrangements,
   type EntryBlock,
   entryBlocks,
   entryFieldKeys,
   type EntryFieldTarget,
   type EntryItem,
-  type EntryLayouts,
-  entryLayoutsSchema,
+  type EntryKeep,
+  type EntryLayoutsDraft,
+  entryLayoutsDraftSchema,
   type EntryLine,
   type EntryRule,
   entryRuleError,
@@ -91,11 +104,18 @@ import {
   type FieldColor,
   findPlacement,
   itemKeys,
+  type LinkAppearanceDraft,
+  linkGapSchema,
   moveEntryField,
   moveEntryItem,
+  nonemptyEntryLayouts,
   sameEntryRule,
   scopeFieldColor,
+  scopeFieldWeight,
+  sectionKeep,
   setFieldColor,
+  setFieldWeight,
+  setSectionKeep,
 } from "@/lib/career/entry-layout";
 import {
   contrastAgainstWhite,
@@ -105,7 +125,11 @@ import {
 import { sameDestination } from "@/lib/career/link-icons";
 import { pageDirection } from "@/lib/career/output-text";
 import { formatResumeDate } from "@/lib/career/render-input";
-import { effectiveResume, resolveResumeWording } from "@/lib/career/resumes";
+import {
+  currentRoleLabel,
+  effectiveResume,
+  resolveResumeWording,
+} from "@/lib/career/resumes";
 import { entryPlacementLabel } from "@/lib/career/terminology";
 import { wordingText } from "@/lib/career/wording";
 import {
@@ -114,6 +138,7 @@ import {
   isHexColor,
   type PdfColorRole,
 } from "@/lib/output/colors";
+import { focusAndReveal } from "@/lib/scroll";
 import type {
   CareerDocument,
   CareerEntry,
@@ -121,13 +146,29 @@ import type {
   CareerSection,
 } from "@/types-and-constants/career";
 import { CREDENTIAL_CAPTIONS } from "@/types-and-constants/career";
-import { templateSettingLabels } from "@/types-and-constants/output";
+import {
+  LINK_GAP,
+  LINK_GAP_LABEL,
+  PAGE_BREAK_LABELS,
+  PAGE_BREAKS_LABEL,
+} from "@/types-and-constants/layout";
+import {
+  defaultSettings,
+  type FontWeight,
+  fontWeightDetails,
+  templateSettingLabels,
+} from "@/types-and-constants/output";
 
 type Values = Record<string, string>;
 type DateCaptions = Partial<Record<string, string>>;
 type EntrySampleLayout = Pick<
   CareerResume["layout"],
-  PdfColorRole | "credentialDateCaptions" | "dateFormat" | "showDateDay"
+  | PdfColorRole
+  | "credentialDateCaptions"
+  | "dateFormat"
+  | "showDateDay"
+  | "entryTitleWeight"
+  | "entrySubtitleWeight"
 >;
 
 /** One field's color at both scopes, for its chip and color control. */
@@ -143,6 +184,16 @@ type ChipColor = {
   onSet: (scope: "section" | "entry", value: FieldColor | undefined) => void;
 };
 type ColorOf = (fieldKey: string, style: EntryStyle) => ChipColor | undefined;
+
+type ChipWeight = {
+  sectionName: string;
+  entryName?: string;
+  section?: FontWeight;
+  entry?: FontWeight;
+  style: FontWeight;
+  onSet: (scope: "section" | "entry", value: FontWeight | undefined) => void;
+};
+type WeightOf = (fieldKey: string, style: EntryStyle) => ChipWeight;
 
 const styleNames: Record<EntryStyle, string> = {
   title: "Title",
@@ -284,14 +335,17 @@ function formatSampleDates(
   kind: CareerSection["kind"],
   resume: CareerResume,
   layout: EntrySampleLayout,
+  ongoing: boolean,
 ): { values: Values; captions: DateCaptions } {
   const formatted = { ...values };
   const captions: DateCaptions = {};
   for (const key of ["start", "end", "issued", "expires"])
     formatted[key] = formatResumeDate(values[key] ?? "", layout);
-  formatted.dateRange = [formatted.start, formatted.end]
-    .filter(Boolean)
-    .join(" – ");
+  if (ongoing)
+    formatted.end = Object.hasOwn(values, "end")
+      ? currentRoleLabel(resume)
+      : "";
+  formatted.dateRange = joinDateRange(formatted.start, formatted.end);
   if (kind === "certifications" && layout.credentialDateCaptions === "on") {
     const defaults = credentialCaptions(resume.language);
     for (const [index, key] of ["issued", "expires"].entries()) {
@@ -342,12 +396,13 @@ export function EntryArrangementFields({
   resume: CareerResume;
   value: unknown;
   layout: EntrySampleLayout;
-  onChange: (value: EntryLayouts | undefined) => void;
+  onChange: (value: EntryLayoutsDraft | undefined) => void;
   onDraggingChange?: (dragging: boolean) => void;
 }) {
   const id = useId();
-  const parsed = entryLayoutsSchema.optional().safeParse(value);
-  const layouts: EntryLayouts = parsed.data ?? {
+  // Draft parsing keeps every arrangement editable while a link gap is unfinished.
+  const parsed = entryLayoutsDraftSchema.optional().safeParse(value);
+  const layouts: EntryLayoutsDraft = parsed.data ?? {
     version: 1,
     sections: [],
     entries: [],
@@ -412,6 +467,7 @@ export function EntryArrangementFields({
     section.kind,
     resume,
     layout,
+    !!preview?.ongoing,
   );
   const scoped = section.entries.filter(
     (entry) => included(entry) && (!separate || entry.id === preview?.id),
@@ -438,12 +494,40 @@ export function EntryArrangementFields({
       ? "Standard"
       : (choices.find((choice) => sameEntryRule(choice.rule, candidate))
           ?.label ?? "Custom");
-  const emit = (next: EntryLayouts) =>
-    onChange(
-      next.sections.length || next.entries.length || next.entryColors?.length
-        ? next
-        : undefined,
-    );
+  const emit = (next: EntryLayoutsDraft) =>
+    onChange(nonemptyEntryLayouts(next));
+  const writeSection = (updated: EntryLayoutsDraft["sections"][number]) =>
+    emit({
+      ...layouts,
+      sections: emptySectionItem(updated)
+        ? layouts.sections.filter((item) => item !== sectionItem)
+        : sectionItem
+          ? layouts.sections.map((item) =>
+              item === sectionItem ? updated : item,
+            )
+          : [...layouts.sections, updated],
+    });
+  const sectionRecord = {
+    sectionId: section.id,
+    rule: "standard" as const,
+    defaults: "standard" as const,
+    ...sectionItem,
+  };
+  /** Change one link setting of this section; the others, including a gap kept while Stacked, are retained. */
+  const writeLinkAppearance = (change: LinkAppearanceDraft) => {
+    const { linkAppearance, ...item } = sectionRecord;
+    const { icons, arrangement, gapPt } = { ...linkAppearance, ...change };
+    writeSection({
+      ...item,
+      ...((icons || arrangement || gapPt !== undefined) && {
+        linkAppearance: {
+          ...(icons && { icons }),
+          ...(arrangement && { arrangement }),
+          ...(gapPt !== undefined && { gapPt }),
+        },
+      }),
+    });
+  };
   const write = (next: EntryRule) => {
     if (separate && preview) {
       emit({
@@ -456,28 +540,7 @@ export function EntryArrangementFields({
       });
       return;
     }
-    const defaults = sectionItem?.defaults ?? "standard";
-    // Field colors share the section item and survive arrangement changes.
-    const updated = {
-      ...sectionItem,
-      sectionId: section.id,
-      rule: next,
-      defaults,
-    };
-    emit({
-      ...layouts,
-      sections:
-        next === "standard" &&
-        defaults === "standard" &&
-        !sectionItem?.colors &&
-        !sectionItem?.defaultColors
-          ? layouts.sections.filter((item) => item !== sectionItem)
-          : sectionItem
-            ? layouts.sections.map((item) =>
-                item === sectionItem ? updated : item,
-              )
-            : [...layouts.sections, updated],
-    });
+    writeSection({ ...sectionRecord, rule: next });
   };
   const setItems = (next: EntryItem[]) => {
     if (next === items) return;
@@ -519,6 +582,12 @@ export function EntryArrangementFields({
       )
         ? " · Custom colors"
         : ""
+    }${
+      layouts.entryWeights?.some(
+        (item) => item.sectionId === section.id && item.entryId === entry.id,
+      )
+        ? " · Custom weights"
+        : ""
     }`;
   const colorable = new Set(colorableFieldKeys(section.kind));
   const colorOf: ColorOf = (fieldKey, style) =>
@@ -558,17 +627,61 @@ export function EntryArrangementFields({
             ),
         }
       : undefined;
-  // Fields with an override keep a chip even when they are off every line.
-  const colored = new Set(
-    [...colorable].filter(
-      (fieldKey) =>
-        scopeFieldColor(layouts, { sectionId: section.id }, fieldKey) ||
-        (preview &&
-          scopeFieldColor(
+  const weightOf: WeightOf = (fieldKey, style) => {
+    let styleWeight: FontWeight = "regular";
+    if (style === "title") {
+      styleWeight =
+        rule === "standard" && section.kind === "languages"
+          ? "bold"
+          : layout.entryTitleWeight;
+    } else if (style === "subtitle") styleWeight = layout.entrySubtitleWeight;
+    return {
+      sectionName: section.name || section.kind,
+      entryName: preview ? preview.name || "this entry" : undefined,
+      section: scopeFieldWeight(layouts, { sectionId: section.id }, fieldKey),
+      entry: preview
+        ? scopeFieldWeight(
             layouts,
             { sectionId: section.id, entryId: preview.id },
             fieldKey,
-          )),
+          )
+        : undefined,
+      style: Object.hasOwn(fontWeightDetails, styleWeight)
+        ? styleWeight
+        : style === "title"
+          ? defaultSettings.entryTitleWeight
+          : defaultSettings.entrySubtitleWeight,
+      onSet: (scope, next) =>
+        onChange(
+          setFieldWeight(
+            layouts,
+            {
+              sectionId: section.id,
+              ...(scope === "entry" && preview && { entryId: preview.id }),
+            },
+            fieldKey,
+            next,
+          ),
+        ),
+    };
+  };
+  // Fields with an override keep a chip even when they are off every line.
+  const overridden = new Set(
+    entryFieldKeys(section.kind).filter(
+      (fieldKey) =>
+        scopeFieldColor(layouts, { sectionId: section.id }, fieldKey) ||
+        scopeFieldWeight(layouts, { sectionId: section.id }, fieldKey) ||
+        (preview &&
+          (scopeFieldColor(
+            layouts,
+            { sectionId: section.id, entryId: preview.id },
+            fieldKey,
+          ) ||
+            scopeFieldWeight(
+              layouts,
+              { sectionId: section.id, entryId: preview.id },
+              fieldKey,
+            ))),
     ),
   );
   return (
@@ -631,6 +744,26 @@ export function EntryArrangementFields({
           )}
         </Field>
       </div>
+      <PageBreaksField
+        id={`${id}-page-breaks`}
+        value={sectionKeep(layouts, section.id)}
+        defaultValue={sectionKeep(layouts, section.id, true)}
+        onChange={(keep) => onChange(setSectionKeep(layouts, section.id, keep))}
+      />
+      {/* Link settings appear where links can print: entries with links,
+          the sample entry while the section is empty, or stored settings
+          that still need a reset. */}
+      {(section.entries.some((entry) => entry.links.length) ||
+        (!section.entries.length && !!samples[section.kind].links) ||
+        !!sectionItem?.linkAppearance ||
+        !!sectionItem?.defaultLinkAppearance) && (
+        <LinkAppearanceFields
+          id={`${id}-links`}
+          value={sectionItem?.linkAppearance}
+          defaults={sectionItem?.defaultLinkAppearance}
+          onChange={writeLinkAppearance}
+        />
+      )}
       <Field>
         <FieldLabel htmlFor={`${id}-arrangement`}>Arrangement</FieldLabel>
         <ToggleGroup
@@ -687,8 +820,9 @@ export function EntryArrangementFields({
         values={values}
         captions={captions}
         selectedFields={selectedFields}
-        colored={colored}
+        overridden={overridden}
         colorOf={colorOf}
+        weightOf={weightOf}
         rtl={rtl}
         sideName={sideName}
         label={label}
@@ -737,11 +871,207 @@ export function EntryArrangementFields({
           </FieldLabel>
           <FieldDescription id={`${id}-separate-description`}>
             {separate
-              ? `Changes above apply only to ${preview.name || "this entry"}. Clear to follow the section again.`
-              : `Changes above apply to every entry in ${section.name || section.kind}.`}
+              ? `Only ${preview.name || "this entry"} uses this arrangement. Clear to follow the section’s arrangement.`
+              : `This arrangement applies to every entry in ${section.name || section.kind}.`}
           </FieldDescription>
         </Field>
       )}
+    </FieldGroup>
+  );
+}
+
+const pageBreakDescriptions = {
+  automatic: "Pages break wherever the text reaches the bottom margin.",
+  entries:
+    "An entry that would be split starts on the next page, and the first entry takes the section heading with it. Pages can still break between entries.",
+  section: "If this section would be split, it starts on the next page.",
+} as const;
+
+/** Section-wide page-break protection, independent of separately arranged entries. */
+function PageBreaksField({
+  id,
+  value,
+  defaultValue,
+  onChange,
+}: {
+  id: string;
+  value: EntryKeep | undefined;
+  defaultValue: EntryKeep | undefined;
+  onChange: (value: EntryKeep | undefined) => void;
+}) {
+  const choice = value ?? "automatic";
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{PAGE_BREAKS_LABEL}</FieldLabel>
+      <ToggleGroup
+        multiple={false}
+        id={id}
+        aria-label={PAGE_BREAKS_LABEL}
+        aria-describedby={`${id}-description`}
+        variant="outline"
+        size="sm"
+        className="max-w-full flex-wrap"
+        value={[choice]}
+        onValueChange={([next]) => {
+          if (!next || next === choice) return;
+          onChange(next === "automatic" ? undefined : (next as EntryKeep));
+        }}
+      >
+        {(["automatic", "entries", "section"] as const).map((option) => (
+          <ToggleGroupItem
+            key={option}
+            value={option}
+            aria-label={`${PAGE_BREAKS_LABEL}: ${PAGE_BREAK_LABELS[option]}`}
+          >
+            {PAGE_BREAK_LABELS[option]}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <FieldDescription id={`${id}-description`}>
+        {pageBreakDescriptions[choice]}
+        {choice !== "automatic" &&
+          " Anything taller than a page still breaks, and the PDF preview names it."}{" "}
+        Default: {PAGE_BREAK_LABELS[defaultValue ?? "automatic"]}.
+      </FieldDescription>
+    </Field>
+  );
+}
+
+/** Section-wide Links block settings: icons, arrangement, and the gap between side-by-side links. */
+function LinkAppearanceFields({
+  id,
+  value,
+  defaults,
+  onChange,
+}: {
+  id: string;
+  value?: LinkAppearanceDraft;
+  defaults?: LinkAppearanceDraft;
+  onChange: (change: LinkAppearanceDraft) => void;
+}) {
+  const icons = value?.icons;
+  const arrangement = value?.arrangement;
+  const gap = value?.gapPt;
+  const arrangementName = (option?: string) =>
+    option === "side-by-side" ? "Side by side" : "Stacked";
+  const gapName = (option: unknown) =>
+    option === undefined ? "Auto" : `${String(option)} pt`;
+  const gapLabel = LINK_GAP_LABEL.replace(/\s*\(pt\)$/, "");
+  const gapError =
+    gap === undefined ? undefined : linkGapSchema.safeParse(gap).error;
+  const stacked = arrangement !== "side-by-side";
+  const describedBy = [
+    `${id}-gap-description`,
+    gapError ? `${id}-gap-error` : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <FieldGroup className="grid min-w-0 gap-4 @lg:grid-cols-2">
+      <Field orientation="horizontal" className="@lg:col-span-2">
+        <FieldContent>
+          <div className="flex min-h-6 items-center gap-1.5">
+            <FieldLabel htmlFor={`${id}-icons`}>Link icons</FieldLabel>
+            {icons !== defaults?.icons && (
+              <>
+                <ChangedMark />
+                <LayoutFieldReset
+                  label="Link icons"
+                  defaultText={defaults?.icons ? "On" : "Off"}
+                  onReset={() => onChange({ icons: defaults?.icons })}
+                />
+              </>
+            )}
+          </div>
+        </FieldContent>
+        <Switch
+          id={`${id}-icons`}
+          checked={icons === "on"}
+          onCheckedChange={(checked) =>
+            onChange({ icons: checked ? "on" : undefined })
+          }
+        />
+      </Field>
+      <Field>
+        <div className="flex min-h-6 items-center gap-1.5">
+          <FieldLabel htmlFor={`${id}-arrangement`}>
+            Link arrangement
+          </FieldLabel>
+          {arrangement !== defaults?.arrangement && (
+            <>
+              <ChangedMark />
+              <LayoutFieldReset
+                label="Link arrangement"
+                defaultText={arrangementName(defaults?.arrangement)}
+                onReset={() => onChange({ arrangement: defaults?.arrangement })}
+              />
+            </>
+          )}
+        </div>
+        <LayoutChoiceGroup
+          id={`${id}-arrangement`}
+          settingKey="linkArrangement"
+          label="Link arrangement"
+          options={["stacked", "side-by-side"]}
+          name={arrangementName}
+          value={arrangement ?? "stacked"}
+          onChange={(next) =>
+            onChange({
+              arrangement: next === "side-by-side" ? next : undefined,
+            })
+          }
+        />
+      </Field>
+      <Field data-invalid={!!gapError} data-disabled={stacked || undefined}>
+        <div className="flex min-h-6 items-center gap-1.5">
+          <FieldLabel htmlFor={`${id}-gap`}>
+            {gapLabel}
+            <span className="sr-only"> (pt)</span>
+          </FieldLabel>
+          {gap !== defaults?.gapPt && (
+            <>
+              <ChangedMark />
+              {/* Reset stays available while Stacked so an invalid gap can be cleared. */}
+              <LayoutFieldReset
+                label={gapLabel}
+                defaultText={gapName(defaults?.gapPt)}
+                onReset={() => onChange({ gapPt: defaults?.gapPt })}
+              />
+            </>
+          )}
+        </div>
+        <LayoutNumberInput
+          id={`${id}-gap`}
+          label={gapLabel}
+          unit="pt"
+          value={gap ?? "template-default"}
+          control={LINK_GAP}
+          automatic="One space"
+          placeholder="Auto"
+          starting={LINK_GAP.starting}
+          disabled={stacked}
+          invalid={!!gapError}
+          describedBy={describedBy}
+          onChange={(next) =>
+            onChange({
+              gapPt:
+                next === "template-default"
+                  ? undefined
+                  : (next as number | string),
+            })
+          }
+        />
+        <FieldDescription id={`${id}-gap-description`}>
+          {stacked
+            ? "Applies when links are side by side; the value is kept while Stacked."
+            : `Auto uses one space at the body text size. ${LINK_GAP.min}–${LINK_GAP.max} pt.`}
+        </FieldDescription>
+        {gapError && (
+          <FieldError id={`${id}-gap-error`}>
+            {gapError.issues[0]?.message}
+          </FieldError>
+        )}
+      </Field>
     </FieldGroup>
   );
 }
@@ -829,8 +1159,9 @@ function LineCanvas({
   values,
   captions,
   selectedFields,
-  colored,
+  overridden,
   colorOf,
+  weightOf,
   rtl,
   sideName,
   label,
@@ -842,8 +1173,9 @@ function LineCanvas({
   values: Values;
   captions: DateCaptions;
   selectedFields: Set<string>;
-  colored: Set<string>;
+  overridden: Set<string>;
   colorOf: ColorOf;
+  weightOf: WeightOf;
   rtl: boolean;
   sideName: (side: EntrySide) => "left" | "right";
   label: (key: string) => string;
@@ -867,17 +1199,19 @@ function LineCanvas({
     lines.findIndex((line) => line.id === lineId) + 1;
   const placed = new Set(items.flatMap(itemKeys));
   const tray = entryFieldKeys(kind).filter(
-    (key) => (selectedFields.has(key) || colored.has(key)) && !placed.has(key),
+    (key) =>
+      (selectedFields.has(key) || overridden.has(key)) && !placed.has(key),
   );
   const missingBlocks = entryBlocks(kind).filter(
     (block) => !placed.has(block) && values[block],
   );
   const focus = (key: string) =>
-    requestAnimationFrame(() =>
-      root.current
-        ?.querySelector<HTMLElement>(`[data-entry-focus="${CSS.escape(key)}"]`)
-        ?.focus(),
-    );
+    requestAnimationFrame(() => {
+      const control = root.current?.querySelector<HTMLElement>(
+        `[data-entry-focus="${CSS.escape(key)}"]`,
+      );
+      if (control) focusAndReveal(control, "nearest");
+    });
   const moveField = (fieldKey: string, target: EntryFieldTarget) => {
     const next = moveEntryField(items, fieldKey, target);
     if (next === items) return;
@@ -916,6 +1250,7 @@ function LineCanvas({
       caption={captions[fieldKey]}
       selected={selectedFields.has(fieldKey)}
       colorOf={colorOf}
+      weightOf={weightOf}
       label={label}
       sideName={sideName}
       lineNumber={lineNumber}
@@ -1306,6 +1641,7 @@ function PlacementChip({
   caption,
   selected,
   colorOf,
+  weightOf,
   label,
   sideName,
   lineNumber,
@@ -1319,6 +1655,7 @@ function PlacementChip({
   caption?: string;
   selected: boolean;
   colorOf: ColorOf;
+  weightOf: WeightOf;
   label: (key: string) => string;
   sideName: (side: EntrySide) => "left" | "right";
   lineNumber: (lineId: string) => number;
@@ -1334,12 +1671,16 @@ function PlacementChip({
   const at = findPlacement(items, fieldKey);
   const style = at?.slot.style;
   const color = colorOf(fieldKey, style ?? defaultEntryStyle(fieldKey));
+  const weight = weightOf(fieldKey, style ?? defaultEntryStyle(fieldKey));
   const marker = color?.effective && {
     ...explicitColorDisplay(color.effective.value),
     source:
       color.effective.source === "entry" ? "Entry color" : "Section color",
   };
-  const dormant = !selected && !at && !!(color?.section || color?.entry);
+  const dormant =
+    !selected &&
+    !at &&
+    !!(color?.section || color?.entry || weight.section || weight.entry);
   const act = (target: EntryFieldTarget) => {
     setOpen(false);
     onMove(target);
@@ -1494,7 +1835,7 @@ function PlacementChip({
                 {!selected && (
                   <p className="text-xs leading-normal text-muted-foreground">
                     {dormant
-                      ? "Not selected in Content & order. Its color is kept and applies when you select it."
+                      ? "Not selected in Content & order. Its field settings apply when you select it."
                       : "Not selected in Content & order. It keeps this place and prints when you select it."}
                   </p>
                 )}
@@ -1524,14 +1865,17 @@ function PlacementChip({
                     ))}
                   </ToggleGroup>
                   <FieldDescription>
-                    Title and Subtitle use the entry title and subtitle settings
-                    in Typography.
+                    Style sets the field’s typography. Weight can be overridden
+                    below.
                   </FieldDescription>
                 </Field>
               )}
+              {(style || weight.section || weight.entry) && (
+                <FieldWeightField name={name} weight={weight} />
+              )}
               {fieldKey === "url" ? (
                 <p className="text-xs text-muted-foreground">
-                  Links use Link color in Layout › Colors.
+                  Links use Link color in Layout › Text.
                 </p>
               ) : (
                 color && (
@@ -1591,6 +1935,68 @@ function PlacementChip({
         </span>
       )}
     </DragHandle>
+  );
+}
+
+/** Set the weight of one field for its section or for the previewed entry. */
+function FieldWeightField({
+  name,
+  weight,
+}: {
+  name: string;
+  weight: ChipWeight;
+}) {
+  const id = useId();
+  const [scope, setScope] = useState<"section" | "entry">("section");
+  const entryScope = scope === "entry" && weight.entryName !== undefined;
+  const stored = entryScope ? weight.entry : weight.section;
+  const fromSection = entryScope ? weight.section : undefined;
+  const inherited = fromSection ?? weight.style;
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>Weight</FieldLabel>
+      <LayoutWeightSelect
+        id={id}
+        label={`${name} weight`}
+        value={stored}
+        inherit={`Inherit · ${fontWeightDetails[inherited].label} from ${fromSection ? "section" : "style"}`}
+        onChange={(next) =>
+          weight.onSet(entryScope ? "entry" : "section", next)
+        }
+      />
+      <ToggleGroup
+        multiple={false}
+        aria-label={`${name} weight applies to`}
+        variant="outline"
+        size="sm"
+        className="max-w-full flex-wrap"
+        value={[entryScope ? "entry" : "section"]}
+        onValueChange={([next]) => {
+          if (next === "entry" || next === "section") setScope(next);
+        }}
+      >
+        <ToggleGroupItem
+          value="section"
+          aria-label={`Weight for all entries in ${weight.sectionName}`}
+        >
+          All entries in {weight.sectionName}
+        </ToggleGroupItem>
+        {weight.entryName !== undefined && (
+          <ToggleGroupItem
+            value="entry"
+            aria-label={`Weight for ${weight.entryName}`}
+          >
+            Only {weight.entryName}
+          </ToggleGroupItem>
+        )}
+      </ToggleGroup>
+      {!entryScope && weight.entry && (
+        <FieldDescription>
+          {weight.entryName} uses {fontWeightDetails[weight.entry].label} from
+          its entry override.
+        </FieldDescription>
+      )}
+    </Field>
   );
 }
 

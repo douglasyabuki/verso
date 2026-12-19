@@ -963,6 +963,7 @@ export class LivePreview {
       key: JSON.stringify([tag.generation, tag.resumeId, tag.fingerprint]),
       targetPages: result.targetPages,
       template: result.template,
+      keepOverflow: prior?.keepOverflow ?? result.keepOverflow ?? [],
       language: resume.language,
       resumeName: resume.name,
     };

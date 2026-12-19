@@ -2,8 +2,15 @@ import { readFile } from "node:fs/promises";
 
 import { expect, type Page, test } from "@playwright/test";
 
+import { entryArrangements } from "@/lib/career/entry-layout";
+import { layoutAppearance } from "@/lib/career/layout";
 import { createCareerDocument, createEntry } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
+import {
+  showcaseLinkAppearance,
+  showcaseUrls,
+  showcaseWorkspace,
+} from "@/tests/fixtures/showcase";
 import {
   installHarness,
   installPdfInspector,
@@ -12,8 +19,10 @@ import {
   capturePreviewPdfs,
   chooseSavedPdfAction,
   inspectLatestPreview,
+  pdfLinkLayout,
 } from "@/tests/support/e2e/pdf-actions";
 import type { CareerDocument } from "@/types-and-constants/career";
+import { CURRENT_ROLE_WORDING } from "@/types-and-constants/career";
 
 function fixture() {
   const document = createCareerDocument();
@@ -96,6 +105,347 @@ function textColor(
   );
 }
 
+test("applies, previews, saves, compares and resets project link appearance", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document, resume, section } = showcaseWorkspace("pt-BR");
+  const layout = {
+    ...resume.layout,
+    entryLayouts: {
+      version: 1 as const,
+      sections: [
+        {
+          sectionId: section.id,
+          rule: "standard" as const,
+          defaults: "standard" as const,
+          linkAppearance: showcaseLinkAppearance,
+        },
+      ],
+      entries: [],
+    },
+  };
+  document.presets = [
+    {
+      id: "showcase-preset",
+      name: "Packed links",
+      template: document.template,
+      layout: layoutAppearance(layout, document.sections),
+    },
+  ];
+  const baseline = {
+    ...structuredClone(resume),
+    id: "stacked-showcase",
+    name: "Stacked showcase",
+    overrides: { [section.entries[0].fields[0].id]: "Comparison project" },
+  };
+  document.resumes.push(baseline);
+  const path = `/app/resume-layout/${resume.id}`;
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const form = page.getByRole("region", { name: "Editing form" });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const arrangement = form.getByRole("button", {
+    name: "Arrangement & page breaks",
+    exact: true,
+  });
+  const icons = form.getByRole("switch", { name: "Link icons", exact: true });
+  const stacked = form.getByRole("button", {
+    name: "Link arrangement: Stacked",
+  });
+  const sideBySide = form.getByRole("button", {
+    name: "Link arrangement: Side by side",
+  });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+
+  const compare = async () => {
+    await page.goto(`/app/resume-compare/${resume.id}`);
+    await page.getByRole("tab", { name: "PDFs", exact: true }).click();
+    for (const side of ["Left", "Right"])
+      await expect(
+        page.getByRole("region", { name: new RegExp(`^${side} PDF pages`) }),
+      ).toContainText("GitHub", { timeout: 150_000 });
+    return pdfLinkLayout(await inspectLatestPreview(page, "Atlas"));
+  };
+  const before = pdfLinkLayout(await downloadSaved(page));
+  expect(before[0].urls).toEqual(showcaseUrls);
+  expect(await compare()).toEqual(before);
+  await page.goto(path);
+
+  await form
+    .getByRole("button", { name: "Layout presets…", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Layout presets",
+    exact: true,
+  });
+  await dialog.getByRole("combobox", { name: "Layout preset" }).click();
+  await page.getByRole("option", { name: "Packed links" }).click();
+  await dialog.getByRole("button", { name: "Apply to draft" }).click();
+  await arrangement.click();
+  await expect(
+    form.getByRole("combobox", { name: "Section", exact: true }),
+  ).toContainText("Showcase");
+  await expect(icons).toBeChecked();
+  await expect(sideBySide).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    form.getByRole("button", { name: "Arrangement: Standard" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  const draft = pdfLinkLayout(await inspectLatestPreview(page));
+  expect(draft[0].text).toContain("Site GitHub");
+  expect(draft[0].urls).toEqual([...showcaseUrls, ...showcaseUrls]);
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(before);
+  await save.click();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(draft);
+  expect(await compare()).toEqual(draft);
+
+  await page.goto(path);
+  await arrangement.click();
+  await icons.click();
+  await stacked.click();
+  await expect(arrangement).toHaveAccessibleDescription(
+    "2 changed from defaults",
+  );
+  await save.click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await arrangement.click();
+  await expect(icons).not.toBeChecked();
+  await expect(stacked).toHaveAttribute("aria-pressed", "true");
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(before);
+  await form
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
+    .click();
+  await expect(icons).toBeChecked();
+  await expect(sideBySide).toHaveAttribute("aria-pressed", "true");
+  await save.click();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(draft);
+});
+
+test("previews, saves and reloads a custom gap between side-by-side project links", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document, resume, section } = showcaseWorkspace();
+  const appearance = { arrangement: "side-by-side" } as const;
+  resume.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        rule: "standard",
+        defaults: "standard",
+        linkAppearance: appearance,
+        defaultLinkAppearance: appearance,
+      },
+    ],
+    entries: [],
+  };
+  /** Points between the Website and GitHub hit areas on the first page. */
+  const linkGap = ({ pages }: Awaited<ReturnType<typeof downloadSaved>>) => {
+    const [website, github] = showcaseUrls.map((url) =>
+      pages[0].linkRects.filter((rect) => rect.url === url),
+    );
+    expect(website.length * github.length).toBeGreaterThan(0);
+    return (
+      Math.min(...github.map(({ left }) => left)) -
+      Math.max(...website.map(({ right }) => right))
+    );
+  };
+  // TeX points to PDF points.
+  const sixPoints = (6 * 72) / 72.27;
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const form = page.getByRole("region", { name: "Editing form" });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const arrangement = form.getByRole("button", {
+    name: "Arrangement & page breaks",
+    exact: true,
+  });
+  const gap = form.getByRole("textbox", {
+    name: "Between links (pt)",
+    exact: true,
+  });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+
+  const before = await downloadSaved(page);
+  const automatic = linkGap(before);
+  expect(automatic).toBeGreaterThan(0);
+  expect(Math.abs(automatic - sixPoints)).toBeGreaterThan(0.5);
+  await arrangement.click();
+  await expect(gap).toHaveValue("");
+  await expect(
+    form.getByRole("button", { name: "Use automatic Between links" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await gap.fill("6");
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  const draft = pdfLinkLayout(await inspectLatestPreview(page, "Atlas"));
+  expect(draft[0].text).toContain("Website GitHub");
+  expect(linkGap({ pages: draft } as never)).toBeCloseTo(sixPoints, 1);
+  expect(pdfLinkLayout(await downloadSaved(page))).toEqual(
+    pdfLinkLayout(before),
+  );
+
+  await save.click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await arrangement.click();
+  await expect(gap).toHaveValue("6");
+  const saved = await downloadSaved(page);
+  expect(saved.pages[0].text).toContain("Website GitHub");
+  expect(linkGap(saved)).toBeCloseTo(sixPoints, 1);
+});
+
+test("prints current Experience wording separately in English and Portuguese", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document, entry } = fixture();
+  const section = document.sections[0];
+  entry.ongoing = true;
+  entry.fields.find(({ key }) => key === "start")!.fact = "2025-08";
+  entry.fields.find(({ key }) => key === "end")!.fact = "2024-10";
+  const english = createResume(document, "en-US");
+  const portuguese = createResume(document, "pt-BR");
+  english.name = "English application";
+  portuguese.name = "Portuguese application";
+  english.layout.dateFormat = "month-first";
+  portuguese.layout.dateFormat = "day-first";
+  portuguese.overrides[CURRENT_ROLE_WORDING] = "Atual";
+  portuguese.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        defaults: "standard",
+        rule: entryArrangements("experience").choices.find(
+          ({ id }) => id === "company-first",
+        )!.rule,
+      },
+    ],
+    entries: [],
+  };
+  for (const resume of [english, portuguese])
+    resume.selection = [
+      {
+        sectionId: section.id,
+        entryIds: [entry.id],
+        fieldIds: entry.fields.map(({ id }) => id),
+        achievementIds: [],
+        linkIds: [],
+      },
+    ];
+  document.resumes = [english, portuguese];
+
+  await seed(page, document, `resume-wording/${english.id}`);
+  const form = page.getByRole("region", { name: "Editing form" });
+  const label = form.getByRole("textbox", {
+    name: "Current role label",
+    exact: true,
+  });
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  await expect(label).toHaveValue("");
+  await label.fill("Present");
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  await expect(
+    output.getByRole("region", { name: "PDF document pages" }),
+  ).toContainText("08/2025 – Present", { timeout: 40_000 });
+  const text = (pdf: Awaited<ReturnType<typeof downloadSaved>>) =>
+    pdf.pages
+      .map(({ text }) => text)
+      .join(" ")
+      .replace(/\s+/g, " ");
+  const old = text(await downloadSaved(page));
+  expect(old).toContain("08/2025");
+  expect(old).not.toMatch(/Present|10\/2024/);
+
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  const saved = text(
+    await downloadSaved(page, testInfo.outputPath("current-role-en.pdf")),
+  );
+  expect(saved).toContain("08/2025 – Present");
+  expect(saved).not.toContain("10/2024");
+
+  await page.goto(`/app/resume-compare/${english.id}`);
+  const main = page.getByRole("main");
+  await expect(
+    main.getByText("Current role label", { exact: true }),
+  ).toBeVisible();
+  await expect(main.getByText("Present", { exact: true })).toBeVisible();
+  await expect(main.getByText("Atual", { exact: true })).toBeVisible();
+  await main.getByRole("tab", { name: "PDFs", exact: true }).click();
+  await expect(
+    main.getByRole("region", { name: /Left PDF pages/ }),
+  ).toContainText("08/2025 – Present", { timeout: 150_000 });
+  await expect(
+    main.getByRole("region", { name: /Right PDF pages/ }),
+  ).toContainText("08/2025 – Atual", { timeout: 150_000 });
+  await main
+    .getByRole("tabpanel", { name: "PDFs", exact: true })
+    .screenshot({ path: testInfo.outputPath("current-role-comparison.png") });
+
+  await page.goto(`/app/resume-layout/${portuguese.id}`);
+  const custom = text(
+    await downloadSaved(page, testInfo.outputPath("current-role-pt.pdf")),
+  );
+  expect(custom).toContain("08/2025 – Atual");
+  expect(custom).not.toMatch(/Present|10\/2024/);
+
+  await page.goto(`/app/resume-content/${portuguese.id}`);
+  await form
+    .getByRole("button", { name: "Experience entries", exact: true })
+    .click({ timeout: 10_000 });
+  await form
+    .getByRole("button", { name: /Fields, achievements, and links/ })
+    .click({ timeout: 10_000 });
+  const includeLabel = form.getByRole("checkbox", {
+    name: "Include Current role label",
+    exact: true,
+  });
+  await expect(includeLabel).toBeChecked();
+  await expect(
+    form.getByRole("checkbox", { name: "Include End date", exact: true }),
+  ).toHaveCount(0);
+  await includeLabel.click();
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  const startOnly = text(await downloadSaved(page));
+  expect(startOnly).toContain("08/2025");
+  expect(startOnly).not.toMatch(/Atual|10\/2024/);
+});
+
 test("previews color changes and keeps saved PDF colors and link destinations through Save, Cancel and reload", async ({
   page,
 }, testInfo) => {
@@ -145,7 +495,7 @@ test("previews color changes and keeps saved PDF colors and link destinations th
   await seed(page, document, `resume-layout/${resume.id}`);
   const output = page.getByRole("region", { name: "Resume PDF output" });
   const form = page.getByRole("region", { name: "Editing form" });
-  const colors = form.getByRole("button", { name: "Colors", exact: true });
+  const colors = form.getByRole("button", { name: "Text", exact: true });
   const openColors = async () => {
     if ((await colors.getAttribute("aria-expanded")) !== "true")
       await colors.click();
@@ -236,7 +586,7 @@ test("previews color changes and keeps saved PDF colors and link destinations th
   }
 });
 
-test("paints the same Experience entry using its Standard and custom field styles and field colors", async ({
+test("paints the same Experience entry using Standard and custom styles, field colors, and weights", async ({
   page,
 }, testInfo) => {
   test.setTimeout(300_000);
@@ -308,6 +658,7 @@ test("paints the same Experience entry using its Standard and custom field style
         rule: "standard",
         defaults: "standard",
         colors: { location: "dark-navy" },
+        weights: { location: "light" },
       },
     ],
     entries: [],
@@ -318,6 +669,13 @@ test("paints the same Experience entry using its Standard and custom field style
         colors: { title: "#115e59" },
       },
     ],
+    entryWeights: [
+      {
+        sectionId: section.id,
+        entryId: entry.id,
+        weights: { title: "semibold" },
+      },
+    ],
   };
   const customColored = {
     ...structuredClone(custom),
@@ -326,6 +684,9 @@ test("paints the same Experience entry using its Standard and custom field style
   };
   customColored.layout.entryLayouts!.sections[0].colors = {
     dateRange: "dark-burgundy",
+  };
+  customColored.layout.entryLayouts!.sections[0].weights = {
+    dateRange: "extra-light",
   };
   customColored.layout.entryLayouts!.entryColors = [
     {
@@ -367,6 +728,18 @@ test("paints the same Experience entry using its Standard and custom field style
   expect(textColor(standardPainted, "·")).toEqual(["#252525", "#252525"]);
   expect(textColor(standardPainted, "Acme")).toEqual(["#31546D"]);
   expect(standardPainted.pages[0].text).toBe(original.pages[0].text);
+  expect(standardPainted.pages[0].runs).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        text: expect.stringContaining("Engineer"),
+        face: expect.stringMatching(/\+Inter-SemiBold$/),
+      }),
+      expect.objectContaining({
+        text: expect.stringContaining("Porto"),
+        face: expect.stringMatching(/\+Inter-Light$/),
+      }),
+    ]),
+  );
 
   await page.goto(`/app/resume-overview/${customColored.id}`);
   const customPainted = await downloadSaved(
@@ -377,6 +750,12 @@ test("paints the same Experience entry using its Standard and custom field style
   expect(textColor(customPainted, "2021-04")).toEqual(["#701A32"]);
   expect(textColor(customPainted, "Engineer")).toEqual(["#31546D"]);
   expect(customPainted.pages[0].text).toBe(arranged.pages[0].text);
+  expect(customPainted.pages[0].runs).toContainEqual(
+    expect.objectContaining({
+      text: expect.stringContaining("2021-04"),
+      face: expect.stringMatching(/\+Inter-ExtraLight$/),
+    }),
+  );
 });
 
 test("keeps entry arrangement drafts separate from saved downloads on mobile", async ({
@@ -410,8 +789,11 @@ test("keeps entry arrangement drafts separate from saved downloads on mobile", a
     exact: true,
   });
   const viewer = page.getByRole("region", { name: "Resume PDF output" });
-  // Cancel and reload remount the form with the Entries group collapsed.
-  const entries = form.getByRole("button", { name: "Entries", exact: true });
+  // Cancel and reload remount the form with the arrangement group collapsed.
+  const entries = form.getByRole("button", {
+    name: "Arrangement & page breaks",
+    exact: true,
+  });
   const openEntries = async () => {
     if ((await entries.getAttribute("aria-expanded")) !== "true")
       await entries.click();
@@ -434,8 +816,8 @@ test("keeps entry arrangement drafts separate from saved downloads on mobile", a
   await arrangement.click();
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await expect(
-    form.getByRole("button", { name: "Save", exact: true }),
-  ).toBeDisabled();
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
   await page.reload();
   await editor.click();
   await openEntries();
@@ -580,6 +962,23 @@ test("compares saved layouts with independent reading positions and shared zoom"
     await input.fill(String(number));
     await input.press("Enter");
     await expect(input).toHaveValue(String(number));
+    // Page jumps scroll smoothly; later steps read the settled position.
+    await expect
+      .poll(() =>
+        rightPdf.evaluate((scroller, number) => {
+          const sheet = scroller.querySelector(
+            `.page[data-page-number="${number}"]`,
+          )!;
+          const fromPage =
+            sheet.getBoundingClientRect().top +
+            sheet.clientTop -
+            scroller.getBoundingClientRect().top;
+          const fromEnd =
+            scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+          return Math.min(Math.abs(fromPage), Math.abs(fromEnd));
+        }, number),
+      )
+      .toBeLessThan(2);
   };
   const pageHeight = await rightPdf
     .locator(".page")
@@ -1013,7 +1412,7 @@ test("previews, saves, and resets header contact layout", async ({ page }) => {
       .getByRole("button", { name: "Header & contacts", exact: true })
       .click();
   const nameRight = form.getByRole("button", {
-    name: "Name alignment: right",
+    name: "Name alignment: Right",
     exact: true,
   });
   const spread = form.getByRole("button", {
@@ -1028,13 +1427,15 @@ test("previews, saves, and resets header contact layout", async ({ page }) => {
 
   await seed(page, document, `resume-layout/${resume.id}`);
   await openContacts();
-  await expect(gap).toHaveValue("Template spacing");
+  await expect(gap).toHaveValue("");
   await nameRight.click();
   await spread.click();
   await gap.fill("25");
   await expect(gap).toHaveAttribute("aria-invalid", "true");
-  await form.getByRole("button", { name: "Use template spacing" }).click();
-  await expect(gap).toHaveValue("Template spacing");
+  await form
+    .getByRole("button", { name: "Use automatic Between contact items" })
+    .click();
+  await expect(gap).toHaveValue("");
   await gap.fill("6.5");
   await output.getByRole("button", { name: "Update preview" }).click();
   await expect(
@@ -1060,7 +1461,7 @@ test("previews, saves, and resets header contact layout", async ({ page }) => {
     .click();
   await expect(nameRight).toHaveAttribute("aria-pressed", "false");
   await expect(spread).toHaveAttribute("aria-pressed", "false");
-  await expect(gap).toHaveValue("Template spacing");
+  await expect(gap).toHaveValue("");
 });
 
 test("links the PDF phone to WhatsApp per resume and respects contact icons", async ({
@@ -1085,10 +1486,12 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
     form
       .getByRole("button", { name: "Header & contacts", exact: true })
       .click();
-  const whatsapp = form.getByRole("checkbox", {
+  const whatsapp = form.getByRole("switch", {
     name: "Link phone to WhatsApp",
   });
   const save = form.getByRole("button", { name: "Save", exact: true });
+  // Save is also disabled while it runs; this status appears only after it commits.
+  const saved = form.getByText("No unsaved changes", { exact: true });
 
   await seed(page, document, `resume-layout/${english.id}`);
   await openContacts();
@@ -1103,7 +1506,7 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   const committedBeforeSave = await downloadSaved(page);
   expect(committedBeforeSave.pages[0].urls).not.toContain(destination);
   await save.click();
-  await expect(save).toBeDisabled();
+  await expect(saved).toBeVisible();
 
   await page.reload();
   await openContacts();
@@ -1120,10 +1523,10 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   await expect(whatsapp).not.toBeChecked();
   await whatsapp.check();
   await form
-    .getByRole("checkbox", { name: "Contact icons", exact: true })
+    .getByRole("switch", { name: "Contact icons", exact: true })
     .uncheck();
   await save.click();
-  await expect(save).toBeDisabled();
+  await expect(saved).toBeVisible();
   const iconsOff = await downloadSaved(
     page,
     testInfo.outputPath("whatsapp-pt.pdf"),
@@ -1235,3 +1638,332 @@ for (const language of ["pt-BR"]) {
     ).toBe(true);
   });
 }
+
+test("keeps each Experience entry on one page in draft, saved and compared PDFs, and names an oversized entry", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document } = fixture();
+  const section = document.sections[0];
+  // Varied entry heights make some entry straddle a page under Automatic;
+  // the last entry alone is taller than a page.
+  const counts = [5, 7, 4, 8, 6, 7, 5, 70];
+  section.entries = counts.map((count, index) => {
+    const role = index + 1;
+    const entry = createEntry("experience");
+    entry.fields[0].wording["en-US"] = `Role ${role}`;
+    entry.achievements = Array.from({ length: count }, (_, item) => ({
+      id: `r${role}-${item}`,
+      archived: false,
+      wording: {
+        "en-US": `R${role}A${item} coordinated accessible delivery across product, design and support teams for every release.`,
+      },
+    }));
+    entry.links = [
+      {
+        id: `r${role}-site`,
+        url: `https://example.com/role-${role}`,
+        label: { "en-US": `Role ${role} site` },
+        archived: false,
+      },
+    ];
+    return entry;
+  });
+  const resume = createResume(document, "en-US");
+  resume.name = "Kept entries";
+  resume.selection = [
+    {
+      sectionId: section.id,
+      entryIds: section.entries.map(({ id }) => id),
+      fieldIds: section.entries.map(({ fields }) => fields[0].id),
+      achievementIds: section.entries.flatMap(({ achievements }) =>
+        achievements.map(({ id }) => id),
+      ),
+      linkIds: section.entries.flatMap(({ links }) =>
+        links.map(({ id }) => id),
+      ),
+    },
+  ];
+  Object.assign(resume.layout, {
+    pageNumbering: "shown",
+    pageNumberFormat: "page-x-of-y",
+  });
+  const automatic = {
+    ...structuredClone(resume),
+    id: crypto.randomUUID(),
+    name: "Automatic breaks",
+  };
+  document.resumes = [resume, automatic];
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const form = page.getByRole("region", { name: "Editing form" });
+  const warning =
+    "“Role 8” in EXPERIENCE is taller than one page, so it continues on the next page.";
+
+  type Pdf = Awaited<ReturnType<typeof downloadSaved>>;
+  const pageOf = (pdf: Pdf, marker: string) =>
+    pdf.pages.findIndex(({ text }) =>
+      new RegExp(`(^|\\s)${marker}(\\s|$)`).test(text),
+    );
+  const spans = (pdf: Pdf) =>
+    counts.map((count, index) => {
+      const role = index + 1;
+      return [
+        pageOf(pdf, `Role ${role}`),
+        pageOf(pdf, `R${role}A0`),
+        pageOf(pdf, `R${role}A${count - 1}`),
+      ];
+    });
+  const checkKept = (pdf: Pdf) => {
+    const pages = spans(pdf);
+    for (const [index, span] of pages.slice(0, -1).entries())
+      expect(span, `Role ${index + 1}`).toEqual([span[0], span[0], span[0]]);
+    // The oversized entry still breaks, starting where Automatic would.
+    expect(pages.at(-1)![2]).toBeGreaterThan(pages.at(-1)![0]);
+    // The heading travels with the first entry.
+    expect(pageOf(pdf, "EXPERIENCE")).toBe(pages[0][0]);
+    // Links print after the details, on the page of the entry's last line.
+    for (const [index, count] of counts.entries()) {
+      const label = `Role ${index + 1} site`;
+      const linked = pdf.pages.findIndex(({ links }) =>
+        links.some((link) => link.label.includes(label)),
+      );
+      expect(linked, label).toBe(pageOf(pdf, `R${index + 1}A${count - 1}`));
+    }
+    expect(pdf.outline.length).toBeGreaterThan(0);
+    for (const { title, page: target } of pdf.outline)
+      expect(
+        pdf.pages[target]?.text.toUpperCase(),
+        `bookmark ${title}`,
+      ).toContain(title.toUpperCase());
+    for (const [index, { text }] of pdf.pages.entries()) {
+      // Page X of Y prints as "X / Y".
+      expect(text).toContain(`${index + 1} / ${pdf.pageCount}`);
+      expect(text.replace(/\d+ \/ \d+\s*$/, "").trim()).not.toBe("");
+    }
+  };
+
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  const before = await downloadSaved(
+    page,
+    testInfo.outputPath("automatic.pdf"),
+  );
+  // Precondition: Automatic splits at least one entry that fits on a page.
+  expect(
+    spans(before)
+      .slice(0, -1)
+      .some(([title, , last]) => last !== title),
+  ).toBe(true);
+  await expect(output.getByText(warning)).toHaveCount(0);
+
+  await form
+    .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+    .click();
+  await form
+    .getByRole("button", {
+      name: "Page breaks: Keep each entry together",
+      exact: true,
+    })
+    .click();
+  await output.getByRole("button", { name: "Update preview" }).click();
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 150_000 });
+  checkKept(await inspectLatestPreview(page));
+  const statuses = output.getByRole("status");
+  await expect(statuses.filter({ hasText: warning })).toHaveCount(1);
+  // The page-count warning keeps its own strip.
+  await expect(
+    statuses.filter({ hasText: /warning threshold/ }),
+  ).not.toContainText(warning);
+
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+    timeout: 150_000,
+  });
+  await expect(output.getByText(warning)).toBeVisible();
+  checkKept(await downloadSaved(page, testInfo.outputPath("kept.pdf")));
+
+  await page.goto(`/app/resume-compare/${resume.id}`);
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Compare PDFs", exact: true }).click();
+  const left = main.getByRole("region", {
+    name: "Left · Kept entries",
+    exact: true,
+  });
+  const right = main.getByRole("region", {
+    name: "Right · Automatic breaks",
+    exact: true,
+  });
+  await expect(
+    left.getByRole("region", { name: /Left PDF pages/ }),
+  ).toContainText("Role 1", { timeout: 150_000 });
+  await expect(
+    right.getByRole("region", { name: /Right PDF pages/ }),
+  ).toContainText("Role 1", { timeout: 60_000 });
+  await expect(left.getByText(warning)).toBeVisible();
+  await expect(right.getByText(warning)).toHaveCount(0);
+});
+
+test("keeps a Portuguese section together, with custom rows, and breaks an oversized section only between entries", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(300_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { document } = fixture();
+  const experience = document.sections[0];
+  const projects = document.sections.find(({ kind }) => kind === "projects")!;
+  projects.heading["pt-BR"] = "Projetos";
+  const build = (
+    kind: "experience" | "projects",
+    prefix: string,
+    name: string,
+    entries: number,
+    achievements: number,
+  ) =>
+    Array.from({ length: entries }, (_, index) => {
+      const entry = createEntry(kind);
+      const field = (key: string) =>
+        entry.fields.find((field) => field.key === key);
+      const title =
+        field(kind === "experience" ? "title" : "name") ?? entry.fields[0];
+      if (title.type === "text")
+        title.wording["pt-BR"] = `${name} ${index + 1}`;
+      const organization = field("organization");
+      if (organization?.type === "text")
+        organization.wording["pt-BR"] = `Empresa ${index + 1}`;
+      entry.achievements = Array.from({ length: achievements }, (_, item) => ({
+        id: `${prefix}${index + 1}-${item}`,
+        archived: false,
+        wording: {
+          "pt-BR": `${prefix}${index + 1}A${item} liderou entregas acessíveis com produto, design e suporte.`,
+        },
+      }));
+      return entry;
+    });
+  // Experience is taller than a page; Projects fits a page but, under
+  // Automatic, straddles one after it.
+  experience.entries = build("experience", "C", "Cargo", 6, 10);
+  projects.entries = build("projects", "P", "Projeto", 6, 4);
+  const selection = (section: typeof experience) => ({
+    sectionId: section.id,
+    entryIds: section.entries.map(({ id }) => id),
+    fieldIds: section.entries.flatMap(({ fields }) =>
+      fields
+        .filter(({ key }) => ["title", "name", "organization"].includes(key))
+        .map(({ id }) => id),
+    ),
+    achievementIds: section.entries.flatMap(({ achievements }) =>
+      achievements.map(({ id }) => id),
+    ),
+    linkIds: [],
+  });
+  const automatic = createResume(document, "pt-BR");
+  automatic.name = "Automático";
+  automatic.selection = [selection(experience), selection(projects)];
+  const companyFirst = entryArrangements("experience").choices.find(
+    ({ label }) => label === "Company first",
+  )!.rule;
+  automatic.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      { sectionId: experience.id, rule: companyFirst, defaults: "standard" },
+    ],
+    entries: [],
+  };
+  const kept = {
+    ...structuredClone(automatic),
+    id: crypto.randomUUID(),
+    name: "Seções juntas",
+  };
+  kept.layout.entryLayouts = {
+    version: 1,
+    sections: [
+      {
+        sectionId: experience.id,
+        rule: companyFirst,
+        defaults: "standard",
+        keep: "section",
+      },
+      {
+        sectionId: projects.id,
+        rule: "standard",
+        defaults: "standard",
+        keep: "section",
+      },
+    ],
+    entries: [],
+  };
+  document.resumes = [automatic, kept];
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const saved = async (id: string, name: string) => {
+    if (id === automatic.id) await seed(page, document, `resume-layout/${id}`);
+    else await page.goto(`/app/resume-layout/${id}`);
+    await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
+      timeout: 150_000,
+    });
+    return downloadSaved(page, testInfo.outputPath(name));
+  };
+
+  type Pdf = Awaited<ReturnType<typeof downloadSaved>>;
+  const pageOf = (pdf: Pdf, marker: string) =>
+    pdf.pages.findIndex(({ text }) =>
+      new RegExp(`(^|\\s)${marker}(\\s|$)`).test(text),
+    );
+  const entries = (
+    pdf: Pdf,
+    prefix: string,
+    name: string,
+    achievements: number,
+  ) =>
+    Array.from({ length: 6 }, (_, index) => [
+      pageOf(pdf, `${name} ${index + 1}`),
+      pageOf(pdf, `${prefix}${index + 1}A0`),
+      pageOf(pdf, `${prefix}${index + 1}A${achievements - 1}`),
+    ]);
+  const before = await saved(automatic.id, "automatico.pdf");
+  const projectPages = entries(before, "P", "Projeto", 4).flat();
+  // Precondition: Automatic splits Projects across two pages.
+  expect(new Set(projectPages).size).toBe(2);
+  expect(pageOf(before, "PROJETOS")).toBe(projectPages[0]);
+  await expect(
+    output.getByRole("status").filter({ hasText: /taller than one page/ }),
+  ).toHaveCount(0);
+
+  const after = await saved(kept.id, "secoes-juntas.pdf");
+  for (const [index, span] of [
+    ...entries(after, "C", "Cargo", 10),
+    ...entries(after, "P", "Projeto", 4),
+  ].entries())
+    expect(span, `entry ${index + 1}`).toEqual([span[0], span[0], span[0]]);
+  // The oversized section breaks between entries, keeping its heading.
+  const experiencePages = entries(after, "C", "Cargo", 10).map(
+    ([title]) => title,
+  );
+  expect(new Set(experiencePages).size).toBeGreaterThan(1);
+  expect(pageOf(after, "EXPERIÊNCIA")).toBe(experiencePages[0]);
+  // Projects moves whole to the next page with its heading.
+  const keptProjects = entries(after, "P", "Projeto", 4).flat();
+  expect(new Set(keptProjects).size).toBe(1);
+  expect(pageOf(after, "PROJETOS")).toBe(keptProjects[0]);
+  expect(keptProjects[0]).toBeGreaterThan(projectPages[0]);
+  // Custom rows still print the company first.
+  const first = after.pages[experiencePages[0]].text;
+  expect(first.indexOf("Empresa 1")).toBeLessThan(first.indexOf("Cargo 1"));
+  for (const { title, page: target } of after.outline)
+    expect(after.pages[target]?.text.toUpperCase(), title).toContain(
+      title.toUpperCase(),
+    );
+  await expect(
+    output.getByText(
+      "EXPERIÊNCIA is taller than one page, so it breaks between entries.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+});

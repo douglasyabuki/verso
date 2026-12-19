@@ -7,7 +7,7 @@ import { CareerTextField } from "@/components/career/career-fields";
 import { createEntryQuickAction } from "@/components/career/quick-actions";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
 import { SortableList, SortableRow } from "@/components/editor/sortable-list";
-import { Badge } from "@/components/ui/badge";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -117,7 +117,7 @@ export function CareerEntryList({
             .includes(query.toLocaleLowerCase())),
     );
   return (
-    <Card>
+    <Card data-career-entry-list>
       <CardHeader>
         <CardTitle size="section" className="flex items-center gap-1.5">
           Entries{" "}
@@ -231,7 +231,7 @@ export function CareerEntryList({
                                 .join(" \u00b7 ")}
                             </span>
                             {entry.archived && (
-                              <Badge variant="secondary">Archived</Badge>
+                              <ContentStatusBadge state="archived" />
                             )}
                           </button>
                           <div className="flex items-center gap-1">
@@ -373,7 +373,7 @@ export function CareerOrderEditor({
                     <span className="text-sm font-medium">
                       {record.name || "Untitled"}{" "}
                       {record.archived && (
-                        <Badge variant="secondary">Archived</Badge>
+                        <ContentStatusBadge state="archived" />
                       )}
                     </span>
                     {orderButtons}

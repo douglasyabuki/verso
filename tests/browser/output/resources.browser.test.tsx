@@ -387,8 +387,16 @@ it("retains the rendered page when a staged PDF fails, then clamps a valid short
     await expect.element(zoom).toBeEnabled();
     await zoom.fill("125");
     await userEvent.keyboard("{Enter}");
+    const scroller =
+      document.querySelector<HTMLElement>(".pdfViewer")!.parentElement!;
+    const positions = new Set<number>();
+    scroller.addEventListener("scroll", () =>
+      positions.add(scroller.scrollTop),
+    );
     await number.fill("3");
     await userEvent.keyboard("{Enter}");
+    await expect.element(number).toHaveValue("3");
+    await expect.poll(() => positions.size).toBeGreaterThan(3);
     await expect.element(number).toHaveValue("3");
     await screen.rerender(<Staging next={corrupt} />);
     await expect.poll(() => failure.mock.calls.length).toBe(1);
@@ -402,5 +410,40 @@ it("retains the rendered page when a staged PDF fails, then clamps a valid short
   } finally {
     await screen.unmount();
     for (const url of [original, corrupt, shorter]) URL.revokeObjectURL(url);
+  }
+});
+
+it("closes a viewer whose first page is still loading without an unhandled rejection", async () => {
+  const rejections: unknown[] = [];
+  const reject = (event: PromiseRejectionEvent) =>
+    rejections.push(event.reason);
+  window.addEventListener("unhandledrejection", reject);
+  const pageRequested = Promise.withResolvers<void>();
+  const TrackedWorker = globalThis.Worker;
+  globalThis.Worker = class extends TrackedWorker {
+    postMessage(message: unknown, options?: unknown) {
+      super.postMessage(message, options as StructuredSerializeOptions);
+      if ((message as { action?: string }).action === "GetPage")
+        pageRequested.resolve();
+    }
+  };
+  const url = URL.createObjectURL(
+    new Blob([previewPdf()], { type: "application/pdf" }),
+  );
+  try {
+    const screen = await render(
+      <PdfPreview
+        document={{ key: "loading", url, fileName: "Loading.pdf" }}
+      />,
+    );
+    await pageRequested.promise;
+    await screen.unmount();
+    // PDF.js answers the page request before it releases the worker.
+    await expect.poll(liveWorkers).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(rejections).toEqual([]);
+  } finally {
+    window.removeEventListener("unhandledrejection", reject);
+    URL.revokeObjectURL(url);
   }
 });

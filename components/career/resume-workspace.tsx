@@ -34,6 +34,7 @@ import { EntrySearch } from "@/components/content/entry-search";
 import { LinkIcon } from "@/components/content/link-icon";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
 import { SortableList, SortableRow } from "@/components/editor/sortable-list";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { WordingSourceBadge } from "@/components/shared/semantic-badges/wording-source-badge";
 import { AnimatedListItem } from "@/components/ui/animated-list";
 import { Badge } from "@/components/ui/badge";
@@ -103,10 +104,14 @@ import { setEvidenceDetail } from "@/lib/career/evidence-details";
 import { resolveLinkIcon } from "@/lib/career/link-icons";
 import { certificationArchived } from "@/lib/career/model";
 import { HAN_FORM_LABELS } from "@/lib/career/output-text";
-import { automaticHanForms } from "@/lib/career/render-input";
+import {
+  automaticHanForms,
+  resumeUsesHanForms,
+} from "@/lib/career/render-input";
 import {
   copyResume,
   createResume,
+  currentRoleLabel,
   effectiveResume,
   resolveResumeWording,
   type ResumeContent,
@@ -142,6 +147,8 @@ import {
 } from "@/types-and-constants/career";
 import {
   CAREER_FIELD_LABELS,
+  CURRENT_ROLE_LABEL,
+  CURRENT_ROLE_WORDING,
   HAN_FORM_SETTINGS,
 } from "@/types-and-constants/career";
 import type { SectionIconId } from "@/types-and-constants/section-icons";
@@ -155,15 +162,24 @@ type ResumeIdentity = {
 export function ResumeIdentityFields({
   values,
   onChange,
-  language,
+  document,
+  resume,
 }: {
   values: ResumeIdentity;
   onChange: (values: ResumeIdentity) => void;
-  /** The resume's tag, which decides what automatic Han forms mean. Omitted
+  /** Saved workspace and resume, which decide whether Han forms apply. Omitted
    * while creating a resume, where Han forms keep their automatic default. */
-  language?: string;
+  document?: CareerDocument;
+  resume?: CareerResume;
 }) {
   const hanFormsId = useId();
+  const hanFormsApply = useMemo(
+    () => Boolean(document && resume && resumeUsesHanForms(document, resume)),
+    [document, resume],
+  );
+  // A restored draft can hold a choice the saved resume does not need.
+  const showHanForms =
+    hanFormsApply || (values.hanForms ?? "automatic") !== "automatic";
   return (
     <FieldGroup>
       <CareerTextField
@@ -176,7 +192,7 @@ export function ResumeIdentityFields({
         value={values.color ?? "indigo"}
         onChange={(color) => onChange({ ...values, color })}
       />
-      {language !== undefined && (
+      {resume && showHanForms && (
         <Field>
           <FieldLabel htmlFor={hanFormsId}>Han forms</FieldLabel>
           <NativeSelect
@@ -193,14 +209,14 @@ export function ResumeIdentityFields({
             {HAN_FORM_SETTINGS.map((form) => (
               <NativeSelectOption key={form} value={form}>
                 {form === "automatic"
-                  ? `Automatic (${automaticHanForms(language)})`
+                  ? `Automatic (${automaticHanForms(resume.language)})`
                   : HAN_FORM_LABELS[form]}
               </NativeSelectOption>
             ))}
           </NativeSelect>
           <FieldDescription>
             Which regional glyphs Chinese characters use in this resume&apos;s
-            PDF. Automatic follows the language tag {language}.
+            PDF. Automatic follows the language tag {resume.language}.
           </FieldDescription>
         </Field>
       )}
@@ -220,9 +236,12 @@ export function ResumeManager({
   getResume,
   getDocument,
   saveStarter,
+  useLayoutForBlankResumes,
 }: {
   getDocument: () => CareerDocument;
   saveStarter: (resume: CareerResume) => void;
+  /** Review a resume's saved layout as the workspace default for new blank resumes. */
+  useLayoutForBlankResumes?: (resume: CareerResume) => void;
   getResume: (id: string) => CareerResume | undefined;
   guard: (action: () => void) => void;
   children: (actions: ResumeActions) => ReactNode;
@@ -322,6 +341,7 @@ export function ResumeManager({
   const actions: ResumeActions = {
     saving,
     saveStarter,
+    useLayoutForBlankResumes,
     edit: (resume) => navigate(`resume-details/${resume.id}`),
     compare: (resume) => {
       if (getDocument().resumes.length < 2 || !getResume(resume.id)) return;
@@ -778,10 +798,11 @@ export type ResumeActions = {
   copy: (resume: CareerResume) => void;
   delete: (resume: CareerResume) => void;
   saveStarter?: (resume: CareerResume) => void;
+  useLayoutForBlankResumes?: (resume: CareerResume) => void;
 };
 
 /** Resume "…" menu; Delete is grouped last after a divider.
- * @param props Document, resume, actions, and an optional trigger element.
+ * @param props Document, resume, actions, an optional trigger element, and whether the resume's properties are already open, which omits their action.
  * @returns The resume actions menu.
  * @example <ResumeActionsMenu document={document} resume={resume} actions={actions} />
  */
@@ -790,15 +811,19 @@ export function ResumeActionsMenu({
   resume,
   actions,
   trigger,
+  editing = false,
 }: {
   document: CareerDocument;
   resume: CareerResume;
   actions: ResumeActions;
   trigger?: ReactElement;
+  editing?: boolean;
 }) {
   return (
     <QuickActionsMenu
-      actions={resumeQuickActions(document, resume, actions)}
+      actions={resumeQuickActions(document, resume, actions).filter(
+        (action) => !(editing && action.key === "edit"),
+      )}
       trigger={
         trigger ?? (
           <Button
@@ -1064,9 +1089,7 @@ function Choices({
               </span>
             )}
             {item.archived && (
-              <Badge variant="secondary" className="ms-2">
-                Archived
-              </Badge>
+              <ContentStatusBadge state="archived" className="ms-2" />
             )}
             <span className="block text-xs text-muted-foreground">
               {selected.includes(item.id) ? "Included" : "Excluded"}
@@ -1178,6 +1201,7 @@ export function ResumeContentEditor({
   const effective = effectiveResume(document, { ...resume, ...values });
   const wording = (id: string, shared: Record<string, RichText>) =>
     wordingText(resolveResumeWording(resume, id, shared));
+  const ongoingLabel = currentRoleLabel(resume);
   /** Attached tests or certificates, described by their shared certification. */
   const evidenceChoices = (
     entry: CareerEntry,
@@ -1481,6 +1505,16 @@ export function ResumeContentEditor({
                           )
                           .map((entry) => {
                             const terms = CAREER_TERMS[section.kind];
+                            const ongoing =
+                              section.kind === "experience" && entry.ongoing;
+                            const fieldValue = (
+                              field: CareerEntry["fields"][number],
+                            ) =>
+                              ongoing && field.key === "end"
+                                ? ongoingLabel
+                                : field.type === "text"
+                                  ? wording(field.id, field.wording)
+                                  : field.fact;
                             const details = (
                               [
                                 "fieldIds",
@@ -1497,14 +1531,14 @@ export function ResumeContentEditor({
                                   ? entry.fields.map((field) => ({
                                       id: field.id,
                                       issue: selectionIssue(field.id),
-                                      label: sectionFieldLabel(
-                                        field.key,
-                                        section.kind,
-                                      ),
-                                      value:
-                                        field.type === "text"
-                                          ? wording(field.id, field.wording)
-                                          : field.fact,
+                                      label:
+                                        ongoing && field.key === "end"
+                                          ? CURRENT_ROLE_LABEL
+                                          : sectionFieldLabel(
+                                              field.key,
+                                              section.kind,
+                                            ),
+                                      value: fieldValue(field),
                                     }))
                                   : key === "evidenceIds"
                                     ? evidenceChoices(entry, configured)
@@ -1586,9 +1620,11 @@ export function ResumeContentEditor({
                               archived: entry.archived || section.archived,
                               value: entry.fields
                                 .map((field) =>
-                                  field.type === "text"
-                                    ? wording(field.id, field.wording)
-                                    : field.fact,
+                                  ongoing &&
+                                  field.key === "end" &&
+                                  !configured?.fieldIds.includes(field.id)
+                                    ? ""
+                                    : fieldValue(field),
                                 )
                                 .filter(Boolean)
                                 .join(" · "),
@@ -1760,6 +1796,7 @@ function WordingRow({
 }) {
   const custom = Object.hasOwn(values, row.id);
   const caption = row.groupId === "credential-captions";
+  const currentRole = row.id === CURRENT_ROLE_WORDING;
   const shared = wordingText(row.shared);
   const errorId = `resume-wording-error-${row.id}`;
   return (
@@ -1778,52 +1815,67 @@ function WordingRow({
       onPointerEnter={finishEntrance}
       onFocusCapture={finishEntrance}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="min-w-0 text-xs font-medium wrap-anywhere text-muted-foreground">
-          {row.shortLabel}
-        </span>
-        {row.archived && <Badge variant="secondary">Archived</Badge>}
-        {required &&
-          !wordingText(custom ? values[row.id] : row.shared).trim() && (
-            <Badge variant="destructive">Required for PDF</Badge>
+      {!currentRole && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 text-xs font-medium wrap-anywhere text-muted-foreground">
+            {row.shortLabel}
+          </span>
+          {row.archived && <ContentStatusBadge state="archived" />}
+          {required &&
+            !wordingText(custom ? values[row.id] : row.shared).trim() && (
+              <Badge variant="destructive">Required for PDF</Badge>
+            )}
+          {(custom || required) && (
+            <WordingSourceBadge
+              source={custom ? "custom" : "inherited"}
+              className="h-auto min-h-5 max-w-full whitespace-normal"
+            />
           )}
-        {(custom || required) && (
-          <WordingSourceBadge
-            source={custom ? "custom" : "inherited"}
-            className="h-auto min-h-5 max-w-full whitespace-normal"
-          />
-        )}
-        {!row.included && (
-          <span className="text-xs text-muted-foreground">Excluded</span>
-        )}
-        <Button
-          variant="ghost"
-          size="xs"
-          className="ms-auto"
-          data-wording-customize={(!custom && !required) || undefined}
-          aria-describedby={error && !custom ? errorId : undefined}
-          onClick={() => {
-            if (custom) {
-              const next = { ...values };
-              delete next[row.id];
-              onChange(next);
-            } else
-              onChange({ ...values, [row.id]: structuredClone(row.shared) });
+          {!row.included && (
+            <span className="text-xs text-muted-foreground">Excluded</span>
+          )}
+          <Button
+            variant="ghost"
+            size="xs"
+            className="ms-auto"
+            data-wording-customize={(!custom && !required) || undefined}
+            aria-describedby={error && !custom ? errorId : undefined}
+            onClick={() => {
+              if (custom) {
+                const next = { ...values };
+                delete next[row.id];
+                onChange(next);
+              } else
+                onChange({ ...values, [row.id]: structuredClone(row.shared) });
+            }}
+          >
+            {custom ? (
+              <RotateCcw aria-hidden="true" data-icon="inline-start" />
+            ) : (
+              <Pencil aria-hidden="true" data-icon="inline-start" />
+            )}
+            {custom
+              ? caption
+                ? "Use default label"
+                : "Use career wording"
+              : "Customize"}
+          </Button>
+        </div>
+      )}
+      {currentRole ? (
+        <CareerTextField
+          label={row.label}
+          value={wordingText(values[row.id] ?? "")}
+          error={error}
+          description="Leave blank to omit the label. Choose which roles show it in Content & order."
+          onChange={(value) => {
+            const next = { ...values };
+            if (value) next[row.id] = value;
+            else delete next[row.id];
+            onChange(next);
           }}
-        >
-          {custom ? (
-            <RotateCcw aria-hidden="true" data-icon="inline-start" />
-          ) : (
-            <Pencil aria-hidden="true" data-icon="inline-start" />
-          )}
-          {custom
-            ? caption
-              ? "Use default label"
-              : "Use career wording"
-            : "Customize"}
-        </Button>
-      </div>
-      {custom ? (
+        />
+      ) : custom ? (
         <>
           {row.rich ? (
             <CareerRichField
@@ -1863,7 +1915,9 @@ function WordingRow({
           )}
         </p>
       )}
-      {!custom && error && <FieldError id={errorId}>{error}</FieldError>}
+      {!currentRole && !custom && error && (
+        <FieldError id={errorId}>{error}</FieldError>
+      )}
     </AnimatedListItem>
   );
 }
@@ -1967,19 +2021,21 @@ export function ResumeWordingEditor({
               >
                 <ResumeFieldIcon owner={group.owner} icon={group.icon} />
                 <span className="min-w-0 wrap-anywhere">{group.label}</span>
-                {group.archived && <Badge variant="secondary">Archived</Badge>}
+                {group.archived && <ContentStatusBadge state="archived" />}
               </CardTitle>
-              <CardDescription>
-                {group.id === "credential-captions"
-                  ? "Customize the captions that appear beside credential dates. A date can print without a caption."
-                  : group.id === "headings"
-                    ? `Every heading this PDF shows needs wording in ${resume.language}. Customize it here or add it in Career details.`
-                    : `${!group.included ? "Excluded · " : ""}${
-                        groupCustom
-                          ? `${groupCustom} custom for this resume`
-                          : "Uses career wording"
-                      }`}
-              </CardDescription>
+              {group.id !== "experience-dates" && (
+                <CardDescription>
+                  {group.id === "credential-captions"
+                    ? "Customize the captions that appear beside credential dates. A date can print without a caption."
+                    : group.id === "headings"
+                      ? `Every heading this PDF shows needs wording in ${resume.language}. Customize it here or add it in Career details.`
+                      : `${!group.included ? "Excluded · " : ""}${
+                          groupCustom
+                            ? `${groupCustom} custom for this resume`
+                            : "Uses career wording"
+                        }`}
+                </CardDescription>
+              )}
               {group.destination && (
                 <CardAction>
                   <Button
@@ -2052,7 +2108,7 @@ export function ResumeWordingEditor({
                                 {entry.label}
                               </span>
                               {entry.archived && (
-                                <Badge variant="secondary">Archived</Badge>
+                                <ContentStatusBadge state="archived" />
                               )}
                               {(!entry.included || entryCustom > 0) && (
                                 <span className="text-xs font-normal text-muted-foreground">

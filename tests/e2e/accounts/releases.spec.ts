@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, type Page, type Route, test } from "@playwright/test";
 
-import { createCareerDocument } from "@/lib/career/model";
+import { createCareerDocument, createEntry } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
 import { accountsTestEnv } from "@/playwright.accounts.config";
 import {
@@ -15,18 +15,48 @@ import {
   signIn,
   status,
 } from "@/tests/support/e2e/accounts";
+import { installPdfInspector } from "@/tests/support/e2e/career-harness";
 import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
 import { ACCOUNT_SESSION_HEADER } from "@/types-and-constants/account";
+import { CURRENT_ROLE_WORDING } from "@/types-and-constants/career";
 import type { ReleaseRequestMetadata } from "@/types-and-constants/releases";
 setupAccountTests();
 
 test.describe("public PDF releases", () => {
   /** Seed a committed account workspace whose only resume is ready for output. */
-  async function seedReadyWorkspace(userId: string) {
+  async function seedReadyWorkspace(
+    userId: string,
+    customize?: (
+      resume: ReturnType<typeof createResume>,
+      sectionId: string,
+    ) => void,
+  ) {
     const document = createCareerDocument();
     document.profile.fields[0].wording = { "en-US": "Ana Public" };
     const resume = createResume(document, "en-US");
     resume.name = "Public application";
+    resume.layout.dateFormat = "month-first";
+    resume.overrides[CURRENT_ROLE_WORDING] = "Present";
+    const section = document.sections.find(
+      ({ kind }) => kind === "experience",
+    )!;
+    const entry = createEntry("experience");
+    entry.ongoing = true;
+    entry.fields.find(({ key }) => key === "title")!.wording["en-US"] =
+      "Engineer";
+    entry.fields.find(({ key }) => key === "start")!.fact = "2025-08";
+    entry.fields.find(({ key }) => key === "end")!.fact = "2024-10";
+    section.entries.push(entry);
+    resume.selection = [
+      {
+        sectionId: section.id,
+        entryIds: [entry.id],
+        fieldIds: entry.fields.map(({ id }) => id),
+        achievementIds: [],
+        linkIds: [],
+      },
+    ];
+    customize?.(resume, section.id);
     document.resumes = [resume];
     await database.query(
       `INSERT INTO account_workspace ("userId", "workspaceId", revision, generation, document, "updatedAt")
@@ -116,18 +146,24 @@ test.describe("public PDF releases", () => {
     );
     const firstBytes = await first.body();
     expect(firstBytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    const pdfText = async (bytes: Buffer) => {
+      await installPdfInspector(page);
+      return page.evaluate(async (base64) => {
+        const pdf = await window.careerPdf.inspectPdf(base64);
+        return pdf.pages
+          .map(({ text }) => text)
+          .join(" ")
+          .replace(/\s+/g, " ");
+      }, bytes.toString("base64"));
+    };
+    expect(await pdfText(firstBytes)).toContain("08/2025 – Present");
 
     await page.goto(`/app/resume-wording/${resumeId}`);
-    const wording = page.getByRole("group", {
-      name: "Profile \u00b7 Full name",
+    const currentRoleLabel = page.getByRole("textbox", {
+      name: "Current role label",
       exact: true,
     });
-    await wording
-      .getByRole("button", { name: "Customize", exact: true })
-      .click();
-    await wording
-      .getByRole("textbox", { name: "Profile \u00b7 Full name", exact: true })
-      .fill("Unpublished draft wording");
+    await currentRoleLabel.fill("In progress");
     await page.getByRole("button", { name: "Update preview" }).click();
     await expect(
       page.getByText("Draft PDF \u00b7 Unsaved", { exact: true }),
@@ -148,6 +184,9 @@ test.describe("public PDF releases", () => {
         Buffer.from(reviewedBytes),
       ),
     ).toBe(true);
+    const reviewedText = await pdfText(Buffer.from(reviewedBytes));
+    expect(reviewedText).toContain("08/2025 – Present");
+    expect(reviewedText).not.toMatch(/In progress|10\/2024/);
     await page
       .getByRole("region", { name: "Editing form" })
       .getByRole("button", { name: "Cancel", exact: true })
@@ -249,6 +288,7 @@ test.describe("public PDF releases", () => {
     await nameCard
       .getByRole("textbox", { name: "Profile · Full name", exact: true })
       .fill("Ana Automatic");
+    await currentRoleLabel.fill("Ongoing");
     await saveButton(page).click();
     await expect(status(page, /^Saved to account · revision 3$/)).toBeVisible();
     // The open tab compiles the confirmed Save and publishes it; no reload.
@@ -259,6 +299,9 @@ test.describe("public PDF releases", () => {
           (await anonymous.get(latest)).headers()["content-disposition"],
       )
       .toContain("ana-automatic-en-us-v5.pdf");
+    expect(await pdfText(await (await anonymous.get(latest)).body())).toContain(
+      "08/2025 – Ongoing",
+    );
 
     const authorization = await database.query<{ operationId: string }>(
       `SELECT "operationId" FROM account_operation
@@ -324,5 +367,55 @@ test.describe("public PDF releases", () => {
     expect((await anonymous.get(latest)).status()).toBe(404);
     expect((await anonymous.get(`${latest}/1`)).status()).toBe(404);
     expect(await releaseCount(userId)).toBe(0);
+  });
+
+  test("publishes the saved bytes of a resume with page breaks set", async ({
+    page,
+    request: anonymous,
+  }) => {
+    test.setTimeout(240_000);
+    const { userId } = await signIn(page.context());
+    const resumeId = await seedReadyWorkspace(userId, (resume, sectionId) => {
+      resume.layout.entryLayouts = {
+        version: 1,
+        sections: [
+          {
+            sectionId,
+            rule: "standard",
+            defaults: "standard",
+            keep: "entries",
+          },
+        ],
+        entries: [],
+      };
+    });
+    await page.goto(`/app/resume-overview/${resumeId}`);
+    await expect(status(page, /^Saved to account · revision 1$/)).toBeVisible({
+      timeout: 15_000,
+    });
+    await compile(page);
+    const downloaded = page.waitForEvent("download", { timeout: 150_000 });
+    await chooseSavedPdfAction(page, "Download saved PDF");
+    const saved = await (await downloaded).createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of saved) chunks.push(chunk as Buffer);
+    const savedBytes = Buffer.concat(chunks);
+
+    await chooseSavedPdfAction(page, "Publish saved PDF");
+    const dialog = page.getByRole("dialog", { name: "Publish this PDF" });
+    await expect(dialog).toContainText("A new unlisted link is created", {
+      timeout: 150_000,
+    });
+    await dialog
+      .getByRole("button", { name: "Publish pinned version" })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "PDF published" }),
+    ).toBeVisible();
+    expect(await releaseCount(userId)).toBe(1);
+    const published = await anonymous.get(`${await latestUrl(userId)}/1`);
+    expect(published.status()).toBe(200);
+    // The server accepted the kept output's fingerprint and stores its bytes.
+    expect((await published.body()).equals(savedBytes)).toBe(true);
   });
 });

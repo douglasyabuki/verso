@@ -456,6 +456,35 @@ describe("restored schema-2 editing controls", () => {
     }
   });
 
+  it("offers the same return to the Career details overview from a section list and its entry form", async () => {
+    const controller = await controllerOwner();
+    const section = controller.getSnapshot().head!.document.sections[0];
+    const entry = { ...createEntry("experience"), name: "Alpha" };
+    await controller.command(`new-entry/${section.id}/${entry.id}`, entry);
+    window.history.replaceState({}, "", `?scope=list/${section.id}`);
+    const screen = await render(<CareerWorkspace controller={controller} />);
+    const back = screen.getByRole("button", { name: /^Back to / });
+    try {
+      await expect.element(back).toHaveTextContent("Back to Career details");
+      await screen
+        .getByRole("button", { name: "Edit Alpha", exact: true })
+        .click();
+      await expect
+        .element(screen.getByRole("region", { name: "Editing form" }))
+        .toBeVisible();
+      await expect.element(back).toHaveTextContent("Back to Career details");
+      await back.click();
+      await expect
+        .element(
+          screen.getByRole("heading", { name: "Career details · Overview" }),
+        )
+        .toBeVisible();
+      await expect.element(back).not.toBeInTheDocument();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("resolves dirty forms and entry order separately when leaving their section", async () => {
     const controller = await controllerOwner();
     await page.viewport(1280, 900);

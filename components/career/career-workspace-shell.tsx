@@ -31,7 +31,7 @@ import {
   ResumeActionsMenu,
 } from "@/components/career/resume-workspace";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
-import { Badge } from "@/components/ui/badge";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Button } from "@/components/ui/button";
 import {
   DisclosureChevron,
@@ -174,6 +174,12 @@ function ResumeSidebarCollection({
       setOpenMobile(false);
       resumeActions.compare(resume);
     },
+    ...(resumeActions.useLayoutForBlankResumes && {
+      useLayoutForBlankResumes: (resume) => {
+        setOpenMobile(false);
+        resumeActions.useLayoutForBlankResumes?.(resume);
+      },
+    }),
   };
   return (
     <SidebarCollection
@@ -400,7 +406,7 @@ function CareerSidebar({
         >
           {icon}
           <span className="truncate">{label}</span>
-          {archived && <Badge variant="secondary">Archived</Badge>}
+          {archived && <ContentStatusBadge state="archived" />}
         </SidebarMenuButton>
         {actions && (
           <QuickActionsMenu
@@ -788,7 +794,7 @@ export function CareerWorkspaceShell({
                                   : destination.startsWith("resume-wording/")
                                     ? "Wording"
                                     : destination.startsWith("resume-details/")
-                                      ? "Name & color"
+                                      ? "Properties"
                                       : "Overview",
                             },
                           ]
@@ -804,7 +810,7 @@ export function CareerWorkspaceShell({
                         : destination.startsWith("resume-wording/")
                           ? "Wording"
                           : destination.startsWith("resume-details/")
-                            ? "Name & color"
+                            ? "Properties"
                             : undefined
                     : undefined
                 }

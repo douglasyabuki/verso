@@ -149,8 +149,14 @@ Entry and section entry-order drafts are independent. Sorting preserves entry
 editing, selection, filters, scroll, and hidden-ID slots; each Save/Cancel resolves
 only its own scope. Leaving a section resolves applicable drafts separately, and
 canceling later navigation does not undo an earlier explicit resolution. Dirty-form
-keyboard undo/redo stays in the draft. Workspace Undo/Redo requires resolving the
-draft, then a separate history invocation; Undo after Save undoes that Save.
+keyboard undo/redo stays in the draft. Workspace Undo/Redo requires resolving an
+edited draft, then a separate history invocation; Undo after Save undoes that Save.
+An untouched form stays open through Undo/Redo and shows the resulting saved values.
+
+Save and Cancel in Profile, Summary, section properties, and resume properties keep
+that form open with the saved values, the scroll position, and focus on the form
+title. The controller replaces the resolved draft in the same update, so no other
+view appears in between. Entry forms return to their list.
 
 Entering a scope with stored edits opens a recovery dialog before its editor
 accepts changes. Dismissing the review retains the stored draft and returns to
@@ -167,6 +173,12 @@ resource identities before opening them; missing records never create content.
 Dirty departures offer Cancel / Discard / Save, with the primary action rightmost.
 Cancel and failed Save retain the draft. Disable form actions while unchanged or
 saving. Preserve narrow-screen Editor/PDF switching without closing drafts.
+
+Scrolls the app starts within the current view are smooth, and instant under
+reduced motion; use the helpers in `lib/scroll.ts`. Opening a career entry, from
+the app or directly by URL, scrolls to its form and focuses the form title. Opening a different page, restoring a
+Back/Forward or PDF reading position, and keeping the text caret or a PDF search
+match in view stay instant.
 
 Settings is a durable dialog over the mounted workspace, defaulting to Account,
 with Appearance, Data, Resume defaults, Content languages, and Public PDFs panels
@@ -216,10 +228,11 @@ owns frozen defaults, exact layout/library scopes, and atomic starter creation.
 Resume resets use frozen layout defaults; preset/starter resets use app defaults.
 Keep automatic/relative dimensions as sentinels until explicitly edited. Hidden
 dependent values remain stored and invalid values remain actionable. Resets and
-color picks stay drafts. The fictional style sample does not compile or predict
-pagination. Page warnings describe the PDF being viewed, including retained PDFs.
+color picks stay drafts. The fictional style sample (presets dialog, Library
+editors, starter cards, Resume defaults) does not compile or predict pagination;
+a resume's Layout relies on the draft PDF preview instead. Page warnings describe the PDF being viewed, including retained PDFs.
 
-The Layout **Entries** group owns the position and style of selected entry
+The Layout **Arrangement & page breaks** group owns the position and style of selected entry
 content. **Standard** uses the existing title, subtitle, details, and language
 evidence treatments. Suggested arrangements style by position: the field that
 leads the entry is Title and the next one is Subtitle, so **Company first**
@@ -236,6 +249,15 @@ stores `standard`. Placements stay dormant when their fields are deselected.
 Selected scalars that are not on a line follow the explicit lines in Content &
 order order, followed by unplaced details, evidence, and links.
 
+A field weight uses the same semantic key as a field color. An entry override
+takes precedence over its section override, then the printed Title, Subtitle,
+or Plain style supplies the weight. Standard language names use Bold unless
+overridden. Only section weights travel through presets, starters, and Resume
+defaults. Applying a preset freezes the bound section weights for Reset group
+and keeps the resume's individual weights. Reset group restores those section
+defaults and clears the individual weights. The optional weight maps use the
+existing workspace and template versions.
+
 A field can carry its own color, keyed by its semantic field key (dates are one
 `dateRange` key), so it follows moves, style changes, and switches between
 Standard and custom arrangements without converting the section. A field prints
@@ -246,14 +268,51 @@ are independent of **Arrange this entry separately**. Colors of deselected
 fields stay dormant, and a colored field that is off every line keeps a chip in
 the tray so its color can be cleared. The renderer closes each color group
 around the field's own text, so separators and neighbors keep their colors and
-line breaks do not change. **Reset group** restores every section's frozen
-arrangement and field colors, **Label credential dates**, **Date format**, and
-**Show day when available** from creation or the most recent preset load, and
-clears separately arranged entries and all entry colors. **Arrange this entry
+line breaks do not change. **Arrangement & page breaks › Reset group** restores
+each section's frozen arrangement, field colors, page breaks, and link
+settings from creation or the most recent preset load. It clears separately
+arranged entries and all entry colors. The **Entries** reset restores **Label
+credential dates**, **Date format**, and **Show day when available**. **Arrange this entry
 separately** copies the section arrangement for the previewed entry; clearing it
 returns the entry to the section. **Preview with** changes only the illustration.
 The draft PDF uses all included entries. The mobile preview switch preserves
 editor state.
+
+**Page breaks** is section-scoped and sits above Arrangement, outside what
+**Arrange this entry separately** retargets. Automatic is stored as absence and
+omits `keep` from the renderer input, so Automatic input, TeX source, and
+fingerprints are unchanged. **Keep each entry together** protects the heading
+with the first entry, then each later entry; **Keep section together** protects
+the heading with every visible entry. The renderer measures each protected block
+at the text width, places it whole where it fits or at the top of the next page,
+and sets a block taller than one page in normal flow (a section falls back to
+per-entry protection). It reports those blocks with the PDF bytes as
+`keepOverflow`, carried with retained saved and draft outputs like
+`targetPages`. Each PDF view (draft, saved, and both comparison panes) shows them
+in a status strip separate from the page-count warning; they are not readiness
+issues. **Reset group** restores `keep` from the frozen `defaultKeep`.
+
+In every section kind, **Link icons** and **Link arrangement** control the
+section's Links blocks, including those in separately arranged entries. The
+editor shows them while some entry in the section has links, while an empty
+section's sample shows a link, or while current or frozen values are stored, so
+they can still be reset. Section names do not affect availability. Content & order
+and Wording still determine which links print, their order, and their labels.
+Rendering deduplicates destinations before adding any icon, with selected Links
+items taking precedence over an equivalent scalar Website. An independently
+selected Website remains in its field's position. The resolver adds bundled glyphs
+after wording resolution and sends Side by side only for sections with visible
+Links-block content. **Between links (pt)** stores an optional section `gapPt`
+beside the arrangement; absence is Auto (one space). The resolver sends it as
+`linkGapPt` only when Side by side applies and some resolved Links block, after
+selection and destination deduplication, has two or more links, so Auto, Stacked,
+single links, and frozen-only changes leave the renderer input and fingerprint
+unchanged. Stacked keeps the gap without using it. The editor parses the
+extension with the draft schema, which accepts unfinished current gap text, so
+the group count, the field reset, and **Reset group** keep working while the
+other arrangements stay editable; Save, preview, and import require a number from
+the shared `LINK_GAP` bounds. Draft previews project the unsaved Layout values,
+while download, PDF comparison, and publication resolve the committed values.
 
 Content & order owns profile inclusion and sequence. Layout owns positional contact
 row sizes, name and contact alignment, icons, separators, spacing, and optional
@@ -305,14 +364,29 @@ Navigation actions use
 guarded navigation. Commands such as Archive section resolve open drafts first
 and commit through the controller. Negative actions sit last, after a divider.
 
-Resume Layout is directly editable. Its initially collapsed optional preset
-disclosure offers an explanatory empty state or explicit selection/load/capture/
-manage actions. Selection alone does not load; loading opens an uncommitted draft
-and its announcement stays visible outside the disclosure. Applying from Library
-requires an explicit target, dirty-draft resolution, and identity rechecks. Missing
-targets/configurations must not silently create a blank resume. **Use this layout
-for new blank resumes…** resolves pending edits and opens Settings › Resume
-defaults with the source resume’s saved appearance for review and Save.
+Resume Layout is directly editable and starts with its settings. **Layout
+presets…** in the form header opens a modal dialog (empty state, or a preset
+picker with the selected preset's style sample and applicability notes). The
+trigger and its actions are disabled while a Save or recovery review runs, like
+the form's fieldset. Selection alone does not apply; **Apply to draft** changes
+only the open Layout draft through `layoutFromPreset`, keeping per-entry
+arrangements and colors, and is disabled while the draft is invalid or already
+matches. Focus returns to the trigger, and a status region outside the dialog
+announces the applied preset. The announcement is bound to that draft's
+identity: a successful Save, Cancel, or Discard clears it, a failed Save keeps
+it, and later edits never revive it. Applying from Library requires an explicit
+target, dirty-draft resolution, and identity rechecks, and shares the
+announcement. **Save layout as preset…** and **Manage presets** close the dialog
+before resolving pending edits; capture reads the committed layout. Missing
+targets/configurations must not silently create a blank resume.
+
+**Use saved layout for new blank resumes…** is a resume quick action, so every
+resume **…** menu (page header, sidebar row and context menu, Resumes cards)
+offers it. It resolves pending edits, then opens Settings › Resume defaults with
+the source resume’s saved appearance for review and Save; an applied but unsaved
+preset is a pending edit like any other. When the saved appearance already
+matches the defaults, Settings opens without a draft and a toast says so. The
+`defaults` scope never changes existing resumes.
 
 The Create resume dialog shows only the blank form until a saved starter exists.
 With starters available, it offers From starter and a mapping review. Library
@@ -347,7 +421,9 @@ Phones, email addresses, raw URLs, and dates are isolated LTR runs. Physical
 margins and explicit alignment are preserved on right-to-left pages. The nearest
 kana or Hangul supplies each Han run's form, with preceding script preferred on
 a tie. Without a neighbor, the form follows the resume's **Han forms** preference,
-the tag's regional form, or Simplified Chinese, in that order.
+the tag's regional form, or Simplified Chinese, in that order. Resume properties
+show that preference only when it is set, the tag implies a form, or the resume's
+visible text contains Han characters (`resumeUsesHanForms`).
 
 Content & order owns language-detail and entry-link inclusion, including the
 section-wide explicit-selection marker. Dormant legacy IDs do not enter readiness
@@ -362,6 +438,16 @@ with `MM/YYYY` at month precision or when the day is hidden. All formats print
 while preserving shared date facts. A custom date range joins the formatted
 endpoints, omitting blanks and printing a lone endpoint on its own. The range
 prints as one LTR run in start-to-end order.
+
+An Experience entry can carry the explicit `ongoing` fact. Its existing End
+date selection becomes **Current role label** in Content & order. Wording's
+**Experience dates** card saves plain text for that resume under
+`@current-role-label`. An empty override leaves the label out. Standard prints a
+current role's range as one detail at the first visible date position. Custom
+arrangements use their existing **Date range** slot and color. The resolver
+checks and prints only visible endpoints and directs any unsupported label text
+to Wording. Arrangement samples and comparison use the same wording and the
+entry's saved end date stays out of resume output while it is current.
 
 The attachment name always comes from the shared certification. The shared
 output resolver applies detail choices before collecting text and links for

@@ -69,6 +69,7 @@ import { duplicateEntry, matchesEntry } from "@/lib/content/entries";
 import { bulletLabel, entryLabel } from "@/lib/content/section-fields";
 import { reorderVisible } from "@/lib/ordering";
 import { createEntry } from "@/lib/resume/factories";
+import { scrollToElement } from "@/lib/scroll";
 import { localized, plain } from "@/lib/wording/localization";
 import type { EditorProps } from "@/types-and-constants/editor";
 import type { CareerEditorContext } from "@/types-and-constants/navigation";
@@ -106,17 +107,7 @@ export function ContentEditor({
     if (!form || !scroller) return;
 
     // Keep the workspace shell and its Issues footer out of this scroll.
-    scroller.scrollTo({
-      top:
-        scroller.scrollTop +
-        form.getBoundingClientRect().top -
-        scroller.getBoundingClientRect().top -
-        scroller.clientTop -
-        16,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "instant"
-        : "smooth",
-    });
+    scrollToElement(scroller, form);
   }, [editRequest]);
 
   const { entryId, showArchived, query } = context;

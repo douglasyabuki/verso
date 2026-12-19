@@ -6,6 +6,7 @@ import {
   FilePlus2,
   Languages,
   ListOrdered,
+  Palette,
   Pencil,
   Plus,
   Settings2,
@@ -72,8 +73,8 @@ export function resumeQuickActions(
   return [
     {
       key: "edit",
-      label: "Edit name & color",
-      icon: Pencil,
+      label: "Edit properties",
+      icon: Settings2,
       onSelect: () => actions.edit(resume),
     },
     {
@@ -111,6 +112,18 @@ export function resumeQuickActions(
           },
         ]
       : []),
+    ...(actions.useLayoutForBlankResumes
+      ? [
+          {
+            key: "blank-defaults",
+            label: "Use saved layout for new blank resumes…",
+            icon: Palette,
+            disabled: actions.saving,
+            hint: busyHint,
+            onSelect: () => actions.useLayoutForBlankResumes?.(resume),
+          },
+        ]
+      : []),
     {
       key: "delete",
       label: "Delete resume",
@@ -126,10 +139,10 @@ export function sectionQuickActions(
   section: CareerSection,
   actions: CareerActions,
   open: CareerNavigationAction,
-  { includeCreateEntry = false } = {},
+  { includeCreateEntry = false, openLabel = "Open/Edit" } = {},
 ): QuickAction[] {
   return [
-    openAction(() => open(`list/${section.id}`)),
+    { ...openAction(() => open(`list/${section.id}`)), label: openLabel },
     ...(includeCreateEntry
       ? [
           createEntryQuickAction(section, actions.busy, () =>
@@ -139,7 +152,7 @@ export function sectionQuickActions(
       : []),
     {
       key: "properties",
-      label: "Section properties",
+      label: "Edit properties",
       icon: Settings2,
       onSelect: () => open(`section/${section.id}`),
     },

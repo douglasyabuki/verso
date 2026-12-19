@@ -51,6 +51,7 @@ import {
   type ComparisonRow,
   filterResumeComparison,
 } from "@/lib/career/resume-comparison";
+import { focusAndReveal } from "@/lib/scroll";
 import type { CareerHead } from "@/stores/career/persistence";
 import type { LivePreview } from "@/stores/output/live-preview";
 import type {
@@ -539,7 +540,8 @@ export function ResumeComparison({
                   size="sm"
                   onClick={() => {
                     setTab("pdfs");
-                    pdfTab.current?.focus();
+                    if (pdfTab.current)
+                      focusAndReveal(pdfTab.current, "nearest");
                   }}
                 >
                   Compare PDFs

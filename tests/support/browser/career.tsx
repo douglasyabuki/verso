@@ -82,14 +82,28 @@ function request(
   return result;
 }
 
-/** Delete the guest database; fails fast when a test left a connection open. */
-export async function deleteLocalDatabase() {
+/** Delete the guest database; fails when a test left a connection open.
+ * A closed connection still blocks deletion until its running transactions finish,
+ * for example a refresh started by another controller's Save, so `blocked` alone
+ * is not a leak.
+ */
+export async function deleteLocalDatabase(waitMs = 5_000) {
   const deletion = indexedDB.deleteDatabase("verso-local");
-  await new Promise<void>((resolve, reject) => {
-    deletion.onsuccess = () => resolve();
-    deletion.onerror = () => reject(deletion.error);
-    deletion.onblocked = () => reject(new Error("Test database still owned."));
-  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      deletion.onsuccess = () => resolve();
+      deletion.onerror = () => reject(deletion.error);
+      deletion.onblocked = () => {
+        timer = setTimeout(
+          () => reject(new Error("Test database still owned.")),
+          waitMs,
+        );
+      };
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function setupCareerTests() {

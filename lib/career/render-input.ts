@@ -1,11 +1,14 @@
 import { credentialCaptions } from "@/lib/career/credential-captions";
+import { joinDateRange } from "@/lib/career/date";
 import {
   defaultEntryStyle,
   effectiveEntryRule,
   effectiveFieldColor,
+  effectiveFieldWeight,
   type EntryPlacement,
   hasEntryArrangements,
   lineAlignment,
+  sectionKeep,
 } from "@/lib/career/entry-layout";
 import { resolveEvidenceDetails } from "@/lib/career/evidence-details";
 import {
@@ -25,6 +28,7 @@ import {
   uppercaseOutput,
 } from "@/lib/career/output-text";
 import {
+  currentRoleLabel,
   effectiveResume,
   profileContacts,
   requiredHeadingIds,
@@ -49,6 +53,7 @@ import type {
 } from "@/types-and-constants/career";
 import {
   CREDENTIAL_CAPTIONS,
+  CURRENT_ROLE_WORDING,
   SUMMARY_HEADING,
 } from "@/types-and-constants/career";
 import { dateAppearanceDefaults } from "@/types-and-constants/layout";
@@ -61,6 +66,7 @@ import type {
   RendererEntry,
   RendererEntryGroup,
   RendererEntryRow,
+  RendererLink,
   RendererResume,
   RendererText,
 } from "@/types-and-constants/renderer";
@@ -277,6 +283,7 @@ export function resolveResumeOutput(
   const headings: ResolvedResumeOutput["headings"] = [];
   const tag = resume.language;
   const captionDefaults = credentialCaptions(tag);
+  const ongoingLabel = currentRoleLabel(resume);
   const form = hanForm(tag, resume.hanForms);
   const wordingTarget = (fieldId: string): ResumeOutputTarget => ({
     destination: `resume-wording/${resumeId}`,
@@ -462,6 +469,9 @@ export function resolveResumeOutput(
     const section = document.sections.find(
       (item) => item.id === selection.sectionId,
     )!;
+    const linkAppearance = resume.layout.entryLayouts?.sections.find(
+      ({ sectionId }) => sectionId === section.id,
+    )?.linkAppearance;
     const label = section.name || section.kind;
     const heading = plain(section.id, section.heading, true);
     if (!heading)
@@ -473,6 +483,7 @@ export function resolveResumeOutput(
     const entries: RendererEntry[] = [];
     for (const entryId of selection.entryIds) {
       const entry = section.entries.find((item) => item.id === entryId)!;
+      const ongoing = section.kind === "experience" && entry.ongoing;
       const entryLabel = `${label} · ${entry.name || "Untitled entry"}`;
       const fields = selection.fieldIds
         .map((id) => entry.fields.find((field) => field.id === id))
@@ -500,6 +511,15 @@ export function resolveResumeOutput(
           links.some((value) => sameDestination(value.url, field.fact))
         )
           continue;
+        if (ongoing && field.key === "end") {
+          const text = show(
+            ongoingLabel,
+            CURRENT_ROLE_WORDING,
+            wordingTarget(CURRENT_ROLE_WORDING),
+          );
+          if (text) scalarRuns.set("end", { text });
+          continue;
+        }
         const run = detail(entry, field);
         if (run) scalarRuns.set(field.key, run);
       }
@@ -525,12 +545,36 @@ export function resolveResumeOutput(
         );
         return color ? (pdfColorHex(color.value) ?? undefined) : undefined;
       };
+      const fieldWeight = (key: string) =>
+        effectiveFieldWeight(
+          resume.layout.entryLayouts,
+          section.id,
+          entry.id,
+          key === "start" || key === "end" ? "dateRange" : key,
+        );
       for (const [key, run] of scalarRuns) {
         // Clickable text stays under Link color.
-        if (run.url) continue;
-        const color = fieldColor(key);
-        if (color) scalarRuns.set(key, { ...run, color });
+        const color = run.url ? undefined : fieldColor(key);
+        const weight = fieldWeight(key);
+        if (color || weight)
+          scalarRuns.set(key, {
+            ...run,
+            ...(color && { color }),
+            ...(weight && { weight }),
+          });
       }
+      const start = scalarRuns.get("start");
+      const end = scalarRuns.get("end");
+      const range = joinDateRange(start?.text, end?.text);
+      const rangeColor = fieldColor("dateRange");
+      const rangeWeight = fieldWeight("dateRange");
+      const dateRange: RendererText = {
+        text: range,
+        direction: ongoing && !start ? "auto" : "ltr",
+        ...(!(ongoing && end) && { keepTogether: true }),
+        ...(rangeColor && { color: rangeColor }),
+        ...(rangeWeight && { weight: rangeWeight }),
+      };
       const titleText = title ? (scalarRuns.get(title.key)?.text ?? "") : "";
       if (title && !titleText)
         missing(
@@ -543,6 +587,8 @@ export function resolveResumeOutput(
         if (titleText) item.lead = titleText;
         const leadColor = title && titleText && fieldColor(title.key);
         if (leadColor) item.leadColor = leadColor;
+        const leadWeight = title && titleText && fieldWeight(title.key);
+        if (leadWeight) item.leadWeight = leadWeight;
         const levelRun = scalarRuns.get("level");
         if (levelRun) item.details = [levelRun];
         const notes: RendererText[][] = [];
@@ -577,14 +623,27 @@ export function resolveResumeOutput(
         if (titleText) item.title = titleText;
         const titleColor = title && titleText && fieldColor(title.key);
         if (titleColor) item.titleColor = titleColor;
+        const titleWeight = title && titleText && fieldWeight(title.key);
+        if (titleWeight) item.titleWeight = titleWeight;
         const subtitleText = subtitle ? scalarRuns.get(subtitle.key)?.text : "";
         if (subtitleText) item.subtitle = subtitleText;
         const subtitleColor =
           subtitle && subtitleText && fieldColor(subtitle.key);
         if (subtitleColor) item.subtitleColor = subtitleColor;
+        const subtitleWeight =
+          subtitle && subtitleText && fieldWeight(subtitle.key);
+        if (subtitleWeight) item.subtitleWeight = subtitleWeight;
+        const currentDateSlot =
+          ongoing &&
+          fields.find(
+            ({ key }) =>
+              (key === "start" || key === "end") && scalarRuns.has(key),
+          );
         const details = fields
           .filter((field) => field !== title && field !== subtitle)
           .flatMap((field) => {
+            if (ongoing && (field.key === "start" || field.key === "end"))
+              return field === currentDateSlot ? [dateRange] : [];
             const run = scalarRuns.get(field.key);
             return run ? [run] : [];
           });
@@ -609,9 +668,17 @@ export function resolveResumeOutput(
       });
       if (resolvedAchievements.length) item.achievements = resolvedAchievements;
       if (links.length)
-        item.links = links.map((value) => {
+        item.links = links.map<RendererLink>((value) => {
           const run = linkRun(value);
-          return { url: run.url!, label: run.text };
+          const result: RendererLink = { url: run.url!, label: run.text };
+          if (linkAppearance?.icons) {
+            const icon = resolveLinkIcon(value);
+            result.glyph =
+              icon === "website"
+                ? ["FontAwesome5Free-Solid-900", 0xf0c1]
+                : [brandFace, parseInt(LINK_BRAND_CODEPOINTS[icon], 16)];
+          }
+          return result;
         });
       const rule = effectiveEntryRule(
         resume.layout.entryLayouts,
@@ -622,35 +689,46 @@ export function resolveResumeOutput(
         entries.push(item);
       } else {
         const selected = new Map<string, RendererText>();
-        const dateRange = ["start", "end"]
-          .flatMap((key) => {
-            const run = scalarRuns.get(key);
-            return run ? [run.text] : [];
-          })
-          .join(" – ");
         for (const field of fields) {
           const run = scalarRuns.get(field.key);
           if (!run) continue;
           if (field.key === "start" || field.key === "end") {
-            if (!selected.has("dateRange")) {
-              const color = fieldColor("dateRange");
-              selected.set("dateRange", {
-                text: dateRange,
-                direction: "ltr",
-                keepTogether: true,
-                ...(color && { color }),
-              });
-            }
+            if (!selected.has("dateRange"))
+              selected.set("dateRange", dateRange);
           } else selected.set(field.key, run);
         }
         const rows = placeEntryRows(rule, selected, item);
         if (rows.length) entries.push({ rows });
       }
     }
+    // Automatic omits `keep`, so its input and fingerprint stay unchanged.
+    const keep = sectionKeep(resume.layout.entryLayouts, section.id);
+    const sideBySide =
+      linkAppearance?.arrangement === "side-by-side" &&
+      entries.some(
+        (entry) =>
+          entry.links?.length ||
+          entry.rows?.some(({ type }) => type === "links"),
+      );
+    // A gap matters only between two links that share a Links block; Auto,
+    // Stacked, and single links omit it so their input stays unchanged.
+    const gapped =
+      sideBySide &&
+      linkAppearance?.gapPt !== undefined &&
+      entries.some(
+        (entry) =>
+          (entry.links?.length ?? 0) > 1 ||
+          entry.rows?.some(
+            (row) => row.type === "links" && row.items.length > 1,
+          ),
+      );
     if (entries.length || !hasEntryArrangements(resume.layout.entryLayouts))
       sections.push({
         heading,
         ...(section.kind === "languages" ? { compact: true } : {}),
+        ...(keep && { keep }),
+        ...(sideBySide && { linkArrangement: "side-by-side" }),
+        ...(gapped && { linkGapPt: linkAppearance?.gapPt }),
         entries,
       });
   }
@@ -727,6 +805,24 @@ export function resolveResumeOutput(
       labels: { page: "", of: "/" },
     },
   };
+}
+
+/** Decide whether a resume's Han forms setting can matter to its output.
+ * @param document Saved workspace.
+ * @param resume Saved resume from that workspace.
+ * @returns {boolean} True when the resume has an explicit form, its tag implies one, or its visible text contains Han characters.
+ * @example resumeUsesHanForms(document, englishResume) // false
+ */
+export function resumeUsesHanForms(
+  document: CareerDocument,
+  resume: CareerResume,
+): boolean {
+  return (
+    hanForm(resume.language, resume.hanForms) !== null ||
+    resolveResumeOutput(document, resume.id, null).provenance.some(({ text }) =>
+      /\p{Script=Han}/u.test(text),
+    )
+  );
 }
 
 /** Han forms setting labels, including automatic resolution for a tag.

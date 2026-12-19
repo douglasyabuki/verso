@@ -5,7 +5,10 @@ import {
   CAREER_TEMPLATE,
   type CareerDocument,
 } from "@/types-and-constants/career";
-import type { RendererResume } from "@/types-and-constants/renderer";
+import type {
+  KeepOverflow,
+  RendererResume,
+} from "@/types-and-constants/renderer";
 
 /** The renderer assets an output was, or will be, produced with: the served
  * manifest in the browser worker, `assets.lock.json` on the server. */
@@ -125,4 +128,32 @@ export function resumeFullName(
       field.wording,
     ),
   );
+}
+
+/** Name kept blocks that broke because they are taller than one page.
+ * @param overflow The renderer's list for the displayed PDF.
+ * @returns {string} One sentence for the viewer, or "" when nothing broke; names at most three.
+ * @example keepOverflowMessage([{ section: "Projects" }]) // "Projects is taller than one page, so it breaks between entries."
+ */
+export function keepOverflowMessage(
+  overflow: readonly KeepOverflow[] | undefined,
+): string {
+  if (!overflow?.length) return "";
+  const name = ({ section, position, entry }: KeepOverflow) =>
+    position === undefined
+      ? section
+      : entry
+        ? `“${entry}” in ${section}`
+        : `Entry ${position} in ${section}`;
+  if (overflow.length === 1) {
+    const [only] = overflow;
+    return only.position === undefined
+      ? `${name(only)} is taller than one page, so it breaks between entries.`
+      : `${name(only)} is taller than one page, so it continues on the next page.`;
+  }
+  const shown = overflow.slice(0, 3).map(name);
+  const rest = overflow.length - shown.length;
+  return `These are taller than one page, so they break across pages: ${new Intl.ListFormat(
+    "en-US",
+  ).format(rest ? [...shown, `${rest} more`] : shown)}.`;
 }

@@ -1,7 +1,7 @@
 import bidiFactory from "bidi-js";
 
 import { coloredField, fieldColorCommand } from "@/lib/output/field-color";
-import { renderTemplate } from "@/lib/output/template";
+import { renderTemplate, weightCommands } from "@/lib/output/template";
 import { urlError } from "@/lib/url-validation";
 
 import { DocumentJob, metricFonts, pageSize, preamble } from "./document.mjs";
@@ -78,6 +78,49 @@ const contactLineCommands = command`
   #1\VersoContactFlush
   \endgroup
 }`;
+
+// Keep whole links in a line box. Oversized links use the same measured word
+// boundaries and emergency grapheme breaks as custom entry fields.
+const entryLinkCommands = command`
+\newbox\VersoLinkLine
+\newbox\VersoLinkBox
+\newdimen\VersoLinkSpace
+\def\VersoLinkFlush{%
+  \ifvoid\VersoLinkLine\else\noindent\box\VersoLinkLine\par\fi}
+\def\VersoLinkParagraph#1{%
+  \VersoLinkFlush
+  \begingroup
+  \ifnum\VersoEntryMaxSpan>\numexpr\number\linewidth/16\relax\VersoEntryEmergencytrue\fi
+  \noindent#1\par
+  \endgroup}
+\def\VersoLinkItem#1#2{%
+  \VersoEntryMeasureGroup{#2}%
+  % Avoid boxing a potentially huge URL or label before checking its width.
+  \ifnum\VersoEntryNatural>\numexpr\number\dimexpr\linewidth+1pt\relax/16\relax
+    \VersoLinkParagraph{#1}%
+  \else
+    \setbox\VersoLinkBox=\hbox{#1}%
+    \ifdim\wd\VersoLinkBox>\linewidth
+      \VersoLinkParagraph{#1}%
+    \else
+      \ifdim\dimexpr\wd\VersoLinkLine+\VersoLinkSpace+\wd\VersoLinkBox\relax>\linewidth
+        \VersoLinkFlush
+      \fi
+      \setbox\VersoLinkLine=\hbox{%
+        \ifvoid\VersoLinkLine\else\unhbox\VersoLinkLine\hskip\VersoLinkSpace\relax\fi
+        \box\VersoLinkBox}%
+    \fi
+  \fi}
+% #1 is the gap between links on one line; empty uses one space.
+\def\VersoLinkRow#1#2{%
+  \begingroup
+  \if\relax\detokenize{#1}\relax
+    \setbox\VersoLinkBox=\hbox{\space}\VersoLinkSpace=\wd\VersoLinkBox
+  \else
+    \VersoLinkSpace=#1\relax
+  \fi
+  #2\VersoLinkFlush
+  \endgroup}`;
 
 // TeX measures the boxes with the same NFSS styles and spacing used to place
 // them. Coordinates stay in logical order on the mirrored DVI page.
@@ -178,6 +221,73 @@ const entryRowCommands = command`
   \endgroup}
 `;
 
+// A protected block is set once in a box with the glue and depth it would
+// meet in the page list, so a block that stays prints where normal flow puts
+// it. It is placed whole on this page or at the top of the next, as one box
+// whose list and heading penalties no longer offer breaks. A block taller
+// than a page is set again in normal flow and named in the log.
+const keepCommands = command`
+\makeatletter
+\newbox\VersoKeepBox
+\newbox\VersoKeepTop
+\newskip\VersoKeepSkip
+\newdimen\VersoKeepDepth
+\newdimen\VersoKeepNeed
+\newif\ifVersoKeepInner\VersoKeepInnertrue
+\def\VersoKeepEndDepth{0pt}
+\def\VersoKeepMeasure{%
+  \VersoKeepNeed=\dp\VersoKeepBox
+  \advance\VersoKeepNeed-\maxdepth
+  \ifdim\VersoKeepNeed<\z@\VersoKeepNeed=\z@\fi
+  \advance\VersoKeepNeed\ht\VersoKeepBox}
+\long\def\VersoKeep#1#2{\par
+  \VersoKeepSkip=\lastskip
+  \VersoKeepDepth=\prevdepth
+  \penalty\@M
+  \global\let\VersoKeepSavedNobreak\if@nobreak
+  \global\let\VersoKeepSavedRemVS\ifRemVS
+  \setbox\VersoKeepBox=\vbox{\hbox{}\penalty-\@M
+    \vskip\VersoKeepSkip\prevdepth=\VersoKeepDepth\relax
+    #2\par\xdef\VersoKeepEndDepth{\the\prevdepth}}%
+  \let\VersoKeepNext\VersoKeepOverflow
+  \VersoKeepMeasure
+  \advance\VersoKeepNeed-\VersoKeepSkip
+  \ifdim\pagegoal<\maxdimen
+    \ifdim\dimexpr\pagetotal+\pagedepth+\VersoKeepNeed\relax>\pagegoal\else
+      \let\VersoKeepNext\VersoKeepHere
+    \fi
+  \fi
+  \ifx\VersoKeepNext\VersoKeepHere\else
+    \splittopskip=\topskip
+    \splitmaxdepth=\maxdepth
+    \setbox\VersoKeepTop=\vsplit\VersoKeepBox to\z@
+    \VersoKeepMeasure
+    \ifdim\VersoKeepNeed>\vsize\else\let\VersoKeepNext\VersoKeepFresh\fi
+  \fi
+  \VersoKeepNext{#1}{#2}}
+\long\def\VersoKeepHere#1#2{%
+  \ifdim\VersoKeepSkip=\z@\else\vskip-\VersoKeepSkip\fi
+  \nointerlineskip\box\VersoKeepBox
+  \prevdepth=\VersoKeepEndDepth\relax}
+\long\def\VersoKeepFresh#1#2{%
+  \ifdim\pagegoal<\maxdimen\vfil\penalty-\@M\fi
+  \nointerlineskip\box\VersoKeepBox
+  \prevdepth=\VersoKeepEndDepth\relax}
+\long\def\VersoKeepOverflow#1#2{%
+  \global\let\if@nobreak\VersoKeepSavedNobreak
+  \global\let\ifRemVS\VersoKeepSavedRemVS
+  \typeout{verso-keep-overflow:#1}%
+  \ifdim\VersoKeepSkip=\z@\else\vskip-\VersoKeepSkip\vskip\VersoKeepSkip\fi
+  \global\VersoKeepInnertrue
+  #2\par}
+\long\def\VersoKeepPart#1#2{\ifVersoKeepInner
+  \expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+  {\VersoKeep{#1}{#2}}{#2}}
+\long\def\VersoKeepSection#1#2{\global\VersoKeepInnerfalse
+  \VersoKeep{#1}{#2}\global\VersoKeepInnertrue}
+\makeatother
+`;
+
 /** Reject anything the application's link validation rejects. */
 function validLink(url) {
   const error = url ? urlError(url) : "Enter a complete link.";
@@ -225,6 +335,8 @@ export function buildResume(resume, facesFor, iconFace) {
     iconFace,
   });
   const text = (value, options) => job.text(value, options);
+  const weighted = (weight, body) =>
+    weight ? `{${weightCommands[weight]}${body}}` : body;
   const plainText = (value) =>
     typeof value === "string" ? value : value.map((span) => span.text).join("");
   /** Formatted prose. List items and detail lines keep the page's paragraph
@@ -250,12 +362,13 @@ export function buildResume(resume, facesFor, iconFace) {
     });
     return text(plain, { spans, paragraph });
   };
-  const link = ({ url, label }, contact = false) =>
+  const link = ({ url, label }, contact = false, options) =>
     text(label?.trim() || url, {
       url: validLink(url),
       breakUrl: !label?.trim() || label === url,
       direction: !label?.trim() || label === url ? "ltr" : "auto",
       contact,
+      ...options,
     });
   // The application cases headings with pinned Unicode data before rendering.
   const casing = (value) =>
@@ -263,15 +376,16 @@ export function buildResume(resume, facesFor, iconFace) {
       ? value.toLocaleUpperCase(resume.language)
       : value;
   /** Shape captions and values separately and measure the same space they print. */
-  const literalField = (value, segments) => {
+  const literalField = (value, segments, weight = value.weight) => {
     let caption = "";
     if (value.caption) {
-      caption = text(value.caption, { segments }) + command`\space{}`;
+      caption = text(value.caption, { segments, weight }) + command`\space{}`;
       segments?.push({ kind: "space", body: command`\space{}` });
     }
     const contents = text(value.text, {
       direction: value.direction ?? "auto",
       segments: value.keepTogether ? undefined : segments,
+      weight,
     });
     if (!value.keepTogether) return caption + contents;
     const box = command`\hbox{${contents}}`;
@@ -282,29 +396,34 @@ export function buildResume(resume, facesFor, iconFace) {
   const run = (value) =>
     typeof value === "string"
       ? text(value)
-      : value.url
-        ? link({ url: value.url, label: value.text })
-        : coloredField(value.color, literalField(value));
+      : weighted(
+          value.weight,
+          value.url
+            ? link({ url: value.url, label: value.text }, false, {
+                weight: value.weight,
+              })
+            : coloredField(value.color, literalField(value)),
+        );
   const dot = ` ${text("·")} `;
-  const rowTypography = (style) => {
-    if (style === "secondary") return "";
+  const rowWeight = ({ style, weight }) =>
+    weight ??
+    (style === "title"
+      ? resume.settings.entryTitleWeight
+      : style === "subtitle"
+        ? resume.settings.entrySubtitleWeight
+        : undefined);
+  const rowTypography = (style, weight) => {
+    if (style === "secondary") return weight ? weightCommands[weight] : "";
     const title = style === "title";
     const size = title
       ? resume.settings.entryTitleSize
       : resume.settings.entrySubtitleSize;
-    const weight = title
-      ? resume.settings.entryTitleWeight
-      : resume.settings.entrySubtitleWeight;
     return (
       (title ? "" : command`\color{roleclr}`) +
       (size === "template-default"
         ? ""
         : command`\fontsize{${size}}{${(size * 1.2).toFixed(3)}}\selectfont`) +
-      {
-        regular: command`\mdseries`,
-        bold: command`\bfseries`,
-        black: command`\versoblack`,
-      }[weight]
+      weightCommands[weight]
     );
   };
   const styledGroup = (group) => {
@@ -329,7 +448,8 @@ export function buildResume(resume, facesFor, iconFace) {
       const segments = [];
       const url = field.url ? validLink(field.url) : undefined;
       const rawUrl = url && (!field.text || field.text === field.url);
-      const style = rowTypography(field.style);
+      const weight = rowWeight(field);
+      const style = rowTypography(field.style, weight);
       // A field color follows the style's own color so it overrides roleclr.
       // Measures omit it: color has no width, and \color ends with
       // \ignorespaces, which would drop a measured space segment.
@@ -344,8 +464,9 @@ export function buildResume(resume, facesFor, iconFace) {
             breakUrl: rawUrl,
             segments,
             url,
+            weight,
           })
-        : literalField(field, segments);
+        : literalField(field, segments, weight);
       fields.push(`{${typography}${contents}}`);
       for (const segment of segments) {
         if (segment.kind === "boundary")
@@ -367,13 +488,47 @@ export function buildResume(resume, facesFor, iconFace) {
   const evidenceLine = (note) =>
     command`\noindent\hspace*{1em}{\small ${note.map(run).join(dot)}}\par`;
   const linkLine = (item) => command`\noindent ${link(item)}\par`;
+  let entryLinks = false;
+  const linksBlock = (items, { linkArrangement, linkGapPt }) => {
+    if (!items.length) return [];
+    const sideBySide = linkArrangement === "side-by-side";
+    if (!sideBySide && !items.some(({ glyph }) => glyph))
+      return items.map(linkLine);
+    entryLinks = true;
+    const links = items.map((item) => {
+      const linkId = job.link(validLink(item.url));
+      const segments = [];
+      const label = link(item, false, { url: undefined, linkId, segments });
+      const icon = item.glyph
+        ? command`{\color{icnclr}${job.icon(...item.glyph, linkId)}}\VN{}`
+        : "";
+      const measure = [
+        ...(icon ? [command`\VersoEntryMeasure{${icon}}`] : []),
+        ...segments.map(({ kind, body }) =>
+          kind === "boundary"
+            ? command`\VersoEntryBoundary{}`
+            : command`\VersoEntry${kind === "space" ? "Space" : "Measure"}{${body}}`,
+        ),
+      ].join("");
+      return sideBySide
+        ? command`\VersoLinkItem{${icon}${label}}{${measure}}`
+        : command`\VersoEntrySingle{0}{${icon}${label}}{${measure}}`;
+    });
+    const gap =
+      typeof linkGapPt === "number" && Number.isFinite(linkGapPt)
+        ? `${linkGapPt}pt`
+        : "";
+    return sideBySide
+      ? [command`\VersoLinkRow{${gap}}{${links.join("")}}`]
+      : links;
+  };
   const gap = (section) => {
     const { entryGap } = resume.settings;
     return command`\par\vspace{${entryGap === "template-default" ? (section.compact ? "0.3em" : "0.7em") : `${entryGap}pt`}}`;
   };
   const heading = (value) => {
     const id = job.outlines.push(value) - 1;
-    return command`\section{\VersoOutline{${id}}${text(casing(value))}}`;
+    return command`\section{\VersoOutline{${id}}${text(casing(value), { weight: resume.settings.sectionWeight })}}`;
   };
   const body = [];
   if (resume.summary) {
@@ -391,65 +546,97 @@ export function buildResume(resume, facesFor, iconFace) {
     );
   }
   let entryRows = false;
-  for (const section of resume.sections) {
-    body.push(heading(section.heading));
-    for (const entry of section.entries) {
-      if (entry.rows) {
-        entryRows = true;
-        for (const row of entry.rows) {
-          if (row.type === "inline") {
-            const [start, startMeasures] = styledGroup(row.start);
-            if (row.end) {
-              const [end, endMeasures] = styledGroup(row.end);
-              body.push(
-                command`\VersoEntryPair{${start}}{${startMeasures}}{${end}}{${endMeasures}}`,
-              );
-            } else {
-              const alignment = { start: 0, center: 1, end: 2 }[row.alignment];
-              body.push(
-                command`\VersoEntrySingle{${alignment}}{${start}}{${startMeasures}}`,
-              );
-            }
-          } else if (row.type === "details") body.push(detailBlock(row.items));
-          else if (row.type === "evidence")
-            body.push(...row.items.map(evidenceLine));
-          else body.push(...row.items.map(linkLine));
-        }
-        body.push(gap(section));
-        continue;
+  let kept = false;
+  /** One entry's paragraphs, without the gap that follows it. */
+  const entryParts = (entry, section) => {
+    const parts = [];
+    if (entry.rows) {
+      entryRows = true;
+      for (const row of entry.rows) {
+        if (row.type === "inline") {
+          const [start, startMeasures] = styledGroup(row.start);
+          if (row.end) {
+            const [end, endMeasures] = styledGroup(row.end);
+            parts.push(
+              command`\VersoEntryPair{${start}}{${startMeasures}}{${end}}{${endMeasures}}`,
+            );
+          } else {
+            const alignment = { start: 0, center: 1, end: 2 }[row.alignment];
+            parts.push(
+              command`\VersoEntrySingle{${alignment}}{${start}}{${startMeasures}}`,
+            );
+          }
+        } else if (row.type === "details") parts.push(detailBlock(row.items));
+        else if (row.type === "evidence")
+          parts.push(...row.items.map(evidenceLine));
+        else parts.push(...linksBlock(row.items, section));
       }
-      if (entry.lead !== undefined || entry.notes) {
-        // A spoken language: bold name, its level, then attached certificates.
-        const lead = [
-          entry.lead &&
-            command`\textbf{${coloredField(entry.leadColor, text(entry.lead))}}`,
-          ...(entry.details ?? []).map(run),
-        ].filter(Boolean);
-        if (lead.length) body.push(command`\noindent ${lead.join(dot)}\par`);
-        body.push(...(entry.notes ?? []).map(evidenceLine));
-      } else {
-        if (entry.title)
-          body.push(
-            command`\subsection{${coloredField(entry.titleColor, text(entry.title))}}`,
-          );
-        if (entry.subtitle)
-          body.push(
-            command`\subsubsection{${coloredField(entry.subtitleColor, text(entry.subtitle))}}`,
-          );
-        if (entry.details?.length)
-          body.push(command`\noindent ${entry.details.map(run).join(dot)}\par`);
-      }
-      const { beforeDetailsGap } = resume.settings;
-      if (
-        (entry.achievements?.length || entry.links?.length) &&
-        beforeDetailsGap !== "template-default"
-      )
-        body.push(command`\vspace{${beforeDetailsGap}pt}`);
-      if (entry.achievements?.length)
-        body.push(detailBlock(entry.achievements));
-      body.push(...(entry.links ?? []).map(linkLine));
-      body.push(gap(section));
+      return parts;
     }
+    if (entry.lead !== undefined || entry.notes) {
+      // A Standard language name defaults to Bold independently of Title.
+      const name = coloredField(
+        entry.leadColor,
+        text(entry.lead, { weight: entry.leadWeight }),
+      );
+      const lead = [
+        entry.lead &&
+          (entry.leadWeight
+            ? weighted(entry.leadWeight, name)
+            : command`\textbf{${name}}`),
+        ...(entry.details ?? []).map(run),
+      ].filter(Boolean);
+      if (lead.length) parts.push(command`\noindent ${lead.join(dot)}\par`);
+      parts.push(...(entry.notes ?? []).map(evidenceLine));
+    } else {
+      if (entry.title)
+        parts.push(
+          command`\subsection{${weighted(entry.titleWeight, coloredField(entry.titleColor, text(entry.title, { weight: entry.titleWeight ?? resume.settings.entryTitleWeight })))}}`,
+        );
+      if (entry.subtitle)
+        parts.push(
+          command`\subsubsection{${weighted(entry.subtitleWeight, coloredField(entry.subtitleColor, text(entry.subtitle, { weight: entry.subtitleWeight ?? resume.settings.entrySubtitleWeight })))}}`,
+        );
+      if (entry.details?.length)
+        parts.push(command`\noindent ${entry.details.map(run).join(dot)}\par`);
+    }
+    const { beforeDetailsGap } = resume.settings;
+    if (
+      (entry.achievements?.length || entry.links?.length) &&
+      beforeDetailsGap !== "template-default"
+    )
+      parts.push(command`\vspace{${beforeDetailsGap}pt}`);
+    if (entry.achievements?.length) parts.push(detailBlock(entry.achievements));
+    parts.push(...linksBlock(entry.links ?? [], section));
+    return parts;
+  };
+  for (const [sectionIndex, section] of resume.sections.entries()) {
+    const head = heading(section.heading);
+    const entries = section.entries.map((entry) => entryParts(entry, section));
+    if (!section.keep || !entries.length) {
+      body.push(head);
+      for (const parts of entries) body.push(...parts, gap(section));
+      continue;
+    }
+    // The heading always travels with the first entry. The gap after an entry
+    // stays outside its block, so a page can still break between entries.
+    kept = true;
+    const blocks = entries.map((parts, index) => [
+      `${sectionIndex}e${index}`,
+      (index ? parts : [head, ...parts]).join("\n\n"),
+    ]);
+    if (section.keep === "section") {
+      const inner = blocks.flatMap(([id, block], index) => [
+        command`\VersoKeepPart{s${id}}{${block}}`,
+        ...(index < blocks.length - 1 ? [gap(section)] : []),
+      ]);
+      body.push(
+        command`\VersoKeepSection{s${sectionIndex}}{${inner.join("\n\n")}}`,
+        gap(section),
+      );
+    } else
+      for (const [id, block] of blocks)
+        body.push(command`\VersoKeep{s${id}}{${block}}`, gap(section));
   }
   const { layout = {} } = resume;
   const itemGap = layout.contactItemGap;
@@ -531,6 +718,7 @@ export function buildResume(resume, facesFor, iconFace) {
     ofLabel: tokens.of,
     contacts: rows,
     contactAlignment: rtl ? flip[contactAlignment] : contactAlignment,
+    fontSetup: metricFonts(family),
     contactRowGap:
       !measured && layout.contactRows === undefined
         ? undefined
@@ -561,19 +749,11 @@ export function buildResume(resume, facesFor, iconFace) {
     : command`\DeclareRobustCommand\VersoNumber[1]{\csname VN@\number#1\endcsname}`;
   const bullet = text("•");
   const dash = text("–");
-  const name = text(resume.name);
+  const name = text(resume.name, { weight: resume.settings.nameWeight });
   const pageLabel = text(resume.labels.page);
   const ofLabel = footerText(resume.labels.of);
-  const fonts = metricFonts(family);
   const circle = job.icon("FontAwesome5Free-Regular-400", 0xf111);
   source = replaceOnce(source, "\\usepackage[T1]{fontenc}\n", "");
-  source = replaceOnce(
-    source,
-    resume.settings.fontFamily === "inter"
-      ? /\\usepackage\{inter\}[\s\S]*?\\newcommand\{\\versoblack\}\{\\interheavy\}/
-      : /\\usepackage\{fontspec\}\n\\setmainfont[\s\S]*?\\newfontfamily\\versoblack.*\n/,
-    `${fonts}\n`,
-  );
   source = replaceOnce(
     source,
     /\\usepackage\{fontawesome5\}\n\\newfontfamily.*\n\\newcommand.*\n/,
@@ -598,7 +778,7 @@ ${counterCommands}
 ${numbers.join("\n")}
 ${digitCommands.join("\n")}
 ${job.definitions()}
-${entryRows ? entryRowCommands : ""}
+${entryRows || entryLinks ? entryRowCommands : ""}${entryLinks ? entryLinkCommands : ""}${kept ? keepCommands : ""}
 ${
   measured
     ? command`${contactLineCommands}

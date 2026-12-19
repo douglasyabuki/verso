@@ -7,6 +7,26 @@ import type { Locale } from "@/types-and-constants/languages";
 
 export type TemplateSettings = z.infer<typeof settingsSchema>;
 
+export const fontWeights = [
+  "extra-light",
+  "light",
+  "regular",
+  "semibold",
+  "bold",
+  "black",
+] as const;
+
+export type FontWeight = (typeof fontWeights)[number];
+
+export const fontWeightDetails = {
+  "extra-light": { label: "ExtraLight", css: 200 },
+  light: { label: "Light", css: 300 },
+  regular: { label: "Regular", css: 400 },
+  semibold: { label: "Semibold", css: 600 },
+  bold: { label: "Bold", css: 700 },
+  black: { label: "Black", css: 900 },
+} as const satisfies Record<FontWeight, { label: string; css: number }>;
+
 export const headingColors = [
   "template-default",
   "black",
@@ -102,7 +122,7 @@ export const templateSettingLabels: Record<keyof TemplateSettings, string> = {
   sectionDivider: "Section divider",
   dividerThickness: "Divider thickness",
   entryTitleSize: "Title / organization size",
-  entryTitleWeight: "Title / organization weight",
+  entryTitleWeight: "Title weight",
   entrySubtitleSize: "Subtitle size",
   entrySubtitleWeight: "Subtitle weight",
   headingSubtitleGap: "Heading to subtitle gap",
