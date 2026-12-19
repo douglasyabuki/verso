@@ -807,6 +807,24 @@ export function resolveResumeOutput(
   };
 }
 
+/** Decide whether a resume's Han forms setting can matter to its output.
+ * @param document Saved workspace.
+ * @param resume Saved resume from that workspace.
+ * @returns {boolean} True when the resume has an explicit form, its tag implies one, or its visible text contains Han characters.
+ * @example resumeUsesHanForms(document, englishResume) // false
+ */
+export function resumeUsesHanForms(
+  document: CareerDocument,
+  resume: CareerResume,
+): boolean {
+  return (
+    hanForm(resume.language, resume.hanForms) !== null ||
+    resolveResumeOutput(document, resume.id, null).provenance.some(({ text }) =>
+      /\p{Script=Han}/u.test(text),
+    )
+  );
+}
+
 /** Han forms setting labels, including automatic resolution for a tag.
  * @param tag Stored BCP 47 tag.
  * @returns {string} What "Automatic" resolves to for the tag, for the setting's description.

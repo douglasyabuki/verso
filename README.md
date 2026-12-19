@@ -190,7 +190,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   (Wording › **Required headings**) and the text uses supported characters: Latin,
   Cyrillic, Arabic with vowel marks, Chinese, Japanese, and Korean. Arabic pages are
   right to left. Han text follows nearby kana or Hangul, then **Han forms**, the
-  tag's regional form, or Simplified Chinese. Activate a language before creating
+  tag's regional form, or Simplified Chinese. A resume's **Edit properties** shows
+  Han forms only when they can apply to it. Activate a language before creating
   resumes in it. Existing resumes stay editable after deactivation. The interface
   is English. [CLDR 48.0.0 locale list](https://raw.githubusercontent.com/unicode-org/cldr-json/48.0.0/cldr-json/cldr-core/availableLocales.json).
 - Explicit Save/Cancel, workspace Undo/Redo, separate unsaved-draft recovery,

@@ -409,7 +409,9 @@ Phones, email addresses, raw URLs, and dates are isolated LTR runs. Physical
 margins and explicit alignment are preserved on right-to-left pages. The nearest
 kana or Hangul supplies each Han run's form, with preceding script preferred on
 a tie. Without a neighbor, the form follows the resume's **Han forms** preference,
-the tag's regional form, or Simplified Chinese, in that order.
+the tag's regional form, or Simplified Chinese, in that order. Resume properties
+show that preference only when it is set, the tag implies a form, or the resume's
+visible text contains Han characters (`resumeUsesHanForms`).
 
 Content & order owns language-detail and entry-link inclusion, including the
 section-wide explicit-selection marker. Dormant legacy IDs do not enter readiness

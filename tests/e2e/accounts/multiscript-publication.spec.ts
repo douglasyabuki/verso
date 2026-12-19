@@ -480,10 +480,10 @@ test(
           })
           .click();
         await other
-          .getByRole("menuitem", { name: "Edit name & color", exact: true })
+          .getByRole("menuitem", { name: "Edit properties", exact: true })
           .click();
         await expect(
-          other.getByRole("heading", { name: "Edit name & color" }),
+          other.getByRole("heading", { name: "Edit properties" }),
         ).toBeVisible();
         const renamed = "Internal Arabic application name";
         await other

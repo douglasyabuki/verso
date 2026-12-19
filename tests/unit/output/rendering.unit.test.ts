@@ -6,7 +6,10 @@ import {
   createEntry,
 } from "@/lib/career/model";
 import { keepOverflowMessage, outputFingerprint } from "@/lib/career/output";
-import { resolveResumeOutput } from "@/lib/career/render-input";
+import {
+  resolveResumeOutput,
+  resumeUsesHanForms,
+} from "@/lib/career/render-input";
 import { coloredField as colored } from "@/lib/output/field-color";
 import { renderedInput, renderedText } from "@/tests/support/output";
 import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
@@ -430,6 +433,23 @@ it("keeps the output fingerprint across revisions and unrelated Saves but change
       version: "other",
     }),
   ).not.toBe(first);
+});
+
+it("applies Han forms only to resumes whose setting, language, or visible text needs them", () => {
+  const document = outputFixture();
+  const [resume] = document.resumes;
+  expect(resumeUsesHanForms(document, resume)).toBe(false);
+  expect(resumeUsesHanForms(document, { ...resume, language: "ja-JP" })).toBe(
+    true,
+  );
+  expect(resumeUsesHanForms(document, { ...resume, hanForms: "tc" })).toBe(
+    true,
+  );
+  // Wording in another language is not part of this resume's output.
+  document.profile.fields[0].wording["zh-CN"] = "漢字";
+  expect(resumeUsesHanForms(document, resume)).toBe(false);
+  document.profile.fields[0].wording["en-US"] = "Ana 漢字";
+  expect(resumeUsesHanForms(document, resume)).toBe(true);
 });
 
 it("binds the digest to selected font bytes and keeps output normalization revision independent", async () => {

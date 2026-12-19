@@ -794,7 +794,7 @@ export function CareerWorkspaceShell({
                                   : destination.startsWith("resume-wording/")
                                     ? "Wording"
                                     : destination.startsWith("resume-details/")
-                                      ? "Name & color"
+                                      ? "Properties"
                                       : "Overview",
                             },
                           ]
@@ -810,7 +810,7 @@ export function CareerWorkspaceShell({
                         : destination.startsWith("resume-wording/")
                           ? "Wording"
                           : destination.startsWith("resume-details/")
-                            ? "Name & color"
+                            ? "Properties"
                             : undefined
                     : undefined
                 }

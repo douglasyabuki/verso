@@ -61,6 +61,45 @@ afterEach(async () => {
   window.history.replaceState({}, "", initialUrl);
 });
 
+it("opens resume properties from the page menu and offers Han forms only when the resume shows Han text", async () => {
+  const { document, resume } = fixture();
+  const controller = await owner(document);
+  window.history.replaceState({}, "", `?scope=resume-overview/${resume.id}`);
+  await render(<CareerWorkspace controller={controller} />);
+  const menu = page
+    .getByRole("main")
+    .getByRole("button", { name: "Actions for Application", exact: true });
+  const edit = page.getByRole("menuitem", {
+    name: "Edit properties",
+    exact: true,
+  });
+  await menu.click();
+  await edit.click();
+  await expect
+    .element(page.getByRole("textbox", { name: "Resume name", exact: true }))
+    .toBeVisible();
+  const hanForms = page.getByRole("combobox", { name: "Han forms" });
+  await expect.element(hanForms).not.toBeInTheDocument();
+
+  await menu.click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Duplicate", exact: true }))
+    .toBeVisible();
+  await expect.element(edit).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await expect.poll(() => controller.getSnapshot().draft).toBeNull();
+
+  const profile = structuredClone(
+    controller.getSnapshot().head!.document.profile,
+  );
+  profile.fields[0].wording["en-US"] = "Ana 漢字";
+  expect(await controller.command("profile", profile)).toBe(true);
+  await menu.click();
+  await edit.click();
+  await expect.element(hanForms).toBeVisible();
+});
+
 /** Build a workspace whose resume shows a TOEFL attachment under English.
  * @param hidden Attachment details already omitted in the saved resume.
  * @returns {{document: CareerDocument, scope: string}} Seed document and its Content scope.

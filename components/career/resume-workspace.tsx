@@ -103,7 +103,10 @@ import { setEvidenceDetail } from "@/lib/career/evidence-details";
 import { resolveLinkIcon } from "@/lib/career/link-icons";
 import { certificationArchived } from "@/lib/career/model";
 import { HAN_FORM_LABELS } from "@/lib/career/output-text";
-import { automaticHanForms } from "@/lib/career/render-input";
+import {
+  automaticHanForms,
+  resumeUsesHanForms,
+} from "@/lib/career/render-input";
 import {
   copyResume,
   createResume,
@@ -158,15 +161,24 @@ type ResumeIdentity = {
 export function ResumeIdentityFields({
   values,
   onChange,
-  language,
+  document,
+  resume,
 }: {
   values: ResumeIdentity;
   onChange: (values: ResumeIdentity) => void;
-  /** The resume's tag, which decides what automatic Han forms mean. Omitted
+  /** Saved workspace and resume, which decide whether Han forms apply. Omitted
    * while creating a resume, where Han forms keep their automatic default. */
-  language?: string;
+  document?: CareerDocument;
+  resume?: CareerResume;
 }) {
   const hanFormsId = useId();
+  const hanFormsApply = useMemo(
+    () => Boolean(document && resume && resumeUsesHanForms(document, resume)),
+    [document, resume],
+  );
+  // A restored draft can hold a choice the saved resume does not need.
+  const showHanForms =
+    hanFormsApply || (values.hanForms ?? "automatic") !== "automatic";
   return (
     <FieldGroup>
       <CareerTextField
@@ -179,7 +191,7 @@ export function ResumeIdentityFields({
         value={values.color ?? "indigo"}
         onChange={(color) => onChange({ ...values, color })}
       />
-      {language !== undefined && (
+      {resume && showHanForms && (
         <Field>
           <FieldLabel htmlFor={hanFormsId}>Han forms</FieldLabel>
           <NativeSelect
@@ -196,14 +208,14 @@ export function ResumeIdentityFields({
             {HAN_FORM_SETTINGS.map((form) => (
               <NativeSelectOption key={form} value={form}>
                 {form === "automatic"
-                  ? `Automatic (${automaticHanForms(language)})`
+                  ? `Automatic (${automaticHanForms(resume.language)})`
                   : HAN_FORM_LABELS[form]}
               </NativeSelectOption>
             ))}
           </NativeSelect>
           <FieldDescription>
             Which regional glyphs Chinese characters use in this resume&apos;s
-            PDF. Automatic follows the language tag {language}.
+            PDF. Automatic follows the language tag {resume.language}.
           </FieldDescription>
         </Field>
       )}
@@ -789,7 +801,7 @@ export type ResumeActions = {
 };
 
 /** Resume "…" menu; Delete is grouped last after a divider.
- * @param props Document, resume, actions, and an optional trigger element.
+ * @param props Document, resume, actions, an optional trigger element, and whether the resume's properties are already open, which omits their action.
  * @returns The resume actions menu.
  * @example <ResumeActionsMenu document={document} resume={resume} actions={actions} />
  */
@@ -798,15 +810,19 @@ export function ResumeActionsMenu({
   resume,
   actions,
   trigger,
+  editing = false,
 }: {
   document: CareerDocument;
   resume: CareerResume;
   actions: ResumeActions;
   trigger?: ReactElement;
+  editing?: boolean;
 }) {
   return (
     <QuickActionsMenu
-      actions={resumeQuickActions(document, resume, actions)}
+      actions={resumeQuickActions(document, resume, actions).filter(
+        (action) => !(editing && action.key === "edit"),
+      )}
       trigger={
         trigger ?? (
           <Button

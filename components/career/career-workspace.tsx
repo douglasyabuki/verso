@@ -345,7 +345,8 @@ function DraftEditor({
       <ResumeIdentityFields
         values={values as { name: string; color?: CareerResume["color"] }}
         onChange={onChange}
-        language={resume.language}
+        document={document}
+        resume={resume}
       />
     );
   if (
@@ -1936,6 +1937,10 @@ export function CareerWorkspace({
   const comparingResumes = isResumeComparison(destination);
   const libraryKind = libraryDestinationKind(destination);
   const libraryDestination = libraryKind !== null;
+  const careerDetailsChild =
+    /^(?:(?:profile|summary|sections)$|(?:list|entry|entries|section|new-section|new-entry|language-evidence)\/)/.test(
+      destination,
+    );
   const scopeId = comparingResumes ? "" : scope.split("/")[1];
   // Creating a test or certificate always returns to its language entry.
   const evidenceReturn = scope.startsWith("language-evidence/")
@@ -2264,7 +2269,7 @@ export function CareerWorkspace({
       const part = (
         {
           "resume-wording": "Wording",
-          "resume-details": "Name & color",
+          "resume-details": "Properties",
           "resume-layout": "Layout",
           "resume-content": "Content & order",
           selection: "Content & order",
@@ -3107,6 +3112,7 @@ export function CareerWorkspace({
                   document={documentValue}
                   resume={activeResume}
                   actions={resumeActions}
+                  editing={destination === `resume-details/${activeResume.id}`}
                 />
               )}
               {(destination === "presets" || destination === "starters") && (
@@ -3142,6 +3148,7 @@ export function CareerWorkspace({
                           contextSection,
                           careerActions,
                           navigate,
+                          { openLabel: "Edit entries" },
                         ).filter(
                           // Omit the action for the page already open.
                           (action) =>
@@ -3170,33 +3177,16 @@ export function CareerWorkspace({
                 />
               )}
             </div>
-            {!activeResume &&
-              !libraryDestination &&
-              (state.draft ||
-                (destination === "backups" && state.orderDraft)) && (
-                <Button
-                  variant="ghost"
-                  className="self-start"
-                  onClick={() =>
-                    navigate(
-                      destination === "backups"
-                        ? (state.draft?.scope ??
-                            state.orderDraft?.scope ??
-                            "overview")
-                        : contextSection
-                          ? `list/${contextSection.id}`
-                          : "overview",
-                    )
-                  }
-                >
-                  <ArrowLeft data-icon="inline-start" />
-                  {destination === "backups"
-                    ? "Back to editing"
-                    : contextSection
-                      ? `Back to ${contextSection.name || contextSection.kind}`
-                      : "Back to Career details"}
-                </Button>
-              )}
+            {careerDetailsChild && !missingDestination && (
+              <Button
+                variant="ghost"
+                className="self-start"
+                onClick={() => navigate("overview")}
+              >
+                <ArrowLeft data-icon="inline-start" />
+                Back to Career details
+              </Button>
+            )}
             {rawExport && canExportDrafts && (
               <Button variant="outline" onClick={() => downloadRecovery(true)}>
                 Export raw recovery chunks
@@ -3558,10 +3548,9 @@ export function CareerWorkspace({
                   .safeParse(state.draft.values).success ? (
                 <Card>
                   <CardHeader>
-                    <CardTitle size="section">Edit name &amp; color</CardTitle>
+                    <CardTitle size="section">Edit properties</CardTitle>
                     <CardDescription>
-                      Identify this resume in your workspace. Its language and
-                      PDF appearance stay independent.
+                      The name and color identify this resume in your workspace.
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
@@ -3575,7 +3564,8 @@ export function CareerWorkspace({
                           }
                         }
                         onChange={(values) => controller.change(values)}
-                        language={activeResume.language}
+                        document={documentValue}
+                        resume={activeResume}
                       />
                     </fieldset>
                   </CardContent>
