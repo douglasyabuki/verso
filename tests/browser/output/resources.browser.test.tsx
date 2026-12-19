@@ -412,3 +412,38 @@ it("retains the rendered page when a staged PDF fails, then clamps a valid short
     for (const url of [original, corrupt, shorter]) URL.revokeObjectURL(url);
   }
 });
+
+it("closes a viewer whose first page is still loading without an unhandled rejection", async () => {
+  const rejections: unknown[] = [];
+  const reject = (event: PromiseRejectionEvent) =>
+    rejections.push(event.reason);
+  window.addEventListener("unhandledrejection", reject);
+  const pageRequested = Promise.withResolvers<void>();
+  const TrackedWorker = globalThis.Worker;
+  globalThis.Worker = class extends TrackedWorker {
+    postMessage(message: unknown, options?: unknown) {
+      super.postMessage(message, options as StructuredSerializeOptions);
+      if ((message as { action?: string }).action === "GetPage")
+        pageRequested.resolve();
+    }
+  };
+  const url = URL.createObjectURL(
+    new Blob([previewPdf()], { type: "application/pdf" }),
+  );
+  try {
+    const screen = await render(
+      <PdfPreview
+        document={{ key: "loading", url, fileName: "Loading.pdf" }}
+      />,
+    );
+    await pageRequested.promise;
+    await screen.unmount();
+    // PDF.js answers the page request before it releases the worker.
+    await expect.poll(liveWorkers).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(rejections).toEqual([]);
+  } finally {
+    window.removeEventListener("unhandledrejection", reject);
+    URL.revokeObjectURL(url);
+  }
+});

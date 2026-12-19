@@ -1490,6 +1490,8 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
     name: "Link phone to WhatsApp",
   });
   const save = form.getByRole("button", { name: "Save", exact: true });
+  // Save is also disabled while it runs; this status appears only after it commits.
+  const saved = form.getByText("No unsaved changes", { exact: true });
 
   await seed(page, document, `resume-layout/${english.id}`);
   await openContacts();
@@ -1504,7 +1506,7 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   const committedBeforeSave = await downloadSaved(page);
   expect(committedBeforeSave.pages[0].urls).not.toContain(destination);
   await save.click();
-  await expect(save).toBeDisabled();
+  await expect(saved).toBeVisible();
 
   await page.reload();
   await openContacts();
@@ -1524,7 +1526,7 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
     .getByRole("switch", { name: "Contact icons", exact: true })
     .uncheck();
   await save.click();
-  await expect(save).toBeDisabled();
+  await expect(saved).toBeVisible();
   const iconsOff = await downloadSaved(
     page,
     testInfo.outputPath("whatsapp-pt.pdf"),

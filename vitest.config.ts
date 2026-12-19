@@ -47,6 +47,8 @@ export default defineConfig({
           name: "browser",
           setupFiles: ["tests/support/browser/setup.ts"],
           include: ["tests/browser/**/*.browser.test.tsx"],
+          // Files run in parallel, so a correct Save can outlast the 1-second default.
+          expect: { poll: { timeout: 5_000 } },
           browser: {
             enabled: true,
             provider: playwright(),

@@ -379,6 +379,10 @@ export function usePdfDocument({
       // the viewer, its find controller, and link service before destroying it.
       viewer?.cleanup();
       viewer?.setDocument(null!);
+      // Detaching replaces the viewer's page promise with one nothing observes, and
+      // PDF.js rejects it if the first page was still loading. No public accessor
+      // reaches it once the document is detached.
+      viewer?._pagesCapability?.promise.catch(() => {});
       releaseLinks?.();
       const releaseWorker = () => {
         if (!port) return;

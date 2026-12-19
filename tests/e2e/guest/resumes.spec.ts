@@ -190,7 +190,12 @@ test("saves both a Layout weight and an individual field weight across reload", 
   await field.press("Escape");
   const save = main.getByRole("button", { name: "Save", exact: true });
   await save.click();
-  await expect(save).toBeDisabled();
+  // Save is also disabled while it runs; this status appears only after it commits.
+  await expect(
+    page
+      .getByRole("region", { name: "Editing form" })
+      .getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
   await page.reload();
   if ((await entries.getAttribute("aria-expanded")) === "false")
     await entries.click();
