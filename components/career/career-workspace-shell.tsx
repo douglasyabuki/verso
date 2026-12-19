@@ -31,7 +31,7 @@ import {
   ResumeActionsMenu,
 } from "@/components/career/resume-workspace";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
-import { Badge } from "@/components/ui/badge";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Button } from "@/components/ui/button";
 import {
   DisclosureChevron,
@@ -406,7 +406,7 @@ function CareerSidebar({
         >
           {icon}
           <span className="truncate">{label}</span>
-          {archived && <Badge variant="secondary">Archived</Badge>}
+          {archived && <ContentStatusBadge state="archived" />}
         </SidebarMenuButton>
         {actions && (
           <QuickActionsMenu

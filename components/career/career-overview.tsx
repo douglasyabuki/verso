@@ -4,7 +4,7 @@ import { Pencil } from "lucide-react";
 import { useRef } from "react";
 
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
-import { Badge } from "@/components/ui/badge";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -79,9 +79,7 @@ export function CareerOverview({
               >
                 <CareerSectionIcon kind={section.kind} icon={section.icon} />
                 {section.label}
-                {section.archived && (
-                  <Badge variant="secondary">Archived</Badge>
-                )}
+                {section.archived && <ContentStatusBadge state="archived" />}
               </CardTitle>
               <CardDescription>{section.description}</CardDescription>
             </CardHeader>

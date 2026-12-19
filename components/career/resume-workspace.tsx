@@ -34,6 +34,7 @@ import { EntrySearch } from "@/components/content/entry-search";
 import { LinkIcon } from "@/components/content/link-icon";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
 import { SortableList, SortableRow } from "@/components/editor/sortable-list";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { WordingSourceBadge } from "@/components/shared/semantic-badges/wording-source-badge";
 import { AnimatedListItem } from "@/components/ui/animated-list";
 import { Badge } from "@/components/ui/badge";
@@ -1088,9 +1089,7 @@ function Choices({
               </span>
             )}
             {item.archived && (
-              <Badge variant="secondary" className="ms-2">
-                Archived
-              </Badge>
+              <ContentStatusBadge state="archived" className="ms-2" />
             )}
             <span className="block text-xs text-muted-foreground">
               {selected.includes(item.id) ? "Included" : "Excluded"}
@@ -1821,7 +1820,7 @@ function WordingRow({
           <span className="min-w-0 text-xs font-medium wrap-anywhere text-muted-foreground">
             {row.shortLabel}
           </span>
-          {row.archived && <Badge variant="secondary">Archived</Badge>}
+          {row.archived && <ContentStatusBadge state="archived" />}
           {required &&
             !wordingText(custom ? values[row.id] : row.shared).trim() && (
               <Badge variant="destructive">Required for PDF</Badge>
@@ -2022,7 +2021,7 @@ export function ResumeWordingEditor({
               >
                 <ResumeFieldIcon owner={group.owner} icon={group.icon} />
                 <span className="min-w-0 wrap-anywhere">{group.label}</span>
-                {group.archived && <Badge variant="secondary">Archived</Badge>}
+                {group.archived && <ContentStatusBadge state="archived" />}
               </CardTitle>
               {group.id !== "experience-dates" && (
                 <CardDescription>
@@ -2109,7 +2108,7 @@ export function ResumeWordingEditor({
                                 {entry.label}
                               </span>
                               {entry.archived && (
-                                <Badge variant="secondary">Archived</Badge>
+                                <ContentStatusBadge state="archived" />
                               )}
                               {(!entry.included || entryCustom > 0) && (
                                 <span className="text-xs font-normal text-muted-foreground">

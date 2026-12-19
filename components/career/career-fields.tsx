@@ -14,6 +14,7 @@ import { LinkIcon } from "@/components/content/link-icon";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
 import { SortableList, SortableRow } from "@/components/editor/sortable-list";
 import { TextEditorCore } from "@/components/editor/text/text-editor-core";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -804,7 +805,7 @@ export function CareerLinksEditor({
                           </span>
                         )}
                         {link.archived && (
-                          <Badge variant="secondary">Archived</Badge>
+                          <ContentStatusBadge state="archived" />
                         )}
                       </span>
                       <div className="flex items-center gap-1">
@@ -981,7 +982,7 @@ function CareerDetailsEditor({
                           </span>
                         )}
                         {item.archived && (
-                          <Badge variant="secondary">Archived</Badge>
+                          <ContentStatusBadge state="archived" />
                         )}
                       </span>
                       <div className="flex items-center gap-1">
@@ -1174,7 +1175,7 @@ function CareerEvidenceEditor({
                     <Badge variant="secondary">Detached</Badge>
                   )}
                   {certification?.archived && (
-                    <Badge variant="secondary">Archived</Badge>
+                    <ContentStatusBadge state="archived" />
                   )}
                 </span>
                 <div className="flex items-center gap-1">

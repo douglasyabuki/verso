@@ -86,6 +86,7 @@ import {
 } from "@/components/career/workspace-replacement-dialog";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { CareerSectionIconPicker } from "@/components/content/career-section-icon-picker";
+import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -490,7 +491,7 @@ function DraftEditor({
               <div className="flex flex-wrap items-center gap-2" key={id}>
                 <span>{entry?.name || "Untitled entry"}</span>
                 {(entry?.archived || section?.archived) && (
-                  <Badge>Archived</Badge>
+                  <ContentStatusBadge state="archived" />
                 )}
                 <Button
                   variant="outline"
@@ -743,7 +744,7 @@ function DraftEditor({
         {entries.map((entry, index) => (
           <div className="flex flex-wrap items-center gap-2" key={entry.id}>
             <span>{entry.name || "Untitled entry"}</span>
-            {entry.archived && <Badge>Archived</Badge>}
+            {entry.archived && <ContentStatusBadge state="archived" />}
             <Button
               variant="outline"
               disabled={!index}

@@ -6,7 +6,7 @@ import {
 } from "@/components/shared/semantic-badges/semantic-badge";
 
 const contentStates = {
-  archived: { label: "Archived", icon: Archive, variant: "outline" },
+  archived: { label: "Archived", icon: Archive, variant: "secondary" },
   "archived-omitted": {
     label: "Archived · hidden from resumes",
     icon: Archive,
