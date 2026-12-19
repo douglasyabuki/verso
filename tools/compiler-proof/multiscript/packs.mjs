@@ -69,10 +69,17 @@ const cacheLockFile = "tools/compiler-proof/multiscript/cache.lock.json";
 const cacheArchive = "tools/compiler-proof/multiscript/renderer-cache.tar.gz";
 const scripts = ["arabic", "sc", "tc", "jp", "kr"];
 const families = ["Inter", "SourceSans3", "SourceSerif4"];
+const extraLatinNames = families.flatMap((family) =>
+  ["ExtraLight", "Light", family === "Inter" ? "SemiBold" : "Semibold"].map(
+    (suffix) => `${family}-${suffix}`,
+  ),
+);
+const extraLatinMetrics = extraLatinNames.map((name) => `verso-${name}.tfm`);
 const keptFonts = new Set([
   ...families.flatMap((family) =>
     latinFonts.map((name) => name.replace("Inter", family)),
   ),
+  ...extraLatinNames.map((name) => `${name}.otf`),
   "FontAwesome5Brands-Regular-400.otf",
   "FontAwesome5Free-Regular-400.otf",
   "FontAwesome5Free-Solid-900.otf",
@@ -340,10 +347,15 @@ export async function rendererAssets(
 ) {
   const engine = `${directory}/engine`;
   const runtime = await readdir(`${engine}/runtime`);
+  const fonts = await coreFonts();
+  for (const name of extraLatinNames)
+    if (!fonts.some(([file]) => file === `${name}.otf`))
+      throw new Error(`Missing ${name}.otf; run npm run compiler:build`);
+  for (const name of extraLatinMetrics)
+    if (!runtime.includes(name))
+      throw new Error(`Missing ${name}; run packs.mjs engine`);
   const files = [
-    ...(await coreFonts()).filter(
-      ([name]) => supportFiles.has(name) || keptFonts.has(name),
-    ),
+    ...fonts.filter(([name]) => supportFiles.has(name) || keptFonts.has(name)),
     ...(await Promise.all(
       runtime.map(async (name) => [
         name,
@@ -425,9 +437,14 @@ export function transferBytes(data) {
 /** Prepared cache files that renderer:build reads, relative to the cache directory. */
 function preparedFiles(directory) {
   const runtime = existsSync(`${directory}/engine/runtime`)
-    ? readdirSync(`${directory}/engine/runtime`).map(
-        (name) => `engine/runtime/${name}`,
-      )
+    ? [
+        ...new Set([
+          ...readdirSync(`${directory}/engine/runtime`),
+          ...extraLatinMetrics,
+        ]),
+      ]
+        .sort()
+        .map((name) => `engine/runtime/${name}`)
     : ["engine/runtime"];
   return [
     ...runtime,

@@ -40,7 +40,7 @@ export function captureStarter(
         resume.layout.entryLayouts,
         section.id,
       );
-      const { colors, keep, linkAppearance } =
+      const { colors, weights, keep, linkAppearance } =
         resume.layout.entryLayouts?.sections.find(
           (item) => item.sectionId === section.id,
         ) ?? {};
@@ -50,11 +50,16 @@ export function captureStarter(
         icon: section.icon,
         label: section.name || section.kind,
         hidden: selection.hidden ?? false,
-        ...((entryRule !== "standard" || colors || keep || linkAppearance) && {
+        ...((entryRule !== "standard" ||
+          colors ||
+          weights ||
+          keep ||
+          linkAppearance) && {
           entryRule: {
             version: 1,
             rule: structuredClone(entryRule),
             ...(colors && { colors: { ...colors } }),
+            ...(weights && { weights: { ...weights } }),
             ...(keep && { keep }),
             ...(linkAppearance && { linkAppearance: { ...linkAppearance } }),
           },
@@ -150,6 +155,7 @@ export function prepareStarterResume(
     entryRule &&
     (entryRule.rule !== "standard" ||
       entryRule.colors ||
+      entryRule.weights ||
       entryRule.keep ||
       entryRule.linkAppearance)
       ? [
@@ -160,6 +166,10 @@ export function prepareStarterResume(
             ...(entryRule.colors && {
               colors: { ...entryRule.colors },
               defaultColors: { ...entryRule.colors },
+            }),
+            ...(entryRule.weights && {
+              weights: { ...entryRule.weights },
+              defaultWeights: { ...entryRule.weights },
             }),
             ...(entryRule.keep && {
               keep: entryRule.keep,
@@ -175,6 +185,7 @@ export function prepareStarterResume(
   );
   if (rules.length) {
     const entryColors = resume.layout.entryLayouts?.entryColors;
+    const entryWeights = resume.layout.entryLayouts?.entryWeights;
     resume.layout.entryLayouts = {
       version: 1,
       sections: [
@@ -186,6 +197,7 @@ export function prepareStarterResume(
       ],
       entries: [],
       ...(entryColors && { entryColors }),
+      ...(entryWeights && { entryWeights }),
     };
   }
   resume.createdSectionIds = sections.map((section) => section.id);

@@ -35,6 +35,7 @@ import {
   LayoutChoiceGroup,
   LayoutFieldReset,
   LayoutNumberInput,
+  LayoutWeightSelect,
 } from "@/components/career/layout/layout-controls";
 import { ColorChoicePopover } from "@/components/career/layout-color-picker";
 import { OrderButtons } from "@/components/editor/order-buttons";
@@ -107,10 +108,13 @@ import {
   linkGapSchema,
   moveEntryField,
   moveEntryItem,
+  nonemptyEntryLayouts,
   sameEntryRule,
   scopeFieldColor,
+  scopeFieldWeight,
   sectionKeep,
   setFieldColor,
+  setFieldWeight,
   setSectionKeep,
 } from "@/lib/career/entry-layout";
 import {
@@ -147,13 +151,23 @@ import {
   PAGE_BREAK_LABELS,
   PAGE_BREAKS_LABEL,
 } from "@/types-and-constants/layout";
-import { templateSettingLabels } from "@/types-and-constants/output";
+import {
+  defaultSettings,
+  type FontWeight,
+  fontWeightDetails,
+  templateSettingLabels,
+} from "@/types-and-constants/output";
 
 type Values = Record<string, string>;
 type DateCaptions = Partial<Record<string, string>>;
 type EntrySampleLayout = Pick<
   CareerResume["layout"],
-  PdfColorRole | "credentialDateCaptions" | "dateFormat" | "showDateDay"
+  | PdfColorRole
+  | "credentialDateCaptions"
+  | "dateFormat"
+  | "showDateDay"
+  | "entryTitleWeight"
+  | "entrySubtitleWeight"
 >;
 
 /** One field's color at both scopes, for its chip and color control. */
@@ -169,6 +183,16 @@ type ChipColor = {
   onSet: (scope: "section" | "entry", value: FieldColor | undefined) => void;
 };
 type ColorOf = (fieldKey: string, style: EntryStyle) => ChipColor | undefined;
+
+type ChipWeight = {
+  sectionName: string;
+  entryName?: string;
+  section?: FontWeight;
+  entry?: FontWeight;
+  style: FontWeight;
+  onSet: (scope: "section" | "entry", value: FontWeight | undefined) => void;
+};
+type WeightOf = (fieldKey: string, style: EntryStyle) => ChipWeight;
 
 const styleNames: Record<EntryStyle, string> = {
   title: "Title",
@@ -470,11 +494,7 @@ export function EntryArrangementFields({
       : (choices.find((choice) => sameEntryRule(choice.rule, candidate))
           ?.label ?? "Custom");
   const emit = (next: EntryLayoutsDraft) =>
-    onChange(
-      next.sections.length || next.entries.length || next.entryColors?.length
-        ? next
-        : undefined,
-    );
+    onChange(nonemptyEntryLayouts(next));
   const writeSection = (updated: EntryLayoutsDraft["sections"][number]) =>
     emit({
       ...layouts,
@@ -561,6 +581,12 @@ export function EntryArrangementFields({
       )
         ? " · Custom colors"
         : ""
+    }${
+      layouts.entryWeights?.some(
+        (item) => item.sectionId === section.id && item.entryId === entry.id,
+      )
+        ? " · Custom weights"
+        : ""
     }`;
   const colorable = new Set(colorableFieldKeys(section.kind));
   const colorOf: ColorOf = (fieldKey, style) =>
@@ -600,17 +626,61 @@ export function EntryArrangementFields({
             ),
         }
       : undefined;
-  // Fields with an override keep a chip even when they are off every line.
-  const colored = new Set(
-    [...colorable].filter(
-      (fieldKey) =>
-        scopeFieldColor(layouts, { sectionId: section.id }, fieldKey) ||
-        (preview &&
-          scopeFieldColor(
+  const weightOf: WeightOf = (fieldKey, style) => {
+    let styleWeight: FontWeight = "regular";
+    if (style === "title") {
+      styleWeight =
+        rule === "standard" && section.kind === "languages"
+          ? "bold"
+          : layout.entryTitleWeight;
+    } else if (style === "subtitle") styleWeight = layout.entrySubtitleWeight;
+    return {
+      sectionName: section.name || section.kind,
+      entryName: preview ? preview.name || "this entry" : undefined,
+      section: scopeFieldWeight(layouts, { sectionId: section.id }, fieldKey),
+      entry: preview
+        ? scopeFieldWeight(
             layouts,
             { sectionId: section.id, entryId: preview.id },
             fieldKey,
-          )),
+          )
+        : undefined,
+      style: Object.hasOwn(fontWeightDetails, styleWeight)
+        ? styleWeight
+        : style === "title"
+          ? defaultSettings.entryTitleWeight
+          : defaultSettings.entrySubtitleWeight,
+      onSet: (scope, next) =>
+        onChange(
+          setFieldWeight(
+            layouts,
+            {
+              sectionId: section.id,
+              ...(scope === "entry" && preview && { entryId: preview.id }),
+            },
+            fieldKey,
+            next,
+          ),
+        ),
+    };
+  };
+  // Fields with an override keep a chip even when they are off every line.
+  const overridden = new Set(
+    entryFieldKeys(section.kind).filter(
+      (fieldKey) =>
+        scopeFieldColor(layouts, { sectionId: section.id }, fieldKey) ||
+        scopeFieldWeight(layouts, { sectionId: section.id }, fieldKey) ||
+        (preview &&
+          (scopeFieldColor(
+            layouts,
+            { sectionId: section.id, entryId: preview.id },
+            fieldKey,
+          ) ||
+            scopeFieldWeight(
+              layouts,
+              { sectionId: section.id, entryId: preview.id },
+              fieldKey,
+            ))),
     ),
   );
   return (
@@ -749,8 +819,9 @@ export function EntryArrangementFields({
         values={values}
         captions={captions}
         selectedFields={selectedFields}
-        colored={colored}
+        overridden={overridden}
         colorOf={colorOf}
+        weightOf={weightOf}
         rtl={rtl}
         sideName={sideName}
         label={label}
@@ -799,8 +870,8 @@ export function EntryArrangementFields({
           </FieldLabel>
           <FieldDescription id={`${id}-separate-description`}>
             {separate
-              ? `Arrangement and colors apply only to ${preview.name || "this entry"}. Clear to follow the section again.`
-              : `Arrangement and colors apply to every entry in ${section.name || section.kind}.`}
+              ? `Only ${preview.name || "this entry"} uses this arrangement. Clear to follow the section’s arrangement.`
+              : `This arrangement applies to every entry in ${section.name || section.kind}.`}
           </FieldDescription>
         </Field>
       )}
@@ -1087,8 +1158,9 @@ function LineCanvas({
   values,
   captions,
   selectedFields,
-  colored,
+  overridden,
   colorOf,
+  weightOf,
   rtl,
   sideName,
   label,
@@ -1100,8 +1172,9 @@ function LineCanvas({
   values: Values;
   captions: DateCaptions;
   selectedFields: Set<string>;
-  colored: Set<string>;
+  overridden: Set<string>;
   colorOf: ColorOf;
+  weightOf: WeightOf;
   rtl: boolean;
   sideName: (side: EntrySide) => "left" | "right";
   label: (key: string) => string;
@@ -1125,7 +1198,8 @@ function LineCanvas({
     lines.findIndex((line) => line.id === lineId) + 1;
   const placed = new Set(items.flatMap(itemKeys));
   const tray = entryFieldKeys(kind).filter(
-    (key) => (selectedFields.has(key) || colored.has(key)) && !placed.has(key),
+    (key) =>
+      (selectedFields.has(key) || overridden.has(key)) && !placed.has(key),
   );
   const missingBlocks = entryBlocks(kind).filter(
     (block) => !placed.has(block) && values[block],
@@ -1174,6 +1248,7 @@ function LineCanvas({
       caption={captions[fieldKey]}
       selected={selectedFields.has(fieldKey)}
       colorOf={colorOf}
+      weightOf={weightOf}
       label={label}
       sideName={sideName}
       lineNumber={lineNumber}
@@ -1564,6 +1639,7 @@ function PlacementChip({
   caption,
   selected,
   colorOf,
+  weightOf,
   label,
   sideName,
   lineNumber,
@@ -1577,6 +1653,7 @@ function PlacementChip({
   caption?: string;
   selected: boolean;
   colorOf: ColorOf;
+  weightOf: WeightOf;
   label: (key: string) => string;
   sideName: (side: EntrySide) => "left" | "right";
   lineNumber: (lineId: string) => number;
@@ -1592,12 +1669,16 @@ function PlacementChip({
   const at = findPlacement(items, fieldKey);
   const style = at?.slot.style;
   const color = colorOf(fieldKey, style ?? defaultEntryStyle(fieldKey));
+  const weight = weightOf(fieldKey, style ?? defaultEntryStyle(fieldKey));
   const marker = color?.effective && {
     ...explicitColorDisplay(color.effective.value),
     source:
       color.effective.source === "entry" ? "Entry color" : "Section color",
   };
-  const dormant = !selected && !at && !!(color?.section || color?.entry);
+  const dormant =
+    !selected &&
+    !at &&
+    !!(color?.section || color?.entry || weight.section || weight.entry);
   const act = (target: EntryFieldTarget) => {
     setOpen(false);
     onMove(target);
@@ -1752,7 +1833,7 @@ function PlacementChip({
                 {!selected && (
                   <p className="text-xs leading-normal text-muted-foreground">
                     {dormant
-                      ? "Not selected in Content & order. Its color is kept and applies when you select it."
+                      ? "Not selected in Content & order. Its field settings apply when you select it."
                       : "Not selected in Content & order. It keeps this place and prints when you select it."}
                   </p>
                 )}
@@ -1782,10 +1863,13 @@ function PlacementChip({
                     ))}
                   </ToggleGroup>
                   <FieldDescription>
-                    Title and Subtitle use the entry title and subtitle settings
-                    in Entries › Titles.
+                    Style sets the field’s typography. Weight can be overridden
+                    below.
                   </FieldDescription>
                 </Field>
+              )}
+              {(style || weight.section || weight.entry) && (
+                <FieldWeightField name={name} weight={weight} />
               )}
               {fieldKey === "url" ? (
                 <p className="text-xs text-muted-foreground">
@@ -1849,6 +1933,68 @@ function PlacementChip({
         </span>
       )}
     </DragHandle>
+  );
+}
+
+/** Set the weight of one field for its section or for the previewed entry. */
+function FieldWeightField({
+  name,
+  weight,
+}: {
+  name: string;
+  weight: ChipWeight;
+}) {
+  const id = useId();
+  const [scope, setScope] = useState<"section" | "entry">("section");
+  const entryScope = scope === "entry" && weight.entryName !== undefined;
+  const stored = entryScope ? weight.entry : weight.section;
+  const fromSection = entryScope ? weight.section : undefined;
+  const inherited = fromSection ?? weight.style;
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>Weight</FieldLabel>
+      <LayoutWeightSelect
+        id={id}
+        label={`${name} weight`}
+        value={stored}
+        inherit={`Inherit · ${fontWeightDetails[inherited].label} from ${fromSection ? "section" : "style"}`}
+        onChange={(next) =>
+          weight.onSet(entryScope ? "entry" : "section", next)
+        }
+      />
+      <ToggleGroup
+        multiple={false}
+        aria-label={`${name} weight applies to`}
+        variant="outline"
+        size="sm"
+        className="max-w-full flex-wrap"
+        value={[entryScope ? "entry" : "section"]}
+        onValueChange={([next]) => {
+          if (next === "entry" || next === "section") setScope(next);
+        }}
+      >
+        <ToggleGroupItem
+          value="section"
+          aria-label={`Weight for all entries in ${weight.sectionName}`}
+        >
+          All entries in {weight.sectionName}
+        </ToggleGroupItem>
+        {weight.entryName !== undefined && (
+          <ToggleGroupItem
+            value="entry"
+            aria-label={`Weight for ${weight.entryName}`}
+          >
+            Only {weight.entryName}
+          </ToggleGroupItem>
+        )}
+      </ToggleGroup>
+      {!entryScope && weight.entry && (
+        <FieldDescription>
+          {weight.entryName} uses {fontWeightDetails[weight.entry].label} from
+          its entry override.
+        </FieldDescription>
+      )}
+    </Field>
   );
 }
 

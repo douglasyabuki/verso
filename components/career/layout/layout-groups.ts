@@ -20,6 +20,7 @@ import {
   PHONE_WHATSAPP_LABEL,
   SHOW_DATE_DAY_LABEL,
 } from "@/types-and-constants/layout";
+import { fontWeights } from "@/types-and-constants/output";
 
 /** One grid cell, or two related settings (size and weight) that share a row. */
 export type LayoutRow = string | readonly [string, string];
@@ -170,15 +171,15 @@ export const choices: Record<string, readonly string[]> = {
   paper: ["a4", "letter"],
   font: ["inter", "source-sans", "source-serif"],
   headerAlignment: ["left", "center", "right"],
-  nameWeight: ["regular", "bold", "black"],
+  nameWeight: fontWeights,
   contactRows: ["auto", "1", "2", "3", "4", "custom"],
   contactAlignment: ["match-name", "left", "center", "right", "space-between"],
   contactSeparator: ["space", "dot", "bar"],
   contactLocation: ["separate", "combined"],
-  sectionWeight: ["regular", "bold", "black"],
+  sectionWeight: fontWeights,
   sectionCasing: ["original", "uppercase"],
-  entryTitleWeight: ["regular", "bold", "black"],
-  entrySubtitleWeight: ["regular", "bold", "black"],
+  entryTitleWeight: fontWeights,
+  entrySubtitleWeight: fontWeights,
   dateFormat: DATE_FORMATS,
   bulletMarker: ["disc", "dash", "hollow-circle"],
   pageNumberAlignment: ["left", "center", "right"],

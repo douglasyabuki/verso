@@ -882,6 +882,13 @@ it("keeps per-entry overrides when applying a preset and refuses invalid drafts"
         colors: { organization: "dark-teal" },
       },
     ],
+    entryWeights: [
+      {
+        sectionId: section.id,
+        entryId: entry.id,
+        weights: { organization: "semibold" },
+      },
+    ],
   };
   const overrides = structuredClone(resume.layout.entryLayouts);
   const controller = await libraryWorkspace(
@@ -899,7 +906,7 @@ it("keeps per-entry overrides when applying a preset and refuses invalid drafts"
   await expect
     .element(
       dialog.getByText(
-        "Applying replaces this draft’s layout settings, including section arrangements, page breaks, and link settings. Per-entry arrangements and colors are kept.",
+        "Applying replaces this draft’s layout settings, including section arrangements, page breaks, and field appearance. Per-entry arrangements, colors, and weights are kept.",
       ),
     )
     .toBeVisible();
@@ -909,6 +916,9 @@ it("keeps per-entry overrides when applying a preset and refuses invalid drafts"
   expect(draftLayout().entryLayouts?.entries).toEqual(overrides.entries);
   expect(draftLayout().entryLayouts?.entryColors).toEqual(
     overrides.entryColors,
+  );
+  expect(draftLayout().entryLayouts?.entryWeights).toEqual(
+    overrides.entryWeights,
   );
   expect(draftLayout().entryLayouts?.sections).toEqual([]);
 
@@ -930,6 +940,9 @@ it("keeps per-entry overrides when applying a preset and refuses invalid drafts"
   expect(draftLayout().entryLayouts?.entries).toEqual(overrides.entries);
   expect(draftLayout().entryLayouts?.entryColors).toEqual(
     overrides.entryColors,
+  );
+  expect(draftLayout().entryLayouts?.entryWeights).toEqual(
+    overrides.entryWeights,
   );
 });
 
@@ -1224,7 +1237,11 @@ it("keeps the close button and Apply to draft reachable on short phones with a p
     await trigger.click();
     await choosePreset("Compact");
     await expect
-      .element(dialog.getByText("Per-entry arrangements and colors are kept."))
+      .element(
+        dialog.getByText(
+          "Per-entry arrangements, colors, and weights are kept.",
+        ),
+      )
       .toBeInTheDocument();
     await expect.element(close).toBeInViewport({ ratio: 0.99 });
     await expect.element(apply).toBeInViewport({ ratio: 0.99 });

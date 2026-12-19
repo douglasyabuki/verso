@@ -2,16 +2,16 @@
   "version": "verso-dvi-proof@2",
   "core": {
     "engine.mjs": {
-      "sha256": "15040b4d3b688c2d1d63ee4ba5467e7c6204ec85c76e44f7e538a16b2424abaa",
-      "bytes": 113849
+      "sha256": "8f651e8a219e66353d47e2b88c872c836ff6ae1dcec57713a9baef25d6aa23ff",
+      "bytes": 115134
     },
     "harfbuzz.wasm": {
       "sha256": "6eeed8e1bc9ad7773038e48ff8f9e07e0ad228572c594b45e5357e9c2f7a0b2e",
       "bytes": 444394
     },
     "core.bundle": {
-      "sha256": "e1c44b6011121b709ffd408789f4712f0480a0721c663c916d9669dcde26a8a5",
-      "bytes": 5100257
+      "sha256": "6b41a7db90574285582da39e4e6457c8f4feb865f16a0aae2a3567a7b3bd79b8",
+      "bytes": 7543309
     },
     "layout.js": {
       "sha256": "deb2d363cb26678a33da6e34bbfe5fa4834f6514a89635c04335f6394572ff7d",

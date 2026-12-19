@@ -1,8 +1,10 @@
 import { z } from "zod";
 
 import { type HexColor, isHexColor } from "@/lib/output/colors";
+import { weightSchema } from "@/lib/output/schema";
 import { BUILTIN_FIELDS, SECTION_KINDS } from "@/types-and-constants/career";
 import { LINK_GAP } from "@/types-and-constants/layout";
+import type { FontWeight } from "@/types-and-constants/output";
 
 const identity = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);
 const key = z.string().min(1).max(80);
@@ -86,6 +88,12 @@ export const fieldColorsSchema = z
     (colors) => Object.keys(colors).length <= 30,
     "Color at most 30 fields.",
   );
+export const fieldWeightsSchema = z
+  .record(key, weightSchema)
+  .refine(
+    (weights) => Object.keys(weights).length <= 30,
+    "Set the weight of at most 30 fields.",
+  );
 export const reusableEntryRulesSchema = z
   .strictObject({
     version: z.literal(1),
@@ -96,6 +104,7 @@ export const reusableEntryRulesSchema = z
           label: z.string().max(500),
           rule: entryRuleSchema,
           colors: fieldColorsSchema.optional(),
+          weights: fieldWeightsSchema.optional(),
           keep: entryKeepSchema.optional(),
           linkAppearance: linkAppearanceSchema.optional(),
         }),
@@ -103,7 +112,7 @@ export const reusableEntryRulesSchema = z
       .max(100),
   })
   .superRefine(({ rules }, ctx) => {
-    for (const [index, { kind, rule, colors }] of rules.entries()) {
+    for (const [index, { kind, rule, colors, weights }] of rules.entries()) {
       const error = entryRuleError(kind, rule);
       if (error)
         ctx.addIssue({
@@ -117,6 +126,13 @@ export const reusableEntryRulesSchema = z
           code: "custom",
           path: ["rules", index, "colors"],
           message: colorError,
+        });
+      const weightError = fieldWeightsError(kind, weights);
+      if (weightError)
+        ctx.addIssue({
+          code: "custom",
+          path: ["rules", index, "weights"],
+          message: weightError,
         });
     }
   });
@@ -140,6 +156,16 @@ const entryColorsSchema = z
   )
   .max(2000)
   .optional();
+const entryWeightsSchema = z
+  .array(
+    z.strictObject({
+      sectionId: identity,
+      entryId: identity,
+      weights: fieldWeightsSchema,
+    }),
+  )
+  .max(2000)
+  .optional();
 const entryLayoutsShape = <T extends z.ZodType>(currentLinks: T) =>
   z.strictObject({
     version: z.literal(1),
@@ -151,6 +177,8 @@ const entryLayoutsShape = <T extends z.ZodType>(currentLinks: T) =>
           defaults: entryRuleSchema,
           colors: fieldColorsSchema.optional(),
           defaultColors: fieldColorsSchema.optional(),
+          weights: fieldWeightsSchema.optional(),
+          defaultWeights: fieldWeightsSchema.optional(),
           keep: entryKeepSchema.optional(),
           defaultKeep: entryKeepSchema.optional(),
           linkAppearance: currentLinks.optional(),
@@ -160,6 +188,7 @@ const entryLayoutsShape = <T extends z.ZodType>(currentLinks: T) =>
       .max(100),
     entries: entryOverridesSchema,
     entryColors: entryColorsSchema,
+    entryWeights: entryWeightsSchema,
   });
 export const entryLayoutsSchema = entryLayoutsShape(linkAppearanceSchema);
 /** Parse an editing or recovery draft. Only the current link gap may be
@@ -185,13 +214,14 @@ export type EntrySide = "start" | "end";
 export type EntryLayouts = z.infer<typeof entryLayoutsSchema>;
 export type FieldColor = z.infer<typeof fieldColorSchema>;
 export type FieldColors = z.infer<typeof fieldColorsSchema>;
+export type FieldWeights = z.infer<typeof fieldWeightsSchema>;
 export type EntryKeep = z.infer<typeof entryKeepSchema>;
 export type LinkAppearance = z.infer<typeof linkAppearanceSchema>;
 export type EntryLayoutsDraft = z.infer<typeof entryLayoutsDraftSchema>;
 /** Current link settings while editing: the gap may be unfinished text. */
 export type LinkAppearanceDraft = z.infer<typeof linkAppearanceDraftSchema>;
-/** Where a field color is stored: every entry of a section, or one entry. */
-export type FieldColorScope = { sectionId: string; entryId?: string };
+/** Where field appearance is stored: every entry of a section, or one entry. */
+type FieldAppearanceScope = { sectionId: string; entryId?: string };
 /** Where a moved field goes: a position on a line, a new line, or off every line. */
 export type EntryFieldTarget =
   | { type: "line"; lineId: string; side: EntrySide; index?: number }
@@ -331,6 +361,10 @@ export function checkEntryLayouts(
         const error = fieldColorsError(section.kind, colors);
         if (error) issue(error);
       }
+      for (const weights of [item.weights, item.defaultWeights]) {
+        const error = fieldWeightsError(section.kind, weights);
+        if (error) issue(error);
+      }
     }
   }
   const colored = new Set<string>();
@@ -348,6 +382,23 @@ export function checkEntryLayouts(
     }
     colored.add(item.entryId);
     const error = fieldColorsError(section.kind, item.colors);
+    if (error) issue(error);
+  }
+  const weighted = new Set<string>();
+  for (const item of layouts.entryWeights ?? []) {
+    const section = byId.get(item.sectionId);
+    if (
+      !section ||
+      !section.entries.some(({ id }) => id === item.entryId) ||
+      weighted.has(item.entryId)
+    ) {
+      issue(
+        "Entry weights must reference distinct entries in their owning section.",
+      );
+      continue;
+    }
+    weighted.add(item.entryId);
+    const error = fieldWeightsError(section.kind, item.weights);
     if (error) issue(error);
   }
 }
@@ -425,6 +476,25 @@ export function fieldColorsError(
   }
 }
 
+/** Check that every weighted key is an arrangeable field in this section.
+ * @param kind Owning section kind.
+ * @param weights Explicit field weights, when present.
+ * @returns {string | undefined} A message naming the first invalid field, or undefined for valid weights.
+ * @example fieldWeightsError("experience", { details: "black" })
+ */
+export function fieldWeightsError(
+  kind: Kind,
+  weights: FieldWeights | undefined,
+) {
+  const supported = entryFieldKeys(kind);
+  const invalid = Object.keys(weights ?? {}).find(
+    (fieldKey) => !supported.includes(fieldKey),
+  );
+  return invalid === undefined
+    ? undefined
+    : `This section can't set the weight of ${invalid}.`;
+}
+
 /** Read the color stored at exactly one scope, without inheriting.
  * @param layouts Resume-local extension, if stored.
  * @param scope Section, or one entry of it.
@@ -434,7 +504,7 @@ export function fieldColorsError(
  */
 export function scopeFieldColor(
   layouts: EntryLayoutsDraft | undefined,
-  scope: FieldColorScope,
+  scope: FieldAppearanceScope,
   fieldKey: string,
 ): FieldColor | undefined {
   const colors = scope.entryId
@@ -473,7 +543,7 @@ export function effectiveFieldColor(
 
 /** Report whether a section item stores nothing beyond Standard and Automatic.
  * @param item Section item of the resume-local extension.
- * @returns {boolean} True when both rules are Standard and there are no current or frozen settings for colors, page breaks, or links.
+ * @returns {boolean} True when both rules are Standard and there are no current or frozen field, page-break, or link settings.
  * @example emptySectionItem({ sectionId: "work", rule: "standard", defaults: "standard" }) // true
  */
 export function emptySectionItem(item: EntryLayoutsDraft["sections"][number]) {
@@ -482,11 +552,27 @@ export function emptySectionItem(item: EntryLayoutsDraft["sections"][number]) {
     item.defaults === "standard" &&
     !item.colors &&
     !item.defaultColors &&
+    !item.weights &&
+    !item.defaultWeights &&
     !item.keep &&
     !item.defaultKeep &&
     !item.linkAppearance &&
     !item.defaultLinkAppearance
   );
+}
+
+/** Omit an entry layout extension when there is nothing left to store.
+ * @param layouts Draft or validated extension after an edit.
+ * @returns {T | undefined} The same extension when any section or entry overrides remain, otherwise undefined.
+ * @example nonemptyEntryLayouts({ version: 1, sections: [], entries: [] }) // undefined
+ */
+export function nonemptyEntryLayouts<T extends EntryLayoutsDraft>(layouts: T) {
+  return layouts.sections.length ||
+    layouts.entries.length ||
+    layouts.entryColors?.length ||
+    layouts.entryWeights?.length
+    ? layouts
+    : undefined;
 }
 
 /** Read a section's page-break protection.
@@ -545,9 +631,7 @@ export function setSectionKeep(
     if (empty) next.sections.splice(index, 1);
     else next.sections[index] = changed;
   } else if (!empty) next.sections.push(changed);
-  return next.sections.length || next.entries.length || next.entryColors
-    ? next
-    : undefined;
+  return nonemptyEntryLayouts(next);
 }
 
 /** Set or clear one field color, pruning records that become empty.
@@ -562,19 +646,19 @@ export function setSectionKeep(
  */
 export function setFieldColor(
   layouts: EntryLayouts | undefined,
-  scope: FieldColorScope,
+  scope: FieldAppearanceScope,
   fieldKey: string,
   value: FieldColor | undefined,
 ): EntryLayouts | undefined;
 export function setFieldColor(
   layouts: EntryLayoutsDraft | undefined,
-  scope: FieldColorScope,
+  scope: FieldAppearanceScope,
   fieldKey: string,
   value: FieldColor | undefined,
 ): EntryLayoutsDraft | undefined;
 export function setFieldColor(
   layouts: EntryLayoutsDraft | undefined,
-  scope: FieldColorScope,
+  scope: FieldAppearanceScope,
   fieldKey: string,
   value: FieldColor | undefined,
 ): EntryLayoutsDraft | undefined {
@@ -624,13 +708,124 @@ export function setFieldColor(
       else next.sections[index] = changed;
     } else if (!empty) next.sections.push(changed);
   }
-  return next.sections.length || next.entries.length || next.entryColors
-    ? next
+  return nonemptyEntryLayouts(next);
+}
+
+/** Read the explicit weight stored at the given scope.
+ * @param layouts Resume-local extension, if stored.
+ * @param scope Owning section, or one of its entries.
+ * @param fieldKey Semantic field key.
+ * @returns {FontWeight | undefined} The explicit weight, or undefined when this scope inherits.
+ * @example scopeFieldWeight(layouts, { sectionId: "work" }, "title")
+ */
+export function scopeFieldWeight(
+  layouts: EntryLayoutsDraft | undefined,
+  scope: FieldAppearanceScope,
+  fieldKey: string,
+): FontWeight | undefined {
+  const weights = scope.entryId
+    ? layouts?.entryWeights?.find(
+        (item) =>
+          item.sectionId === scope.sectionId && item.entryId === scope.entryId,
+      )?.weights
+    : layouts?.sections.find((item) => item.sectionId === scope.sectionId)
+        ?.weights;
+  return weights && Object.hasOwn(weights, fieldKey)
+    ? weights[fieldKey]
     : undefined;
 }
 
+/** Resolve an entry field's explicit weight, starting at the narrowest scope.
+ * @param layouts Resume-local extension, if stored.
+ * @param sectionId Owning section.
+ * @param entryId Entry being printed.
+ * @param fieldKey Semantic field key.
+ * @returns {FontWeight | undefined} The entry or section weight, or undefined to use the printed style.
+ * @example effectiveFieldWeight(layouts, "work", "acme", "title")
+ */
+export function effectiveFieldWeight(
+  layouts: EntryLayoutsDraft | undefined,
+  sectionId: string,
+  entryId: string,
+  fieldKey: string,
+): FontWeight | undefined {
+  return (
+    scopeFieldWeight(layouts, { sectionId, entryId }, fieldKey) ??
+    scopeFieldWeight(layouts, { sectionId }, fieldKey)
+  );
+}
+
+/** Set or clear a field weight without changing its placement or color.
+ * @param layouts Current resume-local extension, when present.
+ * @param scope Owning section, or one of its entries.
+ * @param fieldKey Semantic field key.
+ * @param value Explicit weight, or undefined to inherit.
+ * @returns {EntryLayoutsDraft | undefined} A new extension with empty overrides pruned.
+ * @example setFieldWeight(layouts, { sectionId: "work" }, "title", "light")
+ */
+export function setFieldWeight(
+  layouts: EntryLayouts | undefined,
+  scope: FieldAppearanceScope,
+  fieldKey: string,
+  value: FontWeight | undefined,
+): EntryLayouts | undefined;
+export function setFieldWeight(
+  layouts: EntryLayoutsDraft | undefined,
+  scope: FieldAppearanceScope,
+  fieldKey: string,
+  value: FontWeight | undefined,
+): EntryLayoutsDraft | undefined;
+export function setFieldWeight(
+  layouts: EntryLayoutsDraft | undefined,
+  { sectionId, entryId }: FieldAppearanceScope,
+  fieldKey: string,
+  value: FontWeight | undefined,
+): EntryLayoutsDraft | undefined {
+  const next: EntryLayoutsDraft = layouts
+    ? structuredClone(layouts)
+    : { version: 1, sections: [], entries: [] };
+  const update = (weights: FieldWeights | undefined) => {
+    if (value) return { ...weights, [fieldKey]: value };
+    const result = { ...weights };
+    delete result[fieldKey];
+    return Object.keys(result).length ? result : undefined;
+  };
+  if (entryId) {
+    const list = next.entryWeights ?? [];
+    const index = list.findIndex(
+      (item) => item.sectionId === sectionId && item.entryId === entryId,
+    );
+    const weights = update(list[index]?.weights);
+    if (index >= 0) list.splice(index, 1);
+    if (weights)
+      list.splice(index < 0 ? list.length : index, 0, {
+        sectionId,
+        entryId,
+        weights,
+      });
+    if (list.length) next.entryWeights = list;
+    else delete next.entryWeights;
+  } else {
+    const index = next.sections.findIndex(
+      (item) => item.sectionId === sectionId,
+    );
+    const item = next.sections[index] ?? {
+      sectionId,
+      rule: "standard" as const,
+      defaults: "standard" as const,
+    };
+    const weights = update(item.weights);
+    if (weights) item.weights = weights;
+    else delete item.weights;
+    if (index >= 0) next.sections.splice(index, 1);
+    if (!emptySectionItem(item))
+      next.sections.splice(index < 0 ? next.sections.length : index, 0, item);
+  }
+  return nonemptyEntryLayouts(next);
+}
+
 /** Report whether any section or entry uses an arrangement other than Standard.
- * Field colors alone do not count, so Standard output keeps its empty sections.
+ * Field colors and weights alone do not count, so Standard output keeps its empty sections.
  * @param layouts Resume-local extension, if stored.
  * @returns {boolean} True when a section rule or frozen default is custom, or any entry is arranged separately; otherwise false.
  * @example hasEntryArrangements({ version: 1, sections: [], entries: [] }) // false

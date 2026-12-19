@@ -1,6 +1,9 @@
 import type { RichText } from "@/lib/career/wording";
 import type { HexColor } from "@/lib/output/colors";
-import type { TemplateSettings } from "@/types-and-constants/output";
+import type {
+  FontWeight,
+  TemplateSettings,
+} from "@/types-and-constants/output";
 
 /** Literal text, optionally formatted, exactly as the renderer receives it. */
 export type RendererRich = RichText;
@@ -24,19 +27,24 @@ export type RendererText = {
   url?: string;
   /** Uppercase field color; present only when the field overrides its style color. */
   color?: HexColor;
+  /** Explicit field weight after resolving section and entry overrides. */
+  weight?: FontWeight;
 };
 
 export type RendererEntry = {
   title?: string;
   /** Uppercase field color for the title, present only when overridden. */
   titleColor?: HexColor;
+  titleWeight?: FontWeight;
   subtitle?: string;
   /** Uppercase field color for the subtitle, present only when overridden. */
   subtitleColor?: HexColor;
+  subtitleWeight?: FontWeight;
   /** A bold lead before the details, used by spoken languages. */
   lead?: string;
   /** Uppercase field color for the lead, present only when overridden. */
   leadColor?: HexColor;
+  leadWeight?: FontWeight;
   details?: RendererText[];
   achievements?: RendererRich[];
   links?: RendererLink[];

@@ -1,7 +1,7 @@
 import bidiFactory from "bidi-js";
 
 import { coloredField, fieldColorCommand } from "@/lib/output/field-color";
-import { renderTemplate } from "@/lib/output/template";
+import { renderTemplate, weightCommands } from "@/lib/output/template";
 import { urlError } from "@/lib/url-validation";
 
 import { DocumentJob, metricFonts, pageSize, preamble } from "./document.mjs";
@@ -335,6 +335,8 @@ export function buildResume(resume, facesFor, iconFace) {
     iconFace,
   });
   const text = (value, options) => job.text(value, options);
+  const weighted = (weight, body) =>
+    weight ? `{${weightCommands[weight]}${body}}` : body;
   const plainText = (value) =>
     typeof value === "string" ? value : value.map((span) => span.text).join("");
   /** Formatted prose. List items and detail lines keep the page's paragraph
@@ -374,15 +376,16 @@ export function buildResume(resume, facesFor, iconFace) {
       ? value.toLocaleUpperCase(resume.language)
       : value;
   /** Shape captions and values separately and measure the same space they print. */
-  const literalField = (value, segments) => {
+  const literalField = (value, segments, weight = value.weight) => {
     let caption = "";
     if (value.caption) {
-      caption = text(value.caption, { segments }) + command`\space{}`;
+      caption = text(value.caption, { segments, weight }) + command`\space{}`;
       segments?.push({ kind: "space", body: command`\space{}` });
     }
     const contents = text(value.text, {
       direction: value.direction ?? "auto",
       segments: value.keepTogether ? undefined : segments,
+      weight,
     });
     if (!value.keepTogether) return caption + contents;
     const box = command`\hbox{${contents}}`;
@@ -393,29 +396,34 @@ export function buildResume(resume, facesFor, iconFace) {
   const run = (value) =>
     typeof value === "string"
       ? text(value)
-      : value.url
-        ? link({ url: value.url, label: value.text })
-        : coloredField(value.color, literalField(value));
+      : weighted(
+          value.weight,
+          value.url
+            ? link({ url: value.url, label: value.text }, false, {
+                weight: value.weight,
+              })
+            : coloredField(value.color, literalField(value)),
+        );
   const dot = ` ${text("·")} `;
-  const rowTypography = (style) => {
-    if (style === "secondary") return "";
+  const rowWeight = ({ style, weight }) =>
+    weight ??
+    (style === "title"
+      ? resume.settings.entryTitleWeight
+      : style === "subtitle"
+        ? resume.settings.entrySubtitleWeight
+        : undefined);
+  const rowTypography = (style, weight) => {
+    if (style === "secondary") return weight ? weightCommands[weight] : "";
     const title = style === "title";
     const size = title
       ? resume.settings.entryTitleSize
       : resume.settings.entrySubtitleSize;
-    const weight = title
-      ? resume.settings.entryTitleWeight
-      : resume.settings.entrySubtitleWeight;
     return (
       (title ? "" : command`\color{roleclr}`) +
       (size === "template-default"
         ? ""
         : command`\fontsize{${size}}{${(size * 1.2).toFixed(3)}}\selectfont`) +
-      {
-        regular: command`\mdseries`,
-        bold: command`\bfseries`,
-        black: command`\versoblack`,
-      }[weight]
+      weightCommands[weight]
     );
   };
   const styledGroup = (group) => {
@@ -440,7 +448,8 @@ export function buildResume(resume, facesFor, iconFace) {
       const segments = [];
       const url = field.url ? validLink(field.url) : undefined;
       const rawUrl = url && (!field.text || field.text === field.url);
-      const style = rowTypography(field.style);
+      const weight = rowWeight(field);
+      const style = rowTypography(field.style, weight);
       // A field color follows the style's own color so it overrides roleclr.
       // Measures omit it: color has no width, and \color ends with
       // \ignorespaces, which would drop a measured space segment.
@@ -455,8 +464,9 @@ export function buildResume(resume, facesFor, iconFace) {
             breakUrl: rawUrl,
             segments,
             url,
+            weight,
           })
-        : literalField(field, segments);
+        : literalField(field, segments, weight);
       fields.push(`{${typography}${contents}}`);
       for (const segment of segments) {
         if (segment.kind === "boundary")
@@ -518,7 +528,7 @@ export function buildResume(resume, facesFor, iconFace) {
   };
   const heading = (value) => {
     const id = job.outlines.push(value) - 1;
-    return command`\section{\VersoOutline{${id}}${text(casing(value))}}`;
+    return command`\section{\VersoOutline{${id}}${text(casing(value), { weight: resume.settings.sectionWeight })}}`;
   };
   const body = [];
   if (resume.summary) {
@@ -564,10 +574,16 @@ export function buildResume(resume, facesFor, iconFace) {
       return parts;
     }
     if (entry.lead !== undefined || entry.notes) {
-      // A spoken language: bold name, its level, then attached certificates.
+      // A Standard language name defaults to Bold independently of Title.
+      const name = coloredField(
+        entry.leadColor,
+        text(entry.lead, { weight: entry.leadWeight }),
+      );
       const lead = [
         entry.lead &&
-          command`\textbf{${coloredField(entry.leadColor, text(entry.lead))}}`,
+          (entry.leadWeight
+            ? weighted(entry.leadWeight, name)
+            : command`\textbf{${name}}`),
         ...(entry.details ?? []).map(run),
       ].filter(Boolean);
       if (lead.length) parts.push(command`\noindent ${lead.join(dot)}\par`);
@@ -575,11 +591,11 @@ export function buildResume(resume, facesFor, iconFace) {
     } else {
       if (entry.title)
         parts.push(
-          command`\subsection{${coloredField(entry.titleColor, text(entry.title))}}`,
+          command`\subsection{${weighted(entry.titleWeight, coloredField(entry.titleColor, text(entry.title, { weight: entry.titleWeight ?? resume.settings.entryTitleWeight })))}}`,
         );
       if (entry.subtitle)
         parts.push(
-          command`\subsubsection{${coloredField(entry.subtitleColor, text(entry.subtitle))}}`,
+          command`\subsubsection{${weighted(entry.subtitleWeight, coloredField(entry.subtitleColor, text(entry.subtitle, { weight: entry.subtitleWeight ?? resume.settings.entrySubtitleWeight })))}}`,
         );
       if (entry.details?.length)
         parts.push(command`\noindent ${entry.details.map(run).join(dot)}\par`);
@@ -702,6 +718,7 @@ export function buildResume(resume, facesFor, iconFace) {
     ofLabel: tokens.of,
     contacts: rows,
     contactAlignment: rtl ? flip[contactAlignment] : contactAlignment,
+    fontSetup: metricFonts(family),
     contactRowGap:
       !measured && layout.contactRows === undefined
         ? undefined
@@ -732,19 +749,11 @@ export function buildResume(resume, facesFor, iconFace) {
     : command`\DeclareRobustCommand\VersoNumber[1]{\csname VN@\number#1\endcsname}`;
   const bullet = text("•");
   const dash = text("–");
-  const name = text(resume.name);
+  const name = text(resume.name, { weight: resume.settings.nameWeight });
   const pageLabel = text(resume.labels.page);
   const ofLabel = footerText(resume.labels.of);
-  const fonts = metricFonts(family);
   const circle = job.icon("FontAwesome5Free-Regular-400", 0xf111);
   source = replaceOnce(source, "\\usepackage[T1]{fontenc}\n", "");
-  source = replaceOnce(
-    source,
-    resume.settings.fontFamily === "inter"
-      ? /\\usepackage\{inter\}[\s\S]*?\\newcommand\{\\versoblack\}\{\\interheavy\}/
-      : /\\usepackage\{fontspec\}\n\\setmainfont[\s\S]*?\\newfontfamily\\versoblack.*\n/,
-    `${fonts}\n`,
-  );
   source = replaceOnce(
     source,
     /\\usepackage\{fontawesome5\}\n\\newfontfamily.*\n\\newcommand.*\n/,

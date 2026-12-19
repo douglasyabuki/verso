@@ -4,9 +4,18 @@ import {
   type PdfColorRole,
 } from "@/lib/output/colors";
 import { escapeLatex } from "@/lib/output/encoding";
-import type { TemplateSettings } from "@/types-and-constants/output";
+import type { FontWeight, TemplateSettings } from "@/types-and-constants/output";
 
 const templateIdentity = { id: "yabuki-reference", version: "2.0.0" };
+
+export const weightCommands = {
+  "extra-light": "\\versoextralight",
+  light: "\\versolight",
+  regular: "\\mdseries",
+  semibold: "\\versosemibold",
+  bold: "\\bfseries",
+  black: "\\versoblack",
+} as const satisfies Record<FontWeight, string>;
 
 /** Generate the pinned template independently of career/storage schemas.
  * @param options Escaped content blocks, contact markup, metadata, verified language capability, and resolved appearance.
@@ -25,6 +34,7 @@ export function renderTemplate(options: {
   contacts: string[];
   contactAlignment?: TemplateSettings["headerAlignment"];
   contactRowGap?: number;
+  fontSetup?: string;
   body: string[];
 }): string {
   const {
@@ -85,19 +95,6 @@ export function renderTemplate(options: {
       ? fallback
       : `\\fontsize{${value}}{${(value * ratio).toFixed(3)}}\\selectfont`;
 
-  /**
-   * Select an actual bundled font face.
-   * @param value Resolved weight.
-   * @returns {string} TeX command for regular, bold or the family's explicit black face.
-   * @example weight(settings.nameWeight)
-   */
-  const weight = (value: "regular" | "bold" | "black") =>
-    value === "regular"
-      ? "\\mdseries"
-      : value === "bold"
-        ? "\\bfseries"
-        : "\\versoblack";
-
   /** Validate color input even when a caller passes renderer settings directly.
    * @param role PDF color setting to resolve.
    * @returns {HexColor | null} Safe uppercase hex or null for Automatic. Throws for an unsupported value.
@@ -124,9 +121,12 @@ export function renderTemplate(options: {
       ? `\\definecolor{${name}}{HTML}{${hex.slice(1)}}`
       : `\\colorlet{${name}}{${fallback}}`;
 
-  const fontPrefix =
-    settings.fontFamily === "source-sans-3" ? "SourceSans3" : "SourceSerif4";
-  const fontSetup =
+  const fontPrefix = {
+    inter: "Inter",
+    "source-sans-3": "SourceSans3",
+    "source-serif-4": "SourceSerif4",
+  }[settings.fontFamily];
+  const textFonts =
     settings.fontFamily === "inter"
       ? String.raw`\usepackage{inter}
 \renewcommand*\familydefault{\sfdefault}
@@ -134,6 +134,25 @@ export function renderTemplate(options: {
       : String.raw`\usepackage{fontspec}
 \setmainfont{${fontPrefix}-Regular.otf}[BoldFont=${fontPrefix}-Bold.otf,ItalicFont=${fontPrefix}-Italic.otf,BoldItalicFont=${fontPrefix}-BoldItalic.otf]
 \newfontfamily\versoblack{${fontPrefix}-Black.otf}[ItalicFont=${fontPrefix}-BlackItalic.otf,BoldFont=${fontPrefix}-Black.otf,BoldItalicFont=${fontPrefix}-BlackItalic.otf]`;
+  const extraFaces = {
+    "extra-light": "ExtraLight",
+    light: "Light",
+    semibold: fontPrefix === "Inter" ? "SemiBold" : "Semibold",
+  } as const;
+  const headingWeights = new Set([
+    settings.nameWeight,
+    settings.sectionWeight,
+    settings.entryTitleWeight,
+    settings.entrySubtitleWeight,
+  ]);
+  const fontSetup = options.fontSetup ?? [
+    textFonts,
+    ...Object.entries(extraFaces)
+      .filter(([weight]) => headingWeights.has(weight as FontWeight))
+      .map(([weight, suffix]) =>
+        String.raw`\newfontfamily${weightCommands[weight as FontWeight]}{${fontPrefix}-${suffix}.otf}`,
+      ),
+  ].join("\n");
   // Use the bundled text icon face: math-mode circles initialize unbundled
   // Latin Modern math fonts, even when only measuring the marker width.
   const hollowBullet =
@@ -211,9 +230,9 @@ ${color(colorHex("dividerColor"), "dividerclr", "gray")}
 \titlespacing{\section}{0pt}{${settings.sectionGap}mm}{${dimension(settings.sectionBelow, "2mm", "mm")}}
 \titlespacing{\subsection}{0pt}{0pt}{0pt}
 \titlespacing{\subsubsection}{0pt}{${dimension(settings.headingSubtitleGap, "0pt")}}{0pt}
-\titleformat{\section}{\color{headingclr}${typography(settings.sectionSize, "\\large", 7 / 6)}${weight(settings.sectionWeight)}\interlinepenalty=0\emergencystretch=\linewidth}{}{}{\ruleafter}[\global\RemVStrue]
-\titleformat{\subsection}{${typography(settings.entryTitleSize, "", 1.2)}${weight(settings.entryTitleWeight)}\interlinepenalty=0\emergencystretch=\linewidth}{}{}{\rvs}
-\titleformat{\subsubsection}{\color{roleclr}${typography(settings.entrySubtitleSize, "", 1.2)}${weight(settings.entrySubtitleWeight)}\interlinepenalty=0\emergencystretch=\linewidth}{}{}{}
+\titleformat{\section}{\color{headingclr}${typography(settings.sectionSize, "\\large", 7 / 6)}${weightCommands[settings.sectionWeight]}\interlinepenalty=0\emergencystretch=\linewidth}{}{}{\ruleafter}[\global\RemVStrue]
+\titleformat{\subsection}{${typography(settings.entryTitleSize, "", 1.2)}${weightCommands[settings.entryTitleWeight]}\interlinepenalty=0\emergencystretch=\linewidth}{}{}{\rvs}
+\titleformat{\subsubsection}{\color{roleclr}${typography(settings.entrySubtitleSize, "", 1.2)}${weightCommands[settings.entrySubtitleWeight]}\interlinepenalty=0\emergencystretch=\linewidth}{}{}{}
 \usepackage{xhfill}
 \newcommand\ruleafter[1]{#1${settings.sectionDivider === "on" ? `~\\xrfill[.5ex]{${dimension(settings.dividerThickness, "1pt")}}[dividerclr]` : ""}}
 \newif\ifRemVS
@@ -267,7 +286,7 @@ ${
 \color{bodyclr}
 \setlength{\parskip}{${dimension(settings.paragraphGap, "0pt plus 1pt")}}
 ${settings.headerGap === defaultValue ? `\\begin{${headerEnvironment}}` : `\\par\\begingroup${alignment[settings.headerAlignment]}`}
-{${typography(settings.nameSize, "\\fontsize{20}{22}\\selectfont", 1.1)}${weight(settings.nameWeight)} ${escapeLatex(name)}\par}
+{${typography(settings.nameSize, "\\fontsize{20}{22}\\selectfont", 1.1)}${weightCommands[settings.nameWeight]} ${escapeLatex(name)}\par}
 ${
   contacts.length
     ? String.raw`\vspace{${dimension(settings.nameContactGap, "8pt")}}

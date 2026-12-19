@@ -61,6 +61,10 @@ resumes, customize each resume, and generate PDFs in the browser.
   currently produces, including sizes that follow the body text size, or
   "Varies" for content-dependent spacing. Settings that depend on another,
   such as divider thickness and color, appear under it while it is on.
+  Name, section headings (including Summary), and entry titles and subtitles
+  offer ExtraLight, Light, Regular, Semibold, Bold, and Black. In PDFs, Arabic
+  text uses Regular for ExtraLight and Light. Other scripts in the same field
+  use the selected weight.
 - Color settings sit with the text they color (body, secondary, and link color
   in **Text**; icon color in **Header & contacts**; section and divider color in
   **Section headings**). Each offers print-friendly swatches and **Custom
@@ -90,14 +94,17 @@ resumes, customize each resume, and generate PDFs in the browser.
   blocks with their handles or Move up and Move down. Fields that are not on a
   line print on their own lines after yours. **Preview with** chooses the entry
   shown, and **Arrange this entry separately** gives that entry its own lines.
-  A chip's **Color** colors that field for every entry in the section or only
-  for the previewed entry, in Standard or any arrangement, and the color stays
-  with the field when you move or restyle it. Links keep Link color.
+  A chip's **Color** and **Weight** apply to every entry in the section or only
+  to the previewed entry, in Standard or any arrangement. They stay with the
+  field when you move or restyle it. A field's **Inherit** weight follows the
+  section override when one exists, then the field’s style. Standard language
+  names use Bold unless you set a field weight. Links keep Link color.
   **Reset group** restores each section's arrangement, page breaks, field
-  colors, and link settings from creation or the last applied preset and clears entry arrangements
-  and colors; **Entries › Reset group** restores the date settings separately.
-  Presets, starters, and blank-resume defaults carry section arrangements and
-  field colors. Applying binds each one to the section with the same name, or to
+  colors, weights, and link settings from creation or the last applied preset
+  and clears individual entry arrangements, colors, and weights.
+  **Entries › Reset group** restores the date settings separately.
+  Presets, starters, and blank-resume defaults carry section arrangements,
+  field colors, and field weights. Applying binds each one to the section with the same name, or to
   the only section of its kind, and names any that no section receives.
 - For any section whose entries have links, set **Link icons** and **Link
   arrangement** in **Layout › Arrangement & page breaks**; the controls appear
@@ -160,7 +167,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Layout presets…** in the Layout header opens a dialog: choose a preset to
   see its style sample and which sections receive its arrangements, then
   **Apply to draft**. Applying changes only the unsaved Layout draft and keeps
-  per-entry arrangements and colors; fix invalid values first. **Save** keeps
+  per-entry arrangements, colors, and weights; fix invalid values first. **Save** keeps
   it and **Cancel** discards it. **Save layout as preset…** captures the saved
   layout, and **Manage presets** opens Library › Layout presets; both first ask
   about unsaved edits.

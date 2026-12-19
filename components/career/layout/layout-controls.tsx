@@ -20,6 +20,10 @@ import {
   InputGroupInput,
   InputGroupText,
 } from "@/components/ui/input-group";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
@@ -27,8 +31,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  type FontWeight,
+  fontWeightDetails,
+  fontWeights,
+} from "@/types-and-constants/output";
 
-const weights: Record<string, number> = { regular: 400, bold: 700, black: 900 };
 const alignmentIcons: Record<string, LucideIcon> = {
   left: TextAlignStart,
   center: TextAlignCenter,
@@ -43,14 +51,57 @@ const glyphs: Record<string, Record<string, string>> = {
 
 /** A compact visual for an option, or undefined to show its name. */
 function optionVisual(key: string, option: string): ReactNode | undefined {
-  if (key.endsWith("Weight") && weights[option])
-    return <span style={{ fontWeight: weights[option] }}>Aa</span>;
   if (key.endsWith("Alignment") && alignmentIcons[option]) {
     const Icon = alignmentIcons[option];
     return <Icon aria-hidden="true" />;
   }
   const glyph = glyphs[key]?.[option];
   return glyph && <span aria-hidden="true">{glyph}</span>;
+}
+
+/** Choose a PDF weight; an empty value inherits when the caller supplies that option. */
+export function LayoutWeightSelect({
+  id,
+  label,
+  value,
+  inherit,
+  invalid,
+  describedBy,
+  onChange,
+}: {
+  id: string;
+  label?: string;
+  value: FontWeight | undefined;
+  inherit?: string;
+  invalid?: boolean;
+  describedBy?: string;
+  onChange: (weight: FontWeight | undefined) => void;
+}) {
+  return (
+    <NativeSelect
+      id={id}
+      aria-label={label}
+      aria-invalid={invalid}
+      aria-describedby={describedBy}
+      className="w-full min-w-0"
+      value={value ?? ""}
+      onChange={(event) => {
+        const weight = fontWeights.find((key) => key === event.target.value);
+        if (weight || inherit) onChange(weight);
+      }}
+    >
+      {(inherit || !value) && (
+        <NativeSelectOption value="" disabled={!inherit}>
+          {inherit ?? "Choose weight"}
+        </NativeSelectOption>
+      )}
+      {fontWeights.map((weight) => (
+        <NativeSelectOption value={weight} key={weight}>
+          {fontWeightDetails[weight].label} ({fontWeightDetails[weight].css})
+        </NativeSelectOption>
+      ))}
+    </NativeSelect>
+  );
 }
 
 /** Choose one stored option, showing compact visuals with named tooltips where they fit.

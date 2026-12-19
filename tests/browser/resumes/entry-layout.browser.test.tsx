@@ -333,6 +333,81 @@ it("colors a field for its section or one entry, reflecting the scope being edit
   expect(edited.at(-1)?.entryLayouts).toBeUndefined();
 });
 
+it("shows the inherited weight at each scope and resets to the frozen section weight", async () => {
+  const { screen, section, edited } = await mountColors((resume, sectionId) => {
+    resume.layout.entryLayouts = {
+      version: 1,
+      sections: [
+        {
+          sectionId,
+          rule: "standard",
+          defaults: "standard",
+          weights: { organization: "light" },
+          defaultWeights: { organization: "light" },
+        },
+      ],
+      entries: [],
+    };
+  });
+  await page.viewport(320, 800);
+  const subtitle = screen.getByRole("combobox", {
+    name: "Subtitle weight",
+    exact: true,
+  });
+  const control = subtitle.element() as HTMLSelectElement;
+  expect([...control.options].map(({ text }) => text)).toEqual([
+    "ExtraLight (200)",
+    "Light (300)",
+    "Regular (400)",
+    "Semibold (600)",
+    "Bold (700)",
+    "Black (900)",
+  ]);
+  control.focus();
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(subtitle).toHaveValue("semibold");
+
+  const chip = screen.getByRole("button", { name: /^Company:/ });
+  await chip.click();
+  const weight = page.getByRole("combobox", {
+    name: "Company weight",
+    exact: true,
+  });
+  await expect.element(weight).toHaveValue("light");
+  await weight.selectOptions("extra-light");
+  await page.getByRole("button", { name: "Weight for Designer" }).click();
+  const inherited = () =>
+    (weight.element() as HTMLSelectElement).selectedOptions[0].text;
+  expect(inherited()).toBe("Inherit · ExtraLight from section");
+  await weight.selectOptions("black");
+  expect(edited.at(-1)?.entryLayouts?.entryWeights?.[0].weights).toEqual({
+    organization: "black",
+  });
+  await weight.selectOptions("");
+  expect(inherited()).toBe("Inherit · ExtraLight from section");
+  expect(edited.at(-1)?.entryLayouts?.entryWeights).toBeUndefined();
+  await weight.selectOptions("semibold");
+  await userEvent.keyboard("{Escape}");
+  await screen
+    .getByRole("button", {
+      name: "Reset Arrangement & page breaks to layout defaults",
+    })
+    .click();
+  expect(edited.at(-1)?.entryLayouts).toEqual({
+    version: 1,
+    sections: [
+      {
+        sectionId: section.id,
+        rule: "standard",
+        defaults: "standard",
+        weights: { organization: "light" },
+        defaultWeights: { organization: "light" },
+      },
+    ],
+    entries: [],
+  });
+});
+
 it("keeps a colored, deselected field reachable and resets colors with the group", async () => {
   const { screen, entry, edited } = await mountColors((resume, sectionId) => {
     // Dates are deselected and off every line, but keep a section color.
@@ -368,7 +443,7 @@ it("keeps a colored, deselected field reachable and resets colors with the group
   await screen.getByRole("button", { name: /^Dates:/ }).click();
   await expect
     .element(
-      page.getByText("Its color is kept and applies when you select it.", {
+      page.getByText("Its field settings apply when you select it.", {
         exact: false,
       }),
     )
@@ -448,7 +523,11 @@ it("sets section page breaks apart from separate entry arrangement and restores 
   });
   await separate.click();
   await expect
-    .element(screen.getByText(/^Arrangement and colors apply only to/))
+    .element(
+      screen.getByText("Only Designer uses this arrangement.", {
+        exact: false,
+      }),
+    )
     .toBeVisible();
   await option("Automatic").click();
   const last = edited.at(-1)!.entryLayouts!;

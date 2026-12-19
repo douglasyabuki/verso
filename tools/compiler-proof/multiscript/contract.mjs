@@ -1,12 +1,13 @@
 /** Full renderer contract: typed resumes through the application template.
  *
- * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|entryLinks|linkGaps|fieldColors|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|entryLinks|linkGaps|fieldColors|fieldWeights|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
  *
  * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
- * VERSO_PROOF_PYTHON with PyMuPDF.
+ * VERSO_PROOF_PYTHON with PyMuPDF. The fieldWeights check also needs fontTools.
  * Writes PDFs and results.json to .cache/compiler-proof/multiscript/contract-<engine>-<random>/. */
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { brotliDecompressSync } from "node:zlib";
 
 import { chromium, firefox, webkit } from "playwright";
 
@@ -1548,6 +1549,49 @@ async function pagination() {
     !plainSource.includes("VersoKeep"),
   );
 
+  // A weighted paired row wraps at real shaped widths and travels as one entry.
+  {
+    const value = keepResume("en-US", {
+      counts: [5, 5],
+      rows: true,
+      keep: ["entries", "entries"],
+    });
+    const continuation = "End of weighted subtitle";
+    for (const section of value.sections)
+      for (const entry of section.entries) {
+        const row = entry.rows[0];
+        Object.assign(row.start.fields[1], {
+          text: `${"International publishing operations ".repeat(5)}${continuation}`,
+          weight: "semibold",
+        });
+        row.end.fields[0].weight = "extra-light";
+      }
+    const { automatic, kept } = await both("keep-weighted-rows", value);
+    const { problems, keptLines, autoLines } = keepProblems(
+      value,
+      kept.layout,
+      automatic.layout,
+    );
+    const autoGroups = entryGroups(autoLines, value);
+    const groups = entryGroups(keptLines, value);
+    if (![...autoGroups.values()].some(split))
+      problems.push("Automatic has no split");
+    if (groups.size !== 10 || [...groups.values()].some(split))
+      problems.push("a protected entry is missing or split");
+    if (
+      keptLines.filter(
+        ({ text, face }) =>
+          text.includes(continuation) && face === "Inter-SemiBold",
+      ).length !== 10
+    )
+      problems.push("weighted continuations missing");
+    report(
+      "keep: a wrapping weighted pair travels with its entry",
+      !problems.length,
+      problems.join("; "),
+    );
+  }
+
   // A block that fits stays exactly where normal flow puts it.
   {
     const value = keepResume("en-US", {
@@ -2363,6 +2407,197 @@ async function linkGaps() {
   }
 }
 
+/** Verify the faces and Arabic outlines actually embedded in the PDF. */
+async function fieldWeights() {
+  const weights = {
+    "extra-light": "ExtraLight",
+    light: "Light",
+    regular: "Regular",
+    semibold: "Semibold",
+    bold: "Bold",
+    black: "Black",
+  };
+  for (const [fontFamily, family] of [
+    ["inter", "Inter"],
+    ["source-sans-3", "SourceSans3"],
+    ["source-serif-4", "SourceSerif4"],
+  ]) {
+    for (const language of ["en-US", "pt-BR"]) {
+      for (const [weight, suffix] of Object.entries(weights)) {
+        const heading =
+          language === "pt-BR" ? "Seção de atuação" : "Work history";
+        const value = resume("en-US", {
+          settings: {
+            fontFamily,
+            nameWeight: weight,
+            sectionWeight: weight,
+            entryTitleWeight: weight,
+            entrySubtitleWeight: weight,
+          },
+        });
+        value.language = language;
+        if (language === "pt-BR") {
+          value.name = "João Gonçalves";
+          value.summary = {
+            heading: "Sobre mim",
+            text: "Produção de soluções acessíveis.",
+          };
+        }
+        value.sections = [
+          {
+            heading,
+            entries: [
+              { title: "Standard title", subtitle: "Standard subtitle" },
+              { lead: "Language name", details: [{ text: "Fluent" }] },
+              {
+                rows: [
+                  {
+                    type: "inline",
+                    alignment: "paired",
+                    start: {
+                      separator: "space",
+                      fields: [{ text: "Arranged title", style: "title" }],
+                    },
+                    end: {
+                      separator: "space",
+                      fields: [
+                        { text: "Weighted field", style: "secondary", weight },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ];
+        const { bytes, layout } = await render(value);
+        const file = `${output}/${fontFamily}-${language}-${weight}.pdf`;
+        await writeFile(file, bytes);
+        const face = `${family}-${family === "Inter" && weight === "semibold" ? "SemiBold" : suffix}`;
+        const lines = flat(layout);
+        const fonts = extract(file).fonts;
+        const checks = [
+          value.name,
+          value.summary.heading,
+          heading,
+          "Standard title",
+          "Standard subtitle",
+        ].every((text) =>
+          lines.some((line) => line.text === text && line.face === face),
+        );
+        const languageBold = lines.some(
+          (line) =>
+            line.text.startsWith("Language name") &&
+            line.face === `${family}-Bold`,
+        );
+        // Both sides of the arranged pair share one line in diagnostics.
+        const arranged = lines.some(
+          (line) =>
+            line.text.includes("Arranged title") &&
+            line.text.includes("Weighted field") &&
+            line.face === face,
+        );
+        report(
+          `weights: ${fontFamily} ${language} ${weight}`,
+          checks &&
+            languageBold &&
+            arranged &&
+            fonts.some((font) => font.endsWith(`+${face}`)),
+          JSON.stringify({ face, fonts, checks, languageBold, arranged }),
+        );
+      }
+    }
+  }
+
+  const decoded = `${output}/arabic.ttf`;
+  await writeFile(
+    decoded,
+    brotliDecompressSync(await readFile(`${directory}/packs/arabic.font.br`)),
+  );
+  const outlines = {};
+  for (const [weight, expected] of [
+    ["regular", 400],
+    ["extra-light", 400],
+    ["light", 400],
+    ["semibold", 600],
+    ["bold", 700],
+    ["black", 700],
+  ]) {
+    const sample = resume("ar-SA", { settings: { nameWeight: weight } });
+    Object.assign(sample, {
+      name: "ا",
+      sections: [],
+      summary: undefined,
+      contacts: [],
+    });
+    const file = `${output}/arabic-${weight}.pdf`;
+    await writeFile(file, (await render(sample)).bytes);
+    const { outline, ink, reference } = extract(decoded, "--weight-ink", file);
+    outlines[weight] = JSON.stringify(outline);
+    report(
+      `weights: Arabic ${weight} uses ${expected} outline`,
+      ink.every(
+        (size, index) => Math.abs(size - reference[expected][index]) < 0.002,
+      ),
+      JSON.stringify({ ink, expected: reference[expected] }),
+    );
+  }
+  report(
+    "weights: Arabic fallback contours match Regular and Semibold is distinct",
+    outlines["extra-light"] === outlines.regular &&
+      outlines.light === outlines.regular &&
+      outlines.semibold !== outlines.regular &&
+      outlines.semibold !== outlines.bold &&
+      outlines.black === outlines.bold,
+  );
+  for (const [weight, latin, cjk, arabic] of [
+    ["extra-light", "ExtraLight", 200, 400],
+    ["light", "Light", 300, 400],
+    ["semibold", "SemiBold", 600, 600],
+  ]) {
+    const text = "Atlas 日本 حَقّ";
+    const mixed = resume("en-US", {
+      settings: { nameWeight: weight, sectionWeight: weight },
+    });
+    const field = { text, style: "secondary", weight };
+    Object.assign(mixed, {
+      name: text,
+      form: "jp",
+      contacts: [],
+      summary: { ...mixed.summary, heading: text },
+      sections: [
+        {
+          heading: text,
+          entries: [
+            {
+              rows: [
+                {
+                  type: "inline",
+                  alignment: "start",
+                  start: { separator: "space", fields: [field] },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const file = `${output}/mixed-${weight}.pdf`;
+    await writeFile(file, (await render(mixed)).bytes);
+    const { fonts, pages } = extract(file);
+    report(
+      `weights: mixed name, headings and field at ${weight}`,
+      [`Inter-${latin}`, `Noto-jp-${cjk}`, `Noto-arabic-${arabic}`].every(
+        (face) => fonts.some((font) => font.endsWith(`+${face}`)),
+      ) &&
+        ["Atlas", "日本", "ح"].every((snippet) =>
+          pages.join("").includes(snippet),
+        ),
+      JSON.stringify({ fonts, pages }),
+    );
+  }
+}
+
 try {
   const parts = {
     contents,
@@ -2372,6 +2607,7 @@ try {
     entryLinks,
     linkGaps,
     fieldColors,
+    fieldWeights,
     oversized,
     numericFooters,
     pagination,

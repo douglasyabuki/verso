@@ -4,22 +4,71 @@ Pass --targets with a colored geometry twin to print the painted extent of each
 selection target. The twin's text encoding is never used as evidence. Pass
 --glyphs to list every painted glyph with its text fill, origin, and page.
 Pass --link-geometry to inspect annotation rectangles and colored vector paths.
+Pass --weight-ink with a single-letter PDF and its decoded Arabic pack to
+compare the embedded outline against the variable font's upright instances.
 
 Usage: python tools/compiler-proof/multiscript/extract.py PDF
        python tools/compiler-proof/multiscript/extract.py --targets PDF
        python tools/compiler-proof/multiscript/extract.py --fills PDF
        python tools/compiler-proof/multiscript/extract.py --glyphs PDF
        python tools/compiler-proof/multiscript/extract.py --link-geometry PDF
+       python tools/compiler-proof/multiscript/extract.py --weight-ink PDF FONT
 
-Spawned by the proof runners. Needs PyMuPDF. Prints JSON and writes
+Spawned by the proof runners. Needs PyMuPDF and, for --weight-ink, fontTools.
+Prints JSON and writes
 PDF.page-N.png renders beside the PDF.
 """
 
 import json
 from pathlib import Path
+import re
 import sys
 
 import pymupdf
+
+
+def weight_ink(path, source):
+    """Inspect the embedded glyph and independently resolve the same source letter."""
+    from fontTools.cffLib import CFFFontSet
+    from fontTools.pens.boundsPen import BoundsPen
+    from fontTools.pens.recordingPen import RecordingPen
+    from fontTools.ttLib import TTFont
+    from io import BytesIO
+
+    def dimensions(bounds, em):
+        left, bottom, right, top = bounds
+        return [(right - left) / em, (top - bottom) / em]
+
+    with pymupdf.open(path) as pdf:
+        (font,) = pdf[0].get_fonts()
+        cff = CFFFontSet()
+        cff.decompile(BytesIO(pdf.extract_font(font[0])[-1]), None)
+        top = cff[cff.fontNames[0]]
+        (name,) = [name for name in top.charset if name != ".notdef"]
+        char = top.CharStrings[name]
+        outline = RecordingPen()
+        char.draw(outline)
+        bounds = BoundsPen(None)
+        outline.replay(bounds)
+        actual = dimensions(bounds.bounds, 1000)
+        # The exporter narrows single-letter RTL CFF glyphs and compensates
+        # with the text matrix. Compare the painted dimensions to the source.
+        ((scale_x, scale_y),) = re.findall(
+            rb"([\d.]+) 0 0 ([\d.]+) [-\d.]+ [-\d.]+ Tm",
+            pdf[0].read_contents(),
+        )
+        actual = [actual[0] * float(scale_x), actual[1] * float(scale_y)]
+
+    with TTFont(source) as variable:
+        name = variable.getBestCmap()[0x627]
+        em = variable["head"].unitsPerEm
+        reference = {}
+        for weight in (400, 600, 700):
+            glyphs = variable.getGlyphSet(location={"wght": weight})
+            bounds = BoundsPen(glyphs)
+            glyphs[name].draw(bounds)
+            reference[weight] = dimensions(bounds.bounds, em)
+    return {"outline": outline.value, "ink": actual, "reference": reference}
 
 
 def describe(path):
@@ -157,6 +206,8 @@ if __name__ == "__main__":
     # The Windows console encoding can omit code points present in a failed PDF.
     if sys.argv[1] == "--targets":
         print(json.dumps(targets(Path(sys.argv[2]))))
+    elif sys.argv[1] == "--weight-ink":
+        print(json.dumps(weight_ink(Path(sys.argv[2]), Path(sys.argv[3]))))
     elif sys.argv[1] == "--glyphs":
         print(json.dumps(glyphs(Path(sys.argv[2]))))
     elif sys.argv[1] == "--fills":

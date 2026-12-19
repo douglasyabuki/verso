@@ -192,6 +192,7 @@ node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
 node tools/compiler-proof/multiscript/contract.mjs entryLinks chromium
 node tools/compiler-proof/multiscript/contract.mjs linkGaps chromium
 node tools/compiler-proof/multiscript/contract.mjs fieldColors chromium
+node tools/compiler-proof/multiscript/contract.mjs fieldWeights chromium
 node tools/compiler-proof/multiscript/contract.mjs pagination chromium
 node tools/compiler-proof/multiscript/contract.mjs contents firefox   # or webkit
 node tools/compiler-proof/multiscript/repertoire.mjs
@@ -210,6 +211,13 @@ change to `renderer/*.mjs` or `lib/output/template.ts`, run
 `node tools/compiler-proof/multiscript/packs.mjs lock`, then `packs.mjs archive` and
 commit the Git LFS archive and its pin with the renderer lock. Run browser checks one at a
 time; they share the clipboard.
+
+The weight gate uses PyMuPDF and fontTools to inspect embedded Latin and CJK
+faces and check Arabic
+glyph outlines against the pinned variable font. New upright series shape only
+atoms using those weights. Arabic ExtraLight and Light use the Regular outline,
+and Arabic Semibold uses the 600 instance. The existing Arabic Black and rich
+text emphasis paths keep their prior behavior.
 
 The adjacency runner takes a fixture id or `all`, the reader (`shipped`, the default;
 `stock` for unpatched 5.5.207; or `fixed` for `4dfe24f`), and optionally `subpixel`.

@@ -586,7 +586,7 @@ test("previews color changes and keeps saved PDF colors and link destinations th
   }
 });
 
-test("paints the same Experience entry using its Standard and custom field styles and field colors", async ({
+test("paints the same Experience entry using Standard and custom styles, field colors, and weights", async ({
   page,
 }, testInfo) => {
   test.setTimeout(300_000);
@@ -658,6 +658,7 @@ test("paints the same Experience entry using its Standard and custom field style
         rule: "standard",
         defaults: "standard",
         colors: { location: "dark-navy" },
+        weights: { location: "light" },
       },
     ],
     entries: [],
@@ -668,6 +669,13 @@ test("paints the same Experience entry using its Standard and custom field style
         colors: { title: "#115e59" },
       },
     ],
+    entryWeights: [
+      {
+        sectionId: section.id,
+        entryId: entry.id,
+        weights: { title: "semibold" },
+      },
+    ],
   };
   const customColored = {
     ...structuredClone(custom),
@@ -676,6 +684,9 @@ test("paints the same Experience entry using its Standard and custom field style
   };
   customColored.layout.entryLayouts!.sections[0].colors = {
     dateRange: "dark-burgundy",
+  };
+  customColored.layout.entryLayouts!.sections[0].weights = {
+    dateRange: "extra-light",
   };
   customColored.layout.entryLayouts!.entryColors = [
     {
@@ -717,6 +728,18 @@ test("paints the same Experience entry using its Standard and custom field style
   expect(textColor(standardPainted, "·")).toEqual(["#252525", "#252525"]);
   expect(textColor(standardPainted, "Acme")).toEqual(["#31546D"]);
   expect(standardPainted.pages[0].text).toBe(original.pages[0].text);
+  expect(standardPainted.pages[0].runs).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        text: expect.stringContaining("Engineer"),
+        face: expect.stringMatching(/\+Inter-SemiBold$/),
+      }),
+      expect.objectContaining({
+        text: expect.stringContaining("Porto"),
+        face: expect.stringMatching(/\+Inter-Light$/),
+      }),
+    ]),
+  );
 
   await page.goto(`/app/resume-overview/${customColored.id}`);
   const customPainted = await downloadSaved(
@@ -727,6 +750,12 @@ test("paints the same Experience entry using its Standard and custom field style
   expect(textColor(customPainted, "2021-04")).toEqual(["#701A32"]);
   expect(textColor(customPainted, "Engineer")).toEqual(["#31546D"]);
   expect(customPainted.pages[0].text).toBe(arranged.pages[0].text);
+  expect(customPainted.pages[0].runs).toContainEqual(
+    expect.objectContaining({
+      text: expect.stringContaining("2021-04"),
+      face: expect.stringMatching(/\+Inter-ExtraLight$/),
+    }),
+  );
 });
 
 test("keeps entry arrangement drafts separate from saved downloads on mobile", async ({

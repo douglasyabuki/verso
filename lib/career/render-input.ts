@@ -4,6 +4,7 @@ import {
   defaultEntryStyle,
   effectiveEntryRule,
   effectiveFieldColor,
+  effectiveFieldWeight,
   type EntryPlacement,
   hasEntryArrangements,
   lineAlignment,
@@ -544,21 +545,35 @@ export function resolveResumeOutput(
         );
         return color ? (pdfColorHex(color.value) ?? undefined) : undefined;
       };
+      const fieldWeight = (key: string) =>
+        effectiveFieldWeight(
+          resume.layout.entryLayouts,
+          section.id,
+          entry.id,
+          key === "start" || key === "end" ? "dateRange" : key,
+        );
       for (const [key, run] of scalarRuns) {
         // Clickable text stays under Link color.
-        if (run.url) continue;
-        const color = fieldColor(key);
-        if (color) scalarRuns.set(key, { ...run, color });
+        const color = run.url ? undefined : fieldColor(key);
+        const weight = fieldWeight(key);
+        if (color || weight)
+          scalarRuns.set(key, {
+            ...run,
+            ...(color && { color }),
+            ...(weight && { weight }),
+          });
       }
       const start = scalarRuns.get("start");
       const end = scalarRuns.get("end");
       const range = joinDateRange(start?.text, end?.text);
       const rangeColor = fieldColor("dateRange");
+      const rangeWeight = fieldWeight("dateRange");
       const dateRange: RendererText = {
         text: range,
         direction: ongoing && !start ? "auto" : "ltr",
         ...(!(ongoing && end) && { keepTogether: true }),
         ...(rangeColor && { color: rangeColor }),
+        ...(rangeWeight && { weight: rangeWeight }),
       };
       const titleText = title ? (scalarRuns.get(title.key)?.text ?? "") : "";
       if (title && !titleText)
@@ -572,6 +587,8 @@ export function resolveResumeOutput(
         if (titleText) item.lead = titleText;
         const leadColor = title && titleText && fieldColor(title.key);
         if (leadColor) item.leadColor = leadColor;
+        const leadWeight = title && titleText && fieldWeight(title.key);
+        if (leadWeight) item.leadWeight = leadWeight;
         const levelRun = scalarRuns.get("level");
         if (levelRun) item.details = [levelRun];
         const notes: RendererText[][] = [];
@@ -606,11 +623,16 @@ export function resolveResumeOutput(
         if (titleText) item.title = titleText;
         const titleColor = title && titleText && fieldColor(title.key);
         if (titleColor) item.titleColor = titleColor;
+        const titleWeight = title && titleText && fieldWeight(title.key);
+        if (titleWeight) item.titleWeight = titleWeight;
         const subtitleText = subtitle ? scalarRuns.get(subtitle.key)?.text : "";
         if (subtitleText) item.subtitle = subtitleText;
         const subtitleColor =
           subtitle && subtitleText && fieldColor(subtitle.key);
         if (subtitleColor) item.subtitleColor = subtitleColor;
+        const subtitleWeight =
+          subtitle && subtitleText && fieldWeight(subtitle.key);
+        if (subtitleWeight) item.subtitleWeight = subtitleWeight;
         const currentDateSlot =
           ongoing &&
           fields.find(

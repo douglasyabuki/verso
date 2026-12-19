@@ -143,6 +143,65 @@ test("follows a readiness issue from narrow PDF view, saves its repair and resto
   ).toBeInViewport({ ratio: 1 });
 });
 
+test("saves both a Layout weight and an individual field weight across reload", async ({
+  page,
+}) => {
+  const { document, entry } = fixture();
+  const section = document.sections[0];
+  const resume = createResume(document, "en-US");
+  resume.name = "Weight specimen";
+  resume.selection = [
+    {
+      sectionId: section.id,
+      entryIds: [entry.id],
+      fieldIds: entry.fields.slice(0, 2).map(({ id }) => id),
+      achievementIds: [],
+      linkIds: [],
+    },
+  ];
+  document.resumes = [resume];
+  await page.setViewportSize({ width: 320, height: 800 });
+  await seed(page, document, `resume-layout/${resume.id}`);
+  const main = page.getByRole("main");
+  const entries = main.getByRole("button", { name: "Entries", exact: true });
+  const arrangement = main.getByRole("button", {
+    name: "Arrangement & page breaks",
+    exact: true,
+  });
+  const title = main.getByRole("combobox", {
+    name: "Title weight",
+    exact: true,
+  });
+  const field = page.getByRole("combobox", {
+    name: "Company weight",
+    exact: true,
+  });
+  const company = main.getByRole("button", { name: /^Company:/ });
+  const ownWeight = page.getByRole("button", {
+    name: "Weight for Product engineering",
+  });
+
+  await entries.click();
+  await title.selectOption("extra-light");
+  await arrangement.click();
+  await company.click();
+  await ownWeight.click();
+  await field.selectOption("semibold");
+  await field.press("Escape");
+  const save = main.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await expect(save).toBeDisabled();
+  await page.reload();
+  if ((await entries.getAttribute("aria-expanded")) === "false")
+    await entries.click();
+  await expect(title).toHaveValue("extra-light");
+  if ((await arrangement.getAttribute("aria-expanded")) === "false")
+    await arrangement.click();
+  await company.click();
+  await ownWeight.click();
+  await expect(field).toHaveValue("semibold");
+});
+
 test("creates, tailors, duplicates, copies languages, compares and deletes independent resumes", async ({
   page,
 }, testInfo) => {

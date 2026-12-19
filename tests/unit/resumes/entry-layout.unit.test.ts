@@ -21,6 +21,7 @@ import {
   scopeFieldColor,
   sectionKeep,
   setFieldColor,
+  setFieldWeight,
   setSectionKeep,
 } from "@/lib/career/entry-layout";
 import {
@@ -113,6 +114,114 @@ function output(document: CareerDocument) {
   expect(result.issues).toEqual([]);
   return result.input!.sections[0].entries;
 }
+
+describe("field weights", () => {
+  it("inherits section weights in Standard and carries entry weights through a separate restyled arrangement", () => {
+    const { document, entry, resume, section, field } = fixture("experience");
+    field("organization", "Northwind");
+    const scope = { sectionId: section.id };
+    const own = { ...scope, entryId: entry.id };
+    let layout = setFieldWeight(undefined, scope, "organization", "light")!;
+    layout = setFieldWeight(layout, own, "organization", "semibold")!;
+    layout = setFieldColor(layout, scope, "organization", "dark-navy")!;
+    resume.layout.entryLayouts = layout;
+    expect(output(document)[0]).toMatchObject({
+      subtitle: "Northwind",
+      subtitleColor: "#1E3A5F",
+      subtitleWeight: "semibold",
+    });
+
+    const rule = moveEntryField(
+      entryArrangements("experience").standard,
+      "organization",
+      { type: "new-line", lineId: "company" },
+    );
+    const at = findPlacement(rule, "organization")!;
+    at.slot.style = "secondary";
+    layout.entries.push({ ...own, rule });
+    const fieldOnRow = () =>
+      output(document)[0]
+        .rows!.flatMap((row) => (row.type === "inline" ? row.start.fields : []))
+        .find(({ text }) => text === "Northwind");
+    expect(fieldOnRow()).toEqual({
+      text: "Northwind",
+      style: "secondary",
+      color: "#1E3A5F",
+      weight: "semibold",
+    });
+    resume.layout.entryLayouts = setFieldWeight(
+      layout,
+      own,
+      "organization",
+      undefined,
+    );
+    expect(fieldOnRow()?.weight).toBe("light");
+    expect(resume.layout.entryLayouts?.entryWeights).toBeUndefined();
+    resume.layout.entryLayouts = setFieldWeight(
+      resume.layout.entryLayouts,
+      scope,
+      "organization",
+      undefined,
+    );
+    expect(fieldOnRow()).not.toHaveProperty("weight");
+    expect(fieldOnRow()?.color).toBe("#1E3A5F");
+  });
+
+  it("copies section weights through presets, resume defaults and starters", () => {
+    const { document, resume, section, entry } = fixture("experience");
+    resume.layout.entryTitleWeight = "extra-light";
+    resume.layout.entryLayouts = setFieldWeight(
+      setFieldWeight(undefined, { sectionId: section.id }, "title", "light"),
+      { sectionId: section.id, entryId: entry.id },
+      "title",
+      "black",
+    );
+    document.defaults = layoutAppearance(resume.layout, document.sections);
+    expect(document.defaults.entryRules?.rules[0]?.weights).toEqual({
+      title: "light",
+    });
+    const blank = createResume(document, resume.language);
+    expect(blank.layout.entryTitleWeight).toBe("extra-light");
+    expect(blank.layout.entryLayouts?.sections[0]).toMatchObject({
+      weights: { title: "light" },
+      defaultWeights: { title: "light" },
+    });
+    expect(blank.layout.entryLayouts?.entryWeights).toBeUndefined();
+    expect(
+      layoutFromPreset(document.defaults, document.sections, resume.layout)
+        .entryLayouts?.entryWeights,
+    ).toEqual(resume.layout.entryLayouts?.entryWeights);
+
+    const starter = captureStarter(document, resume);
+    expect(starter.sections[0].entryRule?.weights).toEqual({ title: "light" });
+    const started = prepareStarterResume(
+      document,
+      starter,
+      ["new"],
+      resume.language,
+    );
+    expect(started.resume.layout.entryTitleWeight).toBe("extra-light");
+    expect(started.resume.layout.entryLayouts?.sections[0]).toMatchObject({
+      weights: { title: "light" },
+      defaultWeights: { title: "light" },
+    });
+    expect(started.resume.layout.entryLayouts?.entryWeights).toBeUndefined();
+  });
+
+  it("projects a Standard language-name override separately from Title weight", () => {
+    const { document, section, resume } = fixture("languages");
+    resume.layout.entryTitleWeight = "extra-light";
+    expect(output(document)[0]).toMatchObject({ lead: "Example title" });
+    expect(output(document)[0]).not.toHaveProperty("leadWeight");
+    resume.layout.entryLayouts = setFieldWeight(
+      undefined,
+      { sectionId: section.id },
+      "title",
+      "light",
+    );
+    expect(output(document)[0]).toMatchObject({ leadWeight: "light" });
+  });
+});
 
 describe("link appearance", () => {
   const optedIn = { icons: "on", arrangement: "side-by-side" } as const;

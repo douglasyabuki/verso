@@ -390,6 +390,24 @@
       "sha256": "c8cc004155d275ad9e92edf33d50f5f67f3200d7fe66725e25e3e510d6ac968d"
     },
     {
+      "name": "Inter-ExtraLight.otf",
+      "archive": "inter-current.tar.xz",
+      "member": "fonts/opentype/public/inter/Inter-ExtraLight.otf",
+      "sha256": "b146e6b5c6f991616fc37b227c0195d708034693b4fc8d7cbd92bc47de2b3424"
+    },
+    {
+      "name": "Inter-Light.otf",
+      "archive": "inter-current.tar.xz",
+      "member": "fonts/opentype/public/inter/Inter-Light.otf",
+      "sha256": "dce4a03976780ed6ddf6e3f7652f27df14f5dbee9238053d54dfb672dd6e67c0"
+    },
+    {
+      "name": "Inter-SemiBold.otf",
+      "archive": "inter-current.tar.xz",
+      "member": "fonts/opentype/public/inter/Inter-SemiBold.otf",
+      "sha256": "bd68706b7bf8b3c580ae57685a2116bb1704b3a9998309ccfec7cd486f8a593e"
+    },
+    {
       "name": "Inter-Regular.otf",
       "archive": "inter-current.tar.xz",
       "member": "fonts/opentype/public/inter/Inter-Regular.otf",
@@ -936,6 +954,24 @@
       "sha256": "5ae673ce2a80fb868c954373252294d9e6469feeb78b445182772fd043eb0914"
     },
     {
+      "name": "SourceSans3-ExtraLight.otf",
+      "archive": "source-sans-3.052R.zip",
+      "member": "OTF/SourceSans3-ExtraLight.otf",
+      "sha256": "ee732d9afc20265c831cb1c1f1060957de036bbfe80a0965db1ccc1d61938499"
+    },
+    {
+      "name": "SourceSans3-Light.otf",
+      "archive": "source-sans-3.052R.zip",
+      "member": "OTF/SourceSans3-Light.otf",
+      "sha256": "bbfab2c58d46defe8a194634744660ee15d560dcf3d7a8c7bb509936acc618c7"
+    },
+    {
+      "name": "SourceSans3-Semibold.otf",
+      "archive": "source-sans-3.052R.zip",
+      "member": "OTF/SourceSans3-Semibold.otf",
+      "sha256": "36f1cd2c344aa3109e64429bce41a41e4b2b923beb2db19b8dbf9bb56f05a4f9"
+    },
+    {
       "name": "SourceSans3-Regular.otf",
       "archive": "source-sans-3.052R.zip",
       "member": "OTF/SourceSans3-Regular.otf",
@@ -970,6 +1006,24 @@
       "archive": "source-sans-3.052R.zip",
       "member": "OTF/SourceSans3-BlackIt.otf",
       "sha256": "7c6ddd2d1957d7f380620db07fc3b6ca8ca0d4f8196005ee14f9446d2196cfda"
+    },
+    {
+      "name": "SourceSerif4-ExtraLight.otf",
+      "archive": "source-serif-4.005R.zip",
+      "member": "source-serif-4.005_Desktop/OTF/SourceSerif4-ExtraLight.otf",
+      "sha256": "29b8e7e8179978ce9b608460d9af71ac3da723687712e291fb0bedadede7f97a"
+    },
+    {
+      "name": "SourceSerif4-Light.otf",
+      "archive": "source-serif-4.005R.zip",
+      "member": "source-serif-4.005_Desktop/OTF/SourceSerif4-Light.otf",
+      "sha256": "4128f8b2af440ca367c0c42fec1c32ccce7bc45dc1672af997518300e5e53d3c"
+    },
+    {
+      "name": "SourceSerif4-Semibold.otf",
+      "archive": "source-serif-4.005R.zip",
+      "member": "source-serif-4.005_Desktop/OTF/SourceSerif4-Semibold.otf",
+      "sha256": "25e034392847d9965c92f98971b3646436b7ab919ece9118b0c0e5ec94c02efc"
     },
     {
       "name": "SourceSerif4-Regular.otf",

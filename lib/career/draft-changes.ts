@@ -54,8 +54,10 @@ const fieldNames: Record<string, string> = {
   contactRows: "Contacts per row",
   colors: "Field colors",
   defaultColors: "Default field colors",
+  defaultWeights: "Default field weights",
   defaultKeep: `Default ${PAGE_BREAKS_LABEL.toLowerCase()}`,
   entryColors: "Entry field colors",
+  entryWeights: "Entry field weights",
   entryIds: "Entries",
   entryLayouts: "Entry arrangements",
   entryRule: "Entry arrangement",
@@ -86,6 +88,7 @@ const fieldNames: Record<string, string> = {
   selection: "Sections",
   summaryIncluded: "Include summary",
   visibleFields: "Visible fields",
+  weights: "Field weights",
 };
 
 const metadata = new Set([
@@ -194,7 +197,7 @@ function itemsById(
     const record = asRecord(item);
     const id = byReference
       ? item
-      : (record?.id ?? record?.sectionId ?? record?.tag);
+      : (record?.id ?? record?.entryId ?? record?.sectionId ?? record?.tag);
     if (typeof id !== "string" || result.has(id)) return null;
     result.set(id, item);
   }
@@ -368,7 +371,9 @@ export function draftChanges(
                 valueText(asRecord(field.wording)?.[labels.language]) ||
                 valueText(field.fact);
               add(name, "Removed", text, "Removed");
-            } else add(label, "Removed", name, "Removed");
+            } else if (key === "entryWeights")
+              walk(field?.weights, undefined, "weights", append(label, name));
+            else add(label, "Removed", name, "Removed");
           } else if (!byReference) {
             walk(
               item,
@@ -382,7 +387,14 @@ export function draftChanges(
           if (from.has(id)) continue;
           const item = to.get(id);
           const name = itemLabel(key, id, item, index);
-          if (typeof asRecord(item)?.key === "string")
+          if (key === "entryWeights")
+            walk(
+              undefined,
+              asRecord(item)?.weights,
+              "weights",
+              append(label, name),
+            );
+          else if (typeof asRecord(item)?.key === "string")
             walk(undefined, item, key, name);
           else add(label, "Added", "Not present", name);
         }

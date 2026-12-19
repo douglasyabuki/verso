@@ -237,6 +237,15 @@ stores `standard`. Placements stay dormant when their fields are deselected.
 Selected scalars that are not on a line follow the explicit lines in Content &
 order order, followed by unplaced details, evidence, and links.
 
+A field weight uses the same semantic key as a field color. An entry override
+takes precedence over its section override, then the printed Title, Subtitle,
+or Plain style supplies the weight. Standard language names use Bold unless
+overridden. Only section weights travel through presets, starters, and Resume
+defaults. Applying a preset freezes the bound section weights for Reset group
+and keeps the resume's individual weights. Reset group restores those section
+defaults and clears the individual weights. The optional weight maps use the
+existing workspace and template versions.
+
 A field can carry its own color, keyed by its semantic field key (dates are one
 `dateRange` key), so it follows moves, style changes, and switches between
 Standard and custom arrangements without converting the section. A field prints

@@ -9,6 +9,7 @@ import {
   LayoutChoiceGroup,
   LayoutFieldReset,
   LayoutNumberInput,
+  LayoutWeightSelect,
 } from "@/components/career/layout/layout-controls";
 import {
   ARRANGEMENT_GROUP,
@@ -86,6 +87,8 @@ import type {
 } from "@/types-and-constants/career";
 import { appLayoutDefaults } from "@/types-and-constants/layout";
 import {
+  fontWeightDetails,
+  fontWeights,
   numericLayoutControls,
   templateSettingLabels,
   type TemplateSettings,
@@ -133,7 +136,10 @@ function splitUnit(label: string, fallback?: string) {
 }
 
 function optionName(option: string) {
-  return friendly[option] ?? option[0].toUpperCase() + option.slice(1);
+  const weight = fontWeights.find((value) => value === option);
+  return weight
+    ? fontWeightDetails[weight].label
+    : (friendly[option] ?? option[0].toUpperCase() + option.slice(1));
 }
 
 /** Render draft appearance grouped by resume part, with group and setting resets; only the caller can commit or compile it.
@@ -218,14 +224,22 @@ export function LayoutFields({
   /** Restore frozen section settings and clear entry overrides. */
   const resetArrangement = () => {
     const sections = (entryLayouts?.sections ?? []).flatMap(
-      ({ colors: _colors, keep: _keep, linkAppearance: _links, ...item }) => {
+      ({
+        colors: _colors,
+        weights: _weights,
+        keep: _keep,
+        linkAppearance: _links,
+        ...item
+      }) => {
         void _colors;
+        void _weights;
         void _keep;
         void _links;
         const restored = {
           ...item,
           rule: structuredClone(item.defaults),
           ...(item.defaultColors && { colors: { ...item.defaultColors } }),
+          ...(item.defaultWeights && { weights: { ...item.defaultWeights } }),
           ...(item.defaultKeep && { keep: item.defaultKeep }),
           ...(item.defaultLinkAppearance && {
             linkAppearance: { ...item.defaultLinkAppearance },
@@ -240,17 +254,19 @@ export function LayoutFields({
         : undefined,
     });
   };
+  const sortedEntries = (value: object | undefined) =>
+    JSON.stringify(Object.entries(value ?? {}).sort());
   const sortedColors = (colors: object | undefined) =>
-    JSON.stringify(
-      Object.entries(canonicalFieldColors(colors ?? {}) as object).sort(),
-    );
+    sortedEntries(canonicalFieldColors(colors) as object | undefined);
   const arrangementChanges =
     (entryLayouts?.entries.length ?? 0) +
     (entryLayouts?.entryColors?.length ?? 0) +
+    (entryLayouts?.entryWeights?.length ?? 0) +
     (entryLayouts?.sections ?? []).filter(
       (item) =>
         JSON.stringify(item.rule) !== JSON.stringify(item.defaults) ||
         sortedColors(item.colors) !== sortedColors(item.defaultColors) ||
+        sortedEntries(item.weights) !== sortedEntries(item.defaultWeights) ||
         item.keep !== item.defaultKeep,
     ).length +
     (entryLayouts?.sections ?? []).reduce(
@@ -506,7 +522,17 @@ export function LayoutFields({
     } else {
       const options = choices[key];
       let control: ReactNode;
-      if (key === "contactRows")
+      if (options === fontWeights)
+        control = (
+          <LayoutWeightSelect
+            id={fieldId}
+            value={fontWeights.find((weight) => weight === current)}
+            invalid={!!error}
+            describedBy={describedBy}
+            onChange={(next) => next && change(key, next)}
+          />
+        );
+      else if (key === "contactRows")
         control = (
           <Select
             items={options.map((option) => ({
@@ -802,6 +828,11 @@ export function LayoutFields({
                     <Fragment key={index}>{grid}</Fragment>
                   );
                 })}
+                {group.name === "Text" && (
+                  <p className="text-xs text-muted-foreground">
+                    In PDFs, Arabic text uses Regular for ExtraLight and Light.
+                  </p>
+                )}
                 {group.name === ARRANGEMENT_GROUP &&
                   (entries ? (
                     <EntryArrangementFields
@@ -817,8 +848,8 @@ export function LayoutFields({
                   ) : (
                     <p className="text-xs text-muted-foreground">
                       {reusableRules?.rules.length
-                        ? `Includes entry arrangements and page breaks for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change them in a resume’s Layout.`
-                        : "Use Save layout as preset… in a resume’s Layout to capture section arrangements, page breaks, and link settings."}
+                        ? `Includes arrangement settings for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change them in a resume’s Layout.`
+                        : "Use Save layout as preset… in a resume’s Layout to capture section arrangements and field appearance."}
                     </p>
                   ))}
               </DisclosureGuide>
@@ -882,12 +913,7 @@ export function StyleSample({ values }: { values: unknown }) {
             style={{
               fontSize:
                 value.nameSize === "template-default" ? 20 : value.nameSize,
-              fontWeight:
-                value.nameWeight === "regular"
-                  ? 400
-                  : value.nameWeight === "bold"
-                    ? 700
-                    : 900,
+              fontWeight: fontWeightDetails[value.nameWeight].css,
             }}
           >
             Alex Example
@@ -973,12 +999,7 @@ export function StyleSample({ values }: { values: unknown }) {
             color: color("headingColor"),
             fontSize:
               value.sectionSize === "template-default" ? 12 : value.sectionSize,
-            fontWeight:
-              value.sectionWeight === "regular"
-                ? 400
-                : value.sectionWeight === "bold"
-                  ? 700
-                  : 900,
+            fontWeight: fontWeightDetails[value.sectionWeight].css,
             borderBottom:
               value.sectionDivider === "on"
                 ? `${value.dividerThickness === "template-default" ? 1 : value.dividerThickness}px solid ${color("dividerColor")}`
@@ -1003,12 +1024,7 @@ export function StyleSample({ values }: { values: unknown }) {
                 value.entryTitleSize === "template-default"
                   ? value.fontSize
                   : value.entryTitleSize,
-              fontWeight:
-                value.entryTitleWeight === "regular"
-                  ? 400
-                  : value.entryTitleWeight === "bold"
-                    ? 700
-                    : 900,
+              fontWeight: fontWeightDetails[value.entryTitleWeight].css,
             }}
           >
             Example role
@@ -1020,12 +1036,7 @@ export function StyleSample({ values }: { values: unknown }) {
                   ? value.fontSize
                   : value.entrySubtitleSize,
               color: color("secondaryColor"),
-              fontWeight:
-                value.entrySubtitleWeight === "regular"
-                  ? 400
-                  : value.entrySubtitleWeight === "bold"
-                    ? 700
-                    : 900,
+              fontWeight: fontWeightDetails[value.entrySubtitleWeight].css,
             }}
           >
             Example organization
