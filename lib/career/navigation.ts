@@ -101,7 +101,8 @@ export function destinationExists(
   )
     return true;
   if (
-    draftScope === destination ||
+    (draftScope === destination &&
+      !/^(entry|section|entries)\//.test(destination)) ||
     (destination.startsWith("resume-content/") &&
       draftScope === destination.replace(/^resume-content\//, "selection/"))
   )

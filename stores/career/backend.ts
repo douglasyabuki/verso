@@ -1,3 +1,8 @@
+import type {
+  RecordDeleteAttempt,
+  RecordOperationRequest,
+  RecordOperationResult,
+} from "@/lib/career/record-deletion";
 import type { CareerHead, SaveRequest } from "@/stores/career/persistence";
 import type {
   AccountOperationStatus,
@@ -77,6 +82,21 @@ export interface CareerBackend {
     operationId: string,
   ): Promise<CareerHead & { automaticRelease?: AutomaticReleaseAuthorization }>;
   acknowledge(operationId: string): Promise<void>;
+  prepareRecordDeletion?(attempt: RecordDeleteAttempt): Promise<void>;
+  recordDeletionAttempts?(): Promise<RecordDeleteAttempt[]>;
+  recordOperation?(
+    request: RecordOperationRequest,
+    mode: "first" | "retry" | "retire",
+  ): Promise<RecordOperationResult>;
+  recordOperationStatus?(
+    request: RecordOperationRequest,
+  ): Promise<"committed" | "cancelled" | "unknown">;
+  claimRecordUndo?(id: string, token: string): Promise<boolean>;
+  finishRecordUndo?(
+    id: string,
+    token: string,
+    register?: () => boolean,
+  ): Promise<boolean>;
   /** Replace (or roll back when `incoming` is undefined) the reviewed revision.
    * `kind` labels account receipts; guest storage ignores it. */
   replace(

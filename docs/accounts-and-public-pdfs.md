@@ -26,7 +26,7 @@ Live hosted OAuth and the hosted rollout remain unverified.
 - Client ownership: `components/account/account-root.tsx` resolves the session (`stores/account/session.ts`) and mounts `CareerWorkspace` keyed by `account:<userId>:<sessionId>` or `guest`, so an owner change disposes the controller, its storage, and in-flight requests. `stores/career/account-backend.ts` implements `CareerBackend`, reusing `CareerStorage` against `verso-account-<userId>` for drafts, pending requests, and cleanup intents; device preferences stay in `verso-local`. Expired sessions keep the owner mounted. Server modules live in `lib/account/`; the shared Save decision lives in `lib/career/commit.ts` for both guest and server commits.
 - Database statement regression bounds, including the database session lookup (2 reads) (`tests/db/accounts/operation-counts.db.test.ts`): load 3, freshness check 3 (unchanged or changed), first load 7, Save 7 (2 writes), the day's first Save 9 (receipt pruning inside its transaction), replayed retry 5 reads. Reads never write. Treat these as regression bounds; one request is not one billable operation. New account traffic must justify its database operation cost and update the operation-count regression coverage.
 - Sync (`stores/career/account-sync.ts`, constants `ACCOUNT_SYNC` in `types-and-constants/account.ts`) is cost-bounded remote freshness, not live collaboration. A freshness check is a conditional `GET /api/account/workspace?workspaceId=&revision=&generation=` that returns identity only when unchanged. Focus, visibility, reconnect, and input-after-idle request a check at most once per 60 s; a visible, active tab checks every 5 minutes; periodic checks stop after 15 minutes without input or while hidden, and an invalid session pauses sync until an acknowledged Save. Tabs of one owner share the last check time over BroadcastChannel and a Web Lock keeps one check in flight per browser. An acknowledged Save or check caches the head in the account database (`heads/account`); other tabs apply that cache on a `saved`/`checked` notice without a server read. Changes made on another device appear within 5 minutes while a tab is visible and active, or at the next focus/reconnect at least 60 s after the last check.
-- Receipt pruning (30 days / 1,000) runs inside at most one Save transaction per account per 24 hours (`operationsPrunedAt`), never on reads. A pruned receipt reports `unknown` and requires comparison, never blind replay.
+- Receipt pruning (30 days / 1,000) runs inside at most one Save transaction per account per 24 hours (`operationsPrunedAt`), never on reads. A pruned Save receipt reports `unknown` and requires comparison, never blind replay.
 - Pending account Saves are resolved without resending: on open and on reconnect, each draft carrying a prepared operation ID is looked up once through `GET /api/account/workspace/operations/<id>`; a receipt whose hash matches the request fingerprint is recorded and acknowledged locally, and an unknown outcome stays pending behind an explicit **Retry save** (same operation ID). Nothing is requested when nothing is pending. If the server is unreachable at open, the last cached head opens with an "Offline · showing last synced revision" status; server scope checks remain authoritative on retry.
 - Conflicts are derived (`lib/career/conflict.ts`) from the draft baseline versus the current committed scope; nothing extra is persisted, so reload recomputes them from recovery. A rejected Save (`conflict`/`replaced`) triggers one refresh so both versions are available. `components/career/conflict-panel.tsx` shows both versions with Export recovery, Keep my draft (rebase onto the saved version, then a separate Save), and Use saved version (confirmed discard, destructive action last) for form, Settings form, and entry-order lanes.
 
@@ -44,6 +44,24 @@ Live hosted OAuth and the hosted rollout remain unverified.
 - `app/api/account/route.ts` with `lib/account/deletion.ts`, through `accountRequest` (origin, session, and session-binding checks; `no-store`). `POST {intent:"prepare"}` requires a session created within `ACCOUNT_DELETION.freshMs` (otherwise `reauthenticate`: the user signs in again, and a tab-scoped marker reopens deletion only for the same user), cancels earlier attempts, stores one intent, and returns an HMAC-signed capability bound to owner and session. `DELETE {confirmation:"DELETE"}` with the capability header locks the owner row (serializing with Saves, replacements, and releases), rechecks the session and intent, removes the owner's OAuth link states and intents, and deletes the user. Cascades remove sessions, provider links, the workspace, the previous workspace, receipts, public links, and releases. The response expires Better Auth cookies.
 - Unknown outcomes are settled, never replayed: `PATCH` with the capability (no session required, same origin) reports `deleted: true` when the user is gone, or cancels the intent so a delayed request cannot delete later.
 - After success the client publishes the guest owner (unmounting and closing the account workspace), deletes only `verso-account-<userId>` from IndexedDB, and loads `/`. The guest workspace and other accounts are untouched. Public PDF links stop working immediately; downloaded copies cannot be recalled.
+
+## Career record deletion
+
+Career record Delete uses the account operations route. `POST` dispatches the
+reviewed request and `PATCH` explicitly retries the same ID and body. `DELETE`
+retires an unresolved ID with that same body. Under the owner lock, a matching
+receipt proves the outcome, and a cancellation marker rejects delayed dispatch.
+Without a receipt, a retry requires the initial workspace identity, generation,
+and revision. The first dispatch can coexist with unrelated Saves when the
+reviewed cascade and Undo eligibility still match.
+
+Each career record operation writes the head and receipt atomically. Compact
+markers under `career-record/` survive full-receipt pruning and fence delayed
+copies after Undo has restored the target. The original Delete marker also
+authenticates the eligible inverse. Undo and Redo recheck its applicability and
+update only the workspace document. These operations keep public links and
+published versions independent of the editable records. Workspace and account
+data deletion still remove their own receipts and public links.
 
 ## Workspace data deletion
 

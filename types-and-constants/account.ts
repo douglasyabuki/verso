@@ -8,6 +8,7 @@ export type AccountErrorCode =
   | "invalid"
   | "payload_too_large"
   | "conflict"
+  | "archived"
   | "replaced"
   | "operation_mismatch"
   | "not_found"
@@ -20,7 +21,16 @@ export type AccountErrorCode =
  * which request deleted a workspace's data; `reset-cancelled` is the tombstone that
  * stops a delayed deletion request with the same operation ID from committing. */
 export type AccountOperationKind =
-  "save" | "replace" | "rollback" | "import" | "reset" | "reset-cancelled";
+  | "save"
+  | "replace"
+  | "rollback"
+  | "import"
+  | "reset"
+  | "reset-cancelled"
+  | "record-delete"
+  | "record-undo"
+  | "record-redo"
+  | "record-cancelled";
 
 /** Explicit scope Save sent immediately after local preparation. */
 export type AccountSaveRequest = ScopeRequest & {
@@ -95,6 +105,9 @@ export type AccountOperationStatus =
 /** Header binding an account request to the client's current session ID, so a
  * request queued under a previous sign-in is rejected after an account switch. */
 export const ACCOUNT_SESSION_HEADER = "X-Verso-Session";
+
+/** Maximum serialized account operation request in UTF-8 bytes. */
+export const ACCOUNT_REQUEST_BYTES = 4 * 1024 * 1024 + 64 * 1024;
 
 /** Account API routes. */
 export const ACCOUNT_ROUTES = {

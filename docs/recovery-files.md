@@ -69,11 +69,38 @@ satisfy a limit.
 Save, recovery, preview, backup, and release status are independent. The controller
 publishes typed `saveStatus`, `storageMode`, and `sessionCommits` from
 `types-and-constants/career-status.ts`. Toolbar text derives from Save status.
-`CareerStorageError` codes are `conflict`, `replaced`, `uncertain`, `storage`, and
-`invalid`; DOM/IndexedDB exceptions classify as `storage`. Use typed state rather
+`CareerStorageError` distinguishes `archived` from scope conflicts, replacements,
+uncertain outcomes, storage errors, and invalid values. DOM/IndexedDB exceptions classify as `storage`. Use typed state rather
 than message matching for close warnings/session-only choices. A confirmed commit
 with failed receipt acknowledgment reports `cleanup-retry`, not failed Save.
 Other-tab notifications during a local Save are applied after it settles.
+
+### Career record archive and deletion
+
+The Save decision checks the current record and owning section under the
+authoritative transaction. Form Saves, new and duplicated entries, ordering,
+and certification attachment operations reject writes through an archived
+owner. Restore uses a dedicated archive-flag scope and retains the draft for
+Save or the existing conflict review.
+
+Delete resolves open drafts before reviewing committed data. Its immutable
+request binds the target, workspace identity and generation, first-dispatch
+revision, reviewed impact, and Undo choice. Unrelated Saves can coexist with the
+first dispatch. Explicit retries without a matching marker require the original
+head. Retiring an unconfirmed attempt writes a cancellation marker before a new
+review can dispatch. Guest IndexedDB commits the head and compact receipt in one
+transaction and rechecks the decision's head after any out-of-transaction digest
+work. Compact receipts and cancellation markers survive ordinary Save pruning.
+
+Delete attempts and eligible inverses are stored separately from portable form
+and order recovery. Undo eligibility uses the actual strict history request
+schema, serialized UTF-8 request limit, and history byte budget. On acknowledgment
+or reload, the receipt confirms the outcome and Verso validates the retained
+inverse against the latest authoritative head. An IndexedDB lease with
+token-checked finalization lets one tab hand the inverse to history and lets
+another recover an abandoned claim. Undo restores the original identities,
+archive flags, order, attachments, and saved resume settings. Redo reapplies the
+cascade. Both validate applicability before committing.
 
 Order scopes contain IDs only; independent wording edits do not change their
 baselines. Ordinary Saves cannot remove or retype shared identities. Creation uses

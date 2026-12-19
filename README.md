@@ -11,6 +11,16 @@ resumes, customize each resume, and generate PDFs in the browser.
   actions (**Add role**, **Add project**, **Add project detail**, **Add
   verification link**, …). Groups a section rarely needs sit behind **Add more**
   until they have content.
+- **Career details** keeps archived sections in their saved position with an
+  **Archived** badge, shown as an icon in the sidebar. **Include archived
+  entries** filters the open section. Restore an archived section or entry
+  before editing it. Existing resumes can still use archived content and
+  customize it in their own tabs.
+- **Delete section…** and the entry's **Delete** action review affected resumes,
+  saved settings, and Language attachments before removing shared content. Undo
+  restores the deleted records and their settings when the review offers Undo.
+  Published PDFs and public links stay available. To replace a deleted built-in
+  section, use **Career details → Add section**.
 - Career dates use a typed **Year** and an optional **Month**. Choose **Add day**
   for an exact date, **Remove day** to keep the month and year, or **Clear date**
   to empty the date. Dates are independently optional, including the dates when

@@ -3,6 +3,12 @@ import {
   UnsupportedWorkspaceError,
   validateDocument,
 } from "@/lib/career/model";
+import {
+  type RecordDeleteAttempt,
+  recordDigest,
+  type RecordOperationRequest,
+  type RecordOperationResult,
+} from "@/lib/career/record-deletion";
 import type {
   CareerBackend,
   WorkspaceIdentity,
@@ -50,6 +56,7 @@ const FAILURES: Record<AccountErrorCode, SaveFailureReason> = {
   invalid: "invalid",
   payload_too_large: "invalid",
   conflict: "conflict",
+  archived: "archived",
   replaced: "replaced",
   operation_mismatch: "invalid",
   not_found: "invalid",
@@ -146,7 +153,7 @@ export class AccountCareerBackend implements CareerBackend {
   private async request<T>(
     path: string,
     body?: unknown,
-    method: "POST" | "PATCH" = "POST",
+    method: "POST" | "PATCH" | "DELETE" = "POST",
   ): Promise<T> {
     let response: Response;
     try {
@@ -198,6 +205,62 @@ export class AccountCareerBackend implements CareerBackend {
   async load(): Promise<CareerHead> {
     const head = await this.request<CareerHead>(ACCOUNT_ROUTES.workspace);
     return this.adopt(head);
+  }
+
+  /** Store the device's immutable Delete and eligible inverse before dispatch.
+   * @param attempt Reviewed request and its inverse.
+   * @returns Completion of the durable local write.
+   * @example await backend.prepareRecordDeletion(attempt)
+   */
+  prepareRecordDeletion = (attempt: RecordDeleteAttempt) =>
+    this.local.prepareRecordDeletion(attempt);
+
+  /** @returns This owner's incomplete Delete handoffs. @example await backend.recordDeletionAttempts() */
+  recordDeletionAttempts = () => this.local.recordDeletionAttempts();
+
+  /** @param id Delete ID. @param token Claim token. @returns True when claimed. @example await backend.claimRecordUndo(id, token) */
+  claimRecordUndo = (id: string, token: string) =>
+    this.local.claimRecordUndo(id, token);
+
+  /** @param id Delete ID. @param token Claim token. @param register Fenced registration callback. @returns True when finalized. @example await backend.finishRecordUndo(id, token) */
+  finishRecordUndo = (id: string, token: string, register?: () => boolean) =>
+    this.local.finishRecordUndo(id, token, register);
+
+  /** Resolve the exact record operation through its server receipt.
+   * @param request The immutable original request.
+   * @returns Receipt outcome, or unknown when the server cannot confirm it.
+   * @example await backend.recordOperationStatus(request)
+   */
+  async recordOperationStatus(
+    request: RecordOperationRequest,
+  ): Promise<"committed" | "cancelled" | "unknown"> {
+    const receipt = await this.operationStatus(request.operationId);
+    if (
+      receipt.status !== "committed" ||
+      receipt.requestHash !== (await recordDigest(request))
+    )
+      return "unknown";
+    if (receipt.kind === "record-cancelled") return "cancelled";
+    return receipt.kind === request.kind ? "committed" : "unknown";
+  }
+
+  /** Send a first dispatch, explicit retry, or retirement with the same request body.
+   * @param request Immutable record operation.
+   * @param mode Chooses POST, PATCH, or DELETE on the operations route.
+   * @returns Server-confirmed outcome and adopted head.
+   * @example await backend.recordOperation(request, "retry")
+   */
+  async recordOperation(
+    request: RecordOperationRequest,
+    mode: "first" | "retry" | "retire",
+  ): Promise<RecordOperationResult> {
+    const method = { first: "POST", retry: "PATCH", retire: "DELETE" } as const;
+    const result = await this.request<RecordOperationResult>(
+      ACCOUNT_ROUTES.operations,
+      request,
+      method[mode],
+    );
+    return { ...result, head: await this.adopt(result.head) };
   }
 
   /** Validate and remember a server-confirmed head, caching it for other tabs and offline start.

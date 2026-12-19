@@ -12,6 +12,13 @@ import {
   scopeFingerprint,
 } from "@/lib/career/commit";
 import { createCareerDocument, validateDocument } from "@/lib/career/model";
+import {
+  decideRecordOperation,
+  recordDigest,
+  type RecordOperationRequest,
+  type RecordOperationResult,
+  type RecordReceipt,
+} from "@/lib/career/record-deletion";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import type {
   AccountErrorCode,
@@ -180,8 +187,11 @@ export async function commitAccountSave(
   const hash = requestHash(request.fingerprint);
   return getPrisma().$transaction(async (tx) => {
     await lockOwner(tx, userId);
-    const receipt = await tx.accountOperation.findUnique({
-      where: { userId_operationId: { userId, operationId: request.id } },
+    const receipt = await tx.accountOperation.findFirst({
+      where: {
+        userId,
+        operationId: { in: [request.id, recordMarkerId(request.id)] },
+      },
     });
     const row = await tx.accountWorkspace.findUnique({ where: { userId } });
     if (!row)
@@ -532,9 +542,19 @@ export async function accountOperationStatus(
   userId: string,
   operationId: string,
 ): Promise<AccountOperationStatus> {
-  const receipt = await getPrisma().accountOperation.findUnique({
-    where: { userId_operationId: { userId, operationId } },
-  });
+  const operations = getPrisma().accountOperation;
+  const receipt =
+    (await operations.findUnique({
+      where: { userId_operationId: { userId, operationId } },
+    })) ??
+    (await operations.findUnique({
+      where: {
+        userId_operationId: {
+          userId,
+          operationId: recordMarkerId(operationId),
+        },
+      },
+    }));
   if (!receipt) return { status: "unknown" };
   return {
     status: "committed",
@@ -546,6 +566,121 @@ export async function accountOperationStatus(
       generation: receipt.resultGeneration,
     },
   };
+}
+
+const recordMarkerId = (operationId: string) => `career-record/${operationId}`;
+
+/** Commit, retry, or retire an immutable career record operation under the owner lock.
+ * @param userId Verified account owner.
+ * @param request Reviewed operation parameters.
+ * @param mode First dispatch, explicit retry, or permanent retirement of an unresolved identity.
+ * @returns Confirmed outcome and current committed head.
+ * @example await commitAccountRecordOperation(userId, request, "retry")
+ */
+export async function commitAccountRecordOperation(
+  userId: string,
+  request: RecordOperationRequest,
+  mode: "first" | "retry" | "retire",
+): Promise<RecordOperationResult> {
+  const hash = await recordDigest(request);
+  return getPrisma().$transaction(async (tx) => {
+    await lockOwner(tx, userId);
+    const operations = tx.accountOperation;
+    const find = (operationId: string) =>
+      operations.findUnique({
+        where: { userId_operationId: { userId, operationId } },
+      });
+    const markerId = recordMarkerId(request.operationId);
+    const marker = await find(markerId);
+    const existing = marker ?? (await find(request.operationId));
+    if (
+      existing &&
+      (existing.requestHash !== hash ||
+        (existing.kind !== request.kind &&
+          existing.kind !== "record-cancelled"))
+    )
+      throw new AccountStoreError(
+        "operation_mismatch",
+        "This operation ID belongs to a different request.",
+      );
+    if (existing?.kind === "record-cancelled" && mode !== "retire")
+      throw new AccountStoreError(
+        "deletion_cancelled",
+        "This operation was retired. Review the current record again.",
+      );
+    const row = await tx.accountWorkspace.findUnique({ where: { userId } });
+    if (!row)
+      throw new AccountStoreError("replaced", "Reload the current workspace.");
+    const head = toHead(row);
+    if (existing)
+      return {
+        status:
+          existing.kind === "record-cancelled" ? "cancelled" : "committed",
+        head,
+      };
+    if (mode === "retire") {
+      await operations.create({
+        data: {
+          userId,
+          operationId: markerId,
+          kind: "record-cancelled",
+          requestHash: hash,
+          authorizedWorkspaceId: request.workspaceId,
+          resultRevision: head.revision,
+          resultGeneration: request.generation,
+        },
+      });
+      return { status: "cancelled", head };
+    }
+    head.document = validateDocument(row.document);
+    let original: RecordReceipt | undefined;
+    if (request.kind !== "record-delete") {
+      const deletion = await find(recordMarkerId(request.deletionId));
+      if (
+        deletion?.kind === "record-delete" &&
+        deletion.authorizedWorkspaceId === request.workspaceId &&
+        deletion.resultGeneration === request.generation
+      )
+        original = {
+          kind: deletion.kind,
+          revision: deletion.resultRevision,
+          requestHash: deletion.requestHash,
+          inverseHash: deletion.authorizedFingerprint ?? undefined,
+        };
+    }
+    const decision = await decideRecordOperation(
+      head,
+      request,
+      mode === "retry",
+      original,
+    );
+    if (!decision)
+      throw new AccountStoreError(
+        "conflict",
+        "The saved workspace changed. Review the record again.",
+      );
+    const next = decision.head;
+    await tx.accountWorkspace.update({
+      where: { userId },
+      data: { document: json(next.document), revision: next.revision },
+    });
+    const receipt = {
+      userId,
+      kind: request.kind,
+      requestHash: hash,
+      authorizedWorkspaceId: request.workspaceId,
+      authorizedFingerprint: decision.inverseHash,
+      resultRevision: next.revision,
+      resultGeneration: next.generation,
+    };
+    await operations.createMany({
+      data: [
+        { ...receipt, operationId: request.operationId },
+        { ...receipt, operationId: markerId },
+      ],
+    });
+    return { status: "committed", head: next };
+  }, TRANSACTION);
 }
 
 /** Restore the authorization issued by a Save from its immutable receipt fields.
@@ -593,7 +728,12 @@ async function pruneOperations(
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - days * 86_400_000);
   const keep = await tx.accountOperation.findMany({
-    where: { userId, createdAt: { gte: cutoff }, automaticOutcome: null },
+    where: {
+      userId,
+      createdAt: { gte: cutoff },
+      automaticOutcome: null,
+      NOT: { operationId: { startsWith: "career-record/" } },
+    },
     orderBy: { createdAt: "desc" },
     take: count,
     select: { operationId: true },
@@ -606,6 +746,7 @@ async function pruneOperations(
       kind: { not: "reset-cancelled" },
       automaticOutcome: null,
       operationId: { notIn: keep.map((item) => item.operationId) },
+      NOT: { operationId: { startsWith: "career-record/" } },
     },
   });
   return removed.count;

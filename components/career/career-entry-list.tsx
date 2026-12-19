@@ -1,10 +1,13 @@
 "use client";
 
-import { Archive, ArchiveRestore, Copy, Pencil } from "lucide-react";
+import { Eye, Pencil } from "lucide-react";
 import { useState } from "react";
 
 import { CareerTextField } from "@/components/career/career-fields";
-import { createEntryQuickAction } from "@/components/career/quick-actions";
+import {
+  createEntryQuickAction,
+  entryQuickActions,
+} from "@/components/career/quick-actions";
 import { SortableItemLayout } from "@/components/editor/sortable-item-layout";
 import { SortableList, SortableRow } from "@/components/editor/sortable-list";
 import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
@@ -22,7 +25,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InfoHint } from "@/components/ui/info-hint";
 import { QuickActionsMenu } from "@/components/ui/quick-actions";
-import { CAREER_TERMS } from "@/lib/career/terminology";
 import { wordingText } from "@/lib/career/wording";
 import { reorderVisible } from "@/lib/ordering";
 import type { CareerEntry, CareerSection } from "@/types-and-constants/career";
@@ -45,10 +47,13 @@ export function CareerEntryList({
   section,
   language,
   selectedId,
+  visit,
   onOpen,
   onCreate,
   onDuplicate,
   onArchive,
+  onDelete,
+  onRestoreSection,
   ids,
   revision,
   dirty,
@@ -63,10 +68,13 @@ export function CareerEntryList({
   section: CareerSection;
   language: string;
   selectedId?: string;
+  visit: number;
   onOpen: (entry: CareerEntry) => void;
   onCreate: () => void;
   onDuplicate: (entry: CareerEntry) => void;
   onArchive: (entry: CareerEntry) => void;
+  onDelete: (entry: CareerEntry) => void;
+  onRestoreSection: () => void;
   ids: string[];
   revision: object;
   dirty: boolean;
@@ -79,7 +87,13 @@ export function CareerEntryList({
   onCancel: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const [archived, setArchived] = useState(false);
+  const openArchived = section.entries.some(
+    (entry) => entry.id === selectedId && entry.archived,
+  );
+  const [filter, setFilter] = useState({ visit, archived: openArchived });
+  if (filter.visit !== visit)
+    setFilter({ visit, archived: openArchived || filter.archived });
+  const archived = filter.archived;
   // Card selection is presentation state and survives switching to the order draft.
   const [retainedSelectedId, setRetainedSelectedId] = useState(selectedId);
   if (selectedId && selectedId !== retainedSelectedId) {
@@ -87,7 +101,6 @@ export function CareerEntryList({
   }
   const currentId = selectedId ?? retainedSelectedId;
   const create = createEntryQuickAction(section, saving, onCreate);
-  const terms = CAREER_TERMS[section.kind];
   const CreateIcon = create.icon;
   const visible = ids
     .flatMap((id) => {
@@ -132,10 +145,20 @@ export function CareerEntryList({
           entries
         </CardDescription>
         <CardAction>
-          <Button onClick={create.onSelect} disabled={create.disabled}>
-            <CreateIcon data-icon="inline-start" />
-            {create.label}
-          </Button>
+          {section.archived ? (
+            <Button
+              variant="outline"
+              disabled={saving}
+              onClick={onRestoreSection}
+            >
+              Restore section to edit
+            </Button>
+          ) : (
+            <Button onClick={create.onSelect} disabled={create.disabled}>
+              <CreateIcon data-icon="inline-start" />
+              {create.label}
+            </Button>
+          )}
         </CardAction>
       </CardHeader>
       <CardContent>
@@ -153,7 +176,7 @@ export function CareerEntryList({
               <Checkbox
                 id={`archived-${section.id}`}
                 checked={archived}
-                onCheckedChange={setArchived}
+                onCheckedChange={(archived) => setFilter({ visit, archived })}
               />
               <FieldLabel htmlFor={`archived-${section.id}`}>
                 Include archived entries
@@ -168,10 +191,14 @@ export function CareerEntryList({
               scope={`entries/${section.id}`}
               revision={revision}
               contextKey={JSON.stringify([query, archived])}
-              items={visible.map((entry) => ({
-                id: entry.id,
-                label: careerEntryLabel(entry, language),
-              }))}
+              items={
+                section.archived
+                  ? []
+                  : visible.map((entry) => ({
+                      id: entry.id,
+                      label: careerEntryLabel(entry, language),
+                    }))
+              }
               selectedId={currentId}
               onBeforeReorder={onBeforeReorder}
               onReorder={(source, target) => {
@@ -208,6 +235,7 @@ export function CareerEntryList({
                         >
                           <button
                             type="button"
+                            data-career-row={entry.id}
                             className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-1 rounded-lg px-2.5 py-1 text-left text-sm whitespace-normal outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                             aria-current={
                               entry.id === currentId ? "true" : undefined
@@ -238,29 +266,23 @@ export function CareerEntryList({
                             <Button
                               variant="ghost"
                               size="icon-xs"
-                              aria-label={`Edit ${careerEntryLabel(entry, language)}`}
+                              aria-label={`${section.archived || entry.archived ? "Open" : "Edit"} ${careerEntryLabel(entry, language)}`}
                               onClick={() => onOpen(entry)}
                             >
-                              <Pencil aria-hidden="true" />
+                              {section.archived || entry.archived ? (
+                                <Eye aria-hidden="true" />
+                              ) : (
+                                <Pencil aria-hidden="true" />
+                              )}
                             </Button>
-                            {orderButtons}
+                            {!section.archived && orderButtons}
                             <QuickActionsMenu
-                              actions={[
-                                {
-                                  key: "duplicate",
-                                  label: `Duplicate ${terms.entry}`,
-                                  icon: Copy,
-                                  onSelect: () => onDuplicate(entry),
-                                },
-                                {
-                                  key: "archive",
-                                  label: `${entry.archived ? "Restore" : "Archive"} ${terms.entry}`,
-                                  icon: entry.archived
-                                    ? ArchiveRestore
-                                    : Archive,
-                                  onSelect: () => onArchive(entry),
-                                },
-                              ]}
+                              actions={entryQuickActions(section, entry, {
+                                duplicate: () => onDuplicate(entry),
+                                archive: () => onArchive(entry),
+                                remove: () => onDelete(entry),
+                                busy: saving,
+                              })}
                               trigger={
                                 <Button
                                   variant="ghost"
@@ -279,7 +301,9 @@ export function CareerEntryList({
                   <p className="py-3 text-sm text-muted-foreground">
                     {query
                       ? "No matching entries."
-                      : `Nothing here yet. Use ${create.label} to start building this section.`}
+                      : section.archived
+                        ? "No entries to show."
+                        : `Nothing here yet. Use ${create.label} to start building this section.`}
                   </p>
                 )}
               </div>
@@ -287,7 +311,7 @@ export function CareerEntryList({
           </fieldset>
         </FieldGroup>
       </CardContent>
-      {showFooter && (
+      {showFooter && (!section.archived || dirty) && (
         <CardFooter className="flex-wrap justify-end gap-2">
           <span role="status" className="me-auto text-xs text-muted-foreground">
             {dirty ? recoveryStatus : "Order changes are saved only with Save."}
@@ -299,7 +323,10 @@ export function CareerEntryList({
           >
             Cancel order
           </Button>
-          <Button disabled={!dirty || saving} onClick={onSave}>
+          <Button
+            disabled={!dirty || saving || section.archived}
+            onClick={onSave}
+          >
             Save order
           </Button>
         </CardFooter>

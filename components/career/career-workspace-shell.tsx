@@ -394,6 +394,9 @@ function CareerSidebar({
     <QuickActionsContextMenu key={value} actions={actions ?? []}>
       <SidebarMenuItem>
         <SidebarMenuButton
+          data-career-row={
+            value.startsWith("list/") ? value.slice(5) : undefined
+          }
           className={cn(actions && "pe-9")}
           isActive={
             destination === value ||
@@ -406,7 +409,7 @@ function CareerSidebar({
         >
           {icon}
           <span className="truncate">{label}</span>
-          {archived && <ContentStatusBadge state="archived" />}
+          {archived && <ContentStatusBadge state="archived" iconOnly />}
         </SidebarMenuButton>
         {actions && (
           <QuickActionsMenu

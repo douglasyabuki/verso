@@ -141,13 +141,19 @@ describe("Quick actions", () => {
       )
       .toBe(true);
     await expect
-      .element(navigation.getByText("Archived", { exact: true }))
+      .element(navigation.getByTitle("Archived", { exact: true }))
       .toBeVisible();
+    // The sidebar shows only the icon; the label is kept for assistive technology.
+    await expect
+      .element(navigation.getByText("Archived", { exact: true }))
+      .toHaveClass("sr-only");
 
     await navigation
       .getByRole("button", { name: `${name} Archived`, exact: true })
       .click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Restore section" }).click();
+    await page
+      .getByRole("menuitem", { name: "Restore section", exact: true })
+      .click();
     await expect
       .poll(
         () =>
@@ -175,7 +181,12 @@ describe("Quick actions", () => {
 
     await menu.click();
     await expect.element(page.getByRole("menu")).toBeVisible();
-    expect(menuStructure()).toEqual(["Edit properties", "Archive section"]);
+    expect(menuStructure()).toEqual([
+      "Edit properties",
+      "Archive section",
+      "---",
+      "Delete section…",
+    ]);
     await page.getByRole("menuitem", { name: "Edit properties" }).click();
     await expect
       .poll(() => controller.getSnapshot().draft?.scope)
@@ -183,7 +194,12 @@ describe("Quick actions", () => {
 
     await menu.click();
     await expect.element(page.getByRole("menu")).toBeVisible();
-    expect(menuStructure()).toEqual(["Edit entries", "Archive section"]);
+    expect(menuStructure()).toEqual([
+      "Edit entries",
+      "Archive section",
+      "---",
+      "Delete section…",
+    ]);
     await page.getByRole("menuitem", { name: "Edit entries" }).click();
     await expect
       .poll(() => window.location.pathname)

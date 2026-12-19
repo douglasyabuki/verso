@@ -12,6 +12,14 @@ import {
   UnsupportedWorkspaceError,
   validateDocument,
 } from "@/lib/career/model";
+import {
+  decideRecordOperation,
+  type RecordDeleteAttempt,
+  recordDigest,
+  type RecordOperationRequest,
+  type RecordOperationResult,
+  type RecordReceipt,
+} from "@/lib/career/record-deletion";
 import { matchesDraftVersion } from "@/lib/career/recovery";
 import type {
   CareerBackend,
@@ -71,6 +79,9 @@ type ResolvedDraft = { id: string; version: number; operationId?: string };
 /** Preferences-store key prefixes owned by workspace data (device settings use other keys). */
 const RESOLVED_PREFIX = "resolved-draft/";
 const RESET_PREFIX = "workspace-reset/";
+const RECORD_ATTEMPT = "career-record-attempt/";
+const RECORD_RECEIPT = "career-record-receipt/";
+export const RECORD_UNDO_LEASE_MS = 5_000;
 
 /** Error for a write prepared against a workspace whose data was deleted.
  * @returns {CareerStorageError} Typed `replaced` rejection.
@@ -253,7 +264,12 @@ export class CareerStorage implements CareerBackend {
       const preferences = tx.objectStore("preferences");
       const keys = await requestResult(preferences.getAllKeys());
       for (const key of keys)
-        if (typeof key === "string" && key.startsWith(RESOLVED_PREFIX))
+        if (
+          typeof key === "string" &&
+          [RESOLVED_PREFIX, RECORD_ATTEMPT, RECORD_RECEIPT].some((prefix) =>
+            key.startsWith(prefix),
+          )
+        )
           preferences.delete(key);
       return;
     }
@@ -264,6 +280,15 @@ export class CareerStorage implements CareerBackend {
     ))
       if (operation.request.workspaceId === workspaceId)
         operations.delete(operation.request.id);
+    const preferences = tx.objectStore("preferences");
+    const attempts = await requestResult<RecordDeleteAttempt[]>(
+      preferences.getAll(
+        IDBKeyRange.bound(RECORD_ATTEMPT, `${RECORD_ATTEMPT}\uffff`),
+      ),
+    );
+    for (const attempt of attempts)
+      if (attempt.request.workspaceId === workspaceId)
+        preferences.delete(RECORD_ATTEMPT + attempt.request.operationId);
   }
 
   /** Reject a write whose writer observed a workspace other than the stored one.
@@ -790,33 +815,46 @@ export class CareerStorage implements CareerBackend {
         "invalid",
         "Save request fingerprint differs from its immutable content.",
       );
-    await this.transaction(["operations", "heads"], "readwrite", async (tx) => {
-      await this.assertWorkspace(tx, workspaceId);
-      const store = tx.objectStore("operations");
-      const old = await requestResult<Operation | undefined>(
-        store.get(request.id),
-      );
-      if (
-        old &&
-        (old.request.fingerprint !== request.fingerprint ||
-          (old.request.baselineRevision !== undefined &&
-            old.request.baselineRevision !== request.baselineRevision))
-      )
-        throw new CareerStorageError(
-          "invalid",
-          "Operation identity cannot be reused with changed content.",
+    await this.transaction(
+      ["operations", "heads", "preferences"],
+      "readwrite",
+      async (tx) => {
+        await this.assertWorkspace(tx, workspaceId);
+        if (
+          await requestResult(
+            tx.objectStore("preferences").getKey(RECORD_RECEIPT + request.id),
+          )
+        )
+          throw new CareerStorageError(
+            "invalid",
+            "This operation ID belongs to a career record operation.",
+          );
+        const store = tx.objectStore("operations");
+        const old = await requestResult<Operation | undefined>(
+          store.get(request.id),
         );
-      if (!old && !fresh)
-        throw new CareerStorageError(
-          "uncertain",
-          "Save outcome unknown. Compare current content and reconcile before a new Save.",
-        );
-      if (!old)
-        store.put(
-          { request: structuredClone(request) } satisfies Operation,
-          request.id,
-        );
-    });
+        if (
+          old &&
+          (old.request.fingerprint !== request.fingerprint ||
+            (old.request.baselineRevision !== undefined &&
+              old.request.baselineRevision !== request.baselineRevision))
+        )
+          throw new CareerStorageError(
+            "invalid",
+            "Operation identity cannot be reused with changed content.",
+          );
+        if (!old && !fresh)
+          throw new CareerStorageError(
+            "uncertain",
+            "Save outcome unknown. Compare current content and reconcile before a new Save.",
+          );
+        if (!old)
+          store.put(
+            { request: structuredClone(request) } satisfies Operation,
+            request.id,
+          );
+      },
+    );
   }
 
   /** Atomically recheck generation and scope, commit a Save, receipt, and exact recovery cleanup.
@@ -965,6 +1003,250 @@ export class CareerStorage implements CareerBackend {
       if (operation?.result)
         store.put({ ...operation, awaitingAcknowledgment: false }, operationId);
     });
+  }
+
+  /** Durably retain the reviewed Delete and its eligible inverse before dispatch.
+   * @param attempt Immutable request and optional inverse.
+   * @returns Completion after the attempt is stored.
+   * @example await storage.prepareRecordDeletion({ request, inverse })
+   */
+  async prepareRecordDeletion(attempt: RecordDeleteAttempt): Promise<void> {
+    await this.transaction(
+      ["heads", "preferences"],
+      "readwrite",
+      async (tx) => {
+        await this.assertWorkspace(tx, attempt.request.workspaceId);
+        const store = tx.objectStore("preferences");
+        const key = RECORD_ATTEMPT + attempt.request.operationId;
+        if (await requestResult(store.get(key)))
+          throw new CareerStorageError(
+            "invalid",
+            "This Delete is already prepared.",
+          );
+        store.put(attempt, key);
+      },
+    );
+  }
+
+  /** Find interrupted record deletions without reading form or order recovery.
+   * @returns Pending deletions for this workspace owner.
+   * @example await storage.recordDeletionAttempts()
+   */
+  async recordDeletionAttempts(): Promise<RecordDeleteAttempt[]> {
+    return this.transaction(["preferences"], "readonly", (tx) =>
+      requestResult(
+        tx
+          .objectStore("preferences")
+          .getAll(IDBKeyRange.bound(RECORD_ATTEMPT, `${RECORD_ATTEMPT}\uffff`)),
+      ),
+    );
+  }
+
+  /** Claim one Undo handoff, replacing any abandoned lease.
+   * @param id Delete operation ID.
+   * @param token Claimant's unique token.
+   * @returns True when this claimant may register the history step.
+   * @example await storage.claimRecordUndo(id, crypto.randomUUID())
+   */
+  async claimRecordUndo(id: string, token: string): Promise<boolean> {
+    return this.transaction(["preferences"], "readwrite", async (tx) => {
+      const store = tx.objectStore("preferences");
+      const key = RECORD_ATTEMPT + id;
+      const attempt = await requestResult<RecordDeleteAttempt | undefined>(
+        store.get(key),
+      );
+      if (!attempt || (attempt.claim && attempt.claim.until > Date.now()))
+        return false;
+      store.put(
+        {
+          ...attempt,
+          claim: { token, until: Date.now() + RECORD_UNDO_LEASE_MS },
+        },
+        key,
+      );
+      return true;
+    });
+  }
+
+  /** Clear the retained inverse after its matching claimant finishes the handoff.
+   * @param id Delete operation ID.
+   * @param token Token of the current claim.
+   * @param register Synchronously register the step under the token fence. False retains the inverse.
+   * @returns False when another tab owns the handoff.
+   * @example await storage.finishRecordUndo(id, token)
+   */
+  async finishRecordUndo(
+    id: string,
+    token: string,
+    register?: () => boolean,
+  ): Promise<boolean> {
+    return this.transaction(["preferences"], "readwrite", async (tx) => {
+      const store = tx.objectStore("preferences");
+      const key = RECORD_ATTEMPT + id;
+      const attempt = await requestResult<RecordDeleteAttempt | undefined>(
+        store.get(key),
+      );
+      if (attempt?.claim?.token !== token) return false;
+      if (register?.() === false) return false;
+      store.delete(key);
+      return true;
+    });
+  }
+
+  /** Verify a local receipt without dispatching the mutating request again.
+   * @param request Exact original bytes.
+   * @returns Recorded outcome or unknown.
+   * @example await storage.recordOperationStatus(request)
+   */
+  async recordOperationStatus(
+    request: RecordOperationRequest,
+  ): Promise<"committed" | "cancelled" | "unknown"> {
+    const hash = await recordDigest(request);
+    const receipt = await this.transaction(["preferences"], "readonly", (tx) =>
+      requestResult<RecordReceipt | undefined>(
+        tx.objectStore("preferences").get(RECORD_RECEIPT + request.operationId),
+      ),
+    );
+    if (!receipt || receipt.requestHash !== hash) return "unknown";
+    return receipt.kind === "record-cancelled" ? "cancelled" : "committed";
+  }
+
+  /** Commit a guest record operation and compact receipt atomically.
+   * The digest work runs outside IndexedDB, then a write transaction compares the
+   * exact head used by the decision. A racing Save forces a new decision.
+   * @param request Immutable operation.
+   * @param mode First dispatch, explicit retry, or retirement.
+   * @returns Confirmed outcome and current head.
+   * @example await storage.recordOperation(request, "retry")
+   */
+  async recordOperation(
+    request: RecordOperationRequest,
+    mode: "first" | "retry" | "retire",
+  ): Promise<RecordOperationResult> {
+    if (this.headKey !== "guest")
+      throw new CareerStorageError(
+        "invalid",
+        "Account changes require server acknowledgment.",
+      );
+    const hash = await recordDigest(request);
+    const key = RECORD_RECEIPT + request.operationId;
+    for (;;) {
+      const { head, marker, original } = await this.transaction(
+        ["heads", "preferences"],
+        "readonly",
+        async (tx) => {
+          const store = tx.objectStore("preferences");
+          const marker = await requestResult<RecordReceipt | undefined>(
+            store.get(key),
+          );
+          const head = await requestResult<CareerHead | undefined>(
+            tx.objectStore("heads").get("guest"),
+          );
+          const original =
+            mode === "retire" || marker || request.kind === "record-delete"
+              ? undefined
+              : await requestResult<RecordReceipt | undefined>(
+                  store.get(RECORD_RECEIPT + request.deletionId),
+                );
+          return { head, marker, original };
+        },
+      );
+      if (!head)
+        throw new CareerStorageError("replaced", "Reload the saved workspace.");
+      const decision =
+        mode !== "retire" && !marker
+          ? await decideRecordOperation(
+              head,
+              request,
+              mode === "retry",
+              original,
+            )
+          : null;
+      const result = await this.transaction(
+        ["heads", "preferences", "operations"],
+        "readwrite",
+        async (tx) => {
+          const store = tx.objectStore("preferences");
+          const heads = tx.objectStore("heads");
+          const existing = await requestResult<RecordReceipt | undefined>(
+            store.get(key),
+          );
+          const current = await requestResult<CareerHead>(heads.get("guest"));
+          if (existing) {
+            if (existing.requestHash !== hash)
+              throw new CareerStorageError(
+                "invalid",
+                "This operation ID belongs to a different request.",
+              );
+            if (existing.kind === "record-cancelled" && mode !== "retire")
+              throw new CareerStorageError(
+                "conflict",
+                "This operation was retired. Review the current record again.",
+              );
+            return {
+              status:
+                existing.kind === "record-cancelled"
+                  ? "cancelled"
+                  : "committed",
+              head: current,
+            } as const;
+          }
+          if (
+            await requestResult(
+              tx.objectStore("operations").getKey(request.operationId),
+            )
+          )
+            throw new CareerStorageError(
+              "invalid",
+              "This operation ID belongs to a Save.",
+            );
+          if (mode === "retire") {
+            store.put(
+              {
+                kind: "record-cancelled",
+                requestHash: hash,
+                revision: current.revision,
+              } satisfies RecordReceipt,
+              key,
+            );
+            return { status: "cancelled", head: current } as const;
+          }
+          if (
+            mode === "retry" &&
+            (current.revision !== request.revision ||
+              current.workspaceId !== request.workspaceId ||
+              current.generation !== request.generation)
+          )
+            throw new CareerStorageError(
+              "conflict",
+              "The saved workspace advanced. Review the record again.",
+            );
+          if (
+            current.workspaceId !== head.workspaceId ||
+            current.revision !== head.revision ||
+            current.generation !== head.generation
+          )
+            return null;
+          if (!decision)
+            throw new CareerStorageError(
+              "conflict",
+              "The saved workspace changed. Review the record again.",
+            );
+          store.put(
+            {
+              kind: request.kind,
+              requestHash: hash,
+              revision: decision.head.revision,
+              inverseHash: decision.inverseHash,
+            } satisfies RecordReceipt,
+            key,
+          );
+          heads.put(decision.head, "guest");
+          return { status: "committed", head: decision.head } as const;
+        },
+      );
+      if (result) return result;
+    }
   }
 
   /** Discover interrupted completed Saves whose exact draft cleanup already committed.

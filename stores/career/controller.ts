@@ -1,5 +1,6 @@
 import {
   applyCommitted,
+  archiveBarrier,
   commitScopeRequest,
   sameScopedValues,
   scopeFingerprint,
@@ -21,6 +22,15 @@ import {
   validateDocument,
 } from "@/lib/career/model";
 import { destinationScope, settingsPanel } from "@/lib/career/navigation";
+import {
+  CAREER_HISTORY_BYTES,
+  type CareerRecordTarget,
+  decideRecordOperation,
+  type RecordDeleteAttempt,
+  recordDigest,
+  type RecordHistoryRequest,
+  recordUndoBytes,
+} from "@/lib/career/record-deletion";
 import { createResume } from "@/lib/career/resumes";
 import {
   AccountSync,
@@ -35,6 +45,7 @@ import {
   type CareerHead,
   CareerStorageError,
   openCareerStorage,
+  RECORD_UNDO_LEASE_MS,
   saveFailureReason,
   type SaveRequest,
 } from "@/stores/career/persistence";
@@ -63,7 +74,19 @@ export type CareerControllerOptions = {
   owner?: "guest" | "account";
 };
 
-type Step = { scope: string; before: unknown; after: unknown; bytes: number };
+type ScopeStep = {
+  scope: string;
+  before: unknown;
+  after: unknown;
+  bytes: number;
+};
+type RecordStep = {
+  record: RecordDeleteAttempt & {
+    inverse: NonNullable<RecordDeleteAttempt["inverse"]>;
+  };
+  bytes: number;
+};
+type Step = ScopeStep | RecordStep;
 
 /** Cross-tab notification for one owner's tabs. Messages are hints; storage and
  * server checks stay authoritative. `at` lets account tabs share freshness. */
@@ -154,6 +177,12 @@ export type CareerState = {
   historyBoundary: boolean;
   /** Unresolved account deletion or pending local cleanup; null when none. */
   workspaceDeletion: WorkspaceDeletionStatus | null;
+  /** A record Delete awaiting receipt resolution or explicit retry. */
+  recordDeletion: RecordDeleteAttempt | null;
+  recoveredRecordDeletion: Pick<
+    RecordDeleteAttempt,
+    "request" | "sectionId"
+  > | null;
   /** The stored workspace is in an unsupported format. It is never written; the
    * owner can review its identity and delete it to start fresh. */
   blocked: {
@@ -200,6 +229,8 @@ export class CareerController {
     redoCount: 0,
     historyBoundary: false,
     workspaceDeletion: null,
+    recordDeletion: null,
+    recoveredRecordDeletion: null,
     blocked: null,
     workspaceReset: null,
   };
@@ -229,9 +260,11 @@ export class CareerController {
   private recoveryRemovals = new Set<Promise<boolean>>();
   private pendingHistory: {
     direction: "undo" | "redo";
-    step: Step;
+    step: ScopeStep;
     request: SaveRequest;
   } | null = null;
+  private pendingRecordHistory: RecordHistoryRequest | null = null;
+  private recordRecoveryTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Owner kind for status wording before (or without) an open backend. */
   private get owner(): "guest" | "account" {
@@ -561,6 +594,7 @@ export class CareerController {
         await this.resolvePendingDeletions();
         await this.reconcilePending();
       }
+      await this.recoverRecordDeletion();
     } catch (error) {
       if (this.disposed || lifecycle !== this.lifecycle) return;
       if (
@@ -686,7 +720,10 @@ export class CareerController {
     }
     if (reason === "focus" || reason === "visible") await this.reloadRecovery();
     await this.accountSync.request(reason);
-    if (reason === "online") await this.reconcilePending();
+    if (reason === "online") {
+      await this.reconcilePending();
+      await this.recoverRecordDeletion();
+    }
   }
 
   /** Record owner input so idle tabs pause periodic account checks and resume on return.
@@ -1209,7 +1246,10 @@ export class CareerController {
           "conflict",
           "Review the recovered wording for this resume's language before saving.",
         );
-      if (!draft.operationId)
+      if (
+        !draft.operationId &&
+        !archiveBarrier(head.document, draft.scope, draft.values)
+      )
         applyScope(head.document, draft.scope, draft.values);
       const operationId = draft.operationId ?? crypto.randomUUID();
       const automaticResumeId = draft.operationId
@@ -1244,9 +1284,7 @@ export class CareerController {
       if (memory) {
         const decision = commitScopeRequest(head, request);
         if (!decision.ok)
-          throw new Error(
-            "Resolve changed content before a session-only Save.",
-          );
+          throw new CareerStorageError(decision.reason, decision.message);
         next = decision.head;
         this.session = true;
       } else {
@@ -1282,7 +1320,7 @@ export class CareerController {
         let before = structuredClone(draft.baseline);
         if (scope.startsWith("resume-layout/"))
           before = { ...(before as object), defaults: layoutDefaults(before) };
-        const after = structuredClone(
+        let after = structuredClone(
           draft.scope.startsWith("starter-create/") ||
             draft.scope.startsWith("language-evidence/") ||
             draft.scope.startsWith("resume-layout/")
@@ -1290,11 +1328,13 @@ export class CareerController {
             : draft.values,
         );
         if (scope.startsWith("new-entry/")) {
-          scope = `entry/${scope.split("/")[2]}`;
-          before = { ...(after as object), archived: true };
+          scope = `archive-entry/${scope.split("/")[2]}`;
+          before = true;
+          after = (after as { archived: boolean }).archived;
         } else if (scope.startsWith("new-section/")) {
-          scope = `section/${scope.split("/")[1]}`;
-          before = { ...(after as object), archived: true };
+          scope = `archive-section/${scope.split("/")[1]}`;
+          before = true;
+          after = (after as { archived: boolean }).archived;
         } else if (
           scope === "languages" &&
           Array.isArray(before) &&
@@ -1397,7 +1437,11 @@ export class CareerController {
       const reason = saveFailureReason(error);
       // A rejected scope means newer committed content exists: read it once so both
       // versions can be compared. An invalid session pauses sync until sign-in.
-      if (reason === "conflict" || reason === "replaced")
+      if (
+        reason === "conflict" ||
+        reason === "replaced" ||
+        reason === "archived"
+      )
         this.refreshPending = true;
       if (reason === "session") this.accountSync?.pause();
       this.publishFor(target, {
@@ -1421,14 +1465,14 @@ export class CareerController {
    */
   private addStep(step: Step): void {
     this.redo = [];
-    if (step.bytes > 32 * 1024 * 1024) {
+    if (step.bytes > CAREER_HISTORY_BYTES) {
       this.undo = [];
       this.publish({ historyBoundary: true });
       return;
     }
     this.undo.push(step);
     let bytes = this.undo.reduce((sum, item) => sum + item.bytes, 0);
-    while (this.undo.length > 100 || bytes > 32 * 1024 * 1024) {
+    while (this.undo.length > 100 || bytes > CAREER_HISTORY_BYTES) {
       bytes -= this.undo.shift()!.bytes;
       this.publish({ historyBoundary: true });
     }
@@ -1466,6 +1510,405 @@ export class CareerController {
     return this.save();
   }
 
+  /** Archive or restore one career record without rewriting an open draft.
+   * @param target Record to change.
+   * @param archived Desired archive state.
+   * @returns True after the archive change is confirmed.
+   * @example await controller.setRecordArchived({ kind: "entry", id }, false)
+   */
+  async setRecordArchived(
+    target: CareerRecordTarget,
+    archived: boolean,
+  ): Promise<boolean> {
+    const { head, saving } = this.state;
+    if (!head || saving) return false;
+    const scope = `${target.kind}/${target.id}`;
+    const record = readScope(head.document, scope);
+    if (!record || typeof record !== "object" || !("archived" in record))
+      return false;
+    if (record.archived === archived) return true;
+    const operation = {
+      id: crypto.randomUUID(),
+      workspaceId: head.workspaceId,
+      generation: head.generation,
+      scope: `archive-${scope}`,
+      baseline: record.archived,
+      values: archived,
+      baselineRevision: head.revision,
+    };
+    const request = { ...operation, fingerprint: scopeFingerprint(operation) };
+    this.publish({ saving: true, error: "", saveStatus: { kind: "saving" } });
+    try {
+      const next = this.session
+        ? applyCommitted(head, request.scope, archived)
+        : await this.commitRecordArchive(request);
+      this.addStep({
+        scope: request.scope,
+        before: record.archived,
+        after: archived,
+        bytes: 12,
+      });
+      this.adoptRecordCommit(next);
+      return true;
+    } catch (error) {
+      this.refreshPending = true;
+      this.publish({
+        error: String(error),
+        saveStatus: { kind: "failed", reason: saveFailureReason(error) },
+      });
+      return false;
+    } finally {
+      this.publish({ saving: false });
+      if (this.refreshPending) void this.refresh();
+    }
+  }
+
+  /** Run an archive-only Save through the durable backend.
+   * @param request Immutable archive mutation.
+   * @returns Acknowledged head.
+   * @example await this.commitRecordArchive(request)
+   */
+  private async commitRecordArchive(request: SaveRequest): Promise<CareerHead> {
+    if (!this.storage)
+      throw new CareerStorageError("storage", "Storage unavailable.");
+    await this.storage.prepare(request, true, request.workspaceId);
+    const next = await this.storage.commit(request.id);
+    await this.storage.acknowledge(request.id).catch(() => {});
+    return next;
+  }
+
+  /** Adopt a confirmed record mutation while retaining dirty drafts.
+   * @param head Authoritative head after the mutation.
+   * @example this.adoptRecordCommit(head)
+   */
+  private adoptRecordCommit(head: CareerHead): void {
+    const current = this.state.head;
+    if (
+      current &&
+      (current.generation > head.generation || current.revision > head.revision)
+    )
+      return;
+    const open = this.state.draft;
+    const pristine = open && this.pristineDraftIds.delete(open.draftId);
+    this.publish({
+      head,
+      ...(pristine ? { draft: this.pristineDraft(head, open.scope) } : {}),
+      error: "",
+      saveStatus: this.session
+        ? { kind: "session", revision: head.revision }
+        : { kind: "saved", revision: head.revision },
+      ...(this.session
+        ? { sessionCommits: this.state.sessionCommits + 1 }
+        : {}),
+    });
+    if (!this.session) this.announce("saved");
+  }
+
+  /** Store an immutable reviewed Delete before its first dispatch.
+   * @param attempt Previously reviewed request and eligible inverse.
+   * @returns Commit outcome, pending acknowledgment, or a request for fresh review.
+   * @example await controller.deleteCareerRecord(attempt)
+   */
+  async deleteCareerRecord(
+    attempt: RecordDeleteAttempt,
+  ): Promise<"committed" | "pending" | "review"> {
+    if (
+      !this.storage?.prepareRecordDeletion ||
+      this.state.saving ||
+      this.session ||
+      this.state.recordDeletion ||
+      this.hasUnsavedChanges()
+    )
+      return "review";
+    this.publish({ saving: true });
+    try {
+      await this.storage.prepareRecordDeletion(attempt);
+    } catch (error) {
+      this.publish({ error: String(error) });
+      return "review";
+    } finally {
+      this.publish({ saving: false });
+    }
+    return this.settleRecordDeletion(attempt, "first");
+  }
+
+  /** Check, retry, or retire a persisted Delete with its original request.
+   * @param attempt Prepared record operation.
+   * @param mode Receipt lookup, first dispatch, explicit retry, or cancellation.
+   * @returns Outcome for the pending operation.
+   * @example await controller.settleRecordDeletion(attempt, "retry")
+   */
+  async settleRecordDeletion(
+    attempt: RecordDeleteAttempt,
+    mode: "check" | "first" | "retry" | "retire",
+  ): Promise<"committed" | "pending" | "review"> {
+    const storage = this.storage;
+    if (
+      !storage?.recordOperation ||
+      !storage.recordOperationStatus ||
+      this.state.saving
+    )
+      return "pending";
+    const { request } = attempt;
+    this.publish({ saving: true });
+    try {
+      let head: CareerHead;
+      let status: "committed" | "cancelled" | "unknown";
+      if (mode === "check") {
+        status = await storage.recordOperationStatus(request);
+        head = await storage.load();
+        if (
+          status === "unknown" &&
+          (head.workspaceId !== request.workspaceId ||
+            head.generation !== request.generation ||
+            head.revision !== request.revision)
+        ) {
+          ({ status, head } = await storage.recordOperation(request, "retire"));
+        }
+      } else {
+        try {
+          ({ status, head } = await storage.recordOperation(request, mode));
+        } catch (error) {
+          if (
+            mode === "retire" ||
+            (!["conflict", "replaced"].includes(saveFailureReason(error)) &&
+              (error as { serverCode?: string } | null)?.serverCode !==
+                "deletion_cancelled")
+          )
+            throw error;
+          ({ status, head } = await storage.recordOperation(request, "retire"));
+        }
+      }
+      if (this.disposed) return "pending";
+      if (head.workspaceId !== this.state.head?.workspaceId) {
+        await this.adoptFreshWorkspace(head, "elsewhere");
+      } else if (status !== "unknown") {
+        this.adoptRecordCommit(head);
+      }
+      if (status === "unknown") {
+        this.publish({ recordDeletion: attempt });
+        return "pending";
+      }
+      this.publish({
+        recordDeletion: null,
+        ...(mode === "check" &&
+        status === "committed" &&
+        head.workspaceId === request.workspaceId &&
+        head.generation === request.generation
+          ? {
+              recoveredRecordDeletion: {
+                request,
+                sectionId: attempt.sectionId,
+              },
+            }
+          : {}),
+      });
+      // A confirmed deletion stays confirmed even if this device's Undo handoff fails.
+      try {
+        const latest =
+          status === "committed" && mode !== "check"
+            ? await storage.load()
+            : head;
+        if (latest.workspaceId !== head.workspaceId)
+          await this.adoptFreshWorkspace(latest, "elsewhere");
+        else if (latest.revision > head.revision)
+          this.adoptRecordCommit(latest);
+        await this.finishRecordDeletion(attempt, status, latest);
+      } catch {
+        this.scheduleRecordRecovery();
+      }
+      return status === "committed" ? "committed" : "review";
+    } catch (error) {
+      this.publish({
+        recordDeletion: attempt,
+        error: String(error),
+        saveStatus: { kind: "failed", reason: saveFailureReason(error) },
+      });
+      return "pending";
+    } finally {
+      this.publish({ saving: false });
+      if (this.refreshPending) void this.refresh();
+    }
+  }
+
+  /** Register Undo from the confirmed Delete only if its inverse still applies.
+   * @param attempt Durable original attempt.
+   * @param status Confirmed outcome.
+   * @param head Latest authoritative head.
+   * @example await this.finishRecordDeletion(attempt, "committed", head)
+   */
+  private async finishRecordDeletion(
+    attempt: RecordDeleteAttempt,
+    status: "committed" | "cancelled",
+    head: CareerHead,
+  ): Promise<void> {
+    const storage = this.storage;
+    const { request, inverse } = attempt;
+    const token = crypto.randomUUID();
+    const id = request.operationId;
+    if (!storage) return;
+    if (!(await storage.claimRecordUndo?.(id, token))) {
+      const pending = await storage?.recordDeletionAttempts?.();
+      if (pending?.some((item) => item.request.operationId === id))
+        this.scheduleRecordRecovery();
+      return;
+    }
+    if (this.disposed) return;
+    let step: RecordStep | undefined;
+    if (status === "committed" && request.undo && inverse) {
+      const history = this.recordHistoryRequest(
+        { ...attempt, inverse },
+        head,
+        "undo",
+      );
+      const bytes = recordUndoBytes(history);
+      const applicable =
+        bytes &&
+        (await decideRecordOperation(head, history, false, {
+          kind: request.kind,
+          requestHash: await recordDigest(request),
+          inverseHash: await recordDigest([request.target, inverse]),
+          revision: request.revision + 1,
+        }));
+      if (applicable && bytes) step = { record: { request, inverse }, bytes };
+    }
+    if (this.disposed) return;
+    // Stage the step under the token check before deleting the durable inverse.
+    // An aborted IndexedDB transaction leaves the inverse for the next claimant.
+    try {
+      const finalized = await storage.finishRecordUndo?.(id, token, () => {
+        if (this.disposed) return false;
+        if (step) this.undo.push(step);
+        return true;
+      });
+      if (!finalized || this.disposed) return;
+    } finally {
+      if (step && this.undo.at(-1) === step) this.undo.pop();
+    }
+    if (step) this.addStep(step);
+    else if (status === "committed") {
+      this.redo = [];
+      this.publish({ historyBoundary: true });
+    }
+    this.publish({});
+  }
+
+  /** Retry local handoff after another tab's lease can expire. @example this.scheduleRecordRecovery() */
+  private scheduleRecordRecovery(): void {
+    clearTimeout(this.recordRecoveryTimer);
+    if (!this.disposed)
+      this.recordRecoveryTimer = setTimeout(
+        () => void this.recoverRecordDeletion(),
+        RECORD_UNDO_LEASE_MS,
+      );
+  }
+
+  /** Recover interrupted Delete handoffs without replaying mutations.
+   * @example await this.recoverRecordDeletion()
+   */
+  private async recoverRecordDeletion(): Promise<void> {
+    if (this.disposed || !this.storage?.recordDeletionAttempts) return;
+    if (this.state.saving) return this.scheduleRecordRecovery();
+    try {
+      for (const attempt of await this.storage.recordDeletionAttempts())
+        if ((await this.settleRecordDeletion(attempt, "check")) === "pending")
+          break;
+    } catch {
+      this.scheduleRecordRecovery();
+    }
+  }
+
+  /** Prepare a history request bound to the deletion that supplied its inverse.
+   * @param record Confirmed deletion and inverse.
+   * @param head Current workspace head.
+   * @param direction Requested history operation.
+   * @returns Complete immutable request.
+   * @example this.recordHistoryRequest(step.record, head, "undo")
+   */
+  private recordHistoryRequest(
+    record: RecordStep["record"],
+    head: CareerHead,
+    direction: "undo" | "redo",
+  ): RecordHistoryRequest {
+    return {
+      kind: direction === "undo" ? "record-undo" : "record-redo",
+      operationId: crypto.randomUUID(),
+      deletionId: record.request.operationId,
+      target: record.request.target,
+      workspaceId: record.request.workspaceId,
+      generation: record.request.generation,
+      revision: head.revision,
+      inverse: record.inverse,
+    };
+  }
+
+  /** Commit one deletion history step with the same retry fence as Delete.
+   * @param direction Undo or Redo.
+   * @param step Applicable record history step.
+   * @param head Current head.
+   * @returns True on acknowledged commit.
+   * @example await this.recordHistory("undo", step, head)
+   */
+  private async recordHistory(
+    direction: "undo" | "redo",
+    step: RecordStep,
+    head: CareerHead,
+  ): Promise<boolean> {
+    const storage = this.storage;
+    if (
+      !storage?.recordOperation ||
+      this.session ||
+      this.state.recordDeletion ||
+      this.pendingHistory
+    )
+      return false;
+    const pending = this.pendingRecordHistory;
+    const request =
+      pending ?? this.recordHistoryRequest(step.record, head, direction);
+    if (!recordUndoBytes(request)) return false;
+    this.publish({ saving: true, saveStatus: { kind: "saving" } });
+    try {
+      this.pendingRecordHistory = request;
+      let result;
+      try {
+        if (
+          request.kind !== `record-${direction}` ||
+          request.deletionId !== step.record.request.operationId
+        )
+          throw new Error("Retry the interrupted history action first.");
+        result = await storage.recordOperation(
+          request,
+          pending ? "retry" : "first",
+        );
+      } catch (error) {
+        if (!["conflict", "replaced"].includes(saveFailureReason(error)))
+          throw error;
+        result = await storage.recordOperation(request, "retire");
+      }
+      this.pendingRecordHistory = null;
+      this.adoptRecordCommit(result.head);
+      if (result.status !== "committed") {
+        this.publish({
+          error: "Delete history no longer applies to the saved content.",
+        });
+        return false;
+      }
+      (direction === "undo" ? this.undo : this.redo).pop();
+      (direction === "undo" ? this.redo : this.undo).push(step);
+      this.publish({});
+      return true;
+    } catch (error) {
+      this.publish({
+        error: String(error),
+        saveStatus: { kind: "failed", reason: saveFailureReason(error) },
+      });
+      return false;
+    } finally {
+      this.publish({ saving: false });
+      if (this.refreshPending) void this.refresh();
+    }
+  }
+
   /** Undo/redo only committed scopes; edited forms must be resolved first and invoked again separately.
    * An untouched form stays open and adopts the resulting saved values.
    * @param direction History direction.
@@ -1484,6 +1927,8 @@ export class CareerController {
     const step = source.at(-1);
     const head = this.state.head;
     if (!step || !head || this.state.saving) return false;
+    if ("record" in step) return this.recordHistory(direction, step, head);
+    if (this.pendingRecordHistory) return false;
     const baseline = direction === "undo" ? step.after : step.before;
     const values = direction === "undo" ? step.before : step.after;
     this.publish({ saving: true, saveStatus: { kind: "saving" } });
@@ -1506,6 +1951,7 @@ export class CareerController {
           "History scope changed. Review current content; history cannot overwrite it.",
         );
       const id = retry?.request.id ?? crypto.randomUUID();
+      const archiveHistory = step.scope.startsWith("archive-");
       const request = retry?.request ?? {
         id,
         workspaceId: head.workspaceId,
@@ -1513,8 +1959,8 @@ export class CareerController {
         scope: step.scope,
         baseline,
         values,
-        draftId: id,
-        draftVersion: 1,
+        draftId: archiveHistory ? undefined : id,
+        draftVersion: archiveHistory ? undefined : 1,
         baselineRevision: head.revision,
         fingerprint: scopeFingerprint({
           workspaceId: head.workspaceId,
@@ -1522,8 +1968,8 @@ export class CareerController {
           scope: step.scope,
           baseline,
           values,
-          draftId: id,
-          draftVersion: 1,
+          draftId: archiveHistory ? undefined : id,
+          draftVersion: archiveHistory ? undefined : 1,
         }),
       };
       let next: CareerHead;
@@ -1531,21 +1977,22 @@ export class CareerController {
       else {
         if (!this.storage) throw new Error("Storage unavailable.");
         this.pendingHistory = { direction, step, request };
-        await this.storage.writeDraft(
-          {
-            draftId: request.draftId!,
-            draftVersion: 1,
-            workspaceId: request.workspaceId,
-            generation: request.generation,
-            baselineRevision: request.baselineRevision ?? head.revision,
-            scope: request.scope,
-            baseline: request.baseline,
-            values: request.values,
-            operationId: request.id,
-            fingerprint: request.fingerprint,
-          },
-          head.workspaceId,
-        );
+        if (!archiveHistory)
+          await this.storage.writeDraft(
+            {
+              draftId: request.draftId!,
+              draftVersion: 1,
+              workspaceId: request.workspaceId,
+              generation: request.generation,
+              baselineRevision: request.baselineRevision ?? head.revision,
+              scope: request.scope,
+              baseline: request.baseline,
+              values: request.values,
+              operationId: request.id,
+              fingerprint: request.fingerprint,
+            },
+            head.workspaceId,
+          );
         await this.storage.prepare(request, !retry, head.workspaceId);
         next = await this.storage.commit(request.id);
         try {
@@ -2127,6 +2574,7 @@ export class CareerController {
     this.undo = [];
     this.redo = [];
     this.pendingHistory = null;
+    this.pendingRecordHistory = null;
     this.committedIds.clear();
     this.pristineDraftIds.clear();
     this.pendingRecovery = {};
@@ -2144,6 +2592,8 @@ export class CareerController {
       historyBoundary: false,
       saveStatus: { kind: "saved", revision: head.revision },
       workspaceReset: { source, at: Date.now(), workspaceId: head.workspaceId },
+      recordDeletion: null,
+      recoveredRecordDeletion: null,
       ...(source === "elsewhere" ? { workspaceDeletion: null } : {}),
     });
     const recovery = await this.readRecovery().catch(() => undefined);
@@ -2221,6 +2671,7 @@ export class CareerController {
       .then(() => {});
     this.disposed = true;
     this.lifecycle++;
+    clearTimeout(this.recordRecoveryTimer);
     clearTimeout(this.timer);
     clearTimeout(this.maxTimer);
     this.timer = undefined;

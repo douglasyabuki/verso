@@ -6,13 +6,13 @@ import { accountsEnabled, getAuth } from "@/lib/account/auth";
 import { AccountStoreError } from "@/lib/account/workspace-repository";
 import type { AccountErrorCode } from "@/types-and-constants/account";
 import {
+  ACCOUNT_REQUEST_BYTES,
   ACCOUNT_SESSION_HEADER,
   WORKSPACE_DELETION,
 } from "@/types-and-constants/account";
-import { WORKSPACE_BYTES } from "@/types-and-constants/career";
 
 /** Request bodies carry at most one workspace plus small request metadata. */
-const MAX_BODY_BYTES = WORKSPACE_BYTES + 64 * 1024;
+const MAX_BODY_BYTES = ACCOUNT_REQUEST_BYTES;
 
 const STATUS: Record<AccountErrorCode, number> = {
   unauthorized: 401,
@@ -21,6 +21,7 @@ const STATUS: Record<AccountErrorCode, number> = {
   invalid: 400,
   payload_too_large: 413,
   conflict: 409,
+  archived: 409,
   replaced: 409,
   operation_mismatch: 409,
   not_found: 404,

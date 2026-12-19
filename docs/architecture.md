@@ -51,11 +51,25 @@ and existing resumes. Copying into another language uses destination career word
 and copied selection, order, and compatible appearance; it does not silently fall
 back to another language or promise identical pagination.
 
-Shared content supports archive/restore rather than permanent deletion. Archived
-records disappear from new-selection lists, remain usable in existing selections
-and output, and are labeled Archived in editors. Removing an existing selection
-is allowed. Confirmed resume deletion removes only that resume, never shared career
-content. Shared identities cannot be removed or retyped by ordinary Saves.
+The Career details sidebar and overview show every section in saved order, with an
+Archived badge on archived ones. Each section filters its archived entries. Direct
+links and history navigation can open archived records. Restore an archived
+section before editing its properties or entries. An individually archived
+entry still requires its own Restore after the section is restored. Existing
+resume selections remain usable, including resume-specific wording, layout,
+and visibility. Removing an existing selection is allowed.
+
+Confirmed career record deletion uses the schema-2 cascade in
+`lib/career/record-deletion.ts`. It removes references in resume selections,
+visibility choices, wording overrides, bound layouts and their frozen resets,
+and created-section provenance. Entry deletion preserves its section's order
+and field defaults for surviving entries. Deleting a certification removes
+all Language attachments to it, including detached ones. Deleting a language
+removes only its own attachments and keeps the shared certifications. A review
+compares the resolved content from `lib/career/render-input.ts` before readiness
+can block renderer input, and reports output, readiness, and removed settings.
+Published versions remain available. A deleted built-in can be re-added with a
+fresh identity. Ordinary Saves cannot remove or retype shared identities.
 
 Custom section icons are validated shared metadata from
 `types-and-constants/section-icons.ts`; new custom sections use `file-text`, while

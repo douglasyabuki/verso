@@ -33,6 +33,7 @@ export type CareerActions = {
   addSection: () => void;
   createEntry: (sectionId: string, open: CareerNavigationAction) => void;
   toggleSectionArchived: (sectionId: string) => void;
+  deleteSection: (sectionId: string) => void;
   createLibraryItem: (kind: "preset" | "starter") => void;
   /** A Save is running; commands are unavailable until it settles. */
   busy: boolean;
@@ -54,8 +55,12 @@ export function createEntryQuickAction(
     key: "create-entry",
     label: CAREER_TERMS[section.kind].addEntry,
     icon: Plus,
-    disabled: busy || section.entries.length >= 300,
-    hint: busy ? busyHint : "Limit of 300 entries reached.",
+    disabled: busy || section.archived || section.entries.length >= 300,
+    hint: busy
+      ? busyHint
+      : section.archived
+        ? "Restore section to edit."
+        : "Limit of 300 entries reached.",
     onSelect,
   };
 }
@@ -134,7 +139,7 @@ export function resumeQuickActions(
   ];
 }
 
-/** Career section menu. Sections are archived, never deleted, so there is no negative action. */
+/** Shared Career details section actions. */
 export function sectionQuickActions(
   section: CareerSection,
   actions: CareerActions,
@@ -142,7 +147,10 @@ export function sectionQuickActions(
   { includeCreateEntry = false, openLabel = "Open/Edit" } = {},
 ): QuickAction[] {
   return [
-    { ...openAction(() => open(`list/${section.id}`)), label: openLabel },
+    {
+      ...openAction(() => open(`list/${section.id}`)),
+      label: section.archived ? "Open section" : openLabel,
+    },
     ...(includeCreateEntry
       ? [
           createEntryQuickAction(section, actions.busy, () =>
@@ -152,7 +160,7 @@ export function sectionQuickActions(
       : []),
     {
       key: "properties",
-      label: "Edit properties",
+      label: section.archived ? "View properties" : "Edit properties",
       icon: Settings2,
       onSelect: () => open(`section/${section.id}`),
     },
@@ -163,6 +171,65 @@ export function sectionQuickActions(
       disabled: actions.busy,
       hint: busyHint,
       onSelect: () => actions.toggleSectionArchived(section.id),
+    },
+    {
+      key: "delete",
+      label: "Delete section…",
+      icon: Trash2,
+      disabled: actions.busy,
+      destructive: true,
+      onSelect: () => actions.deleteSection(section.id),
+    },
+  ];
+}
+
+/** Shared Career details entry actions for a list row or open editor. */
+export function entryQuickActions(
+  section: CareerSection,
+  entry: CareerEntry,
+  {
+    duplicate,
+    archive,
+    remove,
+    busy,
+  }: {
+    duplicate: () => void;
+    archive: () => void;
+    remove: () => void;
+    busy: boolean;
+  },
+): QuickAction[] {
+  const { entry: label } = CAREER_TERMS[section.kind];
+  return [
+    ...(!section.archived && !entry.archived
+      ? [
+          {
+            key: "duplicate",
+            label: `Duplicate ${label}`,
+            icon: Copy,
+            onSelect: duplicate,
+            disabled: busy || section.entries.length >= 300,
+          },
+        ]
+      : []),
+    ...(!section.archived || entry.archived
+      ? [
+          {
+            key: "archive",
+            label: `${entry.archived ? "Restore" : "Archive"} ${label}`,
+            icon: entry.archived ? ArchiveRestore : Archive,
+            disabled: busy,
+            onSelect: archive,
+          },
+        ]
+      : []),
+    {
+      key: "delete",
+      label: `Delete ${label}…`,
+      icon: Trash2,
+      destructive: true,
+      disabled: busy,
+      onSelect: remove,
     },
   ];
 }
