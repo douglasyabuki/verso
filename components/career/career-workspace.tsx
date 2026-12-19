@@ -181,6 +181,7 @@ import {
 } from "@/lib/career/resumes";
 import { captureStarter } from "@/lib/career/starters";
 import { CAREER_TERMS } from "@/lib/career/terminology";
+import { focusAndReveal, scrollMotion, scrollToElement } from "@/lib/scroll";
 import type {
   AccountSession,
   AccountSessionStore,
@@ -228,6 +229,25 @@ function download(value: unknown, filename: string) {
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
+}
+
+function isEntryDestination(destination: string) {
+  return /^(?:new-)?entry\//.test(destination);
+}
+
+/** Scroll the open entry form to the top of the workspace and focus its title. */
+function revealEntryForm() {
+  const scroller = document.querySelector<HTMLElement>(
+    "[data-workspace-scroll]",
+  );
+  const heading = scroller?.querySelector<HTMLElement>(
+    "[data-editing-form-heading]",
+  );
+  const form = heading?.closest("section");
+  if (!scroller || !heading || !form) return false;
+  heading.focus({ preventScroll: true });
+  scrollToElement(scroller, form);
+  return true;
 }
 
 type WorkspaceRevision = Pick<
@@ -942,8 +962,7 @@ export function CareerWorkspace({
           row?.querySelector<HTMLElement>(
             'button[data-wording-customize], button, [role="checkbox"], [role="combobox"]',
           ));
-      control?.focus({ preventScroll: true });
-      control?.scrollIntoView({ block: "center", behavior: "instant" });
+      if (control) focusAndReveal(control);
     });
     return () => cancelAnimationFrame(frame);
   }, [issueFocus]);
@@ -1083,9 +1102,14 @@ export function CareerWorkspace({
   const workspaceViews = useRef(
     new Map<number, { scroll: number; focusId: string | undefined }>(),
   );
-  const restoreWorkspace = useRef<{ index: number; history: boolean } | null>(
-    null,
-  );
+  const restoreWorkspace = useRef<{
+    index: number;
+    history: boolean;
+    /** Entry form to bring into view once it is mounted. */
+    entry?: boolean;
+    /** Entry list shown when navigation began, and where the page was scrolled. */
+    from?: { list: Element | null; scroll: number };
+  } | null>(null);
   const rememberWorkspace = useCallback(() => {
     if (settingsPanel(route.current.destination)) return;
     const node = document.querySelector<HTMLElement>("[data-workspace-scroll]");
@@ -1109,7 +1133,14 @@ export function CareerWorkspace({
       const node = document.querySelector<HTMLElement>(
         "[data-workspace-scroll]",
       );
-      if (node) node.scrollTop = remembered?.scroll ?? 0;
+      const { from } = pending;
+      // The same list is still on screen, so the page moves instead of changing.
+      const samePage = !remembered && from?.list?.isConnected === true;
+      // Closing the previous form can shorten the page and shift its position.
+      if (node)
+        node.scrollTop = samePage ? from.scroll : (remembered?.scroll ?? 0);
+      if (!remembered && pending.entry && revealEntryForm()) return;
+      if (samePage) node?.scrollTo({ top: 0, behavior: scrollMotion() });
       const target =
         (remembered?.focusId
           ? document.getElementById(remembered.focusId)
@@ -1235,7 +1266,11 @@ export function CareerWorkspace({
           ? "overview"
           : background;
       if (!nextPanel)
-        restoreWorkspace.current = { index: route.current.index, history };
+        restoreWorkspace.current = {
+          index: route.current.index,
+          history,
+          entry: isEntryDestination(next),
+        };
       setView({
         index: route.current.index,
         destination: next,
@@ -1375,6 +1410,11 @@ export function CareerWorkspace({
     issueNavigation = false,
   ) => {
     const next = parseDestination(incoming);
+    const entry = isEntryDestination(next);
+    const from = {
+      list: document.querySelector("[data-career-entry-list]"),
+      scroll: document.querySelector("[data-workspace-scroll]")?.scrollTop ?? 0,
+    };
     const focusIssue = () =>
       setIssueFocus(
         focusFieldId
@@ -1431,6 +1471,8 @@ export function CareerWorkspace({
           history:
             settingsPanel(view.destination) !== null &&
             background === view.background,
+          entry,
+          from,
         };
       setView({ index: current.index, destination: next, background });
       const editing = destinationScope(next);
@@ -1462,6 +1504,7 @@ export function CareerWorkspace({
       initialValues === undefined
     ) {
       focusIssue();
+      if (entry && !focusFieldId) requestAnimationFrame(revealEntryForm);
       return;
     }
     resolveTargets(routeTargets(next), perform, issueNavigation);
@@ -3602,13 +3645,22 @@ export function CareerWorkspace({
                   data-live-preview-editor={keepPreviewCurrent ? "" : undefined}
                   onClickCapture={(event) => {
                     if (
-                      event.target instanceof HTMLElement &&
-                      event.target.closest("button")?.textContent?.trim() ===
+                      !(event.target instanceof HTMLElement) ||
+                      event.target.closest("button")?.textContent?.trim() !==
                         "Save"
                     )
-                      event.currentTarget
-                        .querySelector<HTMLElement>('[aria-invalid="true"]')
-                        ?.focus();
+                      return;
+                    const invalid =
+                      event.currentTarget.querySelector<HTMLElement>(
+                        '[aria-invalid="true"]',
+                      );
+                    if (invalid)
+                      focusAndReveal(
+                        invalid,
+                        "nearest",
+                        invalid.closest<HTMLElement>('[data-slot="field"]') ??
+                          invalid,
+                      );
                   }}
                 >
                   <Card>
@@ -3617,6 +3669,8 @@ export function CareerWorkspace({
                         <CardTitle
                           size="section"
                           className="flex flex-wrap items-center gap-2"
+                          tabIndex={-1}
+                          data-editing-form-heading
                         >
                           {formIconKind && (
                             <CareerSectionIcon

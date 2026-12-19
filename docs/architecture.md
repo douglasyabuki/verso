@@ -168,6 +168,12 @@ Dirty departures offer Cancel / Discard / Save, with the primary action rightmos
 Cancel and failed Save retain the draft. Disable form actions while unchanged or
 saving. Preserve narrow-screen Editor/PDF switching without closing drafts.
 
+Scrolls the app starts within the current view are smooth, and instant under
+reduced motion; use the helpers in `lib/scroll.ts`. Opening a career entry, from
+the app or directly by URL, scrolls to its form and focuses the form title. Opening a different page, restoring a
+Back/Forward or PDF reading position, and keeping the text caret or a PDF search
+match in view stay instant.
+
 Settings is a durable dialog over the mounted workspace, defaulting to Account,
 with Appearance, Data, Resume defaults, Content languages, and Public PDFs panels
 at `settings/<panel>`. Old `languages`/`backups`/`settings/editing-preview` links

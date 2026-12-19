@@ -252,6 +252,13 @@ html[data-theme-switching] *::after {
     @apply font-sans;
   }
 
+  /* The welcome page scrolls the document; its in-page links move smoothly. */
+  @media (prefers-reduced-motion: no-preference) {
+    html:has(.welcome-page) {
+      scroll-behavior: smooth;
+    }
+  }
+
   /* Prefer exact sizing where supported; Firefox uses its thin native fallback. */
   * {
     scrollbar-width: thin;

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 
+import { focusAndReveal } from "@/lib/scroll";
 import type { IssueNavigation } from "@/types-and-constants/navigation";
 
 type IssueFocusOptions = {
@@ -53,8 +54,7 @@ export function useIssueFocus({
         element.matches(":disabled")
       )
         return;
-      element.scrollIntoView({ block: "center", inline: "nearest" });
-      element.focus({ preventScroll: true });
+      focusAndReveal(element);
       if (document.activeElement === element) {
         stop();
         onFocused(navigation.id);

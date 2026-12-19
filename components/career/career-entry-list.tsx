@@ -117,7 +117,7 @@ export function CareerEntryList({
             .includes(query.toLocaleLowerCase())),
     );
   return (
-    <Card>
+    <Card data-career-entry-list>
       <CardHeader>
         <CardTitle size="section" className="flex items-center gap-1.5">
           Entries{" "}

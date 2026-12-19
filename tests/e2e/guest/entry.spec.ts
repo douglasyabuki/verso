@@ -1,5 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { installHarness } from "@/tests/support/e2e/career-harness";
+
 const welcomeHeading = (page: Page) =>
   page.getByRole("heading", {
     level: 1,
@@ -40,6 +42,40 @@ test("workspace deep links survive reload and legacy links redirect to paths", a
   await page.goto("/?scope=settings%2Faccount");
   await expect(page).toHaveURL(/\/app\/settings\/account$/);
   await expect(settings).toBeVisible();
+});
+
+test("an entry deep link scrolls to its form on load and reload", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.goto("/app");
+  await expect(
+    page.getByRole("heading", { name: /Career details.*Overview/ }),
+  ).toBeVisible();
+  await installHarness(page);
+  const id = await page.evaluate(async () => {
+    const { CareerController, createEntry } = window.careerHarness;
+    const controller = new CareerController();
+    await controller.initialize();
+    const section = controller
+      .getSnapshot()
+      .head!.document.sections.find(({ kind }) => kind === "experience")!;
+    const entry = createEntry("experience");
+    await controller.command(`new-entry/${section.id}/${entry.id}`, entry);
+    await controller.dispose();
+    return entry.id;
+  });
+  const offset = () =>
+    page.getByRole("region", { name: "Editing form" }).evaluate((form) => {
+      const scroller = form.closest("[data-workspace-scroll]")!;
+      return (
+        form.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      );
+    });
+  await page.goto(`/app/entry/${id}`);
+  await expect.poll(offset).toBeCloseTo(16, -0.5);
+  await page.reload();
+  await expect.poll(offset).toBeCloseTo(16, -0.5);
 });
 
 test("a session cookie routes / to the workspace without rendering the welcome page", async ({

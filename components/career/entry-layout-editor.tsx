@@ -138,6 +138,7 @@ import {
   isHexColor,
   type PdfColorRole,
 } from "@/lib/output/colors";
+import { focusAndReveal } from "@/lib/scroll";
 import type {
   CareerDocument,
   CareerEntry,
@@ -1205,11 +1206,12 @@ function LineCanvas({
     (block) => !placed.has(block) && values[block],
   );
   const focus = (key: string) =>
-    requestAnimationFrame(() =>
-      root.current
-        ?.querySelector<HTMLElement>(`[data-entry-focus="${CSS.escape(key)}"]`)
-        ?.focus(),
-    );
+    requestAnimationFrame(() => {
+      const control = root.current?.querySelector<HTMLElement>(
+        `[data-entry-focus="${CSS.escape(key)}"]`,
+      );
+      if (control) focusAndReveal(control, "nearest");
+    });
   const moveField = (fieldKey: string, target: EntryFieldTarget) => {
     const next = moveEntryField(items, fieldKey, target);
     if (next === items) return;

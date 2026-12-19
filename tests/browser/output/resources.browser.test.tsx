@@ -387,8 +387,16 @@ it("retains the rendered page when a staged PDF fails, then clamps a valid short
     await expect.element(zoom).toBeEnabled();
     await zoom.fill("125");
     await userEvent.keyboard("{Enter}");
+    const scroller =
+      document.querySelector<HTMLElement>(".pdfViewer")!.parentElement!;
+    const positions = new Set<number>();
+    scroller.addEventListener("scroll", () =>
+      positions.add(scroller.scrollTop),
+    );
     await number.fill("3");
     await userEvent.keyboard("{Enter}");
+    await expect.element(number).toHaveValue("3");
+    await expect.poll(() => positions.size).toBeGreaterThan(3);
     await expect.element(number).toHaveValue("3");
     await screen.rerender(<Staging next={corrupt} />);
     await expect.poll(() => failure.mock.calls.length).toBe(1);

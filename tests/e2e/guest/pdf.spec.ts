@@ -962,6 +962,23 @@ test("compares saved layouts with independent reading positions and shared zoom"
     await input.fill(String(number));
     await input.press("Enter");
     await expect(input).toHaveValue(String(number));
+    // Page jumps scroll smoothly; later steps read the settled position.
+    await expect
+      .poll(() =>
+        rightPdf.evaluate((scroller, number) => {
+          const sheet = scroller.querySelector(
+            `.page[data-page-number="${number}"]`,
+          )!;
+          const fromPage =
+            sheet.getBoundingClientRect().top +
+            sheet.clientTop -
+            scroller.getBoundingClientRect().top;
+          const fromEnd =
+            scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+          return Math.min(Math.abs(fromPage), Math.abs(fromEnd));
+        }, number),
+      )
+      .toBeLessThan(2);
   };
   const pageHeight = await rightPdf
     .locator(".page")

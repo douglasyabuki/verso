@@ -300,7 +300,7 @@ const emptyViewer: ViewerState = {
   go: () => 1,
   find: () => {},
   closeFind: () => {},
-  goToDestination: () => {},
+  goToDestination: async () => {},
 };
 
 function ViewerChrome({
