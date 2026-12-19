@@ -250,6 +250,21 @@ function revealEntryForm() {
   return true;
 }
 
+/** Return focus to the form title after Save or Cancel disables the pressed button.
+ * Focus the reader has already moved elsewhere is kept, and the page never scrolls.
+ * @example focusFormHeading()
+ */
+function focusFormHeading() {
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(":disabled"))
+      return;
+    document
+      .querySelector<HTMLElement>("[data-editing-form-heading]")
+      ?.focus({ preventScroll: true });
+  });
+}
+
 type WorkspaceRevision = Pick<
   CareerHead,
   "workspaceId" | "generation" | "revision"
@@ -1509,6 +1524,36 @@ export function CareerWorkspace({
     }
     resolveTargets(routeTargets(next), perform, issueNavigation);
   };
+  /** Reopen the current destination's form after its draft was resolved in place. */
+  const reopenForm = () => {
+    const current = route.current.destination;
+    const editing = destinationScope(current);
+    const { head } = controller.getSnapshot();
+    if (
+      editing &&
+      !editing.startsWith("entries/") &&
+      head &&
+      destinationExists(head.document, current)
+    )
+      controller.open(editing);
+  };
+  /** Undo or redo with the current form still open; edited drafts are resolved first. */
+  const workspaceHistory = (direction: "undo" | "redo") => {
+    const targets = controller.navigationTargets();
+    if (targets.some((target) => controller.isDirty(target))) {
+      resolveTargets(targets, reopenForm);
+      return;
+    }
+    void (async () => {
+      for (const target of targets)
+        if (
+          (await controller.cancel(target, target === "form")).kind !==
+          "discarded"
+        )
+          return;
+      await controller.history(direction);
+    })();
+  };
   const unconfirmedAccountWork =
     state.recovery.length +
     [state.draft, state.orderDraft].filter((draft) => draft?.operationId)
@@ -1985,6 +2030,9 @@ export function CareerWorkspace({
       destination,
     );
   const scopeId = comparingResumes ? "" : scope.split("/")[1];
+  // These forms are their own page, so Save and Cancel keep them open.
+  const staysOpen =
+    /^(?:(?:profile|summary)$|(?:section|resume-details)\/)/.test(scope);
   // Creating a test or certificate always returns to its language entry.
   const evidenceReturn = scope.startsWith("language-evidence/")
     ? (state.draft?.values as { languageEntryId?: unknown } | undefined)
@@ -2253,14 +2301,18 @@ export function CareerWorkspace({
           .head?.document.sections.find((section) => section.id === sectionId);
         if (!current) return;
         // Properties-only scope: entries are not part of `section/<id>`.
-        void controller.command(`section/${current.id}`, {
-          id: current.id,
-          kind: current.kind,
-          icon: current.icon,
-          name: current.name,
-          heading: current.heading,
-          archived: !current.archived,
-        });
+        void controller
+          .command(`section/${current.id}`, {
+            id: current.id,
+            kind: current.kind,
+            icon: current.icon,
+            name: current.name,
+            heading: current.heading,
+            archived: !current.archived,
+          })
+          .then((saved) => {
+            if (saved) reopenForm();
+          });
       }),
     createLibraryItem: (kind) => {
       const document = controller.getSnapshot().head!.document;
@@ -2910,12 +2962,12 @@ export function CareerWorkspace({
               /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
           )
             return;
-          if (state.draft || state.orderDraft) {
+          if (controller.hasUnsavedChanges()) {
             event.stopPropagation();
             return;
           }
           event.preventDefault();
-          void controller.history(
+          workspaceHistory(
             event.key.toLowerCase() === "y" || event.shiftKey ? "redo" : "undo",
           );
         }
@@ -3044,14 +3096,8 @@ export function CareerWorkspace({
             history={{
               canUndo: Boolean(state.undoCount) && !state.saving,
               canRedo: Boolean(state.redoCount) && !state.saving,
-              undo: () =>
-                state.draft || state.orderDraft
-                  ? resolveTargets(controller.navigationTargets(), () => {})
-                  : void controller.history("undo"),
-              redo: () =>
-                state.draft || state.orderDraft
-                  ? resolveTargets(controller.navigationTargets(), () => {})
-                  : void controller.history("redo"),
+              undo: () => workspaceHistory("undo"),
+              redo: () => workspaceHistory("redo"),
             }}
             onMobilePreview={preview.commands.mobile}
             output={(visible) =>
@@ -3591,7 +3637,13 @@ export function CareerWorkspace({
                   .safeParse(state.draft.values).success ? (
                 <Card>
                   <CardHeader>
-                    <CardTitle size="section">Edit properties</CardTitle>
+                    <CardTitle
+                      size="section"
+                      tabIndex={-1}
+                      data-editing-form-heading
+                    >
+                      Edit properties
+                    </CardTitle>
                     <CardDescription>
                       The name and color identify this resume in your workspace.
                     </CardDescription>
@@ -3617,10 +3669,12 @@ export function CareerWorkspace({
                       variant="outline"
                       disabled={!controller.isDirty() || state.saving}
                       onClick={() =>
-                        void controller.cancel().then((outcome) => {
-                          if (outcome.kind === "discarded")
-                            navigate(`resume-overview/${activeResume.id}`);
-                        })
+                        void controller
+                          .cancel("form", staysOpen)
+                          .then((outcome) => {
+                            if (outcome.kind === "discarded")
+                              focusFormHeading();
+                          })
                       }
                     >
                       Cancel
@@ -3628,10 +3682,11 @@ export function CareerWorkspace({
                     <Button
                       disabled={!controller.isDirty() || state.saving}
                       onClick={() =>
-                        void controller.save().then((saved) => {
-                          if (saved)
-                            navigate(`resume-overview/${activeResume.id}`);
-                        })
+                        void controller
+                          .save(false, "form", staysOpen)
+                          .then((saved) => {
+                            if (saved) focusFormHeading();
+                          })
                       }
                     >
                       Save
@@ -3827,9 +3882,11 @@ export function CareerWorkspace({
                             <Button
                               variant="outline"
                               onClick={() =>
-                                void controller.save(true).then((saved) => {
-                                  if (saved) setPresetNotice(null);
-                                })
+                                void controller
+                                  .save(true, "form", staysOpen)
+                                  .then((saved) => {
+                                    if (saved) setPresetNotice(null);
+                                  })
                               }
                             >
                               Save in this tab only
@@ -3847,7 +3904,9 @@ export function CareerWorkspace({
                             conflict={formConflict}
                             disabled={state.saving}
                             onKeepDraft={() => controller.reconcile()}
-                            onUseSaved={() => void controller.cancel()}
+                            onUseSaved={() =>
+                              void controller.cancel("form", staysOpen)
+                            }
                             onExport={exportRecovery}
                           />
                         )}
@@ -3926,26 +3985,30 @@ export function CareerWorkspace({
                         }
                         variant="outline"
                         onClick={() =>
-                          void controller.cancel().then((outcome) => {
-                            if (outcome.kind === "discarded")
-                              navigate(
-                                typeof evidenceReturn === "string"
-                                  ? `entry/${evidenceReturn}`
-                                  : scope.startsWith("resume/")
-                                    ? "resumes"
-                                    : scope.startsWith("preset/")
-                                      ? "presets"
-                                      : scope.startsWith("starter/")
-                                        ? "starters"
-                                        : scope.startsWith("starter-create/")
-                                          ? `resume-content/${scopeId}`
-                                          : activeResume
-                                            ? destination
-                                            : contextSection
-                                              ? `list/${contextSection.id}`
-                                              : "overview",
-                              );
-                          })
+                          void controller
+                            .cancel("form", staysOpen)
+                            .then((outcome) => {
+                              if (outcome.kind !== "discarded") return;
+                              if (staysOpen) focusFormHeading();
+                              else
+                                navigate(
+                                  typeof evidenceReturn === "string"
+                                    ? `entry/${evidenceReturn}`
+                                    : scope.startsWith("resume/")
+                                      ? "resumes"
+                                      : scope.startsWith("preset/")
+                                        ? "presets"
+                                        : scope.startsWith("starter/")
+                                          ? "starters"
+                                          : scope.startsWith("starter-create/")
+                                            ? `resume-content/${scopeId}`
+                                            : activeResume
+                                              ? destination
+                                              : contextSection
+                                                ? `list/${contextSection.id}`
+                                                : "overview",
+                                );
+                            })
                         }
                       >
                         {state.orderDraft ? "Cancel entry" : "Cancel"}
@@ -3953,33 +4016,37 @@ export function CareerWorkspace({
                       <Button
                         disabled={!controller.isDirty() || state.saving}
                         onClick={() =>
-                          void controller.save().then((saved) => {
-                            if (!saved) return;
-                            setPresetNotice(null);
-                            navigate(
-                              typeof evidenceReturn === "string"
-                                ? `entry/${evidenceReturn}`
-                                : scope.startsWith("resume/")
-                                  ? controller
-                                      .getSnapshot()
-                                      .head!.document.resumes.some(
-                                        (resume) => resume.id === scopeId,
-                                      )
-                                    ? `resume-content/${scopeId}`
-                                    : "resumes"
-                                  : scope.startsWith("preset/")
-                                    ? "presets"
-                                    : scope.startsWith("starter/")
-                                      ? "starters"
-                                      : scope.startsWith("starter-create/")
+                          void controller
+                            .save(false, "form", staysOpen)
+                            .then((saved) => {
+                              if (!saved) return;
+                              setPresetNotice(null);
+                              if (staysOpen) focusFormHeading();
+                              else
+                                navigate(
+                                  typeof evidenceReturn === "string"
+                                    ? `entry/${evidenceReturn}`
+                                    : scope.startsWith("resume/")
+                                      ? controller
+                                          .getSnapshot()
+                                          .head!.document.resumes.some(
+                                            (resume) => resume.id === scopeId,
+                                          )
                                         ? `resume-content/${scopeId}`
-                                        : activeResume
-                                          ? destination
-                                          : contextSection
-                                            ? `list/${contextSection.id}`
-                                            : "overview",
-                            );
-                          })
+                                        : "resumes"
+                                      : scope.startsWith("preset/")
+                                        ? "presets"
+                                        : scope.startsWith("starter/")
+                                          ? "starters"
+                                          : scope.startsWith("starter-create/")
+                                            ? `resume-content/${scopeId}`
+                                            : activeResume
+                                              ? destination
+                                              : contextSection
+                                                ? `list/${contextSection.id}`
+                                                : "overview",
+                                );
+                            })
                         }
                       >
                         {state.draft?.operationId &&

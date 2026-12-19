@@ -149,8 +149,14 @@ Entry and section entry-order drafts are independent. Sorting preserves entry
 editing, selection, filters, scroll, and hidden-ID slots; each Save/Cancel resolves
 only its own scope. Leaving a section resolves applicable drafts separately, and
 canceling later navigation does not undo an earlier explicit resolution. Dirty-form
-keyboard undo/redo stays in the draft. Workspace Undo/Redo requires resolving the
-draft, then a separate history invocation; Undo after Save undoes that Save.
+keyboard undo/redo stays in the draft. Workspace Undo/Redo requires resolving an
+edited draft, then a separate history invocation; Undo after Save undoes that Save.
+An untouched form stays open through Undo/Redo and shows the resulting saved values.
+
+Save and Cancel in Profile, Summary, section properties, and resume properties keep
+that form open with the saved values, the scroll position, and focus on the form
+title. The controller replaces the resolved draft in the same update, so no other
+view appears in between. Entry forms return to their list.
 
 Entering a scope with stored edits opens a recovery dialog before its editor
 accepts changes. Dismissing the review retains the stored draft and returns to
