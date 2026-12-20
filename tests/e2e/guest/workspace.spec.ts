@@ -339,7 +339,10 @@ test("two tabs preserve unrelated saves and retain same-scope drafts on conflict
     .getByRole("button", { name: "Save", exact: true })
     .click();
   await expect(
-    other.getByRole("alert").filter({ hasText: "Action needs attention" }),
+    other
+      .getByRole("region", { name: "Editing form" })
+      .locator('[data-slot="card-footer"]')
+      .getByRole("alert"),
   ).toContainText(/scope|changed/);
   await expect(other.getByRole("textbox", { name: "Summary" })).toHaveText(
     "Retained contender",

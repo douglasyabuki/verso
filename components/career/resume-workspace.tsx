@@ -133,6 +133,7 @@ import {
   sectionFieldLabel,
 } from "@/lib/career/terminology";
 import { type RichText, wordingText } from "@/lib/career/wording";
+import { errorMessage } from "@/lib/error-message";
 import { reorderVisible } from "@/lib/ordering";
 import type { LivePreview } from "@/stores/output/live-preview";
 import type {
@@ -333,7 +334,7 @@ export function ResumeManager({
       );
       close();
     } catch (error) {
-      setError(String(error));
+      setError(errorMessage(error));
     } finally {
       setBusy(false);
     }

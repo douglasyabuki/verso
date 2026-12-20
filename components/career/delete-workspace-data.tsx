@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { errorMessage } from "@/lib/error-message";
 import { formatCount } from "@/lib/format-count";
 import type { WorkspaceIdentity } from "@/stores/career/backend";
 import type {
@@ -384,7 +385,7 @@ export function DeleteWorkspaceData({
                         exportWorkspace(stale && head ? head : reviewed);
                         setBackupError("");
                       } catch (error) {
-                        setBackupError(String(error));
+                        setBackupError(errorMessage(error));
                       }
                     }}
                   >

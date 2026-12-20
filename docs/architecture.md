@@ -173,6 +173,14 @@ that form open with the saved values, the scroll position, and focus on the form
 title. The controller replaces the resolved draft in the same update, so no other
 view appears in between. Entry forms return to their list.
 
+Save and Cancel stay at the bottom of the editor while an editing form scrolls,
+including Resume defaults and Content languages in Settings, and rest at the end
+of the form. They never cover the card header. Entry-order actions stay on screen
+only while the order has unsaved changes; archived read-only records and windows
+shorter than 480px keep them in place. A failed Save or Cancel explains itself
+beside its own actions; workspace errors without a visible form appear at the top
+of the page. Focused fields, the text caret, and toasts stay clear of the actions.
+
 Entering a scope with stored edits opens a recovery dialog before its editor
 accepts changes. Dismissing the review retains the stored draft and returns to
 the parent view. See [Save and recovery](recovery-files.md#save-and-recovery-protocol)

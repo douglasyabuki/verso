@@ -32,6 +32,7 @@ import {
   recordUndoBytes,
 } from "@/lib/career/record-deletion";
 import { createResume } from "@/lib/career/resumes";
+import { errorMessage } from "@/lib/error-message";
 import {
   AccountSync,
   type AccountSyncReason,
@@ -308,7 +309,7 @@ export class CareerController {
         } catch (error) {
           if (!this.disposed && version === this.preferenceVersion)
             this.publish({
-              preferenceStatus: `Preferences apply in this tab only. Retry saving. ${String(error)}`,
+              preferenceStatus: `Preferences apply in this tab only. Retry saving. ${errorMessage(error)}`,
             });
         }
       });
@@ -325,7 +326,7 @@ export class CareerController {
       if (this.preferencesLoaded) await this.storage?.pruneCompleted();
     } catch (error) {
       this.publish({
-        error: `Storage maintenance needs retry. ${String(error)}`,
+        error: `Storage maintenance needs retry. ${errorMessage(error)}`,
       });
     }
   }
@@ -570,7 +571,7 @@ export class CareerController {
         this.preferencesLoaded = true;
       } catch (error) {
         this.publish({
-          preferenceStatus: `Device preferences could not be loaded. Defaults are active. ${String(error)}`,
+          preferenceStatus: `Device preferences could not be loaded. Defaults are active. ${errorMessage(error)}`,
         });
       }
       await this.maintain();
@@ -654,10 +655,10 @@ export class CareerController {
                   : "storage",
           },
           storageMode: "unavailable",
-          error: String(error),
+          error: errorMessage(error),
           durable: false,
         });
-      } else this.publish({ error: String(error) });
+      } else this.publish({ error: errorMessage(error) });
     }
   }
 
@@ -852,7 +853,7 @@ export class CareerController {
       if (reason === "session") this.accountSync?.pause();
       // Background account checks stay quiet offline; Saves report their own status.
       if (reason !== "offline" && reason !== "session")
-        this.publish({ error: String(error) });
+        this.publish({ error: errorMessage(error) });
       return false;
     }
   }
@@ -1123,7 +1124,7 @@ export class CareerController {
             continue;
           }
           this.publishFor(target, {
-            error: String(error),
+            error: errorMessage(error),
             recoveryStatus:
               "Recovery failed \u00b7 newer edits exist only in this tab. Export recovery.",
           });
@@ -1196,7 +1197,7 @@ export class CareerController {
           });
           return { kind: "refused" };
         } catch (error) {
-          const message = `Discard unconfirmed; draft retained. ${String(error)}`;
+          const message = `Discard unconfirmed; draft retained. ${errorMessage(error)}`;
           this.publishFor(target, { error: message });
           return { kind: "unconfirmed", message };
         } finally {
@@ -1447,8 +1448,8 @@ export class CareerController {
       this.publishFor(target, {
         error:
           target === "order"
-            ? `Order Save not confirmed. Your pending order is retained. Export recovery from Settings › Data, or cancel this order and start again. ${String(error)}`
-            : String(error),
+            ? `Order Save not confirmed. Your pending order is retained. Export recovery from Settings › Data, or cancel this order and start again. ${errorMessage(error)}`
+            : errorMessage(error),
         saveStatus: { kind: "failed", reason },
       });
       return false;
@@ -1553,7 +1554,7 @@ export class CareerController {
     } catch (error) {
       this.refreshPending = true;
       this.publish({
-        error: String(error),
+        error: errorMessage(error),
         saveStatus: { kind: "failed", reason: saveFailureReason(error) },
       });
       return false;
@@ -1624,7 +1625,7 @@ export class CareerController {
     try {
       await this.storage.prepareRecordDeletion(attempt);
     } catch (error) {
-      this.publish({ error: String(error) });
+      this.publish({ error: errorMessage(error) });
       return "review";
     } finally {
       this.publish({ saving: false });
@@ -1721,7 +1722,7 @@ export class CareerController {
     } catch (error) {
       this.publish({
         recordDeletion: attempt,
-        error: String(error),
+        error: errorMessage(error),
         saveStatus: { kind: "failed", reason: saveFailureReason(error) },
       });
       return "pending";
@@ -1899,7 +1900,7 @@ export class CareerController {
       return true;
     } catch (error) {
       this.publish({
-        error: String(error),
+        error: errorMessage(error),
         saveStatus: { kind: "failed", reason: saveFailureReason(error) },
       });
       return false;
@@ -2024,7 +2025,7 @@ export class CareerController {
       return true;
     } catch (error) {
       this.publish({
-        error: String(error),
+        error: errorMessage(error),
         saveStatus: { kind: "failed", reason: saveFailureReason(error) },
       });
       return false;
@@ -2281,7 +2282,7 @@ export class CareerController {
       return true;
     } catch (error) {
       this.publish({
-        error: `Cannot restore this resume yet. Retain or export recovery and reconcile its references. ${String(error)}`,
+        error: `Cannot restore this resume yet. Retain or export recovery and reconcile its references. ${errorMessage(error)}`,
       });
       return false;
     }
@@ -2336,7 +2337,7 @@ export class CareerController {
       return {
         ok: false,
         reason: saveFailureReason(error),
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
       };
     } finally {
       this.publish({ saving: false });
@@ -2543,7 +2544,7 @@ export class CareerController {
       return {
         ok: false,
         reason,
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
       };
     } finally {
       this.deletionInFlight = false;
@@ -2650,7 +2651,7 @@ export class CareerController {
       });
     } catch (error) {
       throw new Error(
-        `Imported ${completed} of ${imported.length} recovery drafts. Keep the source file; no workspace changes were committed. ${String(error)}`,
+        `Imported ${completed} of ${imported.length} recovery drafts. Keep the source file; no workspace changes were committed. ${errorMessage(error)}`,
       );
     } finally {
       await this.reloadRecovery();
@@ -2756,7 +2757,7 @@ export class CareerController {
       if (choice === "replace-durable") this.announce("replaced");
       return true;
     } catch (error) {
-      this.publish({ error: String(error) });
+      this.publish({ error: errorMessage(error) });
       return false;
     } finally {
       this.publish({ saving: false });

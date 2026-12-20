@@ -665,8 +665,11 @@ export function CareerWorkspaceShell({
   const editor = (
     <div
       className={cn(
-        "@container h-full overflow-auto p-4 sm:p-6",
-        fullWidth && "md:p-8 xl:p-10",
+        "@container relative h-full overflow-auto p-(--scroll-inset) [--scroll-inset:--spacing(4)] sm:[--scroll-inset:--spacing(6)]",
+        fullWidth &&
+          "md:[--scroll-inset:--spacing(8)] xl:[--scroll-inset:--spacing(10)]",
+        // Focused and invalid fields stop above sticky form actions.
+        "tall:has-data-sticky-actions:scroll-pb-28 tall:has-[[data-sticky-actions]_[role=alert]]:scroll-pb-48",
       )}
       data-workspace-scroll
     >

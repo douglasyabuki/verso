@@ -214,7 +214,7 @@ export function SettingsDialog({
                   focusId: event.target.id,
                 });
               }}
-              className="app-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pb-5 text-sm"
+              className="app-scrollbar relative flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-(--scroll-inset) pb-(--scroll-inset) text-sm [--scroll-inset:--spacing(5)] tall:has-data-sticky-actions:scroll-pb-28 tall:has-[[data-sticky-actions]_[role=alert]]:scroll-pb-48"
             >
               {panel === "appearance" ? (
                 <Field>
