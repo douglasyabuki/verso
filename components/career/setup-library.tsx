@@ -199,7 +199,7 @@ export function SetupLibrary({
                   }
                 }}
               >
-                {kind === "preset" ? "Apply preset…" : "Create resume…"}
+                {kind === "preset" ? "Apply preset" : "Create resume"}
               </Button>
               <QuickActionsMenu
                 actions={libraryItemQuickActions(
@@ -304,7 +304,7 @@ export function SetupLibrary({
                   createResume();
                 }}
               >
-                Create resume…
+                Create resume
               </Button>
             )}
           </DialogFooter>
@@ -708,7 +708,7 @@ export function LayoutPresetsDialog({
         render={<Button variant="outline" size="sm" className="shrink-0" />}
       >
         <Palette data-icon="inline-start" />
-        Layout presets…
+        Layout presets
       </DialogTrigger>
       <DialogContent
         className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 data-[size=default]:max-w-md data-[size=default]:sm:max-w-md"
@@ -830,7 +830,7 @@ export function LayoutPresetsDialog({
             aria-describedby={full ? "layout-preset-limit" : undefined}
             onClick={() => close(onCapture)}
           >
-            Save layout as preset…
+            Save layout as preset
           </Button>
           {document.presets.length > 0 && (
             <Button

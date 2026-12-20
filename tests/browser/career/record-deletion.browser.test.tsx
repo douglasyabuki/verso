@@ -46,9 +46,9 @@ it("keeps archived sections in saved order and closes an open entry with heading
   await nav.getByRole("button", { name: section.name, exact: true }).click();
   await main.getByRole("button", { name: entry.name, exact: true }).click();
   await main
-    .getByRole("button", { name: "Role actions", exact: false })
+    .getByRole("button", { name: "Entry actions", exact: true })
     .click();
-  await page.getByRole("menuitem", { name: "Delete role…" }).click();
+  await page.getByRole("menuitem", { name: "Delete entry" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect
     .element(dialog.getByRole("button", { name: "Cancel" }))
@@ -57,7 +57,7 @@ it("keeps archived sections in saved order and closes an open entry with heading
     .element(dialog.getByText("No editable resumes are affected."))
     .toBeVisible();
   await dialog
-    .getByRole("button", { name: "Delete role", exact: true })
+    .getByRole("button", { name: "Delete entry", exact: true })
     .click();
   await expect
     .poll(() => window.location.pathname)

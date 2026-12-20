@@ -1,7 +1,9 @@
 import { cn } from "cn";
 import type { ReactNode } from "react";
 
-/** Align an item's header and body beside a persistent, top-aligned handle gutter. */
+/** Align an item's header and body beside a persistent, top-aligned handle gutter.
+ * Give the first text line and its actions the handle's 28px height (`h-7`) so
+ * one-line items center on the handle and longer text grows downward. */
 export function SortableItemLayout({
   dragHandle,
   children,

@@ -121,7 +121,7 @@ export function resumeQuickActions(
       ? [
           {
             key: "blank-defaults",
-            label: "Use saved layout for new blank resumes…",
+            label: "Use saved layout for new blank resumes",
             icon: Palette,
             disabled: actions.saving,
             hint: busyHint,
@@ -174,7 +174,7 @@ export function sectionQuickActions(
     },
     {
       key: "delete",
-      label: "Delete section…",
+      label: "Delete section",
       icon: Trash2,
       disabled: actions.busy,
       destructive: true,
@@ -199,13 +199,12 @@ export function entryQuickActions(
     busy: boolean;
   },
 ): QuickAction[] {
-  const { entry: label } = CAREER_TERMS[section.kind];
   return [
     ...(!section.archived && !entry.archived
       ? [
           {
             key: "duplicate",
-            label: `Duplicate ${label}`,
+            label: "Duplicate entry",
             icon: Copy,
             onSelect: duplicate,
             disabled: busy || section.entries.length >= 300,
@@ -216,7 +215,7 @@ export function entryQuickActions(
       ? [
           {
             key: "archive",
-            label: `${entry.archived ? "Restore" : "Archive"} ${label}`,
+            label: entry.archived ? "Restore entry" : "Archive entry",
             icon: entry.archived ? ArchiveRestore : Archive,
             disabled: busy,
             onSelect: archive,
@@ -225,7 +224,7 @@ export function entryQuickActions(
       : []),
     {
       key: "delete",
-      label: `Delete ${label}…`,
+      label: "Delete entry",
       icon: Trash2,
       destructive: true,
       disabled: busy,

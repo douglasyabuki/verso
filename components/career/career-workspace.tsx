@@ -2557,11 +2557,7 @@ export function CareerWorkspace({
   const pendingDelete =
     state.recordDeletion && !recordRecoveryClosed ? state.recordDeletion : null;
   const deleteTarget = pendingDelete?.request.target ?? deleteReview?.target;
-  const deleteOwner = deleteTarget && recordOwner(deleteTarget, documentValue);
-  const deleteLabel =
-    deleteTarget?.kind === "entry" && deleteOwner
-      ? CAREER_TERMS[deleteOwner.kind].entry
-      : (deleteTarget?.kind ?? "record");
+  const deleteLabel = deleteTarget?.kind ?? "record";
   const guardedDraft =
     guard?.targets[0] === "order" ? state.orderDraft : state.draft;
   const guardArchive =
@@ -3559,7 +3555,7 @@ export function CareerWorkspace({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`${CAREER_TERMS[entrySection.kind].entry} actions`}
+                      aria-label="Entry actions"
                     />
                   }
                 />

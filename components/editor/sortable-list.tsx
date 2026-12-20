@@ -232,7 +232,7 @@ export function SortableRow(props: SortableRowProps) {
         {props.children({
           dragHandle: <span aria-hidden="true" className="size-7 shrink-0" />,
           orderButtons: (
-            <span aria-hidden="true" className="h-6 w-12 shrink-0" />
+            <span aria-hidden="true" className="h-7 w-12 shrink-0" />
           ),
         })}
       </AnimatedListItem>

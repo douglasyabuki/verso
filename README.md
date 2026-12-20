@@ -16,7 +16,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   entries** filters the open section. Restore an archived section or entry
   before editing it. Existing resumes can still use archived content and
   customize it in their own tabs.
-- **Delete section…** and the entry's **Delete** action review affected resumes,
+- **Delete section** and **Delete entry** review affected resumes,
   saved settings, and Language attachments before removing shared content. Undo
   restores the deleted records and their settings when the review offers Undo.
   Published PDFs and public links stay available. To replace a deleted built-in
@@ -174,23 +174,23 @@ resumes, customize each resume, and generate PDFs in the browser.
   starters, duplication, and a fictional sample workspace help reuse existing setups.
 - A resume's **Layout** opens on its settings, starting with **Page & margins**;
   the PDF preview (the **PDF preview** tab on phones) shows the result.
-  **Layout presets…** in the Layout header opens a dialog: choose a preset to
+  **Layout presets** in the Layout header opens a dialog: choose a preset to
   see its style sample and which sections receive its arrangements, then
   **Apply to draft**. Applying changes only the unsaved Layout draft and keeps
   per-entry arrangements, colors, and weights; fix invalid values first. **Save** keeps
-  it and **Cancel** discards it. **Save layout as preset…** captures the saved
+  it and **Cancel** discards it. **Save layout as preset** captures the saved
   layout, and **Manage presets** opens Library › Layout presets; both first ask
   about unsaved edits.
 - **Create resume** shows a blank form until you save a starter in Library ›
   Resume starters. In a resume’s **…** menu (page header, sidebar, or Resumes
-  collection), **Use saved layout for new blank resumes…** asks about unsaved
+  collection), **Use saved layout for new blank resumes** asks about unsaved
   edits, then opens Settings › Resume defaults with that resume's saved layout
   for review and Save. Existing resumes keep their layouts. New Library presets
   and starters created from scratch use the built-in appearance.
 - In Settings › **Content languages**, search the offline catalog by English
   language name or exact tag, select an option, then choose **Add language**.
   The catalog bundles all 766 CLDR 48.0.0 locales and nine additional regional
-  or script tags. **Custom language tag…** accepts
+  or script tags. **Custom language tag** accepts
   any well-formed BCP 47 tag up to 100 characters, including private-use and
   grandfathered tags, and keeps its spelling. Inactive languages can be
   reactivated from the list. **Save** commits additions and activation changes.

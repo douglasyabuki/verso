@@ -175,7 +175,7 @@ test("applies, previews, saves, compares and resets project link appearance", as
   await page.goto(path);
 
   await form
-    .getByRole("button", { name: "Layout presets…", exact: true })
+    .getByRole("button", { name: "Layout presets", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {
     name: "Layout presets",

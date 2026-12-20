@@ -88,7 +88,7 @@ test.describe("touch archive and delete", () => {
       nav.getByRole("button", { name: "Experience", exact: true }),
     ).toBeFocused();
     await nav.getByRole("button", { name: "Actions for Experience" }).tap();
-    await page.getByRole("menuitem", { name: "Delete section…" }).tap();
+    await page.getByRole("menuitem", { name: "Delete section" }).tap();
     const review = page.getByRole("alertdialog");
     await expect(review.getByRole("button", { name: "Cancel" })).toBeFocused();
     await review
@@ -105,7 +105,7 @@ test.describe("touch archive and delete", () => {
     const deletedUrl = page.url();
     await page.getByRole("button", { name: "Expand sidebar" }).tap();
     await nav.getByRole("button", { name: "Actions for Projects" }).tap();
-    await page.getByRole("menuitem", { name: "Delete section…" }).tap();
+    await page.getByRole("menuitem", { name: "Delete section" }).tap();
     await review
       .getByRole("button", { name: "Delete section", exact: true })
       .tap();

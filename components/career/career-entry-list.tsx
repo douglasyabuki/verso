@@ -218,85 +218,88 @@ export function CareerEntryList({
                 aria-label="Career entries"
                 className="flex min-w-0 flex-col gap-3 p-1"
               >
-                {visible.map((entry) => (
-                  <SortableRow
-                    key={entry.id}
-                    id={entry.id}
-                    label={careerEntryLabel(entry, language)}
-                    surface="standard"
-                    current={entry.id === currentId}
-                    className="rounded-xl border p-3 text-card-foreground shadow-sm"
-                  >
-                    {({ dragHandle, orderButtons }) => (
-                      <SortableItemLayout dragHandle={dragHandle}>
-                        <div
-                          data-quick-actions-row
-                          className="flex flex-wrap items-start justify-between gap-2"
-                        >
-                          <button
-                            type="button"
-                            data-career-row={entry.id}
-                            className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-1 rounded-lg px-2.5 py-1 text-left text-sm whitespace-normal outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                            aria-current={
-                              entry.id === currentId ? "true" : undefined
-                            }
-                            onClick={() => onOpen(entry)}
+                {visible.map((entry) => {
+                  const subtitle = entry.fields
+                    .filter((field) =>
+                      ["organization", "institution", "location"].includes(
+                        field.key,
+                      ),
+                    )
+                    .map((field) => field.wording[language])
+                    .filter(Boolean)
+                    .join(" \u00b7 ");
+                  return (
+                    <SortableRow
+                      key={entry.id}
+                      id={entry.id}
+                      label={careerEntryLabel(entry, language)}
+                      surface="standard"
+                      current={entry.id === currentId}
+                      className="rounded-xl border p-3 text-card-foreground shadow-sm"
+                    >
+                      {({ dragHandle, orderButtons }) => (
+                        <SortableItemLayout dragHandle={dragHandle}>
+                          <div
+                            data-quick-actions-row
+                            className="flex flex-wrap items-start justify-between gap-2"
                           >
-                            <span className="font-medium">
-                              {careerEntryLabel(entry, language)}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              {entry.fields
-                                .filter((field) =>
-                                  [
-                                    "organization",
-                                    "institution",
-                                    "location",
-                                  ].includes(field.key),
-                                )
-                                .map((field) => field.wording[language])
-                                .filter(Boolean)
-                                .join(" \u00b7 ")}
-                            </span>
-                            {entry.archived && (
-                              <ContentStatusBadge state="archived" />
-                            )}
-                          </button>
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label={`${section.archived || entry.archived ? "Open" : "Edit"} ${careerEntryLabel(entry, language)}`}
+                            <button
+                              type="button"
+                              data-career-row={entry.id}
+                              className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-1 rounded-lg px-2.5 py-1 text-left text-sm whitespace-normal outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                              aria-current={
+                                entry.id === currentId ? "true" : undefined
+                              }
                               onClick={() => onOpen(entry)}
                             >
-                              {section.archived || entry.archived ? (
-                                <Eye aria-hidden="true" />
-                              ) : (
-                                <Pencil aria-hidden="true" />
+                              <span className="font-medium">
+                                {careerEntryLabel(entry, language)}
+                              </span>
+                              {subtitle && (
+                                <span className="text-xs text-muted-foreground">
+                                  {subtitle}
+                                </span>
                               )}
-                            </Button>
-                            {!section.archived && orderButtons}
-                            <QuickActionsMenu
-                              actions={entryQuickActions(section, entry, {
-                                duplicate: () => onDuplicate(entry),
-                                archive: () => onArchive(entry),
-                                remove: () => onDelete(entry),
-                                busy: saving,
-                              })}
-                              trigger={
-                                <Button
-                                  variant="ghost"
-                                  size="icon-xs"
-                                  aria-label={`Actions for ${careerEntryLabel(entry, language)}`}
-                                />
-                              }
-                            />
+                              {entry.archived && (
+                                <ContentStatusBadge state="archived" />
+                              )}
+                            </button>
+                            <div className="flex items-center gap-1">
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={`${section.archived || entry.archived ? "Open" : "Edit"} ${careerEntryLabel(entry, language)}`}
+                                onClick={() => onOpen(entry)}
+                              >
+                                {section.archived || entry.archived ? (
+                                  <Eye aria-hidden="true" />
+                                ) : (
+                                  <Pencil aria-hidden="true" />
+                                )}
+                              </Button>
+                              {!section.archived && orderButtons}
+                              <QuickActionsMenu
+                                actions={entryQuickActions(section, entry, {
+                                  duplicate: () => onDuplicate(entry),
+                                  archive: () => onArchive(entry),
+                                  remove: () => onDelete(entry),
+                                  busy: saving,
+                                })}
+                                trigger={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    aria-label={`Actions for ${careerEntryLabel(entry, language)}`}
+                                  />
+                                }
+                              />
+                            </div>
                           </div>
-                        </div>
-                      </SortableItemLayout>
-                    )}
-                  </SortableRow>
-                ))}
+                        </SortableItemLayout>
+                      )}
+                    </SortableRow>
+                  );
+                })}
                 {!visible.length && (
                   <p className="py-3 text-sm text-muted-foreground">
                     {query
@@ -346,26 +349,15 @@ export function CareerOrderEditor({
   onChange: (ids: string[]) => void;
   scope: string;
 }) {
-  const [query, setQuery] = useState("");
   const visible = ids.flatMap((id) => {
     const record = records.find((item) => item.id === id);
-    return record &&
-      record.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())
-      ? [record]
-      : [];
+    return record ? [record] : [];
   });
   return (
     <FieldGroup>
       <p className="text-xs text-muted-foreground">
         Order stays in this draft until Save. Cancel restores the entire order.
-        Hidden items retain their positions.
       </p>
-      <CareerTextField
-        label="Filter order"
-        value={query}
-        onChange={setQuery}
-        type="search"
-      />
       <SortableList
         scope={scope}
         revision={ids}
@@ -396,9 +388,11 @@ export function CareerOrderEditor({
             >
               {({ dragHandle, orderButtons }) => (
                 <SortableItemLayout dragHandle={dragHandle}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-medium">
-                      {record.name || "Untitled"}{" "}
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 py-1 text-sm leading-5 font-medium">
+                      <span className="min-w-0 wrap-anywhere">
+                        {record.name || "Untitled"}
+                      </span>
                       {record.archived && (
                         <ContentStatusBadge state="archived" />
                       )}

@@ -82,7 +82,8 @@ history, recovery, backups, and rollback, but not PDF graphics or readiness.
 `lib/career/terminology.ts` owns per-kind interface terms (entry creation,
 detail and link actions, group headings, and which groups are primary). Entry
 lists, quick actions, the entry form, Content & order, and Wording use them;
-**Add section** stays generic. Empty secondary groups sit behind **Add more**;
+**Add section** stays generic, and Duplicate, Archive, Restore, and Delete say
+"entry" in every section. Empty secondary groups sit behind **Add more**;
 populated groups always render.
 
 Achievements/details and links accept an optional `name` (internal name). It is
@@ -379,7 +380,7 @@ guarded navigation. Commands such as Archive section resolve open drafts first
 and commit through the controller. Negative actions sit last, after a divider.
 
 Resume Layout is directly editable and starts with its settings. **Layout
-presets…** in the form header opens a modal dialog (empty state, or a preset
+presets** in the form header opens a modal dialog (empty state, or a preset
 picker with the selected preset's style sample and applicability notes). The
 trigger and its actions are disabled while a Save or recovery review runs, like
 the form's fieldset. Selection alone does not apply; **Apply to draft** changes
@@ -390,11 +391,11 @@ announces the applied preset. The announcement is bound to that draft's
 identity: a successful Save, Cancel, or Discard clears it, a failed Save keeps
 it, and later edits never revive it. Applying from Library requires an explicit
 target, dirty-draft resolution, and identity rechecks, and shares the
-announcement. **Save layout as preset…** and **Manage presets** close the dialog
+announcement. **Save layout as preset** and **Manage presets** close the dialog
 before resolving pending edits; capture reads the committed layout. Missing
 targets/configurations must not silently create a blank resume.
 
-**Use saved layout for new blank resumes…** is a resume quick action, so every
+**Use saved layout for new blank resumes** is a resume quick action, so every
 resume **…** menu (page header, sidebar row and context menu, Resumes cards)
 offers it. It resolves pending edits, then opens Settings › Resume defaults with
 the source resume’s saved appearance for review and Save; an applied but unsaved

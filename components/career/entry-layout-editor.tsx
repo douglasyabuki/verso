@@ -1342,7 +1342,7 @@ function LineCanvas({
                         dragHandle={handle}
                         contentClassName="gap-1"
                       >
-                        <div className="flex min-w-0 items-start gap-1">
+                        <div className="flex min-w-0 flex-wrap items-start gap-1">
                           {item.type === "block" ? (
                             <BlockRow
                               block={item.block}
@@ -1360,61 +1360,68 @@ function LineCanvas({
                               }
                             />
                           )}
-                          <OrderButtons
-                            label={name}
-                            first={index === 0}
-                            last={index === items.length - 1}
-                            onMove={(offset) =>
-                              moveItem(item.id, index + offset, name)
-                            }
-                          />
-                          {item.type === "line" && (
-                            <QuickActionsMenu
-                              actions={[
-                                item.centered
-                                  ? {
-                                      key: "align",
-                                      label: `Align to the ${sideName("start")}`,
-                                      icon: AlignLeft,
-                                      onSelect: () => {
-                                        const line = { ...item };
-                                        delete line.centered;
-                                        changeLine(line);
-                                      },
-                                    }
-                                  : {
-                                      key: "center",
-                                      label: "Center line",
-                                      icon: AlignCenter,
-                                      disabled: item.end.length > 0,
-                                      hint: `Available when the ${sideName("end")} side is empty.`,
-                                      onSelect: () =>
-                                        changeLine({ ...item, centered: true }),
-                                    },
-                                {
-                                  key: "remove",
-                                  label: "Remove line",
-                                  icon: Trash2,
-                                  destructive: true,
-                                  onSelect: () => {
-                                    onChange(
-                                      items.filter(({ id }) => id !== item.id),
-                                    );
-                                    announce(
-                                      `${name} removed. Its fields print on their own lines after yours.`,
-                                    );
-                                  },
-                                },
-                              ]}
-                              trigger={
-                                <Button
-                                  variant="ghost"
-                                  size="icon-xs"
-                                  aria-label={`Actions for ${name}`}
-                                />
+                          <div className="ms-auto flex h-7 shrink-0 items-center gap-1">
+                            <OrderButtons
+                              label={name}
+                              first={index === 0}
+                              last={index === items.length - 1}
+                              onMove={(offset) =>
+                                moveItem(item.id, index + offset, name)
                               }
                             />
-                          )}
+                            {item.type === "line" && (
+                              <QuickActionsMenu
+                                actions={[
+                                  item.centered
+                                    ? {
+                                        key: "align",
+                                        label: `Align to the ${sideName("start")}`,
+                                        icon: AlignLeft,
+                                        onSelect: () => {
+                                          const line = { ...item };
+                                          delete line.centered;
+                                          changeLine(line);
+                                        },
+                                      }
+                                    : {
+                                        key: "center",
+                                        label: "Center line",
+                                        icon: AlignCenter,
+                                        disabled: item.end.length > 0,
+                                        hint: `Available when the ${sideName("end")} side is empty.`,
+                                        onSelect: () =>
+                                          changeLine({
+                                            ...item,
+                                            centered: true,
+                                          }),
+                                      },
+                                  {
+                                    key: "remove",
+                                    label: "Remove line",
+                                    icon: Trash2,
+                                    destructive: true,
+                                    onSelect: () => {
+                                      onChange(
+                                        items.filter(
+                                          ({ id }) => id !== item.id,
+                                        ),
+                                      );
+                                      announce(
+                                        `${name} removed. Its fields print on their own lines after yours.`,
+                                      );
+                                    },
+                                  },
+                                ]}
+                                trigger={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    aria-label={`Actions for ${name}`}
+                                  />
+                                }
+                              />
+                            )}
+                          </div>
                         </div>
                       </SortableItemLayout>
                     </div>
@@ -1567,7 +1574,7 @@ function LineRow({
     <div
       role="group"
       aria-label={name}
-      className="grid min-w-0 flex-1 grid-cols-2 gap-1"
+      className="grid min-w-0 flex-[1_1_14rem] grid-cols-2 gap-1"
     >
       {side("start")}
       {!line.centered && side("end")}
@@ -1791,7 +1798,7 @@ function PlacementChip({
             >
               <span
                 className={cn(
-                  "max-w-40 truncate text-xs",
+                  "w-full max-w-40 truncate text-xs",
                   style && styleClasses[style],
                 )}
               >

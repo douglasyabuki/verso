@@ -22,7 +22,7 @@ test("recovers an account Delete whose response was lost, then registers Undo on
     .getByRole("button", { name: "Experience", exact: true })
     .click();
   await page.getByRole("button", { name: "Section actions" }).click();
-  await page.getByRole("menuitem", { name: "Delete section…" }).click();
+  await page.getByRole("menuitem", { name: "Delete section" }).click();
   const review = page.getByRole("alertdialog");
   await expect(review.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.route(
@@ -65,7 +65,7 @@ test("explicit retry sends PATCH with the original operation ID and body", async
   await navigation
     .getByRole("button", { name: "Actions for Experience" })
     .click();
-  await page.getByRole("menuitem", { name: "Delete section…" }).click();
+  await page.getByRole("menuitem", { name: "Delete section" }).click();
   let original: string | null = null;
   await page.route(
     "**/api/account/workspace/operations",
