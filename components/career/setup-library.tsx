@@ -431,7 +431,7 @@ export function SetupEditor({
           </Field>
           {sections.map((section, index) => (
             <Card size="sm" key={section.id}>
-              <CardHeader>
+              <CardHeader variant="bar">
                 <CardTitle className="flex items-center gap-2">
                   <CareerSectionIcon kind={section.kind} icon={section.icon} />
                   {section.label || "Empty section"}

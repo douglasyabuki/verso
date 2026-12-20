@@ -131,7 +131,7 @@ export function CareerEntryList({
     );
   return (
     <Card data-career-entry-list>
-      <CardHeader>
+      <CardHeader variant="bar">
         <CardTitle size="section" className="flex items-center gap-1.5">
           Entries{" "}
           <InfoHint label="career entries" size="lg">

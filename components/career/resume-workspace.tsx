@@ -930,7 +930,7 @@ export function ResumeOverview({
   );
   return (
     <Card>
-      <CardHeader>
+      <CardHeader variant="bar">
         <CardTitle size="section">Resume overview</CardTitle>
         <CardDescription>
           {contentLanguageName(resume.language)} · Independent content and
@@ -1300,7 +1300,7 @@ export function ResumeContentEditor({
         </p>
       )}
       <Card>
-        <CardHeader>
+        <CardHeader variant="bar">
           <CardTitle size="section">Profile</CardTitle>
           <CardDescription>
             Full name is required by the template. Choose and order optional
@@ -1334,7 +1334,7 @@ export function ResumeContentEditor({
         </CardContent>
       </Card>
       <Card>
-        <CardHeader>
+        <CardHeader variant="bar">
           <CardTitle size="section">Summary</CardTitle>
         </CardHeader>
         <CardContent>
@@ -1358,7 +1358,7 @@ export function ResumeContentEditor({
         </CardContent>
       </Card>
       <Card>
-        <CardHeader>
+        <CardHeader variant="bar">
           <CardTitle size="section">Find resume content</CardTitle>
           <CardDescription>
             Choose what this resume prints. Change placement in Layout and
@@ -2014,7 +2014,7 @@ export function ResumeWordingEditor({
         const groupCustom = custom(groupRows(group));
         return (
           <Card key={group.id} size="sm">
-            <CardHeader>
+            <CardHeader variant="bar">
               <CardTitle
                 size="section"
                 className="flex flex-wrap items-center gap-2 [&>svg]:size-5 [&>svg]:shrink-0"

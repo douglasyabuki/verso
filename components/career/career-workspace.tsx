@@ -3929,7 +3929,7 @@ export function CareerWorkspace({
                   .pick({ name: true, color: true, hanForms: true })
                   .safeParse(state.draft.values).success ? (
                 <Card>
-                  <CardHeader>
+                  <CardHeader variant="bar">
                     <CardTitle
                       size="section"
                       tabIndex={-1}
@@ -4012,7 +4012,10 @@ export function CareerWorkspace({
                   }}
                 >
                   <Card>
-                    <CardHeader className="flex flex-wrap items-start justify-between gap-2">
+                    <CardHeader
+                      variant="bar"
+                      className="flex flex-wrap items-start justify-between gap-2"
+                    >
                       <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
                         <CardTitle
                           size="section"
