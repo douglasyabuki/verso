@@ -289,7 +289,8 @@ settings from creation or the most recent preset load. It clears separately
 arranged entries and all entry colors. The **Entries** reset restores **Label
 credential dates**, **Date format**, and **Show day when available**. **Arrange this entry
 separately** copies the section arrangement for the previewed entry; clearing it
-returns the entry to the section. **Preview with** changes only the illustration.
+returns the entry to the section. It sits directly above Arrangement, after the
+section-wide settings. **Preview with** changes only the illustration.
 The draft PDF uses all included entries. The mobile preview switch preserves
 editor state.
 

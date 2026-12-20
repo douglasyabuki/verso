@@ -764,6 +764,49 @@ export function EntryArrangementFields({
           onChange={writeLinkAppearance}
         />
       )}
+      {/* Sets what the arrangement below applies to; the settings above are section-wide. */}
+      {preview && (
+        <Field>
+          <FieldLabel htmlFor={`${id}-separate`}>
+            <Checkbox
+              id={`${id}-separate`}
+              checked={separate}
+              aria-describedby={`${id}-separate-description`}
+              onCheckedChange={(checked) => {
+                if (checked)
+                  emit({
+                    ...layouts,
+                    entries: [
+                      ...layouts.entries,
+                      {
+                        sectionId: section.id,
+                        entryId: preview.id,
+                        rule: structuredClone(
+                          effectiveEntryRule(layouts, section.id),
+                        ),
+                      },
+                    ],
+                  });
+                else
+                  emit({
+                    ...layouts,
+                    entries: layouts.entries.filter(
+                      (item) =>
+                        item.sectionId !== section.id ||
+                        item.entryId !== preview.id,
+                    ),
+                  });
+              }}
+            />
+            Arrange this entry separately
+          </FieldLabel>
+          <FieldDescription id={`${id}-separate-description`}>
+            {separate
+              ? `Only ${preview.name || "this entry"} uses this arrangement. Clear to follow the section’s arrangement.`
+              : `This arrangement applies to every entry in ${section.name || section.kind}. Select to arrange only ${preview.name || "this entry"} differently.`}
+          </FieldDescription>
+        </Field>
+      )}
       <Field>
         <FieldLabel htmlFor={`${id}-arrangement`}>Arrangement</FieldLabel>
         <ToggleGroup
@@ -833,48 +876,6 @@ export function EntryArrangementFields({
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
-      )}
-      {preview && (
-        <Field>
-          <FieldLabel htmlFor={`${id}-separate`}>
-            <Checkbox
-              id={`${id}-separate`}
-              checked={separate}
-              aria-describedby={`${id}-separate-description`}
-              onCheckedChange={(checked) => {
-                if (checked)
-                  emit({
-                    ...layouts,
-                    entries: [
-                      ...layouts.entries,
-                      {
-                        sectionId: section.id,
-                        entryId: preview.id,
-                        rule: structuredClone(
-                          effectiveEntryRule(layouts, section.id),
-                        ),
-                      },
-                    ],
-                  });
-                else
-                  emit({
-                    ...layouts,
-                    entries: layouts.entries.filter(
-                      (item) =>
-                        item.sectionId !== section.id ||
-                        item.entryId !== preview.id,
-                    ),
-                  });
-              }}
-            />
-            Arrange this entry separately
-          </FieldLabel>
-          <FieldDescription id={`${id}-separate-description`}>
-            {separate
-              ? `Only ${preview.name || "this entry"} uses this arrangement. Clear to follow the section’s arrangement.`
-              : `This arrangement applies to every entry in ${section.name || section.kind}.`}
-          </FieldDescription>
-        </Field>
       )}
     </FieldGroup>
   );

@@ -521,6 +521,18 @@ it("sets section page breaks apart from separate entry arrangement and restores 
   const separate = screen.getByRole("checkbox", {
     name: "Arrange this entry separately",
   });
+  // The scope choice reads after section-wide settings and before what it scopes.
+  const follows = (before: Element, after: Element) =>
+    !!(
+      before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING
+    );
+  expect(follows(option("Automatic").element(), separate.element())).toBe(true);
+  expect(
+    follows(
+      separate.element(),
+      screen.getByRole("button", { name: "Arrangement: Standard" }).element(),
+    ),
+  ).toBe(true);
   await separate.click();
   await expect
     .element(
