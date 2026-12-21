@@ -1,4 +1,8 @@
 import type { CommittedHead, ScopeRequest } from "@/lib/career/commit";
+import type {
+  CollectionReview,
+  VersionMetadata,
+} from "@/types-and-constants/versions";
 
 /** Error codes returned by account Route Handlers as `{ code, message }`. */
 export type AccountErrorCode =
@@ -8,19 +12,33 @@ export type AccountErrorCode =
   | "invalid"
   | "payload_too_large"
   | "conflict"
+  | "archived"
   | "replaced"
   | "operation_mismatch"
   | "not_found"
   | "quota_exceeded"
   | "reauthenticate"
   | "deletion_cancelled"
+  /** A Save would remove a resume whose versions or public URLs need review. */
+  | "review_required"
   | "unavailable";
 
 /** Kinds of committed account operations recorded as receipts. `reset` proves
  * which request deleted a workspace's data; `reset-cancelled` is the tombstone that
  * stops a delayed deletion request with the same operation ID from committing. */
 export type AccountOperationKind =
-  "save" | "replace" | "rollback" | "import" | "reset" | "reset-cancelled";
+  | "save"
+  | "replace"
+  | "rollback"
+  | "import"
+  | "reset"
+  | "reset-cancelled"
+  | "record-delete"
+  | "record-undo"
+  | "record-redo"
+  | "record-cancelled"
+  | "resume-delete"
+  | "resume-restore";
 
 /** Explicit scope Save sent immediately after local preparation. */
 export type AccountSaveRequest = ScopeRequest & {
@@ -35,7 +53,26 @@ export type AccountReplaceRequest = {
   reviewed: Pick<CommittedHead, "workspaceId" | "revision" | "generation">;
   /** Incoming document; omitted for rollback to the previous workspace. */
   document?: unknown;
+  /** Staged versions the incoming workspace adopts; omitted for a workspace-only import. */
+  staged?: { collectionId: string; manifestHash: string };
+  /** Version IDs the review counted in the active and previous collections. */
+  collections?: CollectionReview;
 };
+
+/** The committed identity with the active versions and previous version IDs, read together. */
+export type AccountCollections = Pick<
+  CommittedHead,
+  "workspaceId" | "revision" | "generation"
+> & {
+  collectionId: string;
+  active: VersionMetadata[];
+  previous: string[] | null;
+  /** Sorted version share IDs in each slot. */
+  shares: { active: string[]; previous: string[] };
+};
+
+/** Parts of a staged import that the server already holds. */
+export type AccountStagedParts = { snapshot: string[]; pdf: string[] };
 
 /** Confirmed deletion of the reviewed account workspace's data. */
 export type AccountResetRequest = {
@@ -60,19 +97,11 @@ export type AccountHeadIdentity = Pick<
   "workspaceId" | "revision" | "generation"
 >;
 
-/** The one output authorized for automatic upload by a confirmed account Save. */
-export type AutomaticReleaseAuthorization = AccountHeadIdentity & {
-  saveOperationId: string;
-  resumeId: string;
-  fingerprint: string;
-};
-
 /** Save outcome. `document` is present only when the client's known revision was
  * stale, so it must adopt the server document instead of applying the patch locally. */
 export type AccountSaveResponse = AccountHeadIdentity & {
   replayed: boolean;
   document?: CommittedHead["document"];
-  automaticRelease?: AutomaticReleaseAuthorization;
 };
 
 /** Conditional workspace load result when the client's known head is still current.
@@ -88,7 +117,6 @@ export type AccountOperationStatus =
       kind: AccountOperationKind;
       requestHash: string;
       result: Omit<AccountHeadIdentity, "workspaceId">;
-      automaticRelease?: AutomaticReleaseAuthorization;
     }
   | { status: "unknown" };
 
@@ -96,13 +124,20 @@ export type AccountOperationStatus =
  * request queued under a previous sign-in is rejected after an account switch. */
 export const ACCOUNT_SESSION_HEADER = "X-Verso-Session";
 
+/** Maximum serialized account operation request in UTF-8 bytes. */
+export const ACCOUNT_REQUEST_BYTES = 4 * 1024 * 1024 + 64 * 1024;
+
 /** Account API routes. */
 export const ACCOUNT_ROUTES = {
   options: "/api/auth-options",
   session: "/api/auth/get-session",
   workspace: "/api/account/workspace",
+  versions: "/api/account/versions",
   operations: "/api/account/workspace/operations",
+  resumes: "/api/account/workspace/resumes",
   replace: "/api/account/workspace/replace",
+  collections: "/api/account/workspace/collections",
+  imports: "/api/account/workspace/imports",
   previous: "/api/account/workspace/previous",
   reset: "/api/account/workspace/reset",
   account: "/api/account",

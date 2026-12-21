@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { errorMessage } from "@/lib/error-message";
 import { formatCount } from "@/lib/format-count";
 import type { WorkspaceIdentity } from "@/stores/career/backend";
 import type {
@@ -103,7 +104,7 @@ export function DeleteWorkspaceData({
   unsaved: number;
   previousAvailable: boolean;
   /** Account only: public links and their releases, when the list is loaded. */
-  publicLinks?: { links: number; releases: number };
+  publicLinks?: { shares: number; links: number; releases: number };
   deletion: WorkspaceDeletionStatus | null;
   exportWorkspace: (head: ReviewedWorkspace) => void;
   /** Re-read stored recovery so the count includes drafts stored by other tabs. */
@@ -266,7 +267,7 @@ export function DeleteWorkspaceData({
           !next && !locked && setStage({ kind: "closed" })
         }
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           {reviewed && (
             <>
               <AlertDialogHeader>
@@ -275,7 +276,7 @@ export function DeleteWorkspaceData({
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {account
-                    ? "This permanently deletes your account's workspace. You'll stay signed in, but your public PDF links, including pinned versions, will stop working. This can't be undone."
+                    ? "This permanently deletes your account's workspace. You'll stay signed in, but your public PDF links, including shared versions and pinned legacy releases, will stop working. This can't be undone."
                     : "This permanently deletes your workspace in this browser. It can't be undone."}
                 </AlertDialogDescription>
               </AlertDialogHeader>
@@ -336,6 +337,10 @@ export function DeleteWorkspaceData({
                       </li>
                     )}
                     {previousAvailable && <li>The previous workspace</li>}
+                    <li>
+                      All private resume versions and their PDFs, which
+                      workspace-only backups exclude
+                    </li>
                     <li>Undo and Redo history</li>
                     <li>
                       {formatCount(unsaved, "unsaved draft", "unsaved drafts")}{" "}
@@ -344,7 +349,7 @@ export function DeleteWorkspaceData({
                     {account && (
                       <li>
                         {publicLinks
-                          ? `${formatCount(publicLinks.links, "public PDF link", "public PDF links")} and ${formatCount(publicLinks.releases, "published version", "published versions")}`
+                          ? `${formatCount(publicLinks.shares, "version share link", "version share links")}, ${formatCount(publicLinks.links, "legacy public PDF link", "legacy public PDF links")} and ${formatCount(publicLinks.releases, "published version", "published versions")}`
                           : "All public PDF links and their published versions"}
                         ; they stop working immediately
                       </li>
@@ -384,7 +389,7 @@ export function DeleteWorkspaceData({
                         exportWorkspace(stale && head ? head : reviewed);
                         setBackupError("");
                       } catch (error) {
-                        setBackupError(String(error));
+                        setBackupError(errorMessage(error));
                       }
                     }}
                   >

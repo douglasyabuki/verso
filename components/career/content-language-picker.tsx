@@ -31,7 +31,7 @@ const featuredTags = [
   "ko-KR",
 ];
 
-const customOption = { tag: "", name: "Custom language tag…" };
+const customOption = { tag: "", name: "Custom language tag" };
 type LanguageOption = typeof customOption;
 
 function createCatalog(): LanguageOption[] {

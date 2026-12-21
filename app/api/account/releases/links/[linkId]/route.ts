@@ -6,21 +6,16 @@ import {
 import { linkActionSchema, routeId } from "@/lib/account/release-api";
 import { revokeLink, updateLink } from "@/lib/account/release-repository";
 
-/** Move a link's latest release (rollback/advance) or toggle automatic release. */
+/** Refuse latest-pointer and automatic-release changes; legacy links are frozen. */
 export async function PATCH(
   request: Request,
   context: RouteContext<"/api/account/releases/links/[linkId]">,
 ): Promise<Response> {
   const { linkId } = await context.params;
-  return accountRequest(request, async (userId) =>
-    accountJson(
-      await updateLink(
-        userId,
-        routeId(linkId),
-        await readAccountBody(request, linkActionSchema),
-      ),
-    ),
-  );
+  return accountRequest(request, async (userId) => {
+    await readAccountBody(request, linkActionSchema);
+    return accountJson(await updateLink(userId, routeId(linkId)));
+  });
 }
 
 /** Revoke a link: delete it with its releases so every URL under its token stops working. */

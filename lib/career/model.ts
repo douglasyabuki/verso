@@ -1249,6 +1249,14 @@ export function readScope(document: CareerDocument, scope: string): unknown {
   if (scope === "defaults") return document.defaults;
   if (scope === "sections")
     return document.sections.map((section) => section.id);
+  if (/^archive-(entry|section)\/[A-Za-z0-9_-]{1,120}$/.test(scope)) {
+    const [kind, id] = scope.split("/");
+    return kind === "archive-section"
+      ? document.sections.find((section) => section.id === id)?.archived
+      : document.sections
+          .flatMap((section) => section.entries)
+          .find((entry) => entry.id === id)?.archived;
+  }
   if (
     !/^(entry|section|entries|selection|new-section|resume|resume-details|resume-content|resume-wording|resume-layout|preset|starter|starter-create|language-evidence)\/[A-Za-z0-9_-]{1,120}$|^new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120}$/.test(
       scope,
@@ -1379,6 +1387,19 @@ export function applyScope(
     resumes: document.resumes.map((resume) => ({ ...resume })),
   };
   const [kind, target, child] = scope.split("/");
+  if (kind === "archive-section" || kind === "archive-entry") {
+    const archived = z.boolean().parse(values);
+    for (const section of next.sections) {
+      if (kind === "archive-section" && section.id === target)
+        section.archived = archived;
+      if (kind === "archive-entry") {
+        section.entries = section.entries.map((entry) =>
+          entry.id === target ? { ...entry, archived } : entry,
+        );
+      }
+    }
+    return validateDocument(next);
+  }
   if (kind === "starter-create")
     return applyStarterCreation(document, target, values);
   if (kind === "language-evidence")
@@ -1491,6 +1512,17 @@ export function applyScope(
           )
         )
           throw new Error("An attachment cannot change its certification.");
+        for (const attachment of entry.evidence ?? []) {
+          const previous = original.evidence?.find(
+            (item) => item.id === attachment.id,
+          );
+          if (
+            !attachment.archived &&
+            (!previous || previous.archived) &&
+            certificationArchived(document, attachment.entryId)
+          )
+            throw new Error("Restore the certification before attaching it.");
+        }
         section.entries[index] = entry;
       }
     }
@@ -1711,6 +1743,7 @@ function applyLanguageEvidence(
   if (current) {
     if (
       !current.entry.archived ||
+      current.sectionId !== input.sectionId ||
       current.attachmentId !== input.attachmentId ||
       current.languageEntryId !== input.languageEntryId ||
       JSON.stringify({ ...current.entry, archived: false }) !==

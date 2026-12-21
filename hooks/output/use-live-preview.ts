@@ -25,16 +25,14 @@ const sliderKeys = new Set([
  * @param resumeId Resume chosen by the current destination, or empty for the pane selector.
  * @param editor Whether the destination supports draft preview.
  * @param live The Live preview preference: drafts update as edited, saved output after each Save.
- * @param automaticResumeIds Resumes with opted-in automatic publication; their saved output always updates.
- * @returns Stable coordinator, preview selector, completion commands, and whether saved output is forced live.
- * @example useLivePreview(controller, resume.id, true, true, [])
+ * @returns Stable coordinator, preview selector, and completion commands.
+ * @example useLivePreview(controller, resume.id, true, true)
  */
 export function useLivePreview(
   controller: CareerController,
   resumeId: string,
   editor: boolean,
   live: boolean,
-  automaticResumeIds: readonly string[],
 ) {
   const [coordinator] = useState(() => new LivePreview());
   const [choice, selectResume] = useState("");
@@ -45,24 +43,8 @@ export function useLivePreview(
     mobile: () => callbacks.current.mobile(),
   }));
   useLayoutEffect(() => {
-    const id =
-      selected || controller.getSnapshot().head?.document.resumes[0]?.id;
-    controller.setAutomaticReleaseResume(id && automaticResumeIds.includes(id) ? id : undefined);
-    coordinator.configure(
-      selected,
-      editor,
-      live || Boolean(id && automaticResumeIds.includes(id)),
-      controller,
-      live,
-    );
-  }, [
-    controller,
-    coordinator,
-    selected,
-    editor,
-    live,
-    automaticResumeIds,
-  ]);
+    coordinator.configure(selected, editor, live, controller, live);
+  }, [controller, coordinator, selected, editor, live]);
   useLayoutEffect(() => {
     const disconnect = coordinator.connect(controller);
     return () => {
@@ -192,10 +174,5 @@ export function useLivePreview(
       coordinator.interaction(false, false);
     };
   }, [coordinator, selected, editor]);
-  const releaseId =
-    selected || controller.getSnapshot().head?.document.resumes[0]?.id;
-  const automaticRelease = Boolean(
-    releaseId && automaticResumeIds.includes(releaseId),
-  );
-  return { coordinator, selected, selectResume, commands, automaticRelease };
+  return { coordinator, selected, selectResume, commands };
 }

@@ -1,0 +1,379 @@
+import "pdfjs-dist/web/pdf_viewer.css";
+
+import { afterEach, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import { CareerWorkspace } from "@/components/career/career-workspace";
+import { VERSION_BLOCKED, VERSION_EMPTY } from "@/lib/career/versions";
+import { showcaseWorkspace } from "@/tests/fixtures/showcase";
+import {
+  controllerOwner,
+  prepareVersion,
+  request,
+  setupCareerTests,
+  storage,
+} from "@/tests/support/browser/career";
+
+setupCareerTests();
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** Three versions a minute apart; the second changes the name and the third adds a link. */
+async function seed() {
+  const { document, resume, section } = showcaseWorkspace();
+  resume.name = `Portfolio ${"with a long name ".repeat(6)}`;
+  const [entry] = section.entries;
+  resume.selection[0].linkIds = [entry.links[0].id];
+  const owner = await storage();
+  await owner.load(document);
+  const save = async (scope: string, baseline: unknown, values: unknown) => {
+    const edit = request(await owner.load(), scope, baseline, values);
+    await owner.prepare(edit);
+    await owner.commit(edit.id);
+  };
+  const ids: string[] = [];
+  vi.useFakeTimers({ toFake: ["Date"] });
+  for (const minute of [1, 2, 3]) {
+    if (minute === 2)
+      await save(
+        `resume-wording/${resume.id}`,
+        {},
+        { [document.profile.fields[0].id]: "Ana Souza" },
+      );
+    if (minute === 3)
+      await save(`selection/${resume.id}`, resume.selection, [
+        {
+          ...resume.selection[0],
+          linkIds: entry.links.map(({ id }) => id),
+        },
+      ]);
+    vi.setSystemTime(new Date(2026, 11, 20, 9, minute, 0));
+    const version = await prepareVersion(
+      await owner.load(),
+      resume.id,
+      `version ${minute}`,
+      minute === 3 ? 1 : 3,
+    );
+    await owner.captureVersion(version);
+    ids.push(version.request.operationId);
+  }
+  vi.useRealTimers();
+  return { owner, ids, resume, save, document };
+}
+
+const labels = [1, 2, 3].map((minute) =>
+  new Date(2026, 11, 20, 9, minute).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "medium",
+  }),
+);
+
+async function open(destination: string) {
+  const controller = await controllerOwner();
+  window.history.replaceState(null, "", `?scope=${destination}`);
+  await render(<CareerWorkspace controller={controller} />);
+  return controller;
+}
+
+it("lists versions newest first and moves focus to the next row after deleting one", async () => {
+  await page.viewport(390, 844);
+  const { owner, resume } = await seed();
+  await open(`resume-versions/${resume.id}`);
+  const list = page.getByRole("list", { name: "Versions", exact: true });
+  await expect.element(list).toBeVisible();
+  const rows = () =>
+    [...list.element().querySelectorAll("time")].map(
+      (time) => time.textContent,
+    );
+  expect(rows()).toEqual([...labels].reverse());
+  const menu = (label: string) =>
+    list.getByRole("button", {
+      name: `Actions for version from ${label}`,
+      exact: true,
+    });
+  for (const label of labels) {
+    const { left, right } = menu(label).element().getBoundingClientRect();
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(390);
+  }
+  const remove = async (label: string) => {
+    await menu(label).click();
+    await page.getByRole("menuitem", { name: "Delete version" }).click();
+  };
+  const dialog = page.getByRole("alertdialog", { name: "Delete version?" });
+
+  await remove(labels[2]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(menu(labels[2])).toHaveFocus();
+  expect(await owner.listVersions()).toHaveLength(3);
+
+  for (const [label, next] of [
+    [labels[2], menu(labels[1])],
+    [labels[1], menu(labels[0])],
+    [
+      labels[0],
+      page.getByRole("heading", { name: "Versions", exact: true, level: 2 }),
+    ],
+  ] as const) {
+    await remove(label);
+    await dialog.getByRole("button", { name: "Delete version" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(next).toHaveFocus();
+  }
+  await expect.element(page.getByText("No versions yet")).toBeVisible();
+  expect(await owner.listVersions()).toEqual([]);
+});
+
+it("summarizes versions on Overview and lists them in the Versions view", async () => {
+  await page.viewport(1440, 900);
+  const { resume } = await seed();
+  await open(`resume-overview/${resume.id}`);
+  const value = (term: string) =>
+    [...document.querySelectorAll("dt")].find((dt) => dt.textContent === term)
+      ?.nextElementSibling?.textContent;
+  await expect.poll(() => value("Versions")).toBe("3");
+  expect(value("Latest version")).toBe(labels[2]);
+  const list = page.getByRole("list", { name: "Versions", exact: true });
+  expect(list.query()).toBeNull();
+
+  await page.getByRole("tab", { name: "Versions", exact: true }).click();
+  expect(window.location.pathname + window.location.search).toMatch(
+    new RegExp(`resume-versions/${resume.id}$`),
+  );
+  await expect.element(list).toBeVisible();
+  await expect
+    .element(page.getByRole("tab", { name: "Versions", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+});
+
+it("shows that a resume has no versions yet on Overview", async () => {
+  const { document: workspace, resume } = showcaseWorkspace();
+  await (await storage()).load(workspace);
+  await open(`resume-overview/${resume.id}`);
+  const value = (term: string) =>
+    [...document.querySelectorAll("dt")].find((dt) => dt.textContent === term)
+      ?.nextElementSibling?.textContent;
+  await expect.poll(() => value("Versions")).toBe("0");
+  expect(value("Latest version")).toBe("None yet");
+});
+
+it("compares the selected version with its nearest older one and keeps each PDF's page", async () => {
+  await page.viewport(1500, 900);
+  const created = vi.spyOn(URL, "createObjectURL");
+  const revoked = vi.spyOn(URL, "revokeObjectURL");
+  const { ids, resume } = await seed();
+  await open(`version-compare/${resume.id}/${ids[1]}`);
+  const [left, right] = ["Left version", "Right version"].map((name) =>
+    page.getByRole("combobox", { name, exact: true }),
+  );
+  await expect.element(left).toHaveTextContent(labels[0]);
+  await expect.element(right).toHaveTextContent(labels[1]);
+  const main = page.getByRole("tabpanel", { name: "Content", exact: true });
+  await expect.element(main).toHaveTextContent("Ana Souza");
+  await expect.element(main).toHaveTextContent("Wording source");
+
+  const choose = async (side: typeof left, label: string) => {
+    await side.click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+  };
+  // A link only in the newer version is an inclusion change.
+  await choose(right, labels[2]);
+  await choose(left, labels[1]);
+  await expect.element(main).toHaveTextContent("Showcase");
+  await page
+    .getByRole("combobox", { name: "Change type", exact: true })
+    .click();
+  await page.getByRole("option", { name: "Inclusion", exact: true }).click();
+  await expect.element(main).toHaveTextContent("Inclusion changed");
+  await expect.element(main).toHaveTextContent("Excluded");
+
+  created.mockClear();
+  revoked.mockClear();
+  await choose(left, labels[0]);
+  await choose(right, labels[1]);
+  await page.getByRole("tab", { name: "PDFs", exact: true }).click();
+  const pane = (side: string, label: string) =>
+    page.getByRole("region", { name: `${side} · ${label}`, exact: true });
+  const number = (side: string, label: string) =>
+    pane(side, label).getByRole("textbox", {
+      name: `${side} PDF page number`,
+      exact: true,
+    });
+  await expect.element(number("Left", labels[0])).toHaveValue("1");
+  await expect.element(number("Right", labels[1])).toHaveValue("1");
+  await pane("Right", labels[1])
+    .getByRole("button", { name: "Next page" })
+    .click();
+  await expect.element(number("Right", labels[1])).toHaveValue("2");
+
+  // Choosing the opposite version swaps; positions follow their versions.
+  await choose(left, labels[1]);
+  await expect.element(number("Left", labels[1])).toHaveValue("2");
+  await expect.element(number("Right", labels[0])).toHaveValue("1");
+
+  await page.getByRole("tab", { name: "Content", exact: true }).click();
+  const pdfUrls = () =>
+    created.mock.results
+      .filter(
+        (_, index) =>
+          (created.mock.calls[index][0] as Blob).type === "application/pdf",
+      )
+      .map(({ value }) => value as string);
+  expect(pdfUrls().length).toBeGreaterThanOrEqual(2);
+  await expect
+    .poll(() =>
+      pdfUrls().filter((url) => !revoked.mock.calls.some(([it]) => it === url)),
+    )
+    .toEqual([]);
+
+  await page.viewport(700, 900);
+  await page.getByRole("tab", { name: "PDFs", exact: true }).click();
+  await page
+    .getByRole("group", { name: "Version PDF to show" })
+    .getByRole("button", { name: new RegExp(`Left · ${labels[1]}`) })
+    .click();
+  await expect.element(number("Left", labels[1])).toHaveValue("2");
+});
+
+it("explains a deep link to a version that is gone and keeps the resume reachable", async () => {
+  const { resume } = await seed();
+  await open(`version-compare/${resume.id}/${crypto.randomUUID()}`);
+  await expect.element(page.getByText("Version unavailable")).toBeVisible();
+  await page.getByRole("button", { name: "Back to versions" }).click();
+  await expect
+    .element(page.getByRole("list", { name: "Versions", exact: true }))
+    .toBeVisible();
+});
+
+it("compares a version with the current saved resume from its row menu", async () => {
+  await page.viewport(1500, 900);
+  const { ids, resume, save, document } = await seed();
+  const fullName = document.profile.fields[0].id;
+  await save(
+    `resume-wording/${resume.id}`,
+    { [fullName]: "Ana Souza" },
+    { [fullName]: "Ana Current" },
+  );
+  await open(`resume-versions/${resume.id}`);
+  await page
+    .getByRole("button", { name: `Actions for version from ${labels[0]}` })
+    .click();
+  await page
+    .getByRole("menuitem", { name: "Compare with current saved resume" })
+    .click();
+  expect(
+    new URL(window.location.href).pathname + window.location.search,
+  ).toMatch(new RegExp(`version-compare/${resume.id}/${ids[0]}/current`));
+  const [left, right] = ["Left version", "Right version"].map((name) =>
+    page.getByRole("combobox", { name, exact: true }),
+  );
+  await expect.element(left).toHaveTextContent(labels[0]);
+  await expect.element(right).toHaveTextContent("Current saved resume");
+  const main = page.getByRole("tabpanel", { name: "Content", exact: true });
+  await expect.element(main).toHaveTextContent("Ana Current");
+  await expect
+    .element(page.getByText(/resume as it is saved now/))
+    .toBeVisible();
+
+  // Any version can be paired with the current saved resume, on either side.
+  await left.click();
+  await page.getByRole("option", { name: labels[2], exact: true }).click();
+  await expect.element(right).toHaveTextContent("Current saved resume");
+  await right.click();
+  await page.getByRole("option", { name: labels[1], exact: true }).click();
+  await expect.element(right).toHaveTextContent(labels[1]);
+  await right.click();
+  await page
+    .getByRole("option", { name: "Current saved resume", exact: true })
+    .click();
+
+  await page.getByRole("tab", { name: "PDFs", exact: true }).click();
+  await expect
+    .element(
+      page.getByRole("region", { name: `Left · ${labels[2]}`, exact: true }),
+    )
+    .toBeVisible();
+  const current = page.getByRole("region", {
+    name: "Right · Current saved resume",
+    exact: true,
+  });
+  await expect
+    .element(current.getByRole("status").first())
+    .toHaveTextContent(/Preparing saved PDF|PDF ready/);
+});
+
+it("compares a single version with the current saved resume", async () => {
+  const { document, resume } = showcaseWorkspace();
+  const owner = await storage();
+  await owner.load(document);
+  const version = await prepareVersion(await owner.load(), resume.id, "only");
+  await owner.captureVersion(version);
+  await open(`version-compare/${resume.id}/${version.request.operationId}`);
+  await expect
+    .element(page.getByRole("combobox", { name: "Right version", exact: true }))
+    .toHaveTextContent("Current saved resume");
+});
+
+const createButton = () => page.getByRole("button", { name: "Create version" });
+
+/** Whether Create version is the Versions card's header action. */
+const inVersionsHeader = () =>
+  page
+    .getByRole("heading", { name: "Versions", exact: true, level: 2 })
+    .element()
+    .closest('[data-slot="card"]')
+    ?.querySelector('[data-slot="card-header"] [data-slot="card-action"]')
+    ?.contains(createButton().element());
+
+it("keeps Create version as the Versions card's header action with or without versions", async () => {
+  await page.viewport(1440, 900);
+  const { resume } = await seed();
+  await open(`resume-versions/${resume.id}`);
+  await expect.element(createButton()).toBeEnabled();
+  expect(inVersionsHeader()).toBe(true);
+});
+
+it("offers Create version only from the header when the list is empty", async () => {
+  await page.viewport(390, 844);
+  const { document, resume } = showcaseWorkspace();
+  await (await storage()).load(document);
+  await open(`resume-versions/${resume.id}`);
+  await expect.element(page.getByText("No versions yet")).toBeVisible();
+  expect(createButton().elements()).toHaveLength(1);
+  expect(inVersionsHeader()).toBe(true);
+  await expect.element(createButton()).toBeEnabled();
+});
+
+it.each([
+  [
+    "nothing is selected in Content & order",
+    VERSION_EMPTY,
+    (workspace: ReturnType<typeof showcaseWorkspace>) => {
+      for (const section of workspace.resume.selection) section.hidden = true;
+    },
+  ],
+  [
+    "the saved PDF has blocking issues",
+    VERSION_BLOCKED,
+    (workspace: ReturnType<typeof showcaseWorkspace>) => {
+      workspace.document.profile.fields[0].wording = {};
+    },
+  ],
+])(
+  "disables Create version and says why when %s",
+  async (_case, reason, change) => {
+    const workspace = showcaseWorkspace();
+    change(workspace);
+    const owner = await storage();
+    await owner.load(workspace.document);
+    await open(`resume-versions/${workspace.resume.id}`);
+    const create = createButton();
+    await expect.element(create).toBeDisabled();
+    await expect.element(create).toHaveAccessibleDescription(reason);
+    await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
+  },
+);

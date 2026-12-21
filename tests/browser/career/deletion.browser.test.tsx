@@ -28,7 +28,7 @@ const ACCOUNT_DB = "verso-account-deletion-test-owner";
 /** Count raw records per store, independent of the storage class under test. */
 async function rawStores(name: string) {
   const database = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open(name, 1);
+    const open = indexedDB.open(name);
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
   });
@@ -339,7 +339,7 @@ it("blocks an older-format guest workspace without writes and deletes it only af
   older.document.resumes[0].template = "yabuki-reference@1.0.3";
   const storeOlder = () =>
     new Promise<void>((resolve, reject) => {
-      const open = indexedDB.open("verso-local", 1);
+      const open = indexedDB.open("verso-local");
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const transaction = open.result.transaction("heads", "readwrite");

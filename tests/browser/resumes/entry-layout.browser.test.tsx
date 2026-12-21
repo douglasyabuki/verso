@@ -521,6 +521,18 @@ it("sets section page breaks apart from separate entry arrangement and restores 
   const separate = screen.getByRole("checkbox", {
     name: "Arrange this entry separately",
   });
+  // The scope choice reads after section-wide settings and before what it scopes.
+  const follows = (before: Element, after: Element) =>
+    !!(
+      before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING
+    );
+  expect(follows(option("Automatic").element(), separate.element())).toBe(true);
+  expect(
+    follows(
+      separate.element(),
+      screen.getByRole("button", { name: "Arrangement: Standard" }).element(),
+    ),
+  ).toBe(true);
   await separate.click();
   await expect
     .element(
@@ -549,6 +561,67 @@ it("sets section page breaks apart from separate entry arrangement and restores 
     .toHaveAttribute("aria-pressed", "true");
   await expect.element(reset).toBeDisabled();
 });
+
+it.each([320, 480])(
+  "keeps long field values readable inside their chips at %ipx",
+  async (width) => {
+    await page.viewport(width, 900);
+    const document = createCareerDocument();
+    const section = document.sections.find(
+      ({ kind }) => kind === "experience",
+    )!;
+    const entry = createEntry("experience");
+    for (const [key, value] of [
+      ["title", "Principal Frontend Platform Engineer"],
+      ["organization", "Northstar Studio · Fictional Company"],
+    ]) {
+      const field = entry.fields.find((item) => item.key === key)!;
+      if (field.type === "text") field.wording["en-US"] = value;
+    }
+    section.entries.push(entry);
+    const resume = createResume(document, "en-US");
+    resume.selection = [
+      {
+        sectionId: section.id,
+        entryIds: [entry.id],
+        fieldIds: entry.fields.map(({ id }) => id),
+        achievementIds: [],
+        linkIds: [],
+      },
+    ];
+    const screen = await render(
+      <LayoutFields
+        resumeLayout
+        values={resume.layout}
+        onChange={() => {}}
+        entries={{ document, resume }}
+      />,
+    );
+    await screen
+      .getByRole("button", { name: "Arrangement & page breaks", exact: true })
+      .click();
+    const line = screen.getByRole("group", { name: "Line 1", exact: true });
+    await expect.element(line).toBeVisible();
+    for (const name of [/^Role:/, /^Company:/]) {
+      const chip = screen.getByRole("button", { name }).element();
+      const value = chip.querySelector("span")!.getBoundingClientRect();
+      const box = chip.parentElement!.getBoundingClientRect();
+      expect(value.right).toBeLessThanOrEqual(box.right);
+      // Truncation still leaves enough text to recognize the value.
+      expect(value.width).toBeGreaterThan(40);
+    }
+    const end = line
+      .getByText("Drop here to align right", { exact: true })
+      .element()
+      .getBoundingClientRect();
+    const title = screen
+      .getByRole("button", { name: /^Role:/ })
+      .element()
+      .querySelector("span")!
+      .getBoundingClientRect();
+    expect(title.right).toBeLessThanOrEqual(end.left);
+  },
+);
 
 it("prunes the section item when Automatic is chosen without frozen defaults", async () => {
   const { screen, edited } = await mountColors();

@@ -6,10 +6,14 @@ import { CareerWorkspace } from "@/components/career/career-workspace";
 import { Toaster } from "@/components/ui/toast";
 import { createCareerDocument, createEntry } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
+import { backupParts } from "@/lib/career/version-backup";
 import type { CareerController } from "@/stores/career/controller";
 import { CareerStorage } from "@/stores/career/persistence";
+import { showcaseWorkspace } from "@/tests/fixtures/showcase";
+import { archivedVersion } from "@/tests/fixtures/versions";
 import {
   controllerOwner,
+  prepareVersion,
   setupCareerTests,
   storage,
   summaryDraft,
@@ -95,6 +99,53 @@ it("keeps both imports available on fresh Data and offers a retry if the previou
   await expect
     .element(settings.getByRole("button", { name: "Import unsaved drafts" }))
     .toBeVisible();
+});
+
+it("reviews what each collection holds and adopts a backup's versions while the outgoing ones stay with the previous copy", async () => {
+  const writer = await storage();
+  const first = await writer.load(showcaseWorkspace().document);
+  await writer.captureVersion(await prepareVersion(first));
+  const current = await writer.replace(first, showcaseWorkspace().document);
+  await writer.captureVersion(await prepareVersion(current));
+  const outgoing = await writer.listVersions();
+  const controller = await controllerOwner();
+  const settings = await openData(controller);
+  const { document: incoming, resume } = showcaseWorkspace();
+  const packaged = [
+    await archivedVersion(incoming, resume.id),
+    await archivedVersion(incoming, resume.id),
+  ];
+  const { parts } = await backupParts("source", incoming, packaged);
+  await page
+    .elementLocator(
+      document.querySelector<HTMLInputElement>("#workspace-import-file")!,
+    )
+    .upload(new File(parts, "backup.json", { type: "application/json" }));
+  const review = page.getByRole("dialog", {
+    name: "Review workspace replacement",
+  });
+  await expect
+    .element(review)
+    .toHaveTextContent(/1 resume · 1 private version/);
+  await expect
+    .element(review)
+    .toHaveTextContent(/1 resume · 2 private versions/);
+  await expect
+    .element(review)
+    .toHaveTextContent(/permanently removes its 1 private version\./);
+  await review
+    .getByRole("button", { name: "Replace workspace", exact: true })
+    .click();
+  await expect
+    .element(page.getByRole("dialog", { name: "Workspace replaced" }))
+    .toBeVisible();
+  await expect.element(settings).not.toBeInTheDocument();
+  expect(
+    (await writer.listVersions()).map(({ versionId }) => versionId).sort(),
+  ).toEqual(packaged.map(({ metadata }) => metadata.versionId).sort());
+  expect(await writer.collections()).toMatchObject({
+    previous: outgoing.map(({ versionId }) => versionId),
+  });
 });
 
 it("replaces without an export step, closes Settings, and undoes from the toast", async () => {

@@ -1,11 +1,11 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
 
 /** Choose an action from the PDF preview header's PDF preview options menu. */
 export async function chooseSavedPdfAction(
   page: Page,
-  action: "Download saved PDF" | "Publish saved PDF",
+  action: "Download saved PDF",
 ) {
   await page
     .getByRole("region", { name: "Resume PDF output" })
@@ -55,4 +55,23 @@ export function pdfLinkLayout({
     links,
     linkRects,
   }));
+}
+
+/** Share a version from its row in Overview and return the public URL path.
+ * @param page Page showing the resume's Overview.
+ * @param row Version row.
+ * @returns {Promise<string>} The `/pdf/v/<token>` path shown after sharing.
+ * @example const url = await shareVersion(page, rows.first())
+ */
+export async function shareVersion(page: Page, row: Locator): Promise<string> {
+  await row.getByRole("button", { name: /^Actions for version/ }).click();
+  await page.getByRole("menuitem", { name: "Share PDF", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Share this version" });
+  await review.getByRole("button", { name: "Share PDF", exact: true }).click();
+  const shared = page.getByRole("dialog", { name: "Public link" });
+  const link = shared.getByRole("link", { name: /\/pdf\/v\// });
+  await link.waitFor({ timeout: 30_000 });
+  const href = (await link.getAttribute("href"))!;
+  await shared.getByRole("button", { name: "Done" }).click();
+  return href;
 }

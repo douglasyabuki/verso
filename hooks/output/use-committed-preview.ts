@@ -25,8 +25,6 @@ export type CommittedPreviewOptions = {
   activeResumeId?: string;
   /** Keep the selected editor's committed PDF current while its pane is visible. */
   keepCurrent?: boolean;
-  /** Resumes whose public link releases automatically; automatic refresh is forced on while one is previewed. */
-  automaticResumeIds?: readonly string[];
 };
 
 export type CommittedPreview = {
@@ -49,7 +47,7 @@ export type CommittedPreview = {
  * Mount this above views that may hide the preview so the last PDF and any
  * in-flight compile survive hide/show and breakpoint changes. Visibility is
  * reported separately by the rendered view.
- * @param options Committed head, device preferences, selected resume, editor refresh policy, and automatic-release resumes.
+ * @param options Committed head, device preferences, selected resume, and editor refresh policy.
  * @returns Coordinator snapshot, derived committed target, and refresh/select commands.
  * @example const preview = useCommittedPreview({ head: state.head, preferences: state.preferences });
  */
@@ -58,7 +56,6 @@ export function useCommittedPreview({
   preferences = devicePreferenceDefaults,
   activeResumeId,
   keepCurrent = false,
-  automaticResumeIds,
 }: CommittedPreviewOptions): CommittedPreview {
   const [coordinator] = useState(() => new PreviewCoordinator());
   const [resumeId, setResumeId] = useState("");
@@ -120,17 +117,8 @@ export function useCommittedPreview({
     return () => { current = false; };
   }, [prepared]);
   const job = hashed?.prepared === prepared ? hashed?.job ?? null : null;
-  const forced = Boolean(
-    active &&
-    !preferences.livePreview &&
-    automaticResumeIds?.includes(active.id),
-  );
-  const effective = useMemo(
-    () => (forced ? { ...preferences, livePreview: true } : preferences),
-    [forced, preferences],
-  );
   useEffect(() => {
-    coordinator.setPreferences(effective);
+    coordinator.setPreferences(preferences);
     if (prepared && hashed?.prepared !== prepared) return;
     coordinator.setTarget(
       job,
@@ -139,7 +127,7 @@ export function useCommittedPreview({
         : null,
       keepCurrent,
     );
-  }, [coordinator, effective, job, head, active, keepCurrent, prepared, hashed]);
+  }, [coordinator, preferences, job, head, active, keepCurrent, prepared, hashed]);
   useEffect(() => () => coordinator.dispose(), [coordinator]);
   return {
     coordinator,
@@ -149,7 +137,7 @@ export function useCommittedPreview({
     source,
     sourceError: sourceError || (hashed?.prepared === prepared ? hashed?.error ?? "" : ""),
     key: job ? previewKey(job.tag) : "",
-    automaticRefresh: keepCurrent || effective.livePreview,
+    automaticRefresh: keepCurrent || preferences.livePreview,
     selectResume: setResumeId,
     refresh: () => coordinator.refresh(),
   };

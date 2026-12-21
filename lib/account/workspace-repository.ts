@@ -3,7 +3,11 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 
 import { getPrisma } from "@/lib/account/prisma";
-import { savedOutputFingerprint } from "@/lib/account/saved-output";
+import {
+  discardDeletions,
+  expireDeletions,
+  readResumeRecords,
+} from "@/lib/account/resume-bundles";
 import {
   commitScopeRequest,
   type CommittedHead,
@@ -12,6 +16,24 @@ import {
   scopeFingerprint,
 } from "@/lib/career/commit";
 import { createCareerDocument, validateDocument } from "@/lib/career/model";
+import {
+  decideRecordOperation,
+  recordDigest,
+  type RecordOperationRequest,
+  type RecordOperationResult,
+  type RecordReceipt,
+} from "@/lib/career/record-deletion";
+import {
+  legacyLinkImpact,
+  removedResumes,
+  RESUME_REVIEW_REQUIRED,
+} from "@/lib/career/resume-deletion";
+import {
+  archiveProblem,
+  reviewIds,
+  sameCollections,
+} from "@/lib/career/version-backup";
+import { resumeStarts } from "@/lib/career/versions";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import type {
   AccountErrorCode,
@@ -24,14 +46,22 @@ import type {
   AccountSaveRequest,
   AccountSaveResponse,
   AccountWorkspaceUnchanged,
-  AutomaticReleaseAuthorization,
 } from "@/types-and-constants/account";
 import { ACCOUNT_SYNC } from "@/types-and-constants/account";
 import type { CareerDocument } from "@/types-and-constants/career";
+import type {
+  CollectionReview,
+  VersionArchiveEntry,
+} from "@/types-and-constants/versions";
 
 type Transaction = Prisma.TransactionClient;
 
 export const TRANSACTION = { maxWait: 10_000, timeout: 20_000 };
+
+export const COLLECTIONS_CHANGED =
+  "Private versions changed since review. Review the workspace again.";
+export const STAGE_CHANGED =
+  "This import is no longer staged. Review the workspace again.";
 
 /** Typed account storage failure mapped to an HTTP status by the API layer. */
 export class AccountStoreError extends Error {
@@ -69,13 +99,20 @@ export async function lockOwner(
     throw new AccountStoreError("unauthorized", "Account not found.");
 }
 
-function toHead(row: {
+/** Convert a stored workspace row to a committed head.
+ * @param row Active or previous workspace row.
+ * @returns {CommittedHead} Head with the stored document, not yet validated.
+ * @example toHead(await tx.accountWorkspace.findUnique({ where: { userId } }))
+ */
+export function toHead(row: {
+  collectionId: string;
   workspaceId: string;
   revision: number;
   generation: number;
   document: unknown;
 }): CommittedHead {
   return {
+    collectionId: row.collectionId,
     workspaceId: row.workspaceId,
     revision: row.revision,
     generation: row.generation,
@@ -83,7 +120,12 @@ function toHead(row: {
   };
 }
 
-const json = (document: CareerDocument) =>
+/** Type a validated document for a Prisma JSON column.
+ * @param document Validated document.
+ * @returns The same value.
+ * @example json(next.document)
+ */
+export const json = (document: CareerDocument) =>
   document as unknown as Prisma.InputJsonValue;
 
 /** Load the owner's committed workspace, creating a clean schema-2 workspace on first access.
@@ -180,8 +222,11 @@ export async function commitAccountSave(
   const hash = requestHash(request.fingerprint);
   return getPrisma().$transaction(async (tx) => {
     await lockOwner(tx, userId);
-    const receipt = await tx.accountOperation.findUnique({
-      where: { userId_operationId: { userId, operationId: request.id } },
+    const receipt = await tx.accountOperation.findFirst({
+      where: {
+        userId,
+        operationId: { in: [request.id, recordMarkerId(request.id)] },
+      },
     });
     const row = await tx.accountWorkspace.findUnique({ where: { userId } });
     if (!row)
@@ -201,7 +246,6 @@ export async function commitAccountSave(
         revision: receipt.resultRevision,
         generation: receipt.resultGeneration,
         replayed: true,
-        automaticRelease: releaseAuthorization(receipt),
         ...(head.revision === receipt.resultRevision &&
         request.knownRevision + 1 === receipt.resultRevision
           ? {}
@@ -220,17 +264,17 @@ export async function commitAccountSave(
     if (!decision.ok)
       throw new AccountStoreError(decision.reason, decision.message);
     const next = decision.head;
-    const resumeId = request.automaticResumeId;
-    const link = resumeId
-      ? await tx.publicLink.findUnique({
-          where: { userId_resumeId: { userId, resumeId } },
-          select: { autoRelease: true },
-        })
-      : null;
-    const fingerprint =
-      resumeId && link?.autoRelease
-        ? await savedOutputFingerprint(next.document, resumeId)
-        : null;
+    for (const id of removedResumes(head.document, next.document)) {
+      const { versions, links } = await readResumeRecords(
+        tx,
+        userId,
+        row.collectionId,
+        id,
+      );
+      const { latest, pinned } = legacyLinkImpact(head, id, links);
+      if (versions.length || latest.length || pinned.length)
+        throw new AccountStoreError("review_required", RESUME_REVIEW_REQUIRED);
+    }
     const now = new Date();
     const prune =
       !row.operationsPrunedAt ||
@@ -240,11 +284,17 @@ export async function commitAccountSave(
       where: { userId },
       data: {
         revision: next.revision,
+        resumeStarts: resumeStarts(
+          row.resumeStarts as Record<string, number>,
+          head.document,
+          next,
+        ),
         document: json(next.document),
         ...(prune ? { operationsPrunedAt: now } : {}),
       },
     });
-    const committed = await tx.accountOperation.create({
+    // Automatic publication ended at the legacy cutover, so a Save authorizes no upload.
+    await tx.accountOperation.create({
       data: {
         userId,
         operationId: request.id,
@@ -252,24 +302,19 @@ export async function commitAccountSave(
         requestHash: hash,
         resultRevision: next.revision,
         resultGeneration: next.generation,
-        ...(fingerprint
-          ? {
-              authorizedWorkspaceId: next.workspaceId,
-              authorizedResumeId: resumeId,
-              authorizedFingerprint: fingerprint,
-            }
-          : {}),
       },
     });
     // Receipt retention runs at most daily inside an existing Save transaction,
     // keeping the read path free of writes.
-    if (prune) await pruneOperations(tx, userId, now);
+    if (prune) {
+      await pruneOperations(tx, userId, now);
+      await expireDeletions(tx, userId, now);
+    }
     return {
       workspaceId: next.workspaceId,
       revision: next.revision,
       generation: next.generation,
       replayed: false,
-      automaticRelease: releaseAuthorization(committed),
       ...(request.knownRevision === head.revision
         ? {}
         : { document: next.document }),
@@ -297,8 +342,20 @@ export async function replaceAccountWorkspace(
     request.document === undefined
       ? undefined
       : validateDocument(request.document);
+  if (request.staged && !incoming)
+    throw new AccountStoreError(
+      "invalid",
+      "Only a replacement can adopt staged versions.",
+    );
   const hash = requestHash(
-    JSON.stringify([request.kind, request.reviewed, request.document ?? null]),
+    JSON.stringify([
+      request.kind,
+      request.reviewed,
+      request.document ?? null,
+      ...(request.staged || request.collections
+        ? [request.staged ?? null, request.collections ?? null]
+        : []),
+    ]),
   );
   return getPrisma().$transaction(async (tx) => {
     await lockOwner(tx, userId);
@@ -322,11 +379,11 @@ export async function replaceAccountWorkspace(
         );
       return current;
     }
+    const previous = await tx.accountPreviousWorkspace.findUnique({
+      where: { userId },
+    });
     let document = incoming;
     if (!document) {
-      const previous = await tx.accountPreviousWorkspace.findUnique({
-        where: { userId },
-      });
       if (!previous)
         throw new AccountStoreError(
           "not_found",
@@ -337,8 +394,50 @@ export async function replaceAccountWorkspace(
     const decision = replaceHead(current, request.reviewed, document);
     if (!decision.ok)
       throw new AccountStoreError(decision.reason, decision.message);
-    const next = decision.head;
+    if (
+      request.collections &&
+      !sameCollections(
+        request.collections,
+        await collectionReview(tx, userId, row, previous),
+      )
+    )
+      throw new AccountStoreError("conflict", COLLECTIONS_CHANGED);
+    const stage = await tx.versionImport.findUnique({ where: { userId } });
+    const next = {
+      ...decision.head,
+      collectionId: request.staged
+        ? await adoptStage(tx, userId, stage, request.staged, document)
+        : incoming
+          ? randomUUID()
+          : previous!.collectionId,
+    };
+    // Any other staged import ends with this generation.
+    if (stage) {
+      if (stage.collectionId !== next.collectionId)
+        await tx.resumeVersion.deleteMany({
+          where: { userId, collectionId: stage.collectionId },
+        });
+      await tx.versionImport.delete({ where: { userId } });
+    }
+    if (incoming && previous) {
+      const where = { userId, collectionId: previous.collectionId };
+      await tx.resumeVersion.deleteMany({ where });
+      await tx.versionReceipt.deleteMany({ where });
+    }
+    // Deletion history ends with its generation. Releases stored without a
+    // collection can still be attributed while their generation is active.
+    await discardDeletions(tx, userId);
+    await tx.publicRelease.updateMany({
+      where: {
+        userId,
+        collectionId: null,
+        workspaceId: current.workspaceId,
+        generation: current.generation,
+      },
+      data: { collectionId: row.collectionId },
+    });
     const outgoing = {
+      collectionId: row.collectionId,
       workspaceId: current.workspaceId,
       revision: current.revision,
       generation: current.generation,
@@ -354,6 +453,8 @@ export async function replaceAccountWorkspace(
       data: {
         revision: next.revision,
         generation: next.generation,
+        collectionId: next.collectionId,
+        resumeStarts: {},
         document: json(next.document),
       },
     });
@@ -369,6 +470,126 @@ export async function replaceAccountWorkspace(
     });
     return next;
   }, TRANSACTION);
+}
+
+/** Read the versions and shares a replacement review counts, in review order.
+ * @param tx Transaction holding the owner lock.
+ * @param userId Owner.
+ * @param active Active workspace row.
+ * @param previous Previous workspace row, if kept.
+ * @returns {Promise<Required<CollectionReview>>} Sorted version and share IDs per slot.
+ * @example await collectionReview(tx, userId, row, previous)
+ */
+export async function collectionReview(
+  tx: Transaction,
+  userId: string,
+  active: { collectionId: string },
+  previous: { collectionId: string } | null,
+): Promise<Required<CollectionReview>> {
+  const shares = await tx.versionShare.findMany({
+    where: {
+      userId,
+      collectionId: {
+        in: previous
+          ? [active.collectionId, previous.collectionId]
+          : [active.collectionId],
+      },
+    },
+    select: { id: true, collectionId: true },
+  });
+  const slot = (collectionId: string) =>
+    shares
+      .filter((share) => share.collectionId === collectionId)
+      .map(({ id }) => id)
+      .sort();
+  return {
+    active: await collectionIds(tx, userId, active.collectionId),
+    previous: previous
+      ? await collectionIds(tx, userId, previous.collectionId)
+      : null,
+    shares: {
+      active: slot(active.collectionId),
+      previous: previous ? slot(previous.collectionId) : [],
+    },
+  };
+}
+
+/** Read one collection's version IDs in review order.
+ * @param tx Transaction holding the owner lock.
+ * @param userId Owner.
+ * @param collectionId Active, previous, or staged collection.
+ * @returns {Promise<string[]>} Sorted version IDs.
+ * @example await collectionIds(tx, userId, row.collectionId)
+ */
+export async function collectionIds(
+  tx: Transaction,
+  userId: string,
+  collectionId: string,
+): Promise<string[]> {
+  return reviewIds(
+    await tx.resumeVersion.findMany({
+      where: { userId, collectionId },
+      select: { versionId: true },
+    }),
+  );
+}
+
+/** Verify that the reviewed staged collection is complete and fits the incoming workspace.
+ * @param tx Transaction holding the owner lock.
+ * @param userId Owner.
+ * @param stage The account's current stage, if any.
+ * @param staged Stage the replacement names.
+ * @param document Validated incoming document.
+ * @returns {Promise<string>} The staged collection ID to adopt. Throws `conflict` for a replaced or incomplete stage and `invalid` for versions that do not fit the workspace.
+ * @example await adoptStage(tx, userId, stage, request.staged, document)
+ */
+async function adoptStage(
+  tx: Transaction,
+  userId: string,
+  stage: {
+    collectionId: string;
+    manifestHash: string;
+    manifest: unknown;
+  } | null,
+  staged: NonNullable<AccountReplaceRequest["staged"]>,
+  document: CareerDocument,
+): Promise<string> {
+  if (
+    stage?.collectionId !== staged.collectionId ||
+    stage.manifestHash !== staged.manifestHash
+  )
+    throw new AccountStoreError("conflict", STAGE_CHANGED);
+  const manifest = stage.manifest as VersionArchiveEntry[];
+  const problem = archiveProblem(document, manifest);
+  if (problem) throw new AccountStoreError("invalid", problem);
+  const rows = await tx.resumeVersion.findMany({
+    where: { userId, collectionId: stage.collectionId },
+    select: {
+      versionId: true,
+      resumeId: true,
+      snapshotSha256: true,
+      pdfSha256: true,
+      pdf: { select: { versionId: true } },
+    },
+  });
+  const stored = new Map(rows.map((row) => [row.versionId, row]));
+  if (
+    rows.length !== manifest.length ||
+    manifest.some((entry) => {
+      const row = stored.get(entry.versionId);
+      return (
+        !row?.pdf ||
+        row.resumeId !== entry.resumeId ||
+        row.snapshotSha256 !== entry.snapshotSha256 ||
+        row.pdfSha256 !== entry.pdfSha256
+      );
+    })
+  )
+    throw new AccountStoreError(
+      "conflict",
+      "Some versions have not finished uploading. Try again.",
+    );
+  return stage.collectionId;
 }
 
 /** Hash the immutable content of one deletion attempt.
@@ -441,7 +662,11 @@ export async function resetAccountWorkspace(
     );
     if (!decision.ok)
       throw new AccountStoreError(decision.reason, decision.message);
-    const next = decision.head;
+    const next = { ...decision.head, collectionId: randomUUID() };
+    await tx.resumeVersion.deleteMany({ where: { userId } });
+    await tx.versionImport.deleteMany({ where: { userId } });
+    await tx.resumeDeletion.deleteMany({ where: { userId } });
+    await tx.versionReceipt.deleteMany({ where: { userId } });
     // Links cascade to their releases; the explicit release delete keeps the
     // contract independent of that cascade.
     await tx.publicLink.deleteMany({ where: { userId } });
@@ -451,6 +676,8 @@ export async function resetAccountWorkspace(
     await tx.accountWorkspace.update({
       where: { userId },
       data: {
+        collectionId: next.collectionId,
+        resumeStarts: {},
         workspaceId: next.workspaceId,
         revision: next.revision,
         generation: next.generation,
@@ -532,15 +759,24 @@ export async function accountOperationStatus(
   userId: string,
   operationId: string,
 ): Promise<AccountOperationStatus> {
-  const receipt = await getPrisma().accountOperation.findUnique({
-    where: { userId_operationId: { userId, operationId } },
-  });
+  const operations = getPrisma().accountOperation;
+  const receipt =
+    (await operations.findUnique({
+      where: { userId_operationId: { userId, operationId } },
+    })) ??
+    (await operations.findUnique({
+      where: {
+        userId_operationId: {
+          userId,
+          operationId: recordMarkerId(operationId),
+        },
+      },
+    }));
   if (!receipt) return { status: "unknown" };
   return {
     status: "committed",
     kind: receipt.kind as AccountOperationKind,
     requestHash: receipt.requestHash,
-    automaticRelease: releaseAuthorization(receipt),
     result: {
       revision: receipt.resultRevision,
       generation: receipt.resultGeneration,
@@ -548,31 +784,125 @@ export async function accountOperationStatus(
   };
 }
 
-/** Restore the authorization issued by a Save from its immutable receipt fields.
- * @param receipt The owner's committed operation receipt.
- * @returns {AutomaticReleaseAuthorization | undefined} The original authorization, if issued.
- * @example releaseAuthorization(receipt)?.fingerprint
+/** Name the permanent receipt of a career record or resume operation.
+ * @param operationId Client operation ID.
+ * @returns {string} Receipt ID that retention never prunes.
+ * @example recordMarkerId(request.operationId)
  */
-function releaseAuthorization(
-  receipt: Prisma.AccountOperationGetPayload<object>,
-): AutomaticReleaseAuthorization | undefined {
-  const { authorizedWorkspaceId, authorizedResumeId, authorizedFingerprint } =
-    receipt;
-  if (
-    receipt.kind !== "save" ||
-    !authorizedWorkspaceId ||
-    !authorizedResumeId ||
-    !authorizedFingerprint
-  )
-    return undefined;
-  return {
-    workspaceId: authorizedWorkspaceId,
-    resumeId: authorizedResumeId,
-    fingerprint: authorizedFingerprint,
-    saveOperationId: receipt.operationId,
-    revision: receipt.resultRevision,
-    generation: receipt.resultGeneration,
-  };
+export const recordMarkerId = (operationId: string) =>
+  `career-record/${operationId}`;
+
+/** Commit, retry, or retire an immutable career record operation under the owner lock.
+ * @param userId Verified account owner.
+ * @param request Reviewed operation parameters.
+ * @param mode First dispatch, explicit retry, or permanent retirement of an unresolved identity.
+ * @returns Confirmed outcome and current committed head.
+ * @example await commitAccountRecordOperation(userId, request, "retry")
+ */
+export async function commitAccountRecordOperation(
+  userId: string,
+  request: RecordOperationRequest,
+  mode: "first" | "retry" | "retire",
+): Promise<RecordOperationResult> {
+  const hash = await recordDigest(request);
+  return getPrisma().$transaction(async (tx) => {
+    await lockOwner(tx, userId);
+    const operations = tx.accountOperation;
+    const find = (operationId: string) =>
+      operations.findUnique({
+        where: { userId_operationId: { userId, operationId } },
+      });
+    const markerId = recordMarkerId(request.operationId);
+    const marker = await find(markerId);
+    const existing = marker ?? (await find(request.operationId));
+    if (
+      existing &&
+      (existing.requestHash !== hash ||
+        (existing.kind !== request.kind &&
+          existing.kind !== "record-cancelled"))
+    )
+      throw new AccountStoreError(
+        "operation_mismatch",
+        "This operation ID belongs to a different request.",
+      );
+    if (existing?.kind === "record-cancelled" && mode !== "retire")
+      throw new AccountStoreError(
+        "deletion_cancelled",
+        "This operation was retired. Review the current record again.",
+      );
+    const row = await tx.accountWorkspace.findUnique({ where: { userId } });
+    if (!row)
+      throw new AccountStoreError("replaced", "Reload the current workspace.");
+    const head = toHead(row);
+    if (existing)
+      return {
+        status:
+          existing.kind === "record-cancelled" ? "cancelled" : "committed",
+        head,
+      };
+    if (mode === "retire") {
+      await operations.create({
+        data: {
+          userId,
+          operationId: markerId,
+          kind: "record-cancelled",
+          requestHash: hash,
+          authorizedWorkspaceId: request.workspaceId,
+          resultRevision: head.revision,
+          resultGeneration: request.generation,
+        },
+      });
+      return { status: "cancelled", head };
+    }
+    head.document = validateDocument(row.document);
+    let original: RecordReceipt | undefined;
+    if (request.kind !== "record-delete") {
+      const deletion = await find(recordMarkerId(request.deletionId));
+      if (
+        deletion?.kind === "record-delete" &&
+        deletion.authorizedWorkspaceId === request.workspaceId &&
+        deletion.resultGeneration === request.generation
+      )
+        original = {
+          kind: deletion.kind,
+          revision: deletion.resultRevision,
+          requestHash: deletion.requestHash,
+          inverseHash: deletion.authorizedFingerprint ?? undefined,
+        };
+    }
+    const decision = await decideRecordOperation(
+      head,
+      request,
+      mode === "retry",
+      original,
+    );
+    if (!decision)
+      throw new AccountStoreError(
+        "conflict",
+        "The saved workspace changed. Review the record again.",
+      );
+    const next = decision.head;
+    await tx.accountWorkspace.update({
+      where: { userId },
+      data: { document: json(next.document), revision: next.revision },
+    });
+    const receipt = {
+      userId,
+      kind: request.kind,
+      requestHash: hash,
+      authorizedWorkspaceId: request.workspaceId,
+      authorizedFingerprint: decision.inverseHash,
+      resultRevision: next.revision,
+      resultGeneration: next.generation,
+    };
+    await operations.createMany({
+      data: [
+        { ...receipt, operationId: request.operationId },
+        { ...receipt, operationId: markerId },
+      ],
+    });
+    return { status: "committed", head: next };
+  }, TRANSACTION);
 }
 
 /** Prune the owner's oldest receipts beyond the retention policy.
@@ -593,7 +923,12 @@ async function pruneOperations(
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - days * 86_400_000);
   const keep = await tx.accountOperation.findMany({
-    where: { userId, createdAt: { gte: cutoff }, automaticOutcome: null },
+    where: {
+      userId,
+      createdAt: { gte: cutoff },
+      automaticOutcome: null,
+      NOT: { operationId: { startsWith: "career-record/" } },
+    },
     orderBy: { createdAt: "desc" },
     take: count,
     select: { operationId: true },
@@ -606,6 +941,7 @@ async function pruneOperations(
       kind: { not: "reset-cancelled" },
       automaticOutcome: null,
       operationId: { notIn: keep.map((item) => item.operationId) },
+      NOT: { operationId: { startsWith: "career-record/" } },
     },
   });
   return removed.count;

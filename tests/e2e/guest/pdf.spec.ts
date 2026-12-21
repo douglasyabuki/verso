@@ -82,7 +82,7 @@ async function seed(
 }
 
 async function downloadSaved(page: Page, specimenPath?: string) {
-  const downloaded = page.waitForEvent("download", { timeout: 150_000 });
+  const downloaded = page.waitForEvent("download", { timeout: 110_000 });
   await chooseSavedPdfAction(page, "Download saved PDF");
   const file = await downloaded;
   if (specimenPath) await file.saveAs(specimenPath);
@@ -108,7 +108,7 @@ function textColor(
 test("applies, previews, saves, compares and resets project link appearance", async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(120_000);
   page.setDefaultTimeout(20_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
   const { document, resume, section } = showcaseWorkspace("pt-BR");
@@ -166,7 +166,7 @@ test("applies, previews, saves, compares and resets project link appearance", as
     for (const side of ["Left", "Right"])
       await expect(
         page.getByRole("region", { name: new RegExp(`^${side} PDF pages`) }),
-      ).toContainText("GitHub", { timeout: 150_000 });
+      ).toContainText("GitHub", { timeout: 110_000 });
     return pdfLinkLayout(await inspectLatestPreview(page, "Atlas"));
   };
   const before = pdfLinkLayout(await downloadSaved(page));
@@ -175,7 +175,7 @@ test("applies, previews, saves, compares and resets project link appearance", as
   await page.goto(path);
 
   await form
-    .getByRole("button", { name: "Layout presets…", exact: true })
+    .getByRole("button", { name: "Layout presets", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {
     name: "Layout presets",
@@ -196,14 +196,14 @@ test("applies, previews, saves, compares and resets project link appearance", as
   await output.getByRole("button", { name: "Update preview" }).click();
   await expect(
     output.getByText("Draft PDF · Unsaved", { exact: true }),
-  ).toBeVisible({ timeout: 150_000 });
+  ).toBeVisible({ timeout: 110_000 });
   const draft = pdfLinkLayout(await inspectLatestPreview(page));
   expect(draft[0].text).toContain("Site GitHub");
   expect(draft[0].urls).toEqual([...showcaseUrls, ...showcaseUrls]);
   expect(pdfLinkLayout(await downloadSaved(page))).toEqual(before);
   await save.click();
   await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
-    timeout: 150_000,
+    timeout: 110_000,
   });
   expect(pdfLinkLayout(await downloadSaved(page))).toEqual(draft);
   expect(await compare()).toEqual(draft);
@@ -233,7 +233,7 @@ test("applies, previews, saves, compares and resets project link appearance", as
   await expect(sideBySide).toHaveAttribute("aria-pressed", "true");
   await save.click();
   await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
-    timeout: 150_000,
+    timeout: 110_000,
   });
   expect(pdfLinkLayout(await downloadSaved(page))).toEqual(draft);
 });
@@ -241,7 +241,7 @@ test("applies, previews, saves, compares and resets project link appearance", as
 test("previews, saves and reloads a custom gap between side-by-side project links", async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(120_000);
   page.setDefaultTimeout(20_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
   const { document, resume, section } = showcaseWorkspace();
@@ -299,7 +299,7 @@ test("previews, saves and reloads a custom gap between side-by-side project link
   await output.getByRole("button", { name: "Update preview" }).click();
   await expect(
     output.getByText("Draft PDF · Unsaved", { exact: true }),
-  ).toBeVisible({ timeout: 150_000 });
+  ).toBeVisible({ timeout: 110_000 });
   const draft = pdfLinkLayout(await inspectLatestPreview(page, "Atlas"));
   expect(draft[0].text).toContain("Website GitHub");
   expect(linkGap({ pages: draft } as never)).toBeCloseTo(sixPoints, 1);
@@ -322,7 +322,7 @@ test("previews, saves and reloads a custom gap between side-by-side project link
 test("prints current Experience wording separately in English and Portuguese", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(240_000);
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
   const { document, entry } = fixture();
   const section = document.sections[0];
@@ -373,7 +373,7 @@ test("prints current Experience wording separately in English and Portuguese", a
   await output.getByRole("button", { name: "Update preview" }).click();
   await expect(
     output.getByText("Draft PDF · Unsaved", { exact: true }),
-  ).toBeVisible({ timeout: 150_000 });
+  ).toBeVisible({ timeout: 110_000 });
   await expect(
     output.getByRole("region", { name: "PDF document pages" }),
   ).toContainText("08/2025 – Present", { timeout: 40_000 });
@@ -406,10 +406,10 @@ test("prints current Experience wording separately in English and Portuguese", a
   await main.getByRole("tab", { name: "PDFs", exact: true }).click();
   await expect(
     main.getByRole("region", { name: /Left PDF pages/ }),
-  ).toContainText("08/2025 – Present", { timeout: 150_000 });
+  ).toContainText("08/2025 – Present", { timeout: 110_000 });
   await expect(
     main.getByRole("region", { name: /Right PDF pages/ }),
-  ).toContainText("08/2025 – Atual", { timeout: 150_000 });
+  ).toContainText("08/2025 – Atual", { timeout: 110_000 });
   await main
     .getByRole("tabpanel", { name: "PDFs", exact: true })
     .screenshot({ path: testInfo.outputPath("current-role-comparison.png") });
@@ -449,7 +449,7 @@ test("prints current Experience wording separately in English and Portuguese", a
 test("previews color changes and keeps saved PDF colors and link destinations through Save, Cancel and reload", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   page.setDefaultTimeout(20_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { document, entry } = fixture();
@@ -521,7 +521,7 @@ test("previews color changes and keeps saved PDF colors and link destinations th
     );
   };
   await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
-    timeout: 150_000,
+    timeout: 110_000,
   });
   check(
     await downloadSaved(page, testInfo.outputPath("automatic-navy.pdf")),
@@ -589,7 +589,7 @@ test("previews color changes and keeps saved PDF colors and link destinations th
 test("paints the same Experience entry using Standard and custom styles, field colors, and weights", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(300_000);
+  test.setTimeout(120_000);
   const { document, entry } = fixture();
   const section = document.sections[0];
   entry.fields.find(({ key }) => key === "start")!.fact = "2021-04";
@@ -803,7 +803,7 @@ test("keeps entry arrangement drafts separate from saved downloads on mobile", a
   await preview.click();
   await expect(
     viewer.getByText("Draft PDF · Unsaved", { exact: true }),
-  ).toBeVisible({ timeout: 150_000 });
+  ).toBeVisible({ timeout: 110_000 });
   const original = (await downloadSaved(page)).pages[0].text;
   expect(original.indexOf("Engineer")).toBeLessThan(original.indexOf("Acme"));
   await editor.click();
@@ -831,7 +831,7 @@ test("keeps entry arrangement drafts separate from saved downloads on mobile", a
 test("compares saved layouts with independent reading positions and shared zoom", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
   const { document } = fixture();
   const section = document.sections[0];
@@ -921,7 +921,7 @@ test("compares saved layouts with independent reading positions and shared zoom"
   });
   const leftPdf = left.getByRole("region", { name: /Left PDF pages/ });
   const rightPdf = right.getByRole("region", { name: /Right PDF pages/ });
-  await expect(leftPdf).toContainText("Ana Silva", { timeout: 150_000 });
+  await expect(leftPdf).toContainText("Ana Silva", { timeout: 110_000 });
   await expect(rightPdf).toContainText("Ana Silva", { timeout: 40_000 });
   const leftPage = left.getByRole("textbox", { name: "Left PDF page number" });
   const rightPage = right.getByRole("textbox", {
@@ -1164,7 +1164,7 @@ test("compares saved layouts with independent reading positions and shared zoom"
 test("defers typing, previews an unsaved override and keeps one-click downloads saved", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   const { document } = fixture();
   const resume = createResume(document, "en-US");
   resume.overrides[document.profile.fields[0].id] = "Ana Silva";
@@ -1202,7 +1202,7 @@ test("defers typing, previews an unsaved override and keeps one-click downloads 
   const saved = output
     .getByRole("status")
     .filter({ hasText: /^Saved PDF \u00b7 Revision/ });
-  await expect(saved).toBeVisible({ timeout: 150_000 });
+  await expect(saved).toBeVisible({ timeout: 110_000 });
   const before = (await messages()).length;
   const form = page.getByRole("region", { name: "Editing form" });
   const input = form.getByRole("textbox", {
@@ -1256,7 +1256,7 @@ test("defers typing, previews an unsaved override and keeps one-click downloads 
 test("previews bold in Wording and downloads it only after Save", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { document } = fixture();
   const phrase = "Quarterly delivery milestone";
@@ -1268,7 +1268,7 @@ test("previews bold in Wording and downloads it only after Save", async ({
   await seed(page, document, `resume-wording/${resume.id}`);
   const output = page.getByRole("region", { name: "Resume PDF output" });
   await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
-    timeout: 150_000,
+    timeout: 110_000,
   });
   const form = page.getByRole("region", { name: "Editing form" });
   const summary = form.getByRole("group", { name: "Summary", exact: true });
@@ -1319,7 +1319,7 @@ test("previews bold in Wording and downloads it only after Save", async ({
 test("starts a saved download from the actions menu when no PDF has been generated", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   const { document } = fixture();
   const resume = createResume(document, "en-US");
   document.resumes = [resume];
@@ -1334,7 +1334,7 @@ test("starts a saved download from the actions menu when no PDF has been generat
 test("keeps zoom through Layout Save and opens the latest saved PDF on narrow screens", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   page.setDefaultTimeout(20_000);
   const { document } = fixture();
   const resume = createResume(document, "en-US");
@@ -1345,7 +1345,7 @@ test("keeps zoom through Layout Save and opens the latest saved PDF on narrow sc
   const form = page.getByRole("region", { name: "Editing form" });
   const zoom = pdf.getByRole("textbox", { name: "PDF zoom" });
   const output = pdf.getByRole("status").filter({ hasText: "Revision" });
-  await expect(zoom).toBeEnabled({ timeout: 150_000 });
+  await expect(zoom).toBeEnabled({ timeout: 110_000 });
   await zoom.fill("125");
   await zoom.press("Enter");
   await expect(zoom).toHaveValue("125%");
@@ -1397,7 +1397,7 @@ test("keeps zoom through Layout Save and opens the latest saved PDF on narrow sc
 });
 
 test("previews, saves, and resets header contact layout", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 1000 });
   const { document } = fixture();
   const [, email, phone] = document.profile.fields;
@@ -1467,7 +1467,7 @@ test("previews, saves, and resets header contact layout", async ({ page }) => {
 test("links the PDF phone to WhatsApp per resume and respects contact icons", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 1000 });
   const { document } = fixture();
   const phone = document.profile.fields.find((field) => field.key === "phone")!;
@@ -1501,7 +1501,7 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   await output.getByRole("button", { name: "Update preview" }).click();
   await expect(
     output.getByText("Draft PDF \u00b7 Unsaved", { exact: true }),
-  ).toBeVisible({ timeout: 150_000 });
+  ).toBeVisible({ timeout: 110_000 });
   await expect(output.locator(`a[href="${destination}"]`)).toHaveCount(2);
   const committedBeforeSave = await downloadSaved(page);
   expect(committedBeforeSave.pages[0].urls).not.toContain(destination);
@@ -1541,7 +1541,7 @@ for (const language of ["pt-BR"]) {
   test(`renders independent committed ${language} selections and custom wording in the actual PDF`, async ({
     page,
   }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(120_000);
     const { document, entry } = fixture();
     const resume = createResume(document, language);
     resume.name = "Selected output";
@@ -1563,7 +1563,7 @@ for (const language of ["pt-BR"]) {
     await seed(page, document, `resume-content/${resume.id}`);
     await expect(
       page.getByRole("button", { name: "Search PDF", exact: true }),
-    ).toBeEnabled({ timeout: 150_000 });
+    ).toBeEnabled({ timeout: 110_000 });
     const inspection = await downloadSaved(page);
     const text = inspection.pages.map((page) => page.text).join(" ");
     expect(text).toContain(resume.overrides[entry.fields[0].id]);
@@ -1642,7 +1642,7 @@ for (const language of ["pt-BR"]) {
 test("keeps each Experience entry on one page in draft, saved and compared PDFs, and names an oversized entry", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(300_000);
+  test.setTimeout(120_000);
   page.setDefaultTimeout(20_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
   const { document } = fixture();
@@ -1747,7 +1747,7 @@ test("keeps each Experience entry on one page in draft, saved and compared PDFs,
   };
 
   await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
-    timeout: 150_000,
+    timeout: 110_000,
   });
   const before = await downloadSaved(
     page,
@@ -1773,7 +1773,7 @@ test("keeps each Experience entry on one page in draft, saved and compared PDFs,
   await output.getByRole("button", { name: "Update preview" }).click();
   await expect(
     output.getByText("Draft PDF · Unsaved", { exact: true }),
-  ).toBeVisible({ timeout: 150_000 });
+  ).toBeVisible({ timeout: 110_000 });
   checkKept(await inspectLatestPreview(page));
   const statuses = output.getByRole("status");
   await expect(statuses.filter({ hasText: warning })).toHaveCount(1);
@@ -1784,7 +1784,7 @@ test("keeps each Experience entry on one page in draft, saved and compared PDFs,
 
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
-    timeout: 150_000,
+    timeout: 110_000,
   });
   await expect(output.getByText(warning)).toBeVisible();
   checkKept(await downloadSaved(page, testInfo.outputPath("kept.pdf")));
@@ -1802,7 +1802,7 @@ test("keeps each Experience entry on one page in draft, saved and compared PDFs,
   });
   await expect(
     left.getByRole("region", { name: /Left PDF pages/ }),
-  ).toContainText("Role 1", { timeout: 150_000 });
+  ).toContainText("Role 1", { timeout: 110_000 });
   await expect(
     right.getByRole("region", { name: /Right PDF pages/ }),
   ).toContainText("Role 1", { timeout: 60_000 });
@@ -1813,7 +1813,7 @@ test("keeps each Experience entry on one page in draft, saved and compared PDFs,
 test("keeps a Portuguese section together, with custom rows, and breaks an oversized section only between entries", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(300_000);
+  test.setTimeout(120_000);
   page.setDefaultTimeout(20_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { document } = fixture();
@@ -1906,7 +1906,7 @@ test("keeps a Portuguese section together, with custom rows, and breaks an overs
     if (id === automatic.id) await seed(page, document, `resume-layout/${id}`);
     else await page.goto(`/app/resume-layout/${id}`);
     await expect(output.getByText(/^Saved PDF · Revision/)).toBeVisible({
-      timeout: 150_000,
+      timeout: 110_000,
     });
     return downloadSaved(page, testInfo.outputPath(name));
   };

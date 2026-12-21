@@ -26,14 +26,13 @@ import type {
   AccountSession,
   AccountSessionStore,
 } from "@/stores/account/session";
-import {
-  type CareerHead,
-  openCareerStorage,
-} from "@/stores/career/persistence";
+import { openCareerStorage } from "@/stores/career/persistence";
 import {
   ACCOUNT_PROVIDER_NAMES as PROVIDER_NAMES,
   ACCOUNT_PROVIDERS,
 } from "@/types-and-constants/account";
+import type { CareerDocument } from "@/types-and-constants/career";
+import type { IncomingVersion } from "@/types-and-constants/versions";
 
 /** Open the sign-in or sign-up page, returning to the current workspace URL.
  * @param mode Auth page to open.
@@ -245,14 +244,24 @@ export function SignOutConfirmation({
   );
 }
 
-/** Read this browser's guest workspace without creating or changing it.
- * @returns The committed guest head, or undefined when no guest workspace is saved.
- * @example const guest = await readGuestWorkspace()
+/** Read this browser's guest workspace with its active private versions, without changing them.
+ * @returns The committed guest document and its versions as incoming versions, or undefined when no guest workspace is saved.
+ * @example const guest = await readGuestPackage()
  */
-export async function readGuestWorkspace(): Promise<CareerHead | undefined> {
+export async function readGuestPackage(): Promise<
+  { document: CareerDocument; versions: IncomingVersion[] } | undefined
+> {
   const storage = await openCareerStorage();
   try {
-    return await storage.load();
+    const { head, versions } = await storage.exportCollection();
+    return {
+      document: head.document,
+      versions: versions.map(({ metadata, snapshot, pdf }) => {
+        const { collectionId, ...entry } = metadata;
+        void collectionId;
+        return { metadata: entry, snapshot, pdf };
+      }),
+    };
   } catch (error) {
     if (String(error).includes("No saved workspace")) return undefined;
     throw error;
@@ -287,9 +296,10 @@ export function GuestImport({
             Guest workspace import
           </h3>
           <p className="text-sm text-muted-foreground">
-            Review the guest workspace saved in this browser. Importing replaces
-            your account workspace and keeps the outgoing copy as the previous
-            workspace. The guest copy stays in this browser.
+            Review the guest workspace saved in this browser. Importing copies
+            it with its private versions into your account and keeps the
+            outgoing copy as the previous workspace. The guest copy stays in
+            this browser.
           </p>
         </div>
         <Button

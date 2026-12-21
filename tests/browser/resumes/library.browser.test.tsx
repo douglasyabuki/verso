@@ -499,14 +499,14 @@ it.each([
   [
     "presets",
     "Layout presets",
-    "Apply preset…",
+    "Apply preset",
     "Preset name",
     "Delete preset?",
   ],
   [
     "starters",
     "Resume starters",
-    "Create resume…",
+    "Create resume",
     "Starter name",
     "Delete starter?",
   ],
@@ -592,9 +592,7 @@ it.each([
 it("applies a library preset only to a chosen resume draft and preserves committed content until Save", async () => {
   const { document, resume } = libraryFixture();
   const controller = await libraryWorkspace(document, "presets");
-  await page
-    .getByRole("button", { name: "Apply preset…", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Apply preset", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect
     .element(dialog.getByRole("button", { name: "Apply to draft" }))
@@ -651,7 +649,7 @@ function layoutEditor() {
   const form = page.getByRole("region", { name: "Editing form" });
   return {
     form,
-    trigger: form.getByRole("button", { name: "Layout presets…", exact: true }),
+    trigger: form.getByRole("button", { name: "Layout presets", exact: true }),
     dialog: page.getByRole("dialog", { name: "Layout presets", exact: true }),
     margin: form.getByRole("textbox", {
       name: "Left margin (mm)",
@@ -687,7 +685,7 @@ it("starts a resume Layout with its settings and opens presets from the header b
   for (const retired of [
     "Style sample",
     "Layout presets (optional)",
-    "Use this layout for new blank resumes…",
+    "Use this layout for new blank resumes",
   ])
     await expect
       .element(form.getByText(retired, { exact: true }))
@@ -701,7 +699,7 @@ it("starts a resume Layout with its settings and opens presets from the header b
   await expect
     .element(
       dialog.getByRole("button", {
-        name: "Save layout as preset…",
+        name: "Save layout as preset",
         exact: true,
       }),
     )
@@ -956,7 +954,7 @@ it("resolves pending edits before saving the saved layout as a preset", async ()
   const { trigger, dialog, margin } = layoutEditor();
   const guard = page.getByRole("dialog", { name: "Unsaved form", exact: true });
   const capture = dialog.getByRole("button", {
-    name: "Save layout as preset…",
+    name: "Save layout as preset",
     exact: true,
   });
 
@@ -1013,7 +1011,7 @@ async function useSavedLayout(name = "Application") {
     .click();
   await page
     .getByRole("menuitem", {
-      name: "Use saved layout for new blank resumes…",
+      name: "Use saved layout for new blank resumes",
       exact: true,
     })
     .click();
@@ -1151,7 +1149,7 @@ it("reads the chosen resume's saved layout from the sidebar menu and ignores a p
     .click();
   await page
     .getByRole("menuitem", {
-      name: "Use saved layout for new blank resumes…",
+      name: "Use saved layout for new blank resumes",
       exact: true,
     })
     .click();
@@ -1279,7 +1277,8 @@ it("blocks starter creation when the chosen starter is deleted while reviewing",
   const { document, starter } = libraryFixture();
   const controller = await libraryWorkspace(document, "starters");
   await page
-    .getByRole("button", { name: "Create resume…", exact: true })
+    .getByRole("main")
+    .getByRole("button", { name: "Create resume", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {
     name: "Create resume",

@@ -24,7 +24,6 @@ const empty: ReleaseStoreState = {
   loading: false,
   busy: null,
   error: null,
-  uncertain: false,
 };
 
 const noop = () => () => {};
@@ -53,6 +52,8 @@ export function useReleases({
   );
   useEffect(() => {
     if (!store) return;
+    // Strict Mode disposes and remounts this same store in development.
+    store.start();
     store.load().catch(() => {});
     return () => store.dispose();
   }, [store]);

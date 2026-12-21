@@ -9,6 +9,7 @@ import {
   QuickActionsContextMenu,
   QuickActionsMenu,
 } from "@/components/ui/quick-actions";
+import { createEntry } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
 import { CareerController } from "@/stores/career/controller";
 import { deleteLocalDatabase } from "@/tests/support/browser/career";
@@ -141,13 +142,19 @@ describe("Quick actions", () => {
       )
       .toBe(true);
     await expect
-      .element(navigation.getByText("Archived", { exact: true }))
+      .element(navigation.getByTitle("Archived", { exact: true }))
       .toBeVisible();
+    // The sidebar shows only the icon; the label is kept for assistive technology.
+    await expect
+      .element(navigation.getByText("Archived", { exact: true }))
+      .toHaveClass("sr-only");
 
     await navigation
       .getByRole("button", { name: `${name} Archived`, exact: true })
       .click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Restore section" }).click();
+    await page
+      .getByRole("menuitem", { name: "Restore section", exact: true })
+      .click();
     await expect
       .poll(
         () =>
@@ -175,7 +182,12 @@ describe("Quick actions", () => {
 
     await menu.click();
     await expect.element(page.getByRole("menu")).toBeVisible();
-    expect(menuStructure()).toEqual(["Edit properties", "Archive section"]);
+    expect(menuStructure()).toEqual([
+      "Edit properties",
+      "Archive section",
+      "---",
+      "Delete section",
+    ]);
     await page.getByRole("menuitem", { name: "Edit properties" }).click();
     await expect
       .poll(() => controller.getSnapshot().draft?.scope)
@@ -183,12 +195,61 @@ describe("Quick actions", () => {
 
     await menu.click();
     await expect.element(page.getByRole("menu")).toBeVisible();
-    expect(menuStructure()).toEqual(["Edit entries", "Archive section"]);
+    expect(menuStructure()).toEqual([
+      "Edit entries",
+      "Archive section",
+      "---",
+      "Delete section",
+    ]);
     await page.getByRole("menuitem", { name: "Edit entries" }).click();
     await expect
       .poll(() => window.location.pathname)
       .toBe(`/app/list/${section.id}`);
   });
+
+  it.each(["experience", "education"] as const)(
+    "uses the same entry action names in %s",
+    async (kind) => {
+      const controller = new CareerController();
+      controllers.push(controller);
+      await controller.initialize();
+      const section = controller
+        .getSnapshot()
+        .head!.document.sections.find((item) => item.kind === kind)!;
+      const entry = { ...createEntry(kind), name: `${kind} item` };
+      expect(
+        await controller.command(`new-entry/${section.id}/${entry.id}`, entry),
+      ).toBe(true);
+      await page.viewport(1280, 900);
+      window.history.replaceState(
+        { versoIndex: 0 },
+        "",
+        `?scope=entry/${entry.id}`,
+      );
+      await render(<CareerWorkspace controller={controller} />);
+
+      await page
+        .getByRole("button", { name: "Entry actions", exact: true })
+        .click();
+      await expect.element(page.getByRole("menu")).toBeVisible();
+      expect(menuStructure()).toEqual([
+        "Duplicate entry",
+        "Archive entry",
+        "---",
+        "Delete entry",
+      ]);
+      // Archiving an open entry returns to its section list.
+      await page.getByRole("menuitem", { name: "Archive entry" }).click();
+      await page
+        .getByRole("checkbox", { name: "Include archived entries" })
+        .click();
+      await page
+        .getByRole("button", { name: `Actions for ${entry.name}`, exact: true })
+        .click();
+      await expect.element(page.getByRole("menu")).toBeVisible();
+      expect(menuStructure()).toEqual(["Restore entry", "---", "Delete entry"]);
+    },
+  );
 
   it("requires two saved resumes for collection and individual Compare actions", async () => {
     const controller = new CareerController();

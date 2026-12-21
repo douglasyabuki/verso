@@ -14,7 +14,7 @@ export function OrderButtons({
   onMove: (offset: number) => void;
 }) {
   return (
-    <div className="flex shrink-0 text-muted-foreground">
+    <div className="flex h-7 shrink-0 items-center text-muted-foreground">
       <Button
         variant="ghost"
         size="icon-xs"

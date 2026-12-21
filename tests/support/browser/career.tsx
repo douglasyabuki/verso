@@ -1,6 +1,8 @@
 import { afterEach, expect } from "vitest";
 import { cleanup } from "vitest-browser-react";
 
+import { outputFingerprint, sha256Hex } from "@/lib/career/output";
+import { freezeResume } from "@/lib/career/versions";
 import { CareerController } from "@/stores/career/controller";
 import {
   type CareerHead,
@@ -8,6 +10,8 @@ import {
   openCareerStorage,
   type SaveRequest,
 } from "@/stores/career/persistence";
+import { previewPdf } from "@/tests/fixtures/pdf";
+import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
 import type { CareerDraft } from "@/types-and-constants/career";
 
 const owners: CareerStorage[] = [];
@@ -45,6 +49,33 @@ function summaryDraft(head: CareerHead, wording = "Recovered"): CareerDraft {
 /** Expect a draft as the controller stores it: identical values plus its write time. */
 function storedDraft(draft: CareerDraft | null) {
   return { ...draft, updatedAt: expect.any(String) };
+}
+
+/** Prepare an immutable capture of the saved resume with distinct PDF bytes per title. */
+export async function prepareVersion(
+  head: CareerHead,
+  resumeId = head.document.resumes[0].id,
+  title?: string,
+  pages?: 1 | 3,
+) {
+  const { workspaceId, generation, revision, collectionId, document } = head;
+  const { input, packs, snapshot } = freezeResume(document, resumeId);
+  const bytes = previewPdf(title, pages);
+  return {
+    snapshot,
+    pdf: new Blob([bytes], { type: "application/pdf" }),
+    request: {
+      operationId: crypto.randomUUID(),
+      workspaceId,
+      generation,
+      revision,
+      collectionId: collectionId!,
+      resumeId,
+      pdfSha256: await sha256Hex(bytes),
+      snapshotSha256: await sha256Hex(snapshot),
+      fingerprint: await outputFingerprint(input, packs, rendererLock),
+    },
+  };
 }
 
 async function storage() {

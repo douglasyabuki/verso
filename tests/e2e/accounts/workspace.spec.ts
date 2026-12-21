@@ -168,7 +168,7 @@ test("retries a lost guest import acknowledgment and undoes the account replacem
   const guest = await page.evaluate(
     () =>
       new Promise<string>((resolve, reject) => {
-        const open = indexedDB.open("verso-local", 1);
+        const open = indexedDB.open("verso-local");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const get = open.result

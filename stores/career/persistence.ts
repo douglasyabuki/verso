@@ -12,9 +12,48 @@ import {
   UnsupportedWorkspaceError,
   validateDocument,
 } from "@/lib/career/model";
+import { canonicalJson, sha256Hex } from "@/lib/career/output";
+import {
+  CAREER_HISTORY_BYTES,
+  decideRecordOperation,
+  type RecordDeleteAttempt,
+  recordDigest,
+  type RecordOperationRequest,
+  type RecordOperationResult,
+  type RecordReceipt,
+} from "@/lib/career/record-deletion";
 import { matchesDraftVersion } from "@/lib/career/recovery";
+import {
+  decideResumeDeletion,
+  decideResumeRestore,
+  removedResumes,
+  RESUME_BUNDLE_EXPIRED,
+  RESUME_REVIEW_REQUIRED,
+  RESUME_REVIEW_STALE,
+  type ResumeDeleteRequest,
+  type ResumeOperationRequest,
+  type ResumeOperationResult,
+  type ResumeReview,
+  reviewResumeDeletion,
+} from "@/lib/career/resume-deletion";
+import {
+  archiveProblem,
+  reviewIds,
+  sameCollections,
+} from "@/lib/career/version-backup";
+import {
+  currentVersionScope,
+  freezeResume,
+  resumeStarts,
+  VERSION_CHANGED,
+  VERSION_RENDERER,
+  versionDigests,
+  versionLimit,
+} from "@/lib/career/versions";
 import type {
   CareerBackend,
+  CollectionExport,
+  ReplaceOptions,
   WorkspaceIdentity,
   WorkspaceResetMarker,
   WorkspaceResetOutcome,
@@ -26,6 +65,13 @@ import {
   mib,
 } from "@/types-and-constants/career";
 import type { SaveFailureReason } from "@/types-and-constants/career-status";
+import type {
+  CollectionReview,
+  PreparedVersion,
+  VersionDeleteRequest,
+  VersionMetadata,
+  VersionRequest,
+} from "@/types-and-constants/versions";
 
 /** Typed storage failure so callers never classify errors by message text.
  * @example throw new CareerStorageError("conflict", "This scope changed in another save.")
@@ -56,7 +102,10 @@ export function saveFailureReason(error: unknown): SaveFailureReason {
 export { sameScope } from "@/lib/career/commit";
 
 /** Committed head; `key` is present only on guest IndexedDB records. */
-export type CareerHead = CommittedHead & { key?: "guest" };
+export type CareerHead = CommittedHead & {
+  key?: "guest";
+  resumeStarts?: Record<string, number>;
+};
 
 export type SaveRequest = ScopeRequest;
 
@@ -66,11 +115,31 @@ type Operation = {
   awaitingAcknowledgment?: boolean;
   result?: Pick<CareerHead, "revision" | "generation">;
 };
+/** Guest version row. `deletion` hides it while its deleted resume can be restored. */
+type StoredVersion = VersionMetadata & {
+  requestHash: string;
+  deletion?: string;
+};
+
+/** Deleted resume kept for Undo. Account databases store only the request. */
+type ResumeBundle = {
+  request: ResumeDeleteRequest;
+  createdAt: number;
+  value?: unknown;
+  bytes?: number;
+  versions?: string[];
+};
+
 type ResolvedDraft = { id: string; version: number; operationId?: string };
 
 /** Preferences-store key prefixes owned by workspace data (device settings use other keys). */
 const RESOLVED_PREFIX = "resolved-draft/";
 const RESET_PREFIX = "workspace-reset/";
+const RECORD_ATTEMPT = "career-record-attempt/";
+const RECORD_RECEIPT = "career-record-receipt/";
+const RESUME_BUNDLE = "resume-deletion/";
+const VERSION_DELETED = "version-deleted/";
+export const RECORD_UNDO_LEASE_MS = 5_000;
 
 /** Error for a write prepared against a workspace whose data was deleted.
  * @returns {CareerStorageError} Typed `replaced` rejection.
@@ -82,7 +151,18 @@ const deletedWorkspace = () =>
     "This workspace's data was deleted. The change was not stored; this tab now uses the fresh workspace.",
   );
 
+const VERSION_MARKER = "version-attempt/";
+/** Receipt hash of a packaged version: no local capture request can match it. */
+const IMPORTED = "imported";
+export const COLLECTIONS_CHANGED =
+  "Private versions changed since review. Review the workspace again.";
+const VERSION_STORES = ["versions", "versionSnapshots", "versionPdfs"] as const;
+const prefixRange = (prefix: string) =>
+  IDBKeyRange.bound(prefix, prefix + "\uffff");
+const collectionRange = (collectionId: string) =>
+  IDBKeyRange.bound([collectionId], [collectionId, []]);
 const STORES = [
+  ...VERSION_STORES,
   "heads",
   "previous",
   "drafts",
@@ -145,9 +225,24 @@ export function deleteAccountStorage(
 export async function openCareerStorage(
   name = "verso-local",
 ): Promise<CareerStorage> {
-  const request = indexedDB.open(name, 1);
-  request.onupgradeneeded = () => {
-    for (const store of STORES) request.result.createObjectStore(store);
+  const request = indexedDB.open(name, 2);
+  request.onupgradeneeded = (event) => {
+    for (const store of STORES)
+      if (!request.result.objectStoreNames.contains(store))
+        request.result.createObjectStore(store);
+    if (event.oldVersion === 1) {
+      for (const name of ["heads", "previous"]) {
+        const store = request.transaction!.objectStore(name);
+        const read = store.get("guest");
+        read.onsuccess = () => {
+          if (read.result)
+            store.put(
+              { ...read.result, collectionId: crypto.randomUUID() },
+              "guest",
+            );
+        };
+      }
+    }
   };
   return new CareerStorage(await requestResult(request), name);
 }
@@ -224,6 +319,7 @@ export class CareerStorage implements CareerBackend {
         store.put(
           {
             workspaceId: head.workspaceId,
+            collectionId: head.collectionId,
             revision: head.revision,
             generation: head.generation,
             document: head.document,
@@ -253,7 +349,17 @@ export class CareerStorage implements CareerBackend {
       const preferences = tx.objectStore("preferences");
       const keys = await requestResult(preferences.getAllKeys());
       for (const key of keys)
-        if (typeof key === "string" && key.startsWith(RESOLVED_PREFIX))
+        if (
+          typeof key === "string" &&
+          [
+            RESOLVED_PREFIX,
+            RECORD_ATTEMPT,
+            RECORD_RECEIPT,
+            VERSION_MARKER,
+            RESUME_BUNDLE,
+            VERSION_DELETED,
+          ].some((prefix) => key.startsWith(prefix))
+        )
           preferences.delete(key);
       return;
     }
@@ -264,6 +370,31 @@ export class CareerStorage implements CareerBackend {
     ))
       if (operation.request.workspaceId === workspaceId)
         operations.delete(operation.request.id);
+    const preferences = tx.objectStore("preferences");
+    const markers = await requestResult<VersionRequest[]>(
+      preferences.getAll(
+        IDBKeyRange.bound(VERSION_MARKER, VERSION_MARKER + "\uffff"),
+      ),
+    );
+    for (const marker of markers)
+      if (marker.workspaceId === workspaceId)
+        preferences.delete(
+          this.versionMarkerKey(marker.collectionId, marker.resumeId),
+        );
+    const attempts = await requestResult<RecordDeleteAttempt[]>(
+      preferences.getAll(
+        IDBKeyRange.bound(RECORD_ATTEMPT, `${RECORD_ATTEMPT}\uffff`),
+      ),
+    );
+    for (const attempt of attempts)
+      if (attempt.request.workspaceId === workspaceId)
+        preferences.delete(RECORD_ATTEMPT + attempt.request.operationId);
+    const bundles = await requestResult<ResumeBundle[]>(
+      preferences.getAll(prefixRange(RESUME_BUNDLE)),
+    );
+    for (const { request } of bundles)
+      if (request.workspaceId === workspaceId)
+        preferences.delete(RESUME_BUNDLE + request.operationId);
   }
 
   /** Reject a write whose writer observed a workspace other than the stored one.
@@ -358,6 +489,7 @@ export class CareerStorage implements CareerBackend {
           heads.put(
             {
               workspaceId: head.workspaceId,
+              collectionId: head.collectionId,
               revision: head.revision,
               generation: head.generation,
               document: head.document,
@@ -423,7 +555,13 @@ export class CareerStorage implements CareerBackend {
           throw new CareerStorageError(decision.reason, decision.message);
         tx.objectStore("previous").clear();
         await this.removeWorkspaceRecords(tx);
-        const next: CareerHead = { ...decision.head, key: "guest" };
+        for (const store of VERSION_STORES) tx.objectStore(store).clear();
+        const next: CareerHead = {
+          ...decision.head,
+          key: "guest",
+          collectionId: crypto.randomUUID(),
+          resumeStarts: {},
+        };
         heads.put(next, "guest");
         return next;
       },
@@ -532,6 +670,7 @@ export class CareerStorage implements CareerBackend {
         const head: CareerHead = {
           key: "guest",
           workspaceId: crypto.randomUUID(),
+          collectionId: crypto.randomUUID(),
           revision: 0,
           generation: 0,
           document: validateDocument(initial),
@@ -790,33 +929,46 @@ export class CareerStorage implements CareerBackend {
         "invalid",
         "Save request fingerprint differs from its immutable content.",
       );
-    await this.transaction(["operations", "heads"], "readwrite", async (tx) => {
-      await this.assertWorkspace(tx, workspaceId);
-      const store = tx.objectStore("operations");
-      const old = await requestResult<Operation | undefined>(
-        store.get(request.id),
-      );
-      if (
-        old &&
-        (old.request.fingerprint !== request.fingerprint ||
-          (old.request.baselineRevision !== undefined &&
-            old.request.baselineRevision !== request.baselineRevision))
-      )
-        throw new CareerStorageError(
-          "invalid",
-          "Operation identity cannot be reused with changed content.",
+    await this.transaction(
+      ["operations", "heads", "preferences"],
+      "readwrite",
+      async (tx) => {
+        await this.assertWorkspace(tx, workspaceId);
+        if (
+          await requestResult(
+            tx.objectStore("preferences").getKey(RECORD_RECEIPT + request.id),
+          )
+        )
+          throw new CareerStorageError(
+            "invalid",
+            "This operation ID belongs to a career record operation.",
+          );
+        const store = tx.objectStore("operations");
+        const old = await requestResult<Operation | undefined>(
+          store.get(request.id),
         );
-      if (!old && !fresh)
-        throw new CareerStorageError(
-          "uncertain",
-          "Save outcome unknown. Compare current content and reconcile before a new Save.",
-        );
-      if (!old)
-        store.put(
-          { request: structuredClone(request) } satisfies Operation,
-          request.id,
-        );
-    });
+        if (
+          old &&
+          (old.request.fingerprint !== request.fingerprint ||
+            (old.request.baselineRevision !== undefined &&
+              old.request.baselineRevision !== request.baselineRevision))
+        )
+          throw new CareerStorageError(
+            "invalid",
+            "Operation identity cannot be reused with changed content.",
+          );
+        if (!old && !fresh)
+          throw new CareerStorageError(
+            "uncertain",
+            "Save outcome unknown. Compare current content and reconcile before a new Save.",
+          );
+        if (!old)
+          store.put(
+            { request: structuredClone(request) } satisfies Operation,
+            request.id,
+          );
+      },
+    );
   }
 
   /** Atomically recheck generation and scope, commit a Save, receipt, and exact recovery cleanup.
@@ -826,7 +978,7 @@ export class CareerStorage implements CareerBackend {
    */
   async commit(operationId: string): Promise<CareerHead> {
     return this.transaction(
-      ["heads", "operations", "drafts"],
+      ["heads", "operations", "drafts", "versions"],
       "readwrite",
       async (tx) => {
         const operations = tx.objectStore("operations");
@@ -864,6 +1016,22 @@ export class CareerStorage implements CareerBackend {
         if (!decision.ok)
           throw new CareerStorageError(decision.reason, decision.message);
         const next = decision.head;
+        const removed = removedResumes(head.document, next.document);
+        if (
+          removed.length &&
+          (await this.activeVersions(tx, head)).some(({ resumeId }) =>
+            removed.includes(resumeId),
+          )
+        )
+          throw Object.assign(
+            new CareerStorageError("conflict", RESUME_REVIEW_REQUIRED),
+            { serverCode: "review_required" },
+          );
+        next.resumeStarts = resumeStarts(
+          head.resumeStarts ?? {},
+          head.document,
+          next,
+        );
         heads.put(next, "guest");
         operations.put(
           {
@@ -967,6 +1135,250 @@ export class CareerStorage implements CareerBackend {
     });
   }
 
+  /** Durably retain the reviewed Delete and its eligible inverse before dispatch.
+   * @param attempt Immutable request and optional inverse.
+   * @returns Completion after the attempt is stored.
+   * @example await storage.prepareRecordDeletion({ request, inverse })
+   */
+  async prepareRecordDeletion(attempt: RecordDeleteAttempt): Promise<void> {
+    await this.transaction(
+      ["heads", "preferences"],
+      "readwrite",
+      async (tx) => {
+        await this.assertWorkspace(tx, attempt.request.workspaceId);
+        const store = tx.objectStore("preferences");
+        const key = RECORD_ATTEMPT + attempt.request.operationId;
+        if (await requestResult(store.get(key)))
+          throw new CareerStorageError(
+            "invalid",
+            "This Delete is already prepared.",
+          );
+        store.put(attempt, key);
+      },
+    );
+  }
+
+  /** Find interrupted record deletions without reading form or order recovery.
+   * @returns Pending deletions for this workspace owner.
+   * @example await storage.recordDeletionAttempts()
+   */
+  async recordDeletionAttempts(): Promise<RecordDeleteAttempt[]> {
+    return this.transaction(["preferences"], "readonly", (tx) =>
+      requestResult(
+        tx
+          .objectStore("preferences")
+          .getAll(IDBKeyRange.bound(RECORD_ATTEMPT, `${RECORD_ATTEMPT}\uffff`)),
+      ),
+    );
+  }
+
+  /** Claim one Undo handoff, replacing any abandoned lease.
+   * @param id Delete operation ID.
+   * @param token Claimant's unique token.
+   * @returns True when this claimant may register the history step.
+   * @example await storage.claimRecordUndo(id, crypto.randomUUID())
+   */
+  async claimRecordUndo(id: string, token: string): Promise<boolean> {
+    return this.transaction(["preferences"], "readwrite", async (tx) => {
+      const store = tx.objectStore("preferences");
+      const key = RECORD_ATTEMPT + id;
+      const attempt = await requestResult<RecordDeleteAttempt | undefined>(
+        store.get(key),
+      );
+      if (!attempt || (attempt.claim && attempt.claim.until > Date.now()))
+        return false;
+      store.put(
+        {
+          ...attempt,
+          claim: { token, until: Date.now() + RECORD_UNDO_LEASE_MS },
+        },
+        key,
+      );
+      return true;
+    });
+  }
+
+  /** Clear the retained inverse after its matching claimant finishes the handoff.
+   * @param id Delete operation ID.
+   * @param token Token of the current claim.
+   * @param register Synchronously register the step under the token fence. False retains the inverse.
+   * @returns False when another tab owns the handoff.
+   * @example await storage.finishRecordUndo(id, token)
+   */
+  async finishRecordUndo(
+    id: string,
+    token: string,
+    register?: () => boolean,
+  ): Promise<boolean> {
+    return this.transaction(["preferences"], "readwrite", async (tx) => {
+      const store = tx.objectStore("preferences");
+      const key = RECORD_ATTEMPT + id;
+      const attempt = await requestResult<RecordDeleteAttempt | undefined>(
+        store.get(key),
+      );
+      if (attempt?.claim?.token !== token) return false;
+      if (register?.() === false) return false;
+      store.delete(key);
+      return true;
+    });
+  }
+
+  /** Verify a local receipt without dispatching the mutating request again.
+   * @param request Exact original bytes.
+   * @returns Recorded outcome or unknown.
+   * @example await storage.recordOperationStatus(request)
+   */
+  async recordOperationStatus(
+    request: RecordOperationRequest,
+  ): Promise<"committed" | "cancelled" | "unknown"> {
+    const hash = await recordDigest(request);
+    const receipt = await this.transaction(["preferences"], "readonly", (tx) =>
+      requestResult<RecordReceipt | undefined>(
+        tx.objectStore("preferences").get(RECORD_RECEIPT + request.operationId),
+      ),
+    );
+    if (!receipt || receipt.requestHash !== hash) return "unknown";
+    return receipt.kind === "record-cancelled" ? "cancelled" : "committed";
+  }
+
+  /** Commit a guest record operation and compact receipt atomically.
+   * The digest work runs outside IndexedDB, then a write transaction compares the
+   * exact head used by the decision. A racing Save forces a new decision.
+   * @param request Immutable operation.
+   * @param mode First dispatch, explicit retry, or retirement.
+   * @returns Confirmed outcome and current head.
+   * @example await storage.recordOperation(request, "retry")
+   */
+  async recordOperation(
+    request: RecordOperationRequest,
+    mode: "first" | "retry" | "retire",
+  ): Promise<RecordOperationResult> {
+    if (this.headKey !== "guest")
+      throw new CareerStorageError(
+        "invalid",
+        "Account changes require server acknowledgment.",
+      );
+    const hash = await recordDigest(request);
+    const key = RECORD_RECEIPT + request.operationId;
+    for (;;) {
+      const { head, marker, original } = await this.transaction(
+        ["heads", "preferences"],
+        "readonly",
+        async (tx) => {
+          const store = tx.objectStore("preferences");
+          const marker = await requestResult<RecordReceipt | undefined>(
+            store.get(key),
+          );
+          const head = await requestResult<CareerHead | undefined>(
+            tx.objectStore("heads").get("guest"),
+          );
+          const original =
+            mode === "retire" || marker || request.kind === "record-delete"
+              ? undefined
+              : await requestResult<RecordReceipt | undefined>(
+                  store.get(RECORD_RECEIPT + request.deletionId),
+                );
+          return { head, marker, original };
+        },
+      );
+      if (!head)
+        throw new CareerStorageError("replaced", "Reload the saved workspace.");
+      const decision =
+        mode !== "retire" && !marker
+          ? await decideRecordOperation(
+              head,
+              request,
+              mode === "retry",
+              original,
+            )
+          : null;
+      const result = await this.transaction(
+        ["heads", "preferences", "operations"],
+        "readwrite",
+        async (tx) => {
+          const store = tx.objectStore("preferences");
+          const heads = tx.objectStore("heads");
+          const existing = await requestResult<RecordReceipt | undefined>(
+            store.get(key),
+          );
+          const current = await requestResult<CareerHead>(heads.get("guest"));
+          if (existing) {
+            if (existing.requestHash !== hash)
+              throw new CareerStorageError(
+                "invalid",
+                "This operation ID belongs to a different request.",
+              );
+            if (existing.kind === "record-cancelled" && mode !== "retire")
+              throw new CareerStorageError(
+                "conflict",
+                "This operation was retired. Review the current record again.",
+              );
+            return {
+              status:
+                existing.kind === "record-cancelled"
+                  ? "cancelled"
+                  : "committed",
+              head: current,
+            } as const;
+          }
+          if (
+            await requestResult(
+              tx.objectStore("operations").getKey(request.operationId),
+            )
+          )
+            throw new CareerStorageError(
+              "invalid",
+              "This operation ID belongs to a Save.",
+            );
+          if (mode === "retire") {
+            store.put(
+              {
+                kind: "record-cancelled",
+                requestHash: hash,
+                revision: current.revision,
+              } satisfies RecordReceipt,
+              key,
+            );
+            return { status: "cancelled", head: current } as const;
+          }
+          if (
+            mode === "retry" &&
+            (current.revision !== request.revision ||
+              current.workspaceId !== request.workspaceId ||
+              current.generation !== request.generation)
+          )
+            throw new CareerStorageError(
+              "conflict",
+              "The saved workspace advanced. Review the record again.",
+            );
+          if (
+            current.workspaceId !== head.workspaceId ||
+            current.revision !== head.revision ||
+            current.generation !== head.generation
+          )
+            return null;
+          if (!decision)
+            throw new CareerStorageError(
+              "conflict",
+              "The saved workspace changed. Review the record again.",
+            );
+          store.put(
+            {
+              kind: request.kind,
+              requestHash: hash,
+              revision: decision.head.revision,
+              inverseHash: decision.inverseHash,
+            } satisfies RecordReceipt,
+            key,
+          );
+          heads.put(decision.head, "guest");
+          return { status: "committed", head: decision.head } as const;
+        },
+      );
+      if (result) return result;
+    }
+  }
+
   /** Discover interrupted completed Saves whose exact draft cleanup already committed.
    * @returns Recoverable requests for explicit comparison/retry, never automatic replay.
    * @example const interrupted = await storage.uncertainDrafts()
@@ -1009,38 +1421,651 @@ export class CareerStorage implements CareerBackend {
     );
   }
 
+  private versionMarkerKey(collectionId: string, resumeId: string) {
+    return VERSION_MARKER + JSON.stringify([collectionId, resumeId]);
+  }
+
+  /** Read or conditionally change the account capture marker, without saving PDF bytes locally.
+   * @param collectionId Reviewed collection.
+   * @param resumeId Resume within the collection.
+   * @param change Request to reserve or operation ID to acknowledge.
+   * @returns Prior request, or undefined if no attempt existed.
+   * @example await local.versionMarker(collectionId,resumeId,request)
+   */
+  async versionMarker(
+    collectionId: string,
+    resumeId: string,
+    change?: VersionRequest | string,
+  ) {
+    return this.transaction(
+      ["heads", "preferences"],
+      change ? "readwrite" : "readonly",
+      async (tx) => {
+        const store = tx.objectStore("preferences");
+        const key = this.versionMarkerKey(collectionId, resumeId);
+        const prior = await requestResult<VersionRequest | undefined>(
+          store.get(key),
+        );
+        if (typeof change === "string") {
+          if (prior?.operationId === change) store.delete(key);
+        } else if (change) {
+          await this.assertWorkspace(tx, change.workspaceId);
+          if (prior && canonicalJson(prior) !== canonicalJson(change))
+            throw new Error(
+              "Resolve the previous attempt before creating another version.",
+            );
+          if (!prior) store.add(change, key);
+        }
+        return prior;
+      },
+    );
+  }
+
+  /** Commit a guest version with its metadata receipt. All hashing precedes the write transaction.
+   * @param prepared Immutable review and exact saved PDF.
+   * @returns Completion after all three writes or an identical receipt. Rejects stale reviews and quota failures.
+   * @example await storage.captureVersion(prepared)
+   */
+  async captureVersion({ request, pdf, snapshot }: PreparedVersion) {
+    const { operationId: versionId, collectionId, ...identity } = request;
+    const key = [collectionId, versionId];
+    const requestHash = await sha256Hex(canonicalJson(request));
+    const bytes = new Uint8Array(await pdf.arrayBuffer());
+    if (
+      (await sha256Hex(bytes)) !== request.pdfSha256 ||
+      (await sha256Hex(snapshot)) !== request.snapshotSha256
+    )
+      throw new Error(VERSION_CHANGED);
+    const receipt = async (tx: IDBTransaction) => {
+      const prior = await requestResult<{ requestHash: string } | undefined>(
+        tx.objectStore("versions").get(key),
+      );
+      if (prior && prior.requestHash !== requestHash)
+        throw new Error("Version request identity was reused.");
+      return prior;
+    };
+    if (await this.transaction(["versions"], "readonly", receipt)) return;
+    const frozen = freezeResume((await this.load()).document, request.resumeId);
+    if (frozen.snapshot !== snapshot) throw new Error(VERSION_CHANGED);
+    const { snapshotBytes, pdfBytes } = await versionDigests(
+      frozen,
+      bytes,
+      request.fingerprint,
+    );
+    await this.transaction(
+      ["heads", "preferences", ...VERSION_STORES],
+      "readwrite",
+      async (tx) => {
+        if (await receipt(tx)) return;
+        if (
+          await requestResult(
+            tx
+              .objectStore("preferences")
+              .getKey(VERSION_DELETED + `${collectionId}/${versionId}`),
+          )
+        )
+          throw new Error(VERSION_CHANGED);
+        const current = await requestResult<CareerHead>(
+          tx.objectStore("heads").get("guest"),
+        );
+        if (
+          !currentVersionScope(current, request, current.resumeStarts ?? {}) ||
+          freezeResume(current.document, request.resumeId).snapshot !== snapshot
+        )
+          throw new Error(VERSION_CHANGED);
+        const existing = await this.activeVersions(tx, current);
+        const metadata: VersionMetadata = {
+          ...identity,
+          collectionId,
+          versionId,
+          rendererId: VERSION_RENDERER,
+          capturedAt: new Date().toISOString(),
+          snapshotBytes,
+          pdfBytes,
+        };
+        const limit = versionLimit(existing, metadata);
+        if (limit) throw new Error(limit);
+        tx.objectStore("versions").add({ ...metadata, requestHash }, key);
+        tx.objectStore("versionSnapshots").add(snapshot, key);
+        tx.objectStore("versionPdfs").add(pdf, key);
+      },
+    );
+  }
+
+  /** List active guest metadata without opening snapshot or PDF stores.
+   * @returns Newest first, for this collection only.
+   * @example await storage.listVersions()
+   */
+  async listVersions(): Promise<VersionMetadata[]> {
+    return this.transaction(["heads", "versions"], "readonly", async (tx) => {
+      const head = await requestResult<CareerHead>(
+        tx.objectStore("heads").get("guest"),
+      );
+      return (await this.activeVersions(tx, head))
+        .map(({ requestHash, ...metadata }) => {
+          void requestHash;
+          return metadata;
+        })
+        .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
+    });
+  }
+
+  /** Read one private guest payload if its collection is still active.
+   * @param key Metadata selected from the active list.
+   * @param part Which artifact to load.
+   * @returns Original PDF Blob or canonical snapshot text, undefined for inactive keys.
+   * @example await storage.versionPart(version,"pdf")
+   */
+  async versionPart(
+    {
+      collectionId,
+      versionId,
+    }: Pick<VersionMetadata, "collectionId" | "versionId">,
+    part: "pdf" | "snapshot",
+  ) {
+    const store = part === "pdf" ? "versionPdfs" : "versionSnapshots";
+    return this.transaction(
+      ["heads", "versions", store],
+      "readonly",
+      async (tx) => {
+        const head = await requestResult<CareerHead>(
+          tx.objectStore("heads").get("guest"),
+        );
+        if (head?.collectionId !== collectionId) return;
+        const key = [collectionId, versionId];
+        const row = await requestResult<StoredVersion | undefined>(
+          tx.objectStore("versions").get(key),
+        );
+        if (!row || row.deletion) return;
+        return requestResult<Blob | string | undefined>(
+          tx.objectStore(store).get(key),
+        );
+      },
+    );
+  }
+
+  /** Read versions of the active collection, without those of deleted resumes.
+   * @param tx Transaction including versions.
+   * @param head Current guest head.
+   * @returns Stored metadata rows in key order.
+   * @example await this.activeVersions(tx, head)
+   */
+  private async activeVersions(
+    tx: IDBTransaction,
+    head: CareerHead | undefined,
+  ): Promise<StoredVersion[]> {
+    if (!head?.collectionId) return [];
+    const rows = await requestResult<StoredVersion[]>(
+      tx.objectStore("versions").getAll(collectionRange(head.collectionId)),
+    );
+    return rows.filter(({ deletion }) => !deletion);
+  }
+
+  /** Permanently delete one guest version, leaving a tombstone that stops a late capture retry.
+   * @param request Version and the resume lifetime it was listed in.
+   * @returns Completion, also when the version is already gone. Throws `conflict` after replacement or restoration.
+   * @example await storage.deleteVersion({ ...version, revision: head.revision })
+   */
+  async deleteVersion(request: VersionDeleteRequest): Promise<void> {
+    const { collectionId, versionId } = request;
+    const key = [collectionId, versionId];
+    await this.transaction(
+      ["heads", "preferences", ...VERSION_STORES],
+      "readwrite",
+      async (tx) => {
+        const head = await requestResult<CareerHead>(
+          tx.objectStore("heads").get("guest"),
+        );
+        if (!currentVersionScope(head, request, head.resumeStarts ?? {}))
+          throw new CareerStorageError(
+            "conflict",
+            "This resume changed. Review its versions again.",
+          );
+        for (const store of VERSION_STORES) tx.objectStore(store).delete(key);
+        tx.objectStore("preferences").put(
+          true,
+          VERSION_DELETED + `${collectionId}/${versionId}`,
+        );
+      },
+    );
+  }
+
+  /** Review the private versions one resume deletion affects.
+   * @param scope `resume/<id>` or `starter-create/<id>`.
+   * @returns Exact impact and the request that confirms it. Throws `conflict` when the resume is missing.
+   * @example await storage.reviewResumeDeletion("resume/application")
+   */
+  async reviewResumeDeletion(scope: string): Promise<ResumeReview> {
+    const { head, versions } = await this.readVersions();
+    const review = await reviewResumeDeletion(head, scope, versions, []);
+    if (!review)
+      throw new CareerStorageError("conflict", "This resume no longer exists.");
+    const { impact, request } = review;
+    return { impact, request };
+  }
+
+  /** Read the guest head with its active version metadata.
+   * @returns Consistent head and versions.
+   * @example const { head, versions } = await this.readVersions()
+   */
+  private async readVersions() {
+    return this.transaction(["heads", "versions"], "readonly", async (tx) => {
+      const head = await requestResult<CareerHead>(
+        tx.objectStore("heads").get("guest"),
+      );
+      return { head, versions: await this.activeVersions(tx, head) };
+    });
+  }
+
+  /** Commit or retire one guest resume deletion or restoration with its receipt.
+   * Digests run outside IndexedDB; a write transaction then compares the records the
+   * decision used, so a racing Save or capture forces a new decision.
+   * @param request Immutable request; repeating a committed one returns its receipt.
+   * @param mode Commit, or permanently retire an unresolved request.
+   * @returns Durable outcome and current head.
+   * @example await storage.resumeOperation(request, "commit")
+   */
+  async resumeOperation(
+    request: ResumeOperationRequest,
+    mode: "commit" | "retire",
+  ): Promise<ResumeOperationResult> {
+    if (this.headKey !== "guest")
+      throw new CareerStorageError(
+        "invalid",
+        "Account changes require server acknowledgment.",
+      );
+    const requestHash = await recordDigest(request);
+    const key = RECORD_RECEIPT + request.operationId;
+    const ids = (rows: StoredVersion[]) =>
+      rows.map(({ versionId }) => versionId).join();
+    for (;;) {
+      const read = await this.readVersions();
+      const decision =
+        mode === "commit" && request.kind === "resume-delete"
+          ? await decideResumeDeletion(
+              read.head,
+              request,
+              read.head.resumeStarts ?? {},
+              read.versions,
+              [],
+            )
+          : null;
+      const result = await this.transaction(
+        ["heads", "preferences", ...VERSION_STORES],
+        "readwrite",
+        async (tx): Promise<ResumeOperationResult | null> => {
+          const preferences = tx.objectStore("preferences");
+          const heads = tx.objectStore("heads");
+          const receipt = await requestResult<
+            { kind: string; requestHash: string } | undefined
+          >(preferences.get(key));
+          const head = await requestResult<CareerHead>(heads.get("guest"));
+          if (receipt) {
+            if (receipt.requestHash !== requestHash)
+              throw new CareerStorageError(
+                "invalid",
+                "This operation ID belongs to a different request.",
+              );
+            const cancelled = receipt.kind === "record-cancelled";
+            if (cancelled && mode === "commit")
+              throw new CareerStorageError(
+                "conflict",
+                "This operation was retired. Review the resume again.",
+              );
+            const bundle = await requestResult(
+              preferences.getKey(RESUME_BUNDLE + request.operationId),
+            );
+            return {
+              status: cancelled ? "cancelled" : "committed",
+              head,
+              retained: bundle !== undefined,
+            };
+          }
+          const finish = (kind: string, revision: number) =>
+            preferences.put({ kind, requestHash, revision }, key);
+          if (mode === "retire") {
+            finish("record-cancelled", head.revision);
+            return { status: "cancelled", head, retained: false };
+          }
+          let retained = false;
+          const versions = await this.activeVersions(tx, head);
+          let next: CareerHead;
+          if (request.kind === "resume-delete") {
+            if (
+              head.workspaceId !== read.head.workspaceId ||
+              head.generation !== read.head.generation ||
+              head.revision !== read.head.revision ||
+              ids(versions) !== ids(read.versions)
+            )
+              return null;
+            if (!decision)
+              throw new CareerStorageError("conflict", RESUME_REVIEW_STALE);
+            const { impact, value } = decision;
+            next = decision.head;
+            const { operationId, collectionId } = request;
+            retained = impact.undo && impact.versions.length > 0;
+            if (retained) {
+              await this.trimBundles(tx, CAREER_HISTORY_BYTES - impact.bytes);
+              preferences.put(
+                {
+                  request,
+                  value,
+                  bytes: impact.bytes,
+                  versions: impact.versions,
+                  createdAt: Date.now(),
+                } satisfies ResumeBundle,
+                RESUME_BUNDLE + operationId,
+              );
+            }
+            for (const row of versions) {
+              if (!impact.versions.includes(row.versionId)) continue;
+              const rowKey = [collectionId, row.versionId];
+              if (impact.undo)
+                tx.objectStore("versions").put(
+                  { ...row, deletion: operationId },
+                  rowKey,
+                );
+              else
+                for (const store of VERSION_STORES)
+                  tx.objectStore(store).delete(rowKey);
+            }
+          } else {
+            const bundleKey = RESUME_BUNDLE + request.deletionId;
+            const bundle = await requestResult<ResumeBundle | undefined>(
+              preferences.get(bundleKey),
+            );
+            if (!bundle || bundle.request.scope !== request.scope)
+              throw Object.assign(
+                new CareerStorageError("invalid", RESUME_BUNDLE_EXPIRED),
+                { serverCode: "not_found" },
+              );
+            const parked = (
+              await requestResult<StoredVersion[]>(
+                tx
+                  .objectStore("versions")
+                  .getAll(collectionRange(request.collectionId)),
+              )
+            ).filter(({ deletion }) => deletion === request.deletionId);
+            const decided = decideResumeRestore(
+              head,
+              request,
+              bundle.value,
+              parked,
+              versions,
+            );
+            if (typeof decided === "string")
+              throw new CareerStorageError("conflict", decided);
+            next = decided;
+            for (const { deletion, ...row } of parked) {
+              void deletion;
+              tx.objectStore("versions").put(row, [
+                row.collectionId,
+                row.versionId,
+              ]);
+            }
+            preferences.delete(bundleKey);
+          }
+          next.resumeStarts = resumeStarts(
+            head.resumeStarts ?? {},
+            head.document,
+            next,
+          );
+          heads.put(next, "guest");
+          finish(request.kind, next.revision);
+          return { status: "committed", head: next, retained };
+        },
+      );
+      if (result) return result;
+    }
+  }
+
+  /** Remember an account deletion before dispatch, so a reload can resolve and retire it.
+   * @param request Immutable deletion request.
+   * @returns Completion of the local write.
+   * @example await local.recordResumeDeletion(request)
+   */
+  async recordResumeDeletion(request: ResumeDeleteRequest): Promise<void> {
+    await this.transaction(
+      ["heads", "preferences"],
+      "readwrite",
+      async (tx) => {
+        await this.assertWorkspace(tx, request.workspaceId);
+        tx.objectStore("preferences").put(
+          { request, createdAt: Date.now() } satisfies ResumeBundle,
+          RESUME_BUNDLE + request.operationId,
+        );
+      },
+    );
+  }
+
+  /** List deletions this browser still retains for Undo.
+   * @returns {Promise<ResumeDeleteRequest[]>} Original requests.
+   * @example await storage.resumeDeletions()
+   */
+  async resumeDeletions(): Promise<ResumeDeleteRequest[]> {
+    const bundles = await this.transaction(["preferences"], "readonly", (tx) =>
+      requestResult<ResumeBundle[]>(
+        tx.objectStore("preferences").getAll(prefixRange(RESUME_BUNDLE)),
+      ),
+    );
+    return bundles.map(({ request }) => request);
+  }
+
+  /** Permanently remove deleted versions that no history entry can restore.
+   * @param ids Deletion operation IDs; unknown IDs are ignored.
+   * @returns Completion.
+   * @example await storage.discardResumeDeletions([deletionId])
+   */
+  async discardResumeDeletions(ids: string[]): Promise<void> {
+    await this.transaction(
+      ["preferences", ...VERSION_STORES],
+      "readwrite",
+      (tx) =>
+        this.dropBundles(tx, ({ request }) =>
+          ids.includes(request.operationId),
+        ),
+    );
+  }
+
+  /** Delete the bundles a predicate selects, with their hidden version rows.
+   * @param tx Transaction over preferences and the version stores.
+   * @param drop Selects bundles to remove.
+   * @returns Completion of the queued deletes.
+   * @example await this.dropBundles(tx, () => true)
+   */
+  private async dropBundles(
+    tx: IDBTransaction,
+    drop: (bundle: ResumeBundle) => boolean,
+  ): Promise<void> {
+    const preferences = tx.objectStore("preferences");
+    const bundles = await requestResult<ResumeBundle[]>(
+      preferences.getAll(prefixRange(RESUME_BUNDLE)),
+    );
+    for (const bundle of bundles.sort((a, b) => b.createdAt - a.createdAt)) {
+      if (!drop(bundle)) continue;
+      const { operationId, collectionId } = bundle.request;
+      for (const versionId of bundle.versions ?? [])
+        for (const store of VERSION_STORES)
+          tx.objectStore(store).delete([collectionId, versionId]);
+      preferences.delete(RESUME_BUNDLE + operationId);
+    }
+  }
+
+  /** Keep the newest bundles that fit a byte budget.
+   * @param tx Transaction over preferences and the version stores.
+   * @param budget Bytes that may stay retained.
+   * @returns Completion.
+   * @example await this.trimBundles(tx, CAREER_HISTORY_BYTES)
+   */
+  private trimBundles(tx: IDBTransaction, budget: number): Promise<void> {
+    let bytes = 0;
+    return this.dropBundles(tx, (bundle) => {
+      bytes += bundle.bytes ?? 0;
+      return bytes > budget;
+    });
+  }
+
+  /** Read the version IDs of both collections inside a transaction.
+   * @param tx Transaction including versions.
+   * @param head Current guest head.
+   * @param prior Previous workspace, if any.
+   * @returns {Promise<CollectionReview>} Sorted IDs of active and previous versions.
+   * @example await this.readCollections(tx, head, prior)
+   */
+  private async readCollections(
+    tx: IDBTransaction,
+    head: CareerHead,
+    prior: CareerHead | undefined,
+  ): Promise<CollectionReview> {
+    return {
+      active: reviewIds(await this.activeVersions(tx, head)),
+      previous: prior ? reviewIds(await this.activeVersions(tx, prior)) : null,
+    };
+  }
+
+  /** Count what a replacement or restore would move, for its review.
+   * @returns {Promise<CollectionReview>} Version IDs of the active and previous collections.
+   * @example await storage.collections()
+   */
+  async collections(): Promise<CollectionReview> {
+    return this.transaction(
+      ["heads", "previous", "versions"],
+      "readonly",
+      async (tx) =>
+        this.readCollections(
+          tx,
+          await requestResult<CareerHead>(tx.objectStore("heads").get("guest")),
+          await requestResult<CareerHead | undefined>(
+            tx.objectStore("previous").get("guest"),
+          ),
+        ),
+    );
+  }
+
+  /** Read the committed workspace with every active version and payload in one transaction.
+   * @returns {Promise<CollectionExport>} Consistent head and versions, newest first; PDFs are the stored Blobs.
+   * @example const { head, versions } = await storage.exportCollection()
+   */
+  async exportCollection(): Promise<CollectionExport> {
+    return this.transaction(
+      ["heads", ...VERSION_STORES],
+      "readonly",
+      async (tx) => {
+        const head = await requestResult<CareerHead>(
+          tx.objectStore("heads").get(this.headKey),
+        );
+        if (!head) throw new Error("No saved workspace to export.");
+        validateDocument(head.document);
+        const rows = (await this.activeVersions(tx, head)).sort((a, b) =>
+          b.capturedAt.localeCompare(a.capturedAt),
+        );
+        const versions: CollectionExport["versions"] = [];
+        for (const { requestHash, deletion, ...metadata } of rows) {
+          void requestHash;
+          void deletion;
+          const key = [metadata.collectionId, metadata.versionId];
+          const snapshot = await requestResult<string | undefined>(
+            tx.objectStore("versionSnapshots").get(key),
+          );
+          const pdf = await requestResult<Blob | undefined>(
+            tx.objectStore("versionPdfs").get(key),
+          );
+          if (snapshot === undefined || !pdf)
+            throw new Error("A stored version is incomplete.");
+          versions.push({ metadata, snapshot, pdf });
+        }
+        return { head, versions };
+      },
+    );
+  }
+
   /** Replace or roll back only the destination revision reviewed by the user, rotating one previous workspace atomically.
+   * Replacement adopts the incoming versions (none for a workspace-only backup) in a fresh
+   * collection; rollback swaps the collections with their workspaces.
    * @param reviewed Destination head that was reviewed.
    * @param incoming Validated incoming document, or undefined to use the previous workspace.
-   * @returns {Promise<CareerHead>} Newly committed generation; failure changes neither head nor previous workspace.
-   * @example await storage.replace(reviewed, incoming)
+   * @param kind Ignored by guest storage.
+   * @param options Packaged versions to adopt and the collections the review counted.
+   * @returns {Promise<CareerHead>} Newly committed generation; failure changes neither head, previous workspace nor any collection.
+   * @example await storage.replace(reviewed, incoming, "replace", { versions, collections })
    */
   async replace(
     reviewed: CareerHead,
     incoming?: CareerDocument,
+    kind?: "replace" | "import",
+    options: ReplaceOptions = {},
   ): Promise<CareerHead> {
+    void kind;
     if (incoming) validateDocument(incoming);
-    return this.transaction(["heads", "previous"], "readwrite", async (tx) => {
-      const heads = tx.objectStore("heads");
-      const previous = tx.objectStore("previous");
-      const current = await requestResult<CareerHead>(heads.get("guest"));
-      const stale = replaceHead(current, reviewed, current.document);
-      if (!stale.ok) throw new CareerStorageError(stale.reason, stale.message);
-      const prior = incoming
-        ? undefined
-        : await requestResult<CareerHead | undefined>(previous.get("guest"));
-      const decision = replaceHead(
-        current,
-        reviewed,
-        validateDocument(incoming ?? prior?.document),
-      );
-      if (!decision.ok)
-        throw new CareerStorageError(decision.reason, decision.message);
-      const next = decision.head;
-      previous.put(current, "guest");
-      heads.put(next, "guest");
-      return next;
-    });
+    const versions = options.versions ?? [];
+    const problem = !versions.length
+      ? undefined
+      : !incoming
+        ? "Restoring takes no incoming versions."
+        : archiveProblem(
+            incoming,
+            versions.map(({ metadata }) => metadata),
+          );
+    if (problem) throw new CareerStorageError("invalid", problem);
+    return this.transaction(
+      ["heads", "previous", "preferences", ...VERSION_STORES],
+      "readwrite",
+      async (tx) => {
+        const heads = tx.objectStore("heads");
+        const previous = tx.objectStore("previous");
+        const current = await requestResult<CareerHead>(heads.get("guest"));
+        const stale = replaceHead(current, reviewed, current.document);
+        if (!stale.ok)
+          throw new CareerStorageError(stale.reason, stale.message);
+        const prior = await requestResult<CareerHead | undefined>(
+          previous.get("guest"),
+        );
+        if (
+          options.collections &&
+          !sameCollections(
+            options.collections,
+            await this.readCollections(tx, current, prior),
+          )
+        )
+          throw new CareerStorageError("conflict", COLLECTIONS_CHANGED);
+        const decision = replaceHead(
+          current,
+          reviewed,
+          validateDocument(incoming ?? prior?.document),
+        );
+        if (!decision.ok)
+          throw new CareerStorageError(decision.reason, decision.message);
+        const collectionId: string = incoming
+          ? crypto.randomUUID()
+          : prior!.collectionId!;
+        const next = { ...decision.head, collectionId, resumeStarts: {} };
+        // Deletion history ends with its generation.
+        await this.dropBundles(tx, () => true);
+        if (incoming && prior?.collectionId) {
+          for (const store of VERSION_STORES)
+            tx.objectStore(store).delete(collectionRange(prior.collectionId));
+          tx.objectStore("preferences").delete(
+            prefixRange(`${VERSION_DELETED}${prior.collectionId}/`),
+          );
+        }
+        for (const { metadata, snapshot, pdf } of versions) {
+          const key = [collectionId, metadata.versionId];
+          tx.objectStore("versions").add(
+            {
+              ...metadata,
+              collectionId,
+              requestHash: IMPORTED,
+            } satisfies StoredVersion,
+            key,
+          );
+          tx.objectStore("versionSnapshots").add(snapshot, key);
+          tx.objectStore("versionPdfs").add(pdf, key);
+        }
+        previous.put(current, "guest");
+        heads.put(next, "guest");
+        return next;
+      },
+    );
   }
 
   /** Inspect the durable snapshot before replacement or export.

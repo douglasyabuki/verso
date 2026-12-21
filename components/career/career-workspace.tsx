@@ -26,7 +26,7 @@ import { AccountMenu } from "@/components/account/account-menu";
 import {
   AccountPanel,
   GuestImport,
-  readGuestWorkspace,
+  readGuestPackage,
   SignOutConfirmation,
 } from "@/components/account/account-panel";
 import { ReleasesPanel } from "@/components/account/releases-panel";
@@ -48,20 +48,27 @@ import { CareerOverview } from "@/components/career/career-overview";
 import { CareerWorkspaceShell } from "@/components/career/career-workspace-shell";
 import { ConflictPanel } from "@/components/career/conflict-panel";
 import { ContentLanguagePicker } from "@/components/career/content-language-picker";
+import { DeleteCareerRecord } from "@/components/career/delete-career-record";
+import { DeleteResume } from "@/components/career/delete-resume";
 import { DeleteWorkspaceData } from "@/components/career/delete-workspace-data";
 import { DraftRecoveryDialog } from "@/components/career/draft-recovery-dialog";
+import { FormActions } from "@/components/career/form-actions";
 import { LayoutFields } from "@/components/career/layout-editor";
 import { libraryDestinationKind } from "@/components/career/library-navigation";
 import { LiveOutput } from "@/components/career/live-output";
-import { LivePdfRelease } from "@/components/career/live-pdf-release";
 import {
   type CareerActions,
   careerDetailsQuickActions,
+  entryQuickActions,
   resumeCollectionActions,
   sectionQuickActions,
 } from "@/components/career/quick-actions";
 import { RecoveryList } from "@/components/career/recovery-list";
 import { ResumeComparison } from "@/components/career/resume-comparison";
+import {
+  ResumeVersions,
+  VersionSummary,
+} from "@/components/career/resume-versions";
 import {
   CareerResumeCollection,
   ResumeActionsMenu,
@@ -80,6 +87,7 @@ import {
   SetupEditor,
   SetupLibrary,
 } from "@/components/career/setup-library";
+import { VersionComparison } from "@/components/career/version-comparison";
 import {
   type WorkspaceReplacement,
   WorkspaceReplacementDialog,
@@ -92,13 +100,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
+  CardBody,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Collapsible,
   CollapsibleContent,
@@ -139,6 +147,7 @@ import { useAccountActions } from "@/hooks/account/use-account-actions";
 import { useLivePreview } from "@/hooks/output/use-live-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
 import { useReleases } from "@/hooks/releases/use-releases";
+import { archiveBarrier } from "@/lib/career/commit";
 import { draftConflict } from "@/lib/career/conflict";
 import {
   layoutAppearance,
@@ -166,6 +175,7 @@ import {
   isResumeComparison,
   parseDestination,
   settingsPanel,
+  versionComparison,
 } from "@/lib/career/navigation";
 import {
   HAN_FORM_LABELS,
@@ -173,6 +183,12 @@ import {
   pageDirection,
 } from "@/lib/career/output-text";
 import { importPortable } from "@/lib/career/portable-import";
+import {
+  type CareerRecordTarget,
+  type DeleteImpact,
+  type RecordDeleteAttempt,
+  reviewRecordDeletion,
+} from "@/lib/career/record-deletion";
 import { matchesDraftVersion, recoveryForScope } from "@/lib/career/recovery";
 import { oversizedRecovery, recoveryFiles } from "@/lib/career/recovery-export";
 import {
@@ -182,6 +198,8 @@ import {
 } from "@/lib/career/resumes";
 import { captureStarter } from "@/lib/career/starters";
 import { CAREER_TERMS } from "@/lib/career/terminology";
+import { BACKUP_FILENAME } from "@/lib/career/version-backup";
+import { errorMessage } from "@/lib/error-message";
 import { focusAndReveal, scrollMotion, scrollToElement } from "@/lib/scroll";
 import type {
   AccountSession,
@@ -191,6 +209,7 @@ import { openAccountBackend } from "@/stores/career/account-backend";
 import {
   CareerController,
   type CareerDraftTarget,
+  type CareerState,
 } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
 import type { LivePreview } from "@/stores/output/live-preview";
@@ -212,15 +231,21 @@ import {
 import type { SaveFailureReason } from "@/types-and-constants/career-status";
 import { appLayoutDefaults } from "@/types-and-constants/layout";
 import { defaultSectionIcons } from "@/types-and-constants/section-icons";
+import {
+  type IncomingVersion,
+  VERSION_BACKUP_BYTES,
+} from "@/types-and-constants/versions";
 
 function download(value: unknown, filename: string) {
   const url = URL.createObjectURL(
-    new Blob(
-      [typeof value === "string" ? value : JSON.stringify(value, null, 2)],
-      {
-        type: "application/json;charset=utf-8",
-      },
-    ),
+    value instanceof Blob
+      ? value
+      : new Blob(
+          [typeof value === "string" ? value : JSON.stringify(value, null, 2)],
+          {
+            type: "application/json;charset=utf-8",
+          },
+        ),
   );
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -701,14 +726,6 @@ function DraftEditor({
             disabled={disabled}
           />
         )}
-        <Field orientation="horizontal">
-          <Checkbox
-            id="section-archived"
-            checked={section.archived}
-            onCheckedChange={(archived) => onChange({ ...section, archived })}
-          />
-          <FieldLabel htmlFor="section-archived">Archived</FieldLabel>
-        </Field>
         <TextField
           label="Section internal name"
           value={section.name}
@@ -990,6 +1007,7 @@ export function CareerWorkspace({
     issueNavigation?: boolean;
   } | null>(null);
   const [review, setReview] = useState<WorkspaceReplacement | null>(null);
+  const [replacementProgress, setReplacementProgress] = useState("");
   // The open "Workspace replaced" toast; its Undo applies only to this generation.
   const replacementToast = useRef<{
     id: string;
@@ -1045,7 +1063,7 @@ export function CareerWorkspace({
         if (active)
           setPreviousCheck({
             key: previousKey,
-            error: String(error),
+            error: errorMessage(error),
           });
       },
     );
@@ -1074,6 +1092,18 @@ export function CareerWorkspace({
     [state.head, state.orderDraft],
   );
   const [addingSection, setAddingSection] = useState(false);
+  const [deleteReview, setDeleteReview] = useState<{
+    target: CareerRecordTarget;
+    impact?: DeleteImpact;
+    attempt?: RecordDeleteAttempt;
+    notice: string;
+    busy?: boolean;
+  } | null>(null);
+  const deleteReviewVersion = useRef(0);
+  const handledRecoveredDeletion = useRef<string | undefined>(undefined);
+  const handledResumeDeletion = useRef<CareerState["deletedResume"]>(null);
+  const [recordRecoveryClosed, setRecordRecoveryClosed] = useState(false);
+  const [draftRecoveryOpen, setDraftRecoveryOpen] = useState(false);
   const [addingResume, setAddingResume] = useState(false);
   const [comparisonVisit, setComparisonVisit] = useState(0);
   const [libraryEditorRequest, setLibraryEditorRequest] = useState<
@@ -1365,7 +1395,7 @@ export function CareerWorkspace({
   const activeResume = documentValue?.resumes.find(
     (item) =>
       item.id === destination.split("/")[1] &&
-      /^(resume|resume-overview|resume-details|resume-content|resume-wording|resume-layout|selection)\//.test(
+      /^(resume|resume-overview|resume-versions|resume-details|resume-content|resume-wording|resume-layout|selection)\//.test(
         destination,
       ),
   );
@@ -1378,22 +1408,20 @@ export function CareerWorkspace({
     onSessionInvalid: () => account?.store.invalidate(),
   });
   const accountMode = state.storageMode === "account";
-  const releaseLinks = releases?.state.list?.links;
-  const automaticResumeIds = useMemo(
-    () =>
-      accountMode
-        ? (releaseLinks ?? [])
-            .filter((link) => link.autoRelease)
-            .map((link) => link.resumeId)
-        : [],
-    [accountMode, releaseLinks],
-  );
+  // Replacement, restore and reset move version shares between workspace slots.
+  const shareGeneration = accountMode ? state.head?.generation : undefined;
+  const seenShareGeneration = useRef(shareGeneration);
+  useEffect(() => {
+    const seen = seenShareGeneration.current;
+    seenShareGeneration.current = shareGeneration;
+    if (seen !== undefined && shareGeneration !== seen)
+      void releases?.store.load().catch(() => {});
+  }, [releases, shareGeneration]);
   const preview = useLivePreview(
     controller,
     activeResume?.id ?? "",
     keepPreviewCurrent,
     state.preferences.livePreview,
-    automaticResumeIds,
   );
   const previewResume =
     activeResume ??
@@ -1447,6 +1475,10 @@ export function CareerWorkspace({
       setPresetNotice(null);
       const nextPanel = settingsPanel(next);
       const current = route.current;
+      // The first reorder only names the order draft in the URL; the list stays put.
+      const reordering =
+        next.startsWith("entries/") &&
+        current.destination === next.replace(/^entries/, "list");
       const background = nextPanel
         ? settingsPanel(current.destination)
           ? current.background
@@ -1481,7 +1513,7 @@ export function CareerWorkspace({
       }
       current.destination = next;
       current.background = background;
-      if (!nextPanel && !focusFieldId)
+      if (!nextPanel && !focusFieldId && !reordering)
         restoreWorkspace.current = {
           index: current.index,
           history:
@@ -1525,6 +1557,75 @@ export function CareerWorkspace({
     }
     resolveTargets(routeTargets(next), perform, issueNavigation);
   };
+  useEffect(() => {
+    const recovered = state.recoveredRecordDeletion;
+    if (
+      !recovered ||
+      state.saving ||
+      !documentValue ||
+      recovered.request.operationId === handledRecoveredDeletion.current
+    )
+      return;
+    handledRecoveredDeletion.current = recovered.request.operationId;
+    const { kind, id } = recovered.request.target;
+    const [openKind, openId] = route.current.destination.split("/");
+    const wasOpen =
+      openId === id &&
+      (kind === "entry"
+        ? openKind === "entry"
+        : ["list", "section", "entries"].includes(openKind));
+    if (!wasOpen || destinationExists(documentValue, route.current.destination))
+      return;
+    navigate(
+      kind === "entry" && recovered.sectionId
+        ? `list/${recovered.sectionId}`
+        : "overview",
+      undefined,
+      undefined,
+      true,
+    );
+    // navigate reads the live route and performs the existing draft guard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.recoveredRecordDeletion, state.saving, documentValue]);
+  useEffect(() => {
+    const deleted = state.deletedResume;
+    if (!deleted || deleted === handledResumeDeletion.current) return;
+    handledResumeDeletion.current = deleted;
+    const { mode, resumeId, nextId, impact } = deleted;
+    const links =
+      impact.latest.length + impact.pinned.length + impact.shares.length;
+    if (links) void releases?.store.load();
+    const removed = [
+      impact.versions.length &&
+        `${impact.versions.length} private ${impact.versions.length === 1 ? "version" : "versions"} deleted`,
+      links && `${links} public ${links === 1 ? "URL" : "URLs"} revoked`,
+    ].filter(Boolean);
+    toast.add({
+      type: "success",
+      title: `${impact.name || "Untitled resume"} deleted`,
+      description: removed.join(" · ") || undefined,
+    });
+    if (
+      mode === "delete" ||
+      route.current.destination.split("/")[1] === resumeId
+    )
+      navigate("resumes", undefined, undefined, mode !== "delete");
+    if (mode !== "delete") return;
+    // Let the dialog close and the collection render before choosing a target.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        (
+          (nextId &&
+            document.querySelector<HTMLElement>(
+              `[aria-label="Resume collection"] [data-list-id="${CSS.escape(nextId)}"] [data-resume-actions]`,
+            )) ||
+          document.querySelector<HTMLElement>("[data-workspace-heading]")
+        )?.focus(),
+      ),
+    );
+    // navigate reads the live route; each deletion is handled once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.deletedResume]);
   /** Reopen the current destination's form after its draft was resolved in place. */
   const reopenForm = () => {
     const current = route.current.destination;
@@ -1557,6 +1658,7 @@ export function CareerWorkspace({
   };
   const unconfirmedAccountWork =
     state.recovery.length +
+    Number(Boolean(state.recordDeletion)) +
     [state.draft, state.orderDraft].filter((draft) => draft?.operationId)
       .length;
   const accountActions = useAccountActions({
@@ -1652,6 +1754,18 @@ export function CareerWorkspace({
       );
     download(content, "verso-workspace.json");
   };
+  const [backupPending, setBackupPending] = useState(false);
+  const exportBackup = async () => {
+    setBackupPending(true);
+    setDataError(null);
+    try {
+      download(await controller.exportBackup(), BACKUP_FILENAME);
+    } catch (error) {
+      setDataError({ section: "workspace", message: errorMessage(error) });
+    } finally {
+      setBackupPending(false);
+    }
+  };
   const canExportDrafts = exportableDrafts(controller).length > 0;
   const downloadRecovery = (allowRaw: boolean) => {
     const drafts = exportableDrafts(controller);
@@ -1677,7 +1791,7 @@ export function CareerWorkspace({
       reportError("");
       setRawExport(false);
     } catch (error) {
-      reportError(String(error));
+      reportError(errorMessage(error));
     }
   };
   const exportRecovery = () => downloadRecovery(false);
@@ -1687,6 +1801,7 @@ export function CareerWorkspace({
       | {
           kind: "replace";
           incoming: CareerDocument;
+          versions?: IncomingVersion[];
           section: "workspace" | "sample";
           filename?: string;
         }
@@ -1728,12 +1843,12 @@ export function CareerWorkspace({
         return;
       }
       void (async () => {
+        const guest =
+          source.kind === "import" ? await readGuestPackage() : undefined;
         const incoming =
-          source.kind === "replace"
-            ? source.incoming
-            : source.kind === "import"
-              ? (await readGuestWorkspace())?.document
-              : undefined;
+          source.kind === "replace" ? source.incoming : guest?.document;
+        const versions =
+          source.kind === "replace" ? source.versions : guest?.versions;
         if (source.kind === "import" && !incoming)
           throw new Error("No workspace is saved in this browser as a guest.");
         if (!isCurrent()) return;
@@ -1763,20 +1878,23 @@ export function CareerWorkspace({
             "Saved content changed while opening the review. Open it again to review the current workspace.",
           );
         }
+        const collections = await controller.collections();
+        if (!isCurrent()) return;
         if (source.kind === "restore" && previous) {
-          setReview({ head, kind: "restore", previous });
+          setReview({ head, collections, kind: "restore", previous });
         } else if (source.kind !== "restore" && incoming) {
           setReview({
             head,
+            collections,
             kind: source.kind,
             incoming,
+            versions: versions?.length ? versions : undefined,
             filename: source.kind === "replace" ? source.filename : undefined,
           });
         }
         setReviewFailure(null);
       })().catch((error: unknown) => {
-        if (isCurrent())
-          reportError(error instanceof Error ? error.message : String(error));
+        if (isCurrent()) reportError(errorMessage(error));
       });
     });
   };
@@ -1848,9 +1966,7 @@ export function CareerWorkspace({
           return failed(result.message);
         }
         announceReplacement(workspaceId, generation + 1, true, true);
-      })().catch((error: unknown) =>
-        failed(error instanceof Error ? error.message : String(error)),
-      );
+      })().catch((error: unknown) => failed(errorMessage(error)));
     });
   };
   const announceReplacement = (
@@ -1891,10 +2007,23 @@ export function CareerWorkspace({
   const confirmWorkspaceReview = async () => {
     if (!review || staleReview) return;
     const restored = review.kind === "restore";
+    setReplacementProgress("");
     const result = await controller.replace(
       review.head,
       review.kind === "restore" ? undefined : review.incoming,
       review.kind === "import" ? "import" : "replace",
+      {
+        collections: review.collections,
+        ...(review.kind !== "restore" && review.versions
+          ? {
+              versions: review.versions,
+              progress: (done, total) =>
+                setReplacementProgress(
+                  `Uploading private versions… ${done} of ${total}`,
+                ),
+            }
+          : {}),
+      },
     );
     if (!result.ok) {
       setReviewFailure(result);
@@ -1941,7 +2070,8 @@ export function CareerWorkspace({
         typeof source === "function" ? await source(job.signal) : source;
       if (!isCurrent()) return;
       const recovery = section === "drafts";
-      if (file.size > (recovery ? RECOVERY_BYTES : WORKSPACE_BYTES))
+      // The worker applies the 4-MiB ceiling to workspace-only files.
+      if (file.size > (recovery ? RECOVERY_BYTES : VERSION_BACKUP_BYTES))
         throw new Error("Import exceeds its byte limit.");
       const envelope = await importPortable(
         file,
@@ -1956,7 +2086,13 @@ export function CareerWorkspace({
         if (isCurrent() && filename) setRecoveryImportFilename(filename);
       } else if (section !== "drafts") {
         requestWorkspaceReview(
-          { kind: "replace", incoming: envelope.document, section, filename },
+          {
+            kind: "replace",
+            incoming: envelope.document,
+            versions: envelope.versions,
+            section,
+            filename,
+          },
           job.signal,
         );
       }
@@ -1966,8 +2102,8 @@ export function CareerWorkspace({
           section,
           message:
             section === "drafts" && filename
-              ? `Could not import “${filename}”. ${String(error)}`
-              : String(error),
+              ? `Could not import “${filename}”. ${errorMessage(error)}`
+              : errorMessage(error),
         });
       }
     } finally {
@@ -2024,13 +2160,18 @@ export function CareerWorkspace({
   const scope =
     destination === "backups" ? "backups" : (state.draft?.scope ?? destination);
   const comparingResumes = isResumeComparison(destination);
+  const versionRoute = versionComparison(destination);
+  const versionResume =
+    versionRoute &&
+    documentValue.resumes.find((resume) => resume.id === versionRoute.resumeId);
+  const comparing = comparingResumes || Boolean(versionRoute);
   const libraryKind = libraryDestinationKind(destination);
   const libraryDestination = libraryKind !== null;
   const careerDetailsChild =
     /^(?:(?:profile|summary|sections)$|(?:list|entry|entries|section|new-section|new-entry|language-evidence)\/)/.test(
       destination,
     );
-  const scopeId = comparingResumes ? "" : scope.split("/")[1];
+  const scopeId = comparing ? "" : scope.split("/")[1];
   // These forms are their own page, so Save and Cancel keep them open.
   const staysOpen =
     /^(?:(?:profile|summary)$|(?:section|resume-details)\/)/.test(scope);
@@ -2049,6 +2190,12 @@ export function CareerWorkspace({
     : (selectedSection ??
       entrySection ??
       documentValue.sections.find((section) => section.id === scopeId));
+  const openEntry = scope.startsWith("entry/")
+    ? entrySection?.entries.find((entry) => entry.id === scopeId)
+    : undefined;
+  const formArchive = state.draft
+    ? archiveBarrier(documentValue, state.draft.scope, state.draft.values)
+    : undefined;
   const orderDraft = state.orderDraft;
   const listSection =
     selectedSection ??
@@ -2080,23 +2227,25 @@ export function CareerWorkspace({
                 ? "Resumes"
                 : comparingResumes
                   ? "Compare resumes"
-                  : activeResume
-                    ? activeResume.name || "Untitled resume"
-                    : scope === "profile"
-                      ? "Profile"
-                      : scope === "summary"
-                        ? "Summary"
-                        : scope === "languages"
-                          ? "Content languages"
-                          : scope === "backups"
-                            ? "Backups & settings"
-                            : scope === "sections"
-                              ? "Section order"
-                              : scope.startsWith("selection/")
-                                ? "Resume content & order"
-                                : contextSection
-                                  ? contextSection.name || contextSection.kind
-                                  : "Career details · Overview";
+                  : versionRoute
+                    ? "Compare versions"
+                    : activeResume
+                      ? activeResume.name || "Untitled resume"
+                      : scope === "profile"
+                        ? "Profile"
+                        : scope === "summary"
+                          ? "Summary"
+                          : scope === "languages"
+                            ? "Content languages"
+                            : scope === "backups"
+                              ? "Backups & settings"
+                              : scope === "sections"
+                                ? "Section order"
+                                : scope.startsWith("selection/")
+                                  ? "Resume content & order"
+                                  : contextSection
+                                    ? contextSection.name || contextSection.kind
+                                    : "Career details · Overview";
   const iconKind =
     scope === "profile"
       ? "profile"
@@ -2279,6 +2428,243 @@ export function CareerWorkspace({
     else navigate(scope);
     return saved;
   };
+  const currentRecordDocument = () =>
+    controller.getSnapshot().head?.document ?? documentValue;
+  const recordOwner = (target: CareerRecordTarget, saved: CareerDocument) =>
+    saved.sections.find((section) =>
+      target.kind === "section"
+        ? section.id === target.id
+        : section.entries.some((entry) => entry.id === target.id),
+    );
+  const focusCareerAction = (
+    target: CareerRecordTarget,
+    previous: CareerDocument,
+    action: "archive" | "delete" | "restore" | "cancel",
+  ) => {
+    const owner = recordOwner(target, previous);
+    const destination = route.current.destination;
+    const [kind, id] = destination.split("/");
+    const ownsOpen =
+      target.kind === "entry"
+        ? kind === "entry" && id === target.id
+        : !!owner &&
+          ((["list", "section", "entries", "new-entry"].includes(kind) &&
+            id === owner.id) ||
+            (kind === "entry" &&
+              owner.entries.some((entry) => entry.id === id)));
+    if (ownsOpen && (action === "delete" || action === "archive")) {
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-mobile="true"][data-sidebar="sidebar"] button[aria-label="Close navigation"]',
+        )
+        ?.click();
+      navigate(
+        target.kind === "section" ? "overview" : `list/${owner?.id}`,
+        undefined,
+        undefined,
+        action === "delete",
+      );
+      return;
+    }
+    // Let the menu/dialog unmount and release focus before choosing the destination.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (
+          action === "restore" &&
+          ((target.kind === "entry" && ownsOpen) ||
+            destination === `section/${target.id}`)
+        ) {
+          document
+            .querySelector<HTMLElement>("[data-editing-form-heading]")
+            ?.focus({ preventScroll: true });
+          return;
+        }
+        const drawer = document.querySelector<HTMLElement>(
+          '[data-mobile="true"][data-sidebar="sidebar"]',
+        );
+        const main = document.querySelector("[data-workspace-scroll]");
+        const navigation = document.querySelector(
+          '[role="navigation"][aria-label="Workspace navigation"]:not([hidden])',
+        );
+        const surface = drawer?.getClientRects().length ? drawer : main;
+        const available = (
+          selector: string,
+          root: ParentNode | null = surface,
+        ) =>
+          Array.from(root?.querySelectorAll<HTMLElement>(selector) ?? []).find(
+            (element) =>
+              element.getClientRects().length && !element.closest("[inert]"),
+          );
+        const sectionControl = (selector: string) =>
+          available(selector) ?? available(selector, navigation);
+        const row = (id: string) => {
+          const selector = `[data-career-row="${CSS.escape(id)}"]`;
+          return target.kind === "section"
+            ? sectionControl(selector)
+            : available(selector);
+        };
+        const saved =
+          target.kind === "section"
+            ? previous.sections
+            : (owner?.entries ?? []);
+        const index = saved.findIndex(({ id }) => id === target.id);
+        const adjacent = [
+          ...saved.slice(index + 1),
+          ...saved.slice(0, index).reverse(),
+        ];
+        // An archived section keeps its row; an archived entry may be filtered out.
+        const keepRow =
+          action === "restore" ||
+          action === "cancel" ||
+          (action === "archive" && target.kind === "section");
+        const selected =
+          (keepRow ? row(target.id) : null) ??
+          adjacent.map(({ id }) => row(id)).find(Boolean) ??
+          (owner && available(`[id="archived-${CSS.escape(owner.id)}"]`)) ??
+          sectionControl('[data-sidebar-collection="Career details"] button') ??
+          available("[data-workspace-heading]", main);
+        selected?.focus();
+      }),
+    );
+  };
+  const toggleRecordArchive = (target: CareerRecordTarget) => {
+    const previous = currentRecordDocument();
+    const owner = recordOwner(target, previous);
+    const entry = owner?.entries.find(({ id }) => id === target.id);
+    const record = target.kind === "section" ? owner : entry;
+    if (!record) return;
+    const restoring = record.archived;
+    const run = () => {
+      void controller.setRecordArchived(target, !restoring).then((saved) => {
+        if (saved) {
+          reopenForm();
+          focusCareerAction(
+            target,
+            previous,
+            restoring ? "restore" : "archive",
+          );
+        }
+      });
+    };
+    if (restoring) run();
+    else resolveTargets(controller.navigationTargets(), run);
+  };
+  const duplicateCareerEntry = (section: CareerSection, entry: CareerEntry) => {
+    if (section.archived || entry.archived || section.entries.length >= 300)
+      return;
+    const copy = duplicateEntry(entry);
+    navigate(`new-entry/${section.id}/${copy.id}`, copy);
+  };
+  const prepareDeleteReview = async (
+    target: CareerRecordTarget,
+    notice = "",
+  ) => {
+    const version = ++deleteReviewVersion.current;
+    setDeleteReview({ target, notice });
+    try {
+      const head = controller.getSnapshot().head;
+      const review =
+        head && (await reviewRecordDeletion(head, target, crypto.randomUUID()));
+      if (version !== deleteReviewVersion.current) return;
+      const durable = ["account", "durable"].includes(
+        controller.getSnapshot().storageMode,
+      );
+      setDeleteReview(
+        review
+          ? {
+              target,
+              notice: durable ? notice : "Delete requires a durable workspace.",
+              impact: review.impact,
+              attempt: durable
+                ? {
+                    request: review.request,
+                    sectionId: review.impact.sectionId,
+                    inverse: review.request.undo ? review.inverse : undefined,
+                  }
+                : undefined,
+            }
+          : { target, notice: "Record unavailable." },
+      );
+    } catch (error) {
+      if (version === deleteReviewVersion.current)
+        setDeleteReview({ target, notice: errorMessage(error) });
+    }
+  };
+  const startRecordDelete = (target: CareerRecordTarget) => {
+    if (controller.getSnapshot().recordDeletion) {
+      setRecordRecoveryClosed(false);
+      return;
+    }
+    resolveTargets(controller.navigationTargets(), () => {
+      reopenForm();
+      void prepareDeleteReview(target);
+    });
+  };
+  const confirmRecordDelete = async () => {
+    const reviewed = deleteReview?.attempt;
+    const head = controller.getSnapshot().head;
+    if (!reviewed || !head || deleteReview.busy) return;
+    const { target, operationId } = reviewed.request;
+    setDeleteReview({ ...deleteReview, busy: true });
+    try {
+      const next = await reviewRecordDeletion(head, target, operationId);
+      if (
+        !next ||
+        next.request.review !== reviewed.request.review ||
+        next.request.undo !== reviewed.request.undo ||
+        next.request.workspaceId !== reviewed.request.workspaceId ||
+        next.request.generation !== reviewed.request.generation
+      ) {
+        await prepareDeleteReview(
+          target,
+          "The saved impact changed. Review it again before deleting.",
+        );
+        return;
+      }
+      const outcome = await controller.deleteCareerRecord({
+        request: next.request,
+        sectionId: next.impact.sectionId,
+        inverse: next.request.undo ? next.inverse : undefined,
+      });
+      if (outcome === "review") {
+        await prepareDeleteReview(
+          target,
+          controller.getSnapshot().error ||
+            "The saved impact changed. Review it again before deleting.",
+        );
+      } else {
+        setDeleteReview(null);
+        setRecordRecoveryClosed(false);
+        if (outcome === "committed")
+          focusCareerAction(target, head.document, "delete");
+      }
+    } catch (error) {
+      setDeleteReview({ ...deleteReview, notice: errorMessage(error) });
+    }
+  };
+  const resolveRecordDelete = async (action: "check" | "retry" | "retire") => {
+    const pending = controller.getSnapshot().recordDeletion;
+    if (!pending) return;
+    const previous = currentRecordDocument();
+    const outcome = await controller.settleRecordDeletion(pending, action);
+    if (outcome === "committed")
+      focusCareerAction(pending.request.target, previous, "delete");
+    if (outcome === "review" && action !== "retire")
+      await prepareDeleteReview(
+        pending.request.target,
+        "Review the current record before confirming another Delete.",
+      );
+  };
+  const pendingDelete =
+    state.recordDeletion && !recordRecoveryClosed ? state.recordDeletion : null;
+  const deleteTarget = pendingDelete?.request.target ?? deleteReview?.target;
+  const deleteLabel = deleteTarget?.kind ?? "record";
+  const guardedDraft =
+    guard?.targets[0] === "order" ? state.orderDraft : state.draft;
+  const guardArchive =
+    guard && guardedDraft
+      ? archiveBarrier(documentValue, guardedDraft.scope, guardedDraft.values)
+      : undefined;
   const careerActions: CareerActions = {
     busy: state.saving,
     addSection: () =>
@@ -2291,30 +2677,18 @@ export function CareerWorkspace({
       const section = head?.document.sections.find(
         ({ id }) => id === sectionId,
       );
-      if (!section || saving || section.entries.length >= 300) return;
+      if (
+        !section ||
+        section.archived ||
+        saving ||
+        section.entries.length >= 300
+      )
+        return;
       const entry = createEntry(section.kind);
       open(`new-entry/${sectionId}/${entry.id}`, entry);
     },
-    toggleSectionArchived: (sectionId) =>
-      resolveTargets(controller.navigationTargets(), () => {
-        const current = controller
-          .getSnapshot()
-          .head?.document.sections.find((section) => section.id === sectionId);
-        if (!current) return;
-        // Properties-only scope: entries are not part of `section/<id>`.
-        void controller
-          .command(`section/${current.id}`, {
-            id: current.id,
-            kind: current.kind,
-            icon: current.icon,
-            name: current.name,
-            heading: current.heading,
-            archived: !current.archived,
-          })
-          .then((saved) => {
-            if (saved) reopenForm();
-          });
-      }),
+    toggleSectionArchived: (id) => toggleRecordArchive({ kind: "section", id }),
+    deleteSection: (id) => startRecordDelete({ kind: "section", id }),
     createLibraryItem: (kind) => {
       const document = controller.getSnapshot().head!.document;
       const collection = kind === "preset" ? "presets" : "starters";
@@ -2439,7 +2813,8 @@ export function CareerWorkspace({
     : undefined;
   const beforeEntryReorder = () => {
     const current = controller.getSnapshot();
-    if (current.saving || storedDraft || !listSection) return false;
+    if (current.saving || storedDraft || !listSection || listSection.archived)
+      return false;
     const scope = `entries/${listSection.id}`;
     if (
       !current.orderDraft &&
@@ -2644,6 +3019,11 @@ export function CareerWorkspace({
             Validating import… Your saved workspace is unchanged.
           </p>
         )}
+        {section === "workspace" && backupPending && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Preparing backup with versions…
+          </p>
+        )}
         {error && (
           <Alert variant="destructive">
             <AlertTitle>Action needs attention</AlertTitle>
@@ -2659,7 +3039,7 @@ export function CareerWorkspace({
     <div className="flex flex-col gap-4">
       <SettingsSection
         title="Workspace"
-        description="Backups contain saved career details, resumes, and workspace settings. Importing a backup opens a review before replacing the workspace."
+        description="Backups contain saved career details, resumes, and workspace settings. A backup with versions also contains your private versions and their PDFs. Importing either opens a review before replacing the workspace."
       >
         <div className="flex flex-col gap-1 text-xs text-muted-foreground">
           {accountMode ? (
@@ -2684,12 +3064,24 @@ export function CareerWorkspace({
               try {
                 exportWorkspace();
               } catch (error) {
-                setDataError({ section: "workspace", message: String(error) });
+                setDataError({
+                  section: "workspace",
+                  message: errorMessage(error),
+                });
               }
             }}
           >
             <Download data-icon="inline-start" aria-hidden="true" />
             Download workspace backup
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={backupPending || !state.durable}
+            onClick={() => void exportBackup()}
+          >
+            <Download data-icon="inline-start" aria-hidden="true" />
+            Download backup with versions
           </Button>
           <RestoreFileButton
             id="workspace-import"
@@ -2723,7 +3115,7 @@ export function CareerWorkspace({
         )}
       </SettingsSection>
       <Separator />
-      <Collapsible>
+      <Collapsible open={draftRecoveryOpen} onOpenChange={setDraftRecoveryOpen}>
         <h3>
           <CollapsibleTrigger
             render={<Button size="sm" variant="ghost" />}
@@ -2838,6 +3230,7 @@ export function CareerWorkspace({
         publicLinks={
           releases?.state.list
             ? {
+                shares: releases.state.list.shares.length,
                 links: releases.state.list.links.length,
                 releases: releases.state.list.links.reduce(
                   (sum, link) => sum + link.releases.length,
@@ -2873,6 +3266,26 @@ export function CareerWorkspace({
       />
     </div>
   );
+  // These destinations show a list or overview even while a draft is open.
+  const formShown =
+    Boolean(state.draft) &&
+    !settingsDraft &&
+    !missingDestination &&
+    !comparing &&
+    !["library", "presets", "starters", "resumes", "backups"].includes(
+      destination,
+    ) &&
+    !/^resume-(?:overview|versions)\//.test(destination);
+  const orderShown =
+    listSection && (!listSection.archived || controller.isDirty("order"));
+  // Form and order errors appear beside their own Save when it is on screen.
+  const workspaceError = [
+    formShown || (panel && settingsDraft) ? "" : state.error,
+    orderShown ? "" : state.orderError,
+    localError,
+  ]
+    .filter(Boolean)
+    .join("\n");
   const settingsForm =
     state.draft && settingsDraft ? (
       <div className="flex flex-col gap-4">
@@ -2897,11 +3310,6 @@ export function CareerWorkspace({
             />
           )}
         </fieldset>
-        {state.error && (
-          <p role="alert" className="text-sm text-destructive">
-            {state.error}
-          </p>
-        )}
         {formConflict && !formReviewOpen ? (
           <ConflictPanel
             conflict={formConflict}
@@ -2916,10 +3324,14 @@ export function CareerWorkspace({
             onExport={exportRecovery}
           />
         ) : null}
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <span role="status" className="me-auto text-xs text-muted-foreground">
-            {controller.isDirty() ? state.recoveryStatus : "No unsaved changes"}
-          </span>
+        <FormActions
+          sticky
+          error={state.error}
+          status={
+            controller.isDirty() ? state.recoveryStatus : "No unsaved changes"
+          }
+          className="-mx-(--scroll-inset) -mb-(--scroll-inset) px-(--scroll-inset) [--card-spacing:--spacing(4)]"
+        >
           <Button
             variant="outline"
             disabled={
@@ -2947,7 +3359,7 @@ export function CareerWorkspace({
           >
             Save
           </Button>
-        </div>
+        </FormActions>
       </div>
     ) : null;
   return (
@@ -3047,7 +3459,8 @@ export function CareerWorkspace({
         guard={(action) =>
           resolveTargets(controller.navigationTargets(), action)
         }
-        commit={async (scope, values, after, reviewed) => {
+        deleteResume={(id) => void controller.reviewResumeDeletion(id)}
+        commit={async (scope, values, after) => {
           // Collection navigation already resolved mounted drafts. Each command opens a recoverable immutable Save scope.
           if (
             controller
@@ -3058,7 +3471,7 @@ export function CareerWorkspace({
           for (const target of controller.navigationTargets())
             if ((await controller.cancel(target)).kind !== "discarded")
               return false;
-          const saved = await controller.command(scope, values, reviewed);
+          const saved = await controller.command(scope, values);
           if (saved) navigate(after);
           else {
             setLocalError(controller.getSnapshot().error);
@@ -3109,12 +3522,10 @@ export function CareerWorkspace({
                   resume={previewResume}
                   visible={visible}
                   showSelector={!activeResume}
-                  canPublish={Boolean(accountMode && releases)}
                   onIssue={openOutputIssue}
                   reading={reading}
                   livePreview={{
                     enabled: state.preferences.livePreview,
-                    forced: preview.automaticRelease,
                     editor: keepPreviewCurrent,
                     change: (livePreview) =>
                       void controller.changePreferences({ livePreview }),
@@ -3125,13 +3536,6 @@ export function CareerWorkspace({
               ) : null
             }
           >
-            {state.head && (
-              <LivePdfRelease
-                coordinator={preview.coordinator}
-                releases={accountMode ? releases : null}
-                workspaceId={state.head.workspaceId}
-              />
-            )}
             {state.recoveryCleanupPending && (
               <Alert>
                 <AlertTitle>Recovery cleanup pending</AlertTitle>
@@ -3172,13 +3576,15 @@ export function CareerWorkspace({
                 <p className="mt-1 text-xs text-muted-foreground">
                   {activeResume
                     ? `This resume · ${contentLanguage}`
-                    : destination === "resumes" || comparingResumes
-                      ? "Resumes · Independent content and wording"
-                      : libraryDestination
-                        ? "Library - Reusable configurations"
-                        : destination === "backups"
-                          ? "Workspace"
-                          : "Career details · Shared content"}
+                    : versionResume
+                      ? `${versionResume.name || "Untitled resume"} · Private versions`
+                      : destination === "resumes" || comparingResumes
+                        ? "Resumes · Independent content and wording"
+                        : libraryDestination
+                          ? "Library - Reusable configurations"
+                          : destination === "backups"
+                            ? "Workspace"
+                            : "Career details · Shared content"}
                 </p>
               </div>
               {destination === "resumes" && (
@@ -3266,6 +3672,26 @@ export function CareerWorkspace({
                   }
                 />
               )}
+              {openEntry && entrySection && (
+                <QuickActionsMenu
+                  actions={entryQuickActions(entrySection, openEntry, {
+                    duplicate: () =>
+                      duplicateCareerEntry(entrySection, openEntry),
+                    archive: () =>
+                      toggleRecordArchive({ kind: "entry", id: openEntry.id }),
+                    remove: () =>
+                      startRecordDelete({ kind: "entry", id: openEntry.id }),
+                    busy: state.saving,
+                  })}
+                  trigger={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Entry actions"
+                    />
+                  }
+                />
+              )}
             </div>
             {careerDetailsChild && !missingDestination && (
               <Button
@@ -3321,7 +3747,7 @@ export function CareerWorkspace({
                             setSessionReviewError("");
                             setSessionReview(head ? { head, previous } : null);
                           })
-                          .catch((error) => setLocalError(String(error)));
+                          .catch((error) => setLocalError(errorMessage(error)));
                       }}
                     >
                       Return to durable saving
@@ -3370,7 +3796,7 @@ export function CareerWorkspace({
                         setSessionReviewError("");
                       } catch (error) {
                         setSessionReviewError(
-                          `Export failed. Retry or explicitly continue without export. ${String(error)}`,
+                          `Export failed. Retry or explicitly continue without export. ${errorMessage(error)}`,
                         );
                       }
                     }}
@@ -3400,7 +3826,7 @@ export function CareerWorkspace({
                       try {
                         exportWorkspace();
                       } catch (error) {
-                        setSessionReviewError(String(error));
+                        setSessionReviewError(errorMessage(error));
                       }
                     }}
                   >
@@ -3457,13 +3883,11 @@ export function CareerWorkspace({
                 is not a backup.
               </p>
             )}
-            {(state.error || state.orderError || localError) && (
+            {workspaceError && (
               <Alert variant="destructive">
                 <AlertTitle>Action needs attention</AlertTitle>
                 <AlertDescription className="whitespace-pre-wrap">
-                  {[state.error, state.orderError, localError]
-                    .filter(Boolean)
-                    .join("\n")}
+                  {workspaceError}
                 </AlertDescription>
               </Alert>
             )}
@@ -3514,6 +3938,7 @@ export function CareerWorkspace({
                 section={listSection}
                 language={contentLanguage}
                 selectedId={scope.startsWith("entry/") ? scopeId : undefined}
+                visit={view.index}
                 ids={
                   validOrderDraft
                     ? (validOrderDraft.values as string[])
@@ -3527,6 +3952,7 @@ export function CareerWorkspace({
                 }
                 showFooter={true}
                 recoveryStatus={state.orderRecoveryStatus}
+                error={state.orderError}
                 onBeforeReorder={beforeEntryReorder}
                 onReorder={(ids) => {
                   controller.open(`entries/${listSection.id}`, "order");
@@ -3543,26 +3969,18 @@ export function CareerWorkspace({
                 onCreate={() =>
                   careerActions.createEntry(listSection.id, navigate)
                 }
-                onDuplicate={(entry) => {
-                  const copy = duplicateEntry(entry);
-                  navigate(`new-entry/${listSection.id}/${copy.id}`, copy);
-                }}
-                onArchive={(entry) => {
-                  const action = () => {
-                    const current = controller
-                      .getSnapshot()
-                      .head?.document.sections.flatMap(
-                        (section) => section.entries,
-                      )
-                      .find((candidate) => candidate.id === entry.id);
-                    if (current)
-                      void controller.command(`entry/${current.id}`, {
-                        ...current,
-                        archived: !current.archived,
-                      });
-                  };
-                  resolveTargets(controller.navigationTargets(), action);
-                }}
+                onDuplicate={(entry) =>
+                  duplicateCareerEntry(listSection, entry)
+                }
+                onArchive={(entry) =>
+                  toggleRecordArchive({ kind: "entry", id: entry.id })
+                }
+                onDelete={(entry) =>
+                  startRecordDelete({ kind: "entry", id: entry.id })
+                }
+                onRestoreSection={() =>
+                  toggleRecordArchive({ kind: "section", id: listSection.id })
+                }
               />
             )}
             <ResumeViewTabs
@@ -3593,6 +4011,46 @@ export function CareerWorkspace({
                 <ResumeOverview
                   document={documentValue}
                   resume={activeResume}
+                  versions={
+                    <VersionSummary
+                      controller={controller}
+                      state={state}
+                      resumeId={activeResume.id}
+                    />
+                  }
+                />
+              ) : destination.startsWith("resume-versions/") && activeResume ? (
+                <ResumeVersions
+                  key={activeResume.id}
+                  controller={controller}
+                  state={state}
+                  resume={activeResume}
+                  preview={preview.coordinator}
+                  guard={(action) =>
+                    resolveTargets(controller.navigationTargets(), action)
+                  }
+                  compare={({ resumeId, versionId }, current) =>
+                    navigate(
+                      `version-compare/${resumeId}/${versionId}${current ? "/current" : ""}`,
+                    )
+                  }
+                  releases={accountMode ? releases : null}
+                />
+              ) : versionRoute && versionResume ? (
+                <VersionComparison
+                  key={JSON.stringify([
+                    destination,
+                    state.head?.workspaceId,
+                    state.head?.generation,
+                  ])}
+                  controller={controller}
+                  state={state}
+                  resume={versionResume}
+                  versionId={versionRoute.versionId}
+                  withCurrent={versionRoute.current}
+                  coordinator={preview.coordinator}
+                  onIssue={openOutputIssue}
+                  back={() => navigate(`resume-versions/${versionResume.id}`)}
                 />
               ) : comparingResumes ? (
                 state.head && (
@@ -3625,8 +4083,13 @@ export function CareerWorkspace({
                     >
                       Career details
                     </Button>
-                    <Button onClick={() => navigate("backups")}>
-                      Open Data
+                    <Button
+                      onClick={() => {
+                        setDraftRecoveryOpen(true);
+                        navigate("backups");
+                      }}
+                    >
+                      Draft recovery
                     </Button>
                   </CardFooter>
                 </Card>
@@ -3637,7 +4100,7 @@ export function CareerWorkspace({
                   .pick({ name: true, color: true, hanForms: true })
                   .safeParse(state.draft.values).success ? (
                 <Card>
-                  <CardHeader>
+                  <CardHeader variant="bar">
                     <CardTitle
                       size="section"
                       tabIndex={-1}
@@ -3649,50 +4112,52 @@ export function CareerWorkspace({
                       The name and color identify this resume in your workspace.
                     </CardDescription>
                   </CardHeader>
-                  <CardContent>
-                    {recoveryIssue("form")}
-                    <fieldset disabled={state.saving || formReviewOpen}>
-                      <ResumeIdentityFields
-                        values={
-                          state.draft.values as {
-                            name: string;
-                            color?: CareerResume["color"];
+                  <CardBody>
+                    <CardContent>
+                      {recoveryIssue("form")}
+                      <fieldset disabled={state.saving || formReviewOpen}>
+                        <ResumeIdentityFields
+                          values={
+                            state.draft.values as {
+                              name: string;
+                              color?: CareerResume["color"];
+                            }
                           }
+                          onChange={(values) => controller.change(values)}
+                          document={documentValue}
+                          resume={activeResume}
+                        />
+                      </fieldset>
+                    </CardContent>
+                    <FormActions sticky error={state.error}>
+                      <Button
+                        variant="outline"
+                        disabled={!controller.isDirty() || state.saving}
+                        onClick={() =>
+                          void controller
+                            .cancel("form", staysOpen)
+                            .then((outcome) => {
+                              if (outcome.kind === "discarded")
+                                focusFormHeading();
+                            })
                         }
-                        onChange={(values) => controller.change(values)}
-                        document={documentValue}
-                        resume={activeResume}
-                      />
-                    </fieldset>
-                  </CardContent>
-                  <CardFooter className="justify-end gap-2">
-                    <Button
-                      variant="outline"
-                      disabled={!controller.isDirty() || state.saving}
-                      onClick={() =>
-                        void controller
-                          .cancel("form", staysOpen)
-                          .then((outcome) => {
-                            if (outcome.kind === "discarded")
-                              focusFormHeading();
-                          })
-                      }
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      disabled={!controller.isDirty() || state.saving}
-                      onClick={() =>
-                        void controller
-                          .save(false, "form", staysOpen)
-                          .then((saved) => {
-                            if (saved) focusFormHeading();
-                          })
-                      }
-                    >
-                      Save
-                    </Button>
-                  </CardFooter>
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        disabled={!controller.isDirty() || state.saving}
+                        onClick={() =>
+                          void controller
+                            .save(false, "form", staysOpen)
+                            .then((saved) => {
+                              if (saved) focusFormHeading();
+                            })
+                        }
+                      >
+                        Save
+                      </Button>
+                    </FormActions>
+                  </CardBody>
                 </Card>
               ) : state.draft && !settingsDraft && destination !== "backups" ? (
                 <section
@@ -3702,8 +4167,7 @@ export function CareerWorkspace({
                   onClickCapture={(event) => {
                     if (
                       !(event.target instanceof HTMLElement) ||
-                      event.target.closest("button")?.textContent?.trim() !==
-                        "Save"
+                      !event.target.closest("[data-save-form]")
                     )
                       return;
                     const invalid =
@@ -3720,7 +4184,10 @@ export function CareerWorkspace({
                   }}
                 >
                   <Card>
-                    <CardHeader className="flex flex-wrap items-start justify-between gap-2">
+                    <CardHeader
+                      variant="bar"
+                      className="flex flex-wrap items-start justify-between gap-2"
+                    >
                       <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
                         <CardTitle
                           size="section"
@@ -3763,125 +4230,232 @@ export function CareerWorkspace({
                         />
                       )}
                     </CardHeader>
-                    <CardContent className="flex flex-col gap-5">
-                      {activeResume && scope.startsWith("resume-layout/") && (
-                        <p
-                          role="status"
-                          className="text-sm text-muted-foreground empty:sr-only"
+                    <CardBody>
+                      <CardContent className="flex flex-col gap-5">
+                        {activeResume && scope.startsWith("resume-layout/") && (
+                          <p
+                            role="status"
+                            className="text-sm text-muted-foreground empty:sr-only"
+                          >
+                            {presetNotice?.scope === scope &&
+                            presetNotice.draftId === state.draft.draftId
+                              ? `${presetNotice.name} applied to unsaved changes. Save to keep it.`
+                              : ""}
+                          </p>
+                        )}
+                        {recoveryIssue("form")}
+                        {formArchive && (
+                          <Button
+                            variant="outline"
+                            className="self-start"
+                            disabled={state.saving}
+                            onClick={() => toggleRecordArchive(formArchive)}
+                          >
+                            Restore {formArchive.kind} to edit
+                          </Button>
+                        )}
+                        <fieldset
+                          disabled={
+                            state.saving ||
+                            formReviewOpen ||
+                            Boolean(formArchive)
+                          }
+                          className="flex flex-col gap-4"
                         >
-                          {presetNotice?.scope === scope &&
-                          presetNotice.draftId === state.draft.draftId
-                            ? `${presetNotice.name} applied to unsaved changes. Save to keep it.`
-                            : ""}
-                        </p>
-                      )}
-                      {recoveryIssue("form")}
-                      <fieldset
-                        disabled={state.saving || formReviewOpen}
-                        className="flex flex-col gap-4"
-                      >
-                        {scope.startsWith("preset/") ||
-                        scope.startsWith("starter/") ? (
-                          <SetupEditor
-                            kind={
-                              scope.startsWith("preset/") ? "preset" : "starter"
-                            }
-                            values={state.draft.values}
-                            onChange={(values) => controller.change(values)}
-                          />
-                        ) : activeResume &&
-                          scope.startsWith("resume-layout/") ? (
-                          <>
-                            <LayoutFields
-                              focusField={
-                                issueFocus?.scope === "resume-layout"
-                                  ? issueFocus.fieldId
-                                  : undefined
+                          {scope.startsWith("preset/") ||
+                          scope.startsWith("starter/") ? (
+                            <SetupEditor
+                              kind={
+                                scope.startsWith("preset/")
+                                  ? "preset"
+                                  : "starter"
                               }
-                              defaults={layoutDefaults(
-                                resumeLayoutSchema.safeParse(
-                                  state.draft.baseline,
-                                ).success
-                                  ? state.draft.baseline
-                                  : activeResume.layout,
-                              )}
-                              resumeLayout
                               values={state.draft.values}
                               onChange={(values) => controller.change(values)}
-                              contacts={profileContactLabels(
-                                documentValue,
-                                activeResume,
-                                resumeLayoutSchema.safeParse(state.draft.values)
-                                  .data?.contactLocation,
-                              )}
-                              editContacts={() =>
-                                navigate(`resume-content/${activeResume.id}`)
-                              }
-                              entries={{
-                                document: documentValue,
-                                resume: activeResume,
-                                onDraggingChange:
-                                  preview.coordinator.setSorting,
-                              }}
                             />
-                          </>
-                        ) : activeResume &&
-                          scope.startsWith("resume-wording/") &&
-                          careerDocumentSchema.shape.resumes.element.shape.overrides.safeParse(
-                            state.draft.values,
-                          ).success ? (
-                          <ResumeWordingEditor
-                            preview={preview.coordinator}
-                            document={documentValue}
-                            resume={activeResume}
-                            values={
-                              state.draft.values as CareerResume["overrides"]
-                            }
-                            onChange={(values) => controller.change(values)}
-                            navigate={navigate}
-                            focusRequest={
-                              issueFocus?.resumeId === activeResume.id
-                                ? issueFocus
-                                : null
-                            }
-                          />
-                        ) : (
-                          <DraftEditor
-                            preview={preview.coordinator}
-                            focusRequest={
-                              issueFocus?.scope === "resume-content"
-                                ? issueFocus
-                                : null
-                            }
-                            disabled={state.saving}
-                            key={state.draft.draftId}
-                            scope={state.draft.scope}
-                            values={state.draft.values}
-                            document={documentValue}
-                            language={contentLanguage}
-                            onChange={(values) => controller.change(values)}
-                            onCreateEvidence={createEvidence}
-                            onOpenEntry={(entryId) =>
-                              navigate(`entry/${entryId}`)
-                            }
-                          />
-                        )}
-                        <div className="flex flex-wrap justify-end gap-2">
-                          <span
-                            role="status"
-                            className="self-center text-xs text-muted-foreground"
-                          >
-                            {controller.isDirty()
-                              ? state.recoveryStatus
-                              : "No unsaved changes"}
-                          </span>
-                          {((state.storageMode !== "durable" &&
+                          ) : activeResume &&
+                            scope.startsWith("resume-layout/") ? (
+                            <>
+                              <LayoutFields
+                                focusField={
+                                  issueFocus?.scope === "resume-layout"
+                                    ? issueFocus.fieldId
+                                    : undefined
+                                }
+                                defaults={layoutDefaults(
+                                  resumeLayoutSchema.safeParse(
+                                    state.draft.baseline,
+                                  ).success
+                                    ? state.draft.baseline
+                                    : activeResume.layout,
+                                )}
+                                resumeLayout
+                                values={state.draft.values}
+                                onChange={(values) => controller.change(values)}
+                                contacts={profileContactLabels(
+                                  documentValue,
+                                  activeResume,
+                                  resumeLayoutSchema.safeParse(
+                                    state.draft.values,
+                                  ).data?.contactLocation,
+                                )}
+                                editContacts={() =>
+                                  navigate(`resume-content/${activeResume.id}`)
+                                }
+                                entries={{
+                                  document: documentValue,
+                                  resume: activeResume,
+                                  onDraggingChange:
+                                    preview.coordinator.setSorting,
+                                }}
+                              />
+                            </>
+                          ) : activeResume &&
+                            scope.startsWith("resume-wording/") &&
+                            careerDocumentSchema.shape.resumes.element.shape.overrides.safeParse(
+                              state.draft.values,
+                            ).success ? (
+                            <ResumeWordingEditor
+                              preview={preview.coordinator}
+                              document={documentValue}
+                              resume={activeResume}
+                              values={
+                                state.draft.values as CareerResume["overrides"]
+                              }
+                              onChange={(values) => controller.change(values)}
+                              navigate={navigate}
+                              focusRequest={
+                                issueFocus?.resumeId === activeResume.id
+                                  ? issueFocus
+                                  : null
+                              }
+                            />
+                          ) : (
+                            <DraftEditor
+                              preview={preview.coordinator}
+                              focusRequest={
+                                issueFocus?.scope === "resume-content"
+                                  ? issueFocus
+                                  : null
+                              }
+                              disabled={state.saving || Boolean(formArchive)}
+                              key={state.draft.draftId}
+                              scope={state.draft.scope}
+                              values={state.draft.values}
+                              document={documentValue}
+                              language={contentLanguage}
+                              onChange={(values) => {
+                                if (!formArchive) controller.change(values);
+                              }}
+                              onCreateEvidence={createEvidence}
+                              onOpenEntry={(entryId) =>
+                                navigate(`entry/${entryId}`)
+                              }
+                            />
+                          )}
+                        </fieldset>
+                        {formConflict &&
+                          !formReviewOpen &&
+                          !(
+                            formConflict.saved === undefined &&
+                            !formConflict.replaced
+                          ) && (
+                            <ConflictPanel
+                              conflict={formConflict}
+                              disabled={state.saving}
+                              onKeepDraft={() => controller.reconcile()}
+                              onUseSaved={() =>
+                                void controller.cancel("form", staysOpen)
+                              }
+                              onExport={exportRecovery}
+                            />
+                          )}
+                        {state.draft.scope.startsWith("resume") &&
+                          readScope(documentValue, state.draft.scope) ===
+                            undefined && (
+                            <FieldGroup>
+                              <p>
+                                The original resume is missing. Restore this
+                                scope as a new independent resume in a chosen
+                                language, or export recovery. The original
+                                recovery is retained.
+                              </p>
+                              {documentValue.languages
+                                .filter((item) => item.active)
+                                .map((item) => (
+                                  <Button
+                                    key={item.tag}
+                                    variant="outline"
+                                    onClick={() =>
+                                      void controller
+                                        .restoreResumeAsNew(item.tag)
+                                        .then((opened) => {
+                                          if (opened)
+                                            navigate(
+                                              controller.getSnapshot().draft!
+                                                .scope,
+                                            );
+                                        })
+                                    }
+                                  >
+                                    Restore as new resume · {item.tag}
+                                  </Button>
+                                ))}
+                            </FieldGroup>
+                          )}
+                        {!state.draft.scope.startsWith("resume") &&
+                          readScope(documentValue, state.draft.scope) ===
+                            undefined && (
+                            <FieldGroup>
+                              <p>
+                                Original record missing. Choose an explicit
+                                section for Restore as new; no commit happens
+                                until Save.
+                              </p>
+                              {documentValue.sections.map((section) => (
+                                <Button
+                                  key={section.id}
+                                  variant="outline"
+                                  onClick={() => {
+                                    const parsed = entrySchema.safeParse(
+                                      state.draft!.values,
+                                    );
+                                    if (parsed.success)
+                                      controller.restoreAsNew(
+                                        section.id,
+                                        duplicateEntry(parsed.data),
+                                      );
+                                    else
+                                      setLocalError(
+                                        "Recovery is not a valid entry. Export it and edit its values before restoring as new.",
+                                      );
+                                  }}
+                                >
+                                  Restore as new in{" "}
+                                  {section.name || section.kind}
+                                </Button>
+                              ))}
+                            </FieldGroup>
+                          )}
+                      </CardContent>
+                      <FormActions
+                        sticky={!formArchive}
+                        error={state.error}
+                        status={
+                          controller.isDirty()
+                            ? state.recoveryStatus
+                            : "No unsaved changes"
+                        }
+                      >
+                        {!formArchive &&
+                          ((state.storageMode !== "durable" &&
                             state.storageMode !== "account") ||
                             (state.saveStatus.kind === "failed" &&
                               (state.saveStatus.reason === "storage" ||
                                 state.saveStatus.reason === "offline"))) && (
                             <Button
                               variant="outline"
+                              disabled={state.saving || formReviewOpen}
                               onClick={() =>
                                 void controller
                                   .save(true, "form", staysOpen)
@@ -3893,179 +4467,111 @@ export function CareerWorkspace({
                               Save in this tab only
                             </Button>
                           )}
-                        </div>
-                      </fieldset>
-                      {formConflict &&
-                        !formReviewOpen &&
-                        !(
-                          formConflict.saved === undefined &&
-                          !formConflict.replaced
-                        ) && (
-                          <ConflictPanel
-                            conflict={formConflict}
-                            disabled={state.saving}
-                            onKeepDraft={() => controller.reconcile()}
-                            onUseSaved={() =>
-                              void controller.cancel("form", staysOpen)
-                            }
-                            onExport={exportRecovery}
-                          />
-                        )}
-                      {state.draft.scope.startsWith("resume") &&
-                        readScope(documentValue, state.draft.scope) ===
-                          undefined && (
-                          <FieldGroup>
-                            <p>
-                              The original resume is missing. Restore this scope
-                              as a new independent resume in a chosen language,
-                              or export recovery. The original recovery is
-                              retained.
-                            </p>
-                            {documentValue.languages
-                              .filter((item) => item.active)
-                              .map((item) => (
-                                <Button
-                                  key={item.tag}
-                                  variant="outline"
-                                  onClick={() =>
-                                    void controller
-                                      .restoreResumeAsNew(item.tag)
-                                      .then((opened) => {
-                                        if (opened)
-                                          navigate(
-                                            controller.getSnapshot().draft!
-                                              .scope,
-                                          );
-                                      })
-                                  }
-                                >
-                                  Restore as new resume · {item.tag}
-                                </Button>
-                              ))}
-                          </FieldGroup>
-                        )}
-                      {!state.draft.scope.startsWith("resume") &&
-                        readScope(documentValue, state.draft.scope) ===
-                          undefined && (
-                          <FieldGroup>
-                            <p>
-                              Original record missing. Choose an explicit
-                              section for Restore as new; no commit happens
-                              until Save.
-                            </p>
-                            {documentValue.sections.map((section) => (
-                              <Button
-                                key={section.id}
-                                variant="outline"
-                                onClick={() => {
-                                  const parsed = entrySchema.safeParse(
-                                    state.draft!.values,
+                        <Button
+                          disabled={
+                            (!controller.isDirty() &&
+                              !restoredDraft &&
+                              !/^(new-entry|new-section|language-evidence)\//.test(
+                                scope,
+                              )) ||
+                            state.saving
+                          }
+                          variant="outline"
+                          onClick={() =>
+                            void controller
+                              .cancel("form", staysOpen)
+                              .then((outcome) => {
+                                if (outcome.kind !== "discarded") return;
+                                if (staysOpen) focusFormHeading();
+                                else
+                                  navigate(
+                                    typeof evidenceReturn === "string"
+                                      ? `entry/${evidenceReturn}`
+                                      : scope.startsWith("resume/")
+                                        ? "resumes"
+                                        : scope.startsWith("preset/")
+                                          ? "presets"
+                                          : scope.startsWith("starter/")
+                                            ? "starters"
+                                            : scope.startsWith(
+                                                  "starter-create/",
+                                                )
+                                              ? `resume-content/${scopeId}`
+                                              : activeResume
+                                                ? destination
+                                                : contextSection
+                                                  ? `list/${contextSection.id}`
+                                                  : "overview",
                                   );
-                                  if (parsed.success)
-                                    controller.restoreAsNew(
-                                      section.id,
-                                      duplicateEntry(parsed.data),
-                                    );
-                                  else
-                                    setLocalError(
-                                      "Recovery is not a valid entry. Export it and edit its values before restoring as new.",
-                                    );
-                                }}
-                              >
-                                Restore as new in {section.name || section.kind}
-                              </Button>
-                            ))}
-                          </FieldGroup>
-                        )}
-                    </CardContent>
-                    <CardFooter className="justify-end gap-2">
-                      <Button
-                        disabled={
-                          (!controller.isDirty() && !restoredDraft) ||
-                          state.saving
-                        }
-                        variant="outline"
-                        onClick={() =>
-                          void controller
-                            .cancel("form", staysOpen)
-                            .then((outcome) => {
-                              if (outcome.kind !== "discarded") return;
-                              if (staysOpen) focusFormHeading();
-                              else
-                                navigate(
-                                  typeof evidenceReturn === "string"
-                                    ? `entry/${evidenceReturn}`
-                                    : scope.startsWith("resume/")
-                                      ? "resumes"
-                                      : scope.startsWith("preset/")
-                                        ? "presets"
-                                        : scope.startsWith("starter/")
-                                          ? "starters"
-                                          : scope.startsWith("starter-create/")
-                                            ? `resume-content/${scopeId}`
-                                            : activeResume
-                                              ? destination
-                                              : contextSection
-                                                ? `list/${contextSection.id}`
-                                                : "overview",
-                                );
-                            })
-                        }
-                      >
-                        {state.orderDraft ? "Cancel entry" : "Cancel"}
-                      </Button>
-                      <Button
-                        disabled={!controller.isDirty() || state.saving}
-                        onClick={() =>
-                          void controller
-                            .save(false, "form", staysOpen)
-                            .then((saved) => {
-                              if (!saved) return;
-                              setPresetNotice(null);
-                              if (staysOpen) focusFormHeading();
-                              else
-                                navigate(
-                                  typeof evidenceReturn === "string"
-                                    ? `entry/${evidenceReturn}`
-                                    : scope.startsWith("resume/")
-                                      ? controller
-                                          .getSnapshot()
-                                          .head!.document.resumes.some(
-                                            (resume) => resume.id === scopeId,
-                                          )
-                                        ? `resume-content/${scopeId}`
-                                        : "resumes"
-                                      : scope.startsWith("preset/")
-                                        ? "presets"
-                                        : scope.startsWith("starter/")
-                                          ? "starters"
-                                          : scope.startsWith("starter-create/")
-                                            ? `resume-content/${scopeId}`
-                                            : activeResume
-                                              ? destination
-                                              : contextSection
-                                                ? `list/${contextSection.id}`
-                                                : "overview",
-                                );
-                            })
-                        }
-                      >
-                        {state.draft?.operationId &&
-                        !state.saving &&
-                        !formConflict &&
-                        state.storageMode === "account"
-                          ? "Retry save"
-                          : state.orderDraft
-                            ? "Save entry"
-                            : "Save"}
-                      </Button>
-                    </CardFooter>
+                              })
+                          }
+                        >
+                          {state.orderDraft ? "Cancel entry" : "Cancel"}
+                        </Button>
+                        <Button
+                          data-save-form
+                          disabled={
+                            !controller.isDirty() ||
+                            state.saving ||
+                            Boolean(formArchive)
+                          }
+                          onClick={() =>
+                            void controller
+                              .save(false, "form", staysOpen)
+                              .then((saved) => {
+                                if (!saved) return;
+                                setPresetNotice(null);
+                                if (staysOpen) focusFormHeading();
+                                else
+                                  navigate(
+                                    typeof evidenceReturn === "string"
+                                      ? `entry/${evidenceReturn}`
+                                      : scope.startsWith("resume/")
+                                        ? controller
+                                            .getSnapshot()
+                                            .head!.document.resumes.some(
+                                              (resume) => resume.id === scopeId,
+                                            )
+                                          ? `resume-content/${scopeId}`
+                                          : "resumes"
+                                        : scope.startsWith("preset/")
+                                          ? "presets"
+                                          : scope.startsWith("starter/")
+                                            ? "starters"
+                                            : scope.startsWith(
+                                                  "starter-create/",
+                                                )
+                                              ? `resume-content/${scopeId}`
+                                              : activeResume
+                                                ? destination
+                                                : contextSection
+                                                  ? `list/${contextSection.id}`
+                                                  : "overview",
+                                  );
+                              })
+                          }
+                        >
+                          {state.draft?.operationId &&
+                          !state.saving &&
+                          !formConflict &&
+                          state.storageMode === "account"
+                            ? "Retry save"
+                            : state.orderDraft
+                              ? "Save entry"
+                              : "Save"}
+                        </Button>
+                      </FormActions>
+                    </CardBody>
                   </Card>
                 </section>
               ) : destination === "backups" ? (
                 dataPanel
               ) : listSection ? null : (
-                <CareerOverview document={documentValue} navigate={navigate} />
+                <CareerOverview
+                  document={documentValue}
+                  navigate={navigate}
+                  actions={careerActions}
+                />
               )}
             </ResumeViewTabs>
             <Dialog open={addingSection} onOpenChange={setAddingSection}>
@@ -4162,11 +4668,15 @@ export function CareerWorkspace({
                         : "Save or discard this form's changes before leaving it. Cancel keeps editing."}
                   </DialogDescription>
                 </DialogHeader>
-                {guard?.issueNavigation && state.error && (
-                  <p role="alert" className="text-sm text-destructive">
-                    {state.error}
-                  </p>
-                )}
+                {guard &&
+                  (state.error ||
+                    (guard.targets[0] === "order" && state.orderError)) && (
+                    <p role="alert" className="text-sm text-destructive">
+                      {guard.targets[0] === "order"
+                        ? state.orderError
+                        : state.error}
+                    </p>
+                  )}
                 <DialogFooter>
                   <Button variant="outline" onClick={() => setGuard(null)}>
                     {guard?.issueNavigation ? "Keep editing" : "Cancel"}
@@ -4180,8 +4690,19 @@ export function CareerWorkspace({
                       Discard
                     </Button>
                   )}
+                  {guardArchive && (
+                    <Button
+                      variant="outline"
+                      disabled={state.saving}
+                      onClick={() =>
+                        void controller.setRecordArchived(guardArchive, false)
+                      }
+                    >
+                      Restore {guardArchive.kind} to edit
+                    </Button>
+                  )}
                   <Button
-                    disabled={state.saving}
+                    disabled={state.saving || Boolean(guardArchive)}
                     onClick={() => void resolveGuard(true)}
                   >
                     {guard?.issueNavigation ? "Save and go" : "Save"}
@@ -4189,6 +4710,42 @@ export function CareerWorkspace({
                 </DialogFooter>
               </DialogContent>
             </Dialog>
+            <DeleteResume review={state.resumeReview} controller={controller} />
+            {state.recordDeletion && recordRecoveryClosed && (
+              <Button
+                variant="outline"
+                className="self-start"
+                onClick={() => setRecordRecoveryClosed(false)}
+              >
+                Resolve pending deletion
+              </Button>
+            )}
+            {deleteTarget && (
+              <DeleteCareerRecord
+                label={deleteLabel}
+                impact={deleteReview?.impact}
+                attempt={deleteReview?.attempt}
+                pending={Boolean(pendingDelete)}
+                busy={state.saving || Boolean(deleteReview?.busy)}
+                notice={
+                  pendingDelete ? state.error : (deleteReview?.notice ?? "")
+                }
+                onCancel={() => {
+                  deleteReviewVersion.current++;
+                  setDeleteReview(null);
+                  if (pendingDelete) setRecordRecoveryClosed(true);
+                  else focusCareerAction(deleteTarget, documentValue, "cancel");
+                }}
+                onArchive={() => {
+                  setDeleteReview(null);
+                  if (!deleteReview?.impact?.archived)
+                    toggleRecordArchive(deleteTarget);
+                  else focusCareerAction(deleteTarget, documentValue, "cancel");
+                }}
+                onDelete={() => void confirmRecordDelete()}
+                onResolve={(action) => void resolveRecordDelete(action)}
+              />
+            )}
             <WorkspaceReplacementDialog
               review={review}
               saving={state.saving}
@@ -4202,7 +4759,11 @@ export function CareerWorkspace({
                       ? "Saved content changed since this review. Close it and review the current workspace again."
                       : (reviewFailure?.message ?? "")
               }
-              onClose={() => setReview(null)}
+              progress={replacementProgress}
+              onClose={() => {
+                setReview(null);
+                void controller.discardStagedImport();
+              }}
               onConfirm={() => void confirmWorkspaceReview()}
             />
           </CareerWorkspaceShell>

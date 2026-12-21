@@ -2,16 +2,15 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { PATCH as patchLink } from "@/app/api/account/releases/links/[linkId]/route";
-import {
-  GET as listReleases,
-  POST as upload,
-} from "@/app/api/account/releases/route";
+import { GET as listReleases } from "@/app/api/account/releases/route";
+import { DELETE as stopSharing } from "@/app/api/account/versions/shares/[shareId]/route";
+import { POST as share } from "@/app/api/account/versions/shares/route";
 import { POST as save } from "@/app/api/account/workspace/operations/route";
 import { POST as reset } from "@/app/api/account/workspace/reset/route";
 import { GET as workspace } from "@/app/api/account/workspace/route";
 import { GET as pinnedPdf } from "@/app/pdf/[token]/[number]/route";
 import { GET as latestPdf } from "@/app/pdf/[token]/route";
+import { GET as sharedPdf } from "@/app/pdf/v/[token]/route";
 import { type CommittedHead, scopeFingerprint } from "@/lib/career/commit";
 import { readScope } from "@/lib/career/model";
 import {
@@ -21,12 +20,14 @@ import {
   type TestDatabase,
 } from "@/tests/support/db/database";
 import {
+  captureVersion,
   pdf,
+  publishLegacy,
   releaseMetadata,
   seedWorkspace,
 } from "@/tests/support/db/releases";
 import { ACCOUNT_SESSION_HEADER } from "@/types-and-constants/account";
-import type { CreateReleaseResponse } from "@/types-and-constants/releases";
+import type { ShareVersionResponse } from "@/types-and-constants/releases";
 
 vi.mock("next/server", async (original) => ({
   ...(await original<typeof import("next/server")>()),
@@ -179,7 +180,7 @@ it("records database statements for session checks, loads, Saves, and retries", 
   expect(replay.writes).toBe(0);
 });
 
-it("records database statements for release uploads, lists, latest moves, and public downloads", async () => {
+it("records database statements for version shares, lists, revocation, and public downloads", async () => {
   const userId = await createUser(database.prisma, randomUUID());
   const client = await createSession(database.prisma, userId);
   const head = await seedWorkspace(database, userId);
@@ -187,46 +188,48 @@ it("records database statements for release uploads, lists, latest moves, and pu
     cookie: client.cookie,
     [ACCOUNT_SESSION_HEADER]: client.sessionId,
   };
-  const send = (title: string) => {
-    const form = new FormData();
-    form.set("metadata", JSON.stringify(releaseMetadata(head)));
-    form.set("pdf", new Blob([pdf(title)]));
-    return upload(
-      new Request(`${ORIGIN}/api/account/releases`, {
+  const legacy = await publishLegacy(
+    database,
+    userId,
+    releaseMetadata(head),
+    pdf("legacy"),
+  );
+  const { collectionId, operationId: versionId } = await captureVersion(
+    userId,
+    pdf("version"),
+  );
+  // The session's first request refreshes it; measure the share separately.
+  await listReleases(
+    new Request(`${ORIGIN}/api/account/releases`, { headers }),
+  );
+  database.queries.take();
+  const shared = (await (
+    await share(
+      new Request(`${ORIGIN}/api/account/versions/shares`, {
         method: "POST",
         headers: { ...headers, origin: ORIGIN },
-        body: form,
+        body: JSON.stringify({
+          operationId: randomUUID(),
+          collectionId,
+          versionId,
+        }),
       }),
-    );
-  };
-
-  database.queries.take();
-  const first = (await (await send("one")).json()) as CreateReleaseResponse;
-  const firstRelease = summarize(database.queries.take());
-  await send("two");
-  const release = summarize(database.queries.take());
+    )
+  ).json()) as ShareVersionResponse;
+  const create = summarize(database.queries.take());
 
   await listReleases(
     new Request(`${ORIGIN}/api/account/releases`, { headers }),
   );
   const list = summarize(database.queries.take());
 
-  const link = first.list.links[0];
-  const moved = await patchLink(
-    new Request(`${ORIGIN}/api/account/releases/links/${link.id}`, {
-      method: "PATCH",
-      headers: { ...headers, origin: ORIGIN },
-      body: JSON.stringify({
-        action: "set-latest",
-        releaseId: first.releaseId,
-      }),
-    }),
-    { params: Promise.resolve({ linkId: link.id }) },
-  );
-  expect(moved.status).toBe(200);
-  const setLatest = summarize(database.queries.take());
-
-  const anonymous = new Request(`${ORIGIN}/pdf/${link.token}`);
+  const token = shared.list.shares[0].token;
+  const anonymous = new Request(`${ORIGIN}/pdf/v/${token}`);
+  expect(
+    (await sharedPdf(anonymous, { params: Promise.resolve({ token }) })).status,
+  ).toBe(200);
+  const shareDownload = summarize(database.queries.take());
+  const link = legacy.list.links[0];
   expect(
     (
       await latestPdf(anonymous, {
@@ -238,29 +241,46 @@ it("records database statements for release uploads, lists, latest moves, and pu
   expect(
     (
       await pinnedPdf(anonymous, {
-        params: Promise.resolve({ token: link.token, number: "2" }),
+        params: Promise.resolve({ token: link.token, number: "1" }),
       })
     ).status,
   ).toBe(200);
   const pinnedDownload = summarize(database.queries.take());
 
+  const shareId = shared.shareId!;
+  expect(
+    (
+      await stopSharing(
+        new Request(`${ORIGIN}/api/account/versions/shares/${shareId}`, {
+          method: "DELETE",
+          headers: { ...headers, origin: ORIGIN },
+        }),
+        { params: Promise.resolve({ shareId }) },
+      )
+    ).status,
+  ).toBe(200);
+  const revoke = summarize(database.queries.take());
+
   const report = {
-    firstRelease,
-    release,
+    create,
     list,
-    setLatest,
+    revoke,
+    shareDownload,
     latestDownload,
     pinnedDownload,
   };
-  console.info("Release database statements", JSON.stringify(report));
+  console.info("Public PDF database statements", JSON.stringify(report));
   // Public downloads never touch sessions: one read, no writes.
+  expect(shareDownload).toEqual({ total: 1, reads: 1, writes: 0 });
   expect(latestDownload).toEqual({ total: 1, reads: 1, writes: 0 });
   expect(pinnedDownload).toEqual({ total: 1, reads: 1, writes: 0 });
   expect(list.writes).toBe(0);
-  expect(release.writes).toBe(2);
-  expect(release.total).toBeLessThanOrEqual(12);
-  expect(firstRelease.writes).toBe(4);
-  expect(setLatest.writes).toBe(1);
+  expect(list.total).toBeLessThanOrEqual(9);
+  // The share and its receipt; reads include the session, owner lock, checks and returned list.
+  expect(create.writes).toBe(2);
+  expect(create.total).toBeLessThanOrEqual(16);
+  expect(revoke.writes).toBe(1);
+  expect(revoke.total).toBeLessThanOrEqual(10);
 });
 
 it("records database statements for workspace data deletion and its replay", async () => {
@@ -306,9 +326,10 @@ it("records database statements for workspace data deletion and its replay", asy
     "Workspace deletion statements",
     JSON.stringify({ deletion, replay }),
   );
-  // Lock, receipt and workspace reads; link, release, previous, and receipt
-  // deletes; workspace update; reset receipt insert.
-  expect(deletion.writes).toBe(6);
-  expect(deletion.total).toBeLessThanOrEqual(11);
+  // Eight deletes (links, releases, private versions with cascading PDFs, the
+  // staged import, deletions, version receipts, previous workspace and
+  // operations), one update and one insert.
+  expect(deletion.writes).toBe(10);
+  expect(deletion.total).toBeLessThanOrEqual(15);
   expect(replay.writes).toBe(0);
 });

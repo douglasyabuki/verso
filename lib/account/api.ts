@@ -6,13 +6,14 @@ import { accountsEnabled, getAuth } from "@/lib/account/auth";
 import { AccountStoreError } from "@/lib/account/workspace-repository";
 import type { AccountErrorCode } from "@/types-and-constants/account";
 import {
+  ACCOUNT_REQUEST_BYTES,
   ACCOUNT_SESSION_HEADER,
   WORKSPACE_DELETION,
 } from "@/types-and-constants/account";
-import { WORKSPACE_BYTES } from "@/types-and-constants/career";
+import { VERSION_LIMITS } from "@/types-and-constants/versions";
 
 /** Request bodies carry at most one workspace plus small request metadata. */
-const MAX_BODY_BYTES = WORKSPACE_BYTES + 64 * 1024;
+const MAX_BODY_BYTES = ACCOUNT_REQUEST_BYTES;
 
 const STATUS: Record<AccountErrorCode, number> = {
   unauthorized: 401,
@@ -21,12 +22,14 @@ const STATUS: Record<AccountErrorCode, number> = {
   invalid: 400,
   payload_too_large: 413,
   conflict: 409,
+  archived: 409,
   replaced: 409,
   operation_mismatch: 409,
   not_found: 404,
   quota_exceeded: 409,
   reauthenticate: 403,
   deletion_cancelled: 409,
+  review_required: 409,
   unavailable: 503,
 };
 
@@ -161,6 +164,8 @@ export const workspaceCheckSchema = z.strictObject({
 });
 
 /** Strict body schema for reviewed replacement, import, or rollback. */
+const versionIds = z.array(z.uuid()).max(VERSION_LIMITS.perCollection);
+
 export const replaceRequestSchema = z.strictObject({
   operationId: z.uuid(),
   kind: z.enum(["replace", "rollback", "import"]),
@@ -170,6 +175,21 @@ export const replaceRequestSchema = z.strictObject({
     generation: revision,
   }),
   document: z.unknown().optional(),
+  staged: z
+    .strictObject({
+      collectionId: z.uuid(),
+      manifestHash: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .optional(),
+  collections: z
+    .strictObject({
+      active: versionIds,
+      previous: versionIds.nullable(),
+      shares: z
+        .strictObject({ active: versionIds, previous: versionIds })
+        .optional(),
+    })
+    .optional(),
 });
 
 const reviewedIdentity = z.strictObject({

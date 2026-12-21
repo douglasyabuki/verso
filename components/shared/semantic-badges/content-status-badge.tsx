@@ -26,9 +26,18 @@ const contentStates = {
 
 export function ContentStatusBadge({
   state,
+  iconOnly,
   className,
-}: { className?: string } & { state: keyof typeof contentStates }) {
+}: {
+  state: keyof typeof contentStates;
+  iconOnly?: boolean;
+  className?: string;
+}) {
   return (
-    <SemanticBadge appearance={contentStates[state]} className={className} />
+    <SemanticBadge
+      appearance={contentStates[state]}
+      iconOnly={iconOnly}
+      className={className}
+    />
   );
 }

@@ -2,6 +2,7 @@
 export type SaveFailureReason =
   /** The scope changed in another Save; compare and reconcile. */
   | "conflict"
+  | "archived"
   /** The workspace was replaced or rolled back after the draft started. */
   | "replaced"
   /** The outcome is unknown; compare current content before a new Save. */
@@ -84,6 +85,7 @@ export function describeSaveStatus(
       return {
         conflict:
           "Save not confirmed · changed in another save · draft retained",
+        archived: "Restore the archived record to Save · draft retained",
         replaced: "Save not confirmed · workspace replaced · draft retained",
         uncertain: "Save outcome unknown · draft retained",
         storage: "Save not confirmed · browser storage failed · draft retained",

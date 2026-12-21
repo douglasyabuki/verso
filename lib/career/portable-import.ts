@@ -1,4 +1,6 @@
 import type { parsePortable } from "@/lib/career/model";
+import type { CareerDocument } from "@/types-and-constants/career";
+import type { IncomingVersion } from "@/types-and-constants/versions";
 
 export type PortableTransferEntry = {
   path: (string | number)[];
@@ -7,9 +9,24 @@ export type PortableTransferEntry = {
 };
 export type PortableTransferMessage = {
   entries?: PortableTransferEntry[];
+  /** Versions of a Backup with versions, sent with the completion message. */
+  versions?: IncomingVersion[];
   done?: boolean;
   error?: string;
 };
+
+/** Validated import: a workspace or recovery envelope, or a Backup with versions. */
+export type PortableImport =
+  | (ReturnType<typeof parsePortable> & { versions?: undefined })
+  | {
+      format: "verso.backup";
+      schemaVersion: 1;
+      template: string;
+      exportedAt: string;
+      workspaceId: string;
+      document: CareerDocument;
+      versions: IncomingVersion[];
+    };
 
 /** Apply a bounded worker batch without parsing JSON or assigning prototype setters.
  * @param root Partially assembled validated envelope.
@@ -37,16 +54,16 @@ function applyTransfer(root: unknown, entry: PortableTransferEntry): unknown {
 
 /** Parse and validate an imported file away from the editing thread.
  * @param file Bounded workspace or recovery source, retained by the caller on failure.
- * @param kind Required portable format.
+ * @param kind Required portable format; "workspace" also accepts a Backup with versions.
  * @param signal Cancellation when superseded or the owning view unmounts.
- * @returns Validated envelope; rejects on malformed input or cancellation without storage writes.
+ * @returns Validated envelope, with decoded versions for a Backup with versions; rejects on malformed input or cancellation without storage writes.
  * @example await importPortable(file, "workspace", controller.signal)
  */
 export function importPortable(
   file: File,
   kind: "workspace" | "recovery",
   signal: AbortSignal,
-): Promise<ReturnType<typeof parsePortable>> {
+): Promise<PortableImport> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(
       new URL("./portable.worker.ts", import.meta.url),
@@ -71,7 +88,12 @@ export function importPortable(
           assembled = applyTransfer(assembled, entry);
         if (event.data.done) {
           cleanup();
-          resolve(assembled as ReturnType<typeof parsePortable>);
+          resolve(
+            Object.assign(
+              assembled as PortableImport,
+              event.data.versions ? { versions: event.data.versions } : {},
+            ),
+          );
         }
       } catch (error) {
         cleanup();

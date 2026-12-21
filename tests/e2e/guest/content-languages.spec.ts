@@ -24,7 +24,7 @@ test("adds catalog and custom content languages with the keyboard and saves or c
 
   async function selectCustom(query: string) {
     await search(query);
-    await expect(page.getByRole("option")).toHaveText(["Custom language tag…"]);
+    await expect(page.getByRole("option")).toHaveText(["Custom language tag"]);
     await picker.press("ArrowDown");
     await picker.press("Enter");
     await expect(custom).toBeFocused();

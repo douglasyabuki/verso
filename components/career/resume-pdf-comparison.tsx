@@ -1,31 +1,27 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
-import dynamic from "next/dynamic";
 import {
   type ComponentProps,
   type Dispatch,
-  type RefObject,
   type SetStateAction,
-  useCallback,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 
+import {
+  ComparisonPdfLayer,
+  type ComparisonReading,
+  PdfComparison,
+  type PdfComparisonPane,
+  PdfPane,
+} from "@/components/career/pdf-comparison";
 import { ResumeReadiness } from "@/components/career/resume-readiness";
-import type {
-  ComparisonPageGeometry,
-  ComparisonPageNavigation,
-} from "@/components/output/comparison-pdf-layer";
+import type { ComparisonPageNavigation } from "@/components/output/comparison-pdf-layer";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import type { PdfViewportPosition } from "@/hooks/output/use-pdf-document";
 import { keepOverflowMessage } from "@/lib/career/output";
 import type { CareerHead } from "@/stores/career/persistence";
 import type {
@@ -37,11 +33,6 @@ import type {
   CareerResume,
   ResumeOutputTarget,
 } from "@/types-and-constants/career";
-
-const ComparisonPdfLayer = dynamic(
-  () => import("@/components/output/comparison-pdf-layer"),
-  { ssr: false },
-);
 
 function RetainedComparisonPdfLayer({
   coordinator,
@@ -55,22 +46,16 @@ function RetainedComparisonPdfLayer({
   return <ComparisonPdfLayer {...props} />;
 }
 
-export type ComparisonReading = {
-  zoom: number | "fit-width";
-  mobileId: string;
-  positions: ReadonlyMap<string, RefObject<PdfViewportPosition>>;
-};
-
-type ReportGeometry = (
-  url: string,
-  geometry: ComparisonPageGeometry | null,
-) => void;
-
 function resumeName(resume: CareerResume) {
   return resume.name || "Untitled resume";
 }
 
-function preparationStatus(entry: ComparisonPreview | undefined) {
+/** Short preparation status for a saved PDF in a comparison pane.
+ * @param entry The coordinator's comparison entry for the resume.
+ * @returns {string} Status text.
+ * @example preparationStatus(coordinator.getComparison().get(resume.id))
+ */
+export function preparationStatus(entry: ComparisonPreview | undefined) {
   switch (entry?.phase) {
     case "ready":
       return "PDF ready";
@@ -83,75 +68,32 @@ function preparationStatus(entry: ComparisonPreview | undefined) {
   }
 }
 
-function PdfControlInput({
-  label,
-  descriptionId,
-  value,
-  inputMode,
-  disabled,
-  onCommit,
-}: {
-  label: string;
-  descriptionId?: string;
-  value: string;
-  inputMode: "numeric" | "decimal";
-  disabled: boolean;
-  onCommit: (text: string) => void;
-}) {
-  const [text, setText] = useState<string | null>(null);
-  const commit = () => {
-    if (text !== null) onCommit(text.trim());
-    setText(null);
-  };
-  return (
-    <Input
-      appearance="utility"
-      type="text"
-      inputMode={inputMode}
-      className={
-        inputMode === "numeric"
-          ? "h-7 w-12 text-center"
-          : "h-7 w-16 text-center"
-      }
-      aria-label={label}
-      aria-describedby={descriptionId}
-      value={text ?? value}
-      disabled={disabled}
-      onChange={(event) => setText(event.currentTarget.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") commit();
-        else if (event.key === "Escape") setText(null);
-      }}
-    />
-  );
-}
-
-function ResumePdfSide({
+/** One comparison pane showing a saved resume's PDF as the preview
+ * coordinator prepares it, with retry and readiness issues.
+ * @param props Pane props from `PdfComparison`, the coordinator, saved head, resume, its comparison entry, an issue opener, and an optional pane name.
+ * @returns The pane.
+ * @example <ResumePdfSide {...pane} coordinator={coordinator} head={head} resume={resume} entry={entry} onIssue={onIssue} />
+ */
+export function ResumePdfSide({
   coordinator,
   head,
   resume,
-  label,
   entry,
+  onIssue,
+  name = resumeName(resume),
+  label,
   position,
   scale,
   reportGeometry,
   onFocus,
-  onIssue,
-}: {
+}: PdfComparisonPane & {
   coordinator: LivePreview;
   head: CareerHead;
   resume: CareerResume;
-  label: string;
   entry: ComparisonPreview | undefined;
-  position: RefObject<PdfViewportPosition>;
-  scale: number | null;
-  reportGeometry: ReportGeometry;
-  onFocus: () => void;
   onIssue: (target: ResumeOutputTarget) => void;
+  name?: string;
 }) {
-  const headingId = useId();
-  const countId = useId();
   const pane = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
@@ -167,8 +109,6 @@ function ResumePdfSide({
   const [retrying, setRetrying] = useState(false);
   const output = entry?.output;
   const navigation = displayed ? reported : null;
-  const displayCount = navigation?.count ?? 0;
-  const page = navigation?.page ?? 1;
   const viewerError =
     viewFailure?.url === output?.url ? viewFailure?.message : undefined;
   const candidate =
@@ -223,88 +163,24 @@ function ResumePdfSide({
   };
 
   return (
-    <section
-      ref={pane}
-      aria-labelledby={headingId}
-      onFocusCapture={onFocus}
-      className="flex min-w-0 flex-col overflow-hidden rounded-lg border"
+    <PdfPane
+      paneRef={pane}
+      headingRef={heading}
+      label={label}
+      name={name}
+      status={[
+        previous ? `Previous saved PDF · Revision ${displayed.revision}` : "",
+        failure
+          ? "PDF preview failed"
+          : waiting
+            ? "Preparing saved PDF…"
+            : preparationStatus(entry),
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      navigation={navigation}
+      onFocus={onFocus}
     >
-      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b px-4 py-3">
-        <div className="min-w-0 flex-1 basis-36">
-          <h3
-            id={headingId}
-            ref={heading}
-            tabIndex={-1}
-            className="font-medium wrap-anywhere"
-          >
-            {label} · {resumeName(resume)}
-          </h3>
-          <p role="status" className="text-xs text-muted-foreground">
-            {[
-              previous
-                ? `Previous saved PDF · Revision ${displayed.revision}`
-                : "",
-              failure
-                ? "PDF preview failed"
-                : waiting
-                  ? "Preparing saved PDF…"
-                  : preparationStatus(entry),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
-        </div>
-        {navigation && (
-          <div
-            role="group"
-            aria-label={`${label} PDF page controls`}
-            className="flex shrink-0 items-center gap-1.5"
-          >
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Previous page"
-              disabled={page <= 1}
-              focusableWhenDisabled
-              className="aria-disabled:opacity-50"
-              onClick={() => navigation.go(page - 1)}
-            >
-              <ChevronLeft aria-hidden="true" />
-            </Button>
-            <PdfControlInput
-              inputMode="numeric"
-              label={`${label} PDF page number`}
-              descriptionId={countId}
-              value={String(page)}
-              disabled={displayCount === 1}
-              onCommit={(value) => {
-                const number = Number(value);
-                if (
-                  /^\d+$/.test(value) &&
-                  number >= 1 &&
-                  number <= displayCount
-                )
-                  navigation.go(number);
-              }}
-            />
-            <span id={countId} className="text-xs text-muted-foreground">
-              <span aria-hidden="true">/ {displayCount}</span>
-              <span className="sr-only">of {displayCount}</span>
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Next page"
-              disabled={page >= displayCount}
-              focusableWhenDisabled
-              className="aria-disabled:opacity-50"
-              onClick={() => navigation.go(page + 1)}
-            >
-              <ChevronRight aria-hidden="true" />
-            </Button>
-          </div>
-        )}
-      </header>
       {displayed?.keepOverflow?.length ? (
         <p
           role="status"
@@ -409,11 +285,15 @@ function ResumePdfSide({
           onIssue={onIssue}
         />
       )}
-    </section>
+    </PdfPane>
   );
 }
 
-/** Compare independently navigable saved PDFs at a shared physical zoom. */
+/** Compare saved resume PDFs prepared by the preview coordinator.
+ * @param props Preview coordinator, saved head, both resumes, and the comparison's reading state.
+ * @returns The shared PDF comparison with readiness issues per resume.
+ * @example <ResumePdfComparison coordinator={coordinator} head={head} resumes={[left, right]} wide={wide} reading={reading} setReading={setReading} onIssue={onIssue} />
+ */
 export function ResumePdfComparison({
   coordinator,
   head,
@@ -436,181 +316,28 @@ export function ResumePdfComparison({
     coordinator.getComparison,
     coordinator.getComparison,
   );
-  const [geometries, setGeometries] = useState<
-    ReadonlyMap<string, ComparisonPageGeometry>
-  >(() => new Map());
-  const switchRef = useRef<HTMLDivElement>(null);
-  const toolbar = useRef<HTMLDivElement>(null);
-  const resizeFocus = useRef<Element | null>(null);
-  const previousWide = useRef(wide);
-
-  const reportGeometry: ReportGeometry = useCallback((url, geometry) => {
-    setGeometries((current) => {
-      if (!geometry && !current.has(url)) return current;
-      const next = new Map(current);
-      if (geometry) next.set(url, geometry);
-      else next.delete(url);
-      return next;
-    });
-  }, []);
-  const activeId = resumes.some(({ id }) => id === reading.mobileId)
-    ? reading.mobileId
-    : resumes[0].id;
-  const visible = wide ? resumes : resumes.filter(({ id }) => id === activeId);
-  const fitScale = geometries.size
-    ? Math.min(
-        ...Array.from(
-          geometries.values(),
-          ({ available, width }) => available / width,
-        ),
-      )
-    : null;
-  const scale = reading.zoom === "fit-width" ? fitScale : reading.zoom;
-  const percent = Math.round(
-    (reading.zoom === "fit-width" ? (fitScale ?? 1) : reading.zoom) * 100,
-  );
-  const chooseMobile = (mobileId: string) =>
-    setReading((current) =>
-      current.mobileId === mobileId ? current : { ...current, mobileId },
-    );
-  const chooseZoom = (value: number) =>
-    setReading((current) => ({
-      ...current,
-      zoom: Math.max(25, Math.min(400, value)) / 100,
-    }));
-
-  useLayoutEffect(() => {
-    if (previousWide.current !== wide) {
-      previousWide.current = wide;
-      const focused = resizeFocus.current;
-      if (
-        focused &&
-        !focused.isConnected &&
-        document.activeElement === document.body
-      ) {
-        if (wide) toolbar.current?.focus({ preventScroll: true });
-        else
-          switchRef.current
-            ?.querySelector<HTMLButtonElement>("[aria-pressed=true]")
-            ?.focus({ preventScroll: true });
-      }
-    }
-  }, [wide]);
-
   return (
-    <div
-      className="flex flex-col gap-4"
-      onFocusCapture={(event) => {
-        resizeFocus.current = event.target;
-      }}
+    <PdfComparison
+      noun="Resume"
+      sides={resumes.map((resume) => ({
+        id: resume.id,
+        name: resumeName(resume),
+        status: preparationStatus(snapshot.get(resume.id)),
+      }))}
+      wide={wide}
+      reading={reading}
+      setReading={setReading}
     >
-      {!wide && (
-        <ToggleGroup
-          ref={switchRef}
-          aria-label="Resume PDF to show"
-          value={[activeId]}
-          onValueChange={([mobileId]) => {
-            if (mobileId) chooseMobile(mobileId);
-          }}
-          variant="outline"
-          className="w-full items-stretch"
-        >
-          {resumes.map((resume, index) => (
-            <ToggleGroupItem
-              key={resume.id}
-              value={resume.id}
-              className="h-auto min-w-0 flex-1 flex-col items-start py-2 text-left whitespace-normal"
-            >
-              <span className="wrap-anywhere">
-                {index === 0 ? "Left" : "Right"} · {resumeName(resume)}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {preparationStatus(snapshot.get(resume.id))}
-              </span>
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+      {(pane) => (
+        <ResumePdfSide
+          {...pane}
+          coordinator={coordinator}
+          head={head}
+          resume={resumes.find(({ id }) => id === pane.id)!}
+          entry={snapshot.get(pane.id)}
+          onIssue={onIssue}
+        />
       )}
-      <div
-        ref={toolbar}
-        role="group"
-        aria-label="Shared PDF zoom controls"
-        tabIndex={-1}
-        className="flex flex-wrap gap-x-4 gap-y-2 rounded-lg border p-2"
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Zoom out"
-            disabled={fitScale === null || percent <= 25}
-            focusableWhenDisabled
-            className="aria-disabled:opacity-50"
-            onClick={() => chooseZoom(percent - 10)}
-          >
-            <Minus aria-hidden="true" />
-          </Button>
-          <PdfControlInput
-            inputMode="decimal"
-            label="Comparison PDF zoom"
-            value={`${percent}%`}
-            disabled={fitScale === null}
-            onCommit={(text) => {
-              const value = Number(text.replace(/%$/, ""));
-              if (
-                /^\d+(?:\.\d+)?%?$/.test(text) &&
-                Number.isFinite(value) &&
-                value > 0
-              )
-                chooseZoom(value);
-            }}
-          />
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Zoom in"
-            disabled={fitScale === null || percent >= 400}
-            focusableWhenDisabled
-            className="aria-disabled:opacity-50"
-            onClick={() => chooseZoom(percent + 10)}
-          >
-            <Plus aria-hidden="true" />
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-pressed={reading.zoom === "fit-width"}
-            onClick={() =>
-              setReading((current) => ({ ...current, zoom: "fit-width" }))
-            }
-          >
-            Fit width
-          </Button>
-        </div>
-      </div>
-      <div
-        className={
-          wide ? "grid grid-cols-2 items-start gap-4" : "grid grid-cols-1"
-        }
-      >
-        {visible.map((resume) => (
-          <ResumePdfSide
-            key={resume.id}
-            coordinator={coordinator}
-            head={head}
-            resume={resume}
-            label={resume.id === resumes[0].id ? "Left" : "Right"}
-            entry={snapshot.get(resume.id)}
-            position={reading.positions.get(resume.id)!}
-            scale={scale}
-            reportGeometry={reportGeometry}
-            onFocus={() => {
-              if (wide) chooseMobile(resume.id);
-            }}
-            onIssue={onIssue}
-          />
-        ))}
-      </div>
-    </div>
+    </PdfComparison>
   );
 }

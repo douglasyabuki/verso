@@ -131,7 +131,7 @@ it("keeps the scroll position when saving a long form", async () => {
   await settled(controller);
 });
 
-it("keeps the properties form open when its section is archived from the menu", async () => {
+it("returns to Career details and focuses its heading when the open section is archived", async () => {
   const controller = await controllerOwner();
   const section = controller.getSnapshot().head!.document.sections[0];
   window.history.replaceState({}, "", `?scope=section/${section.id}`);
@@ -143,7 +143,10 @@ it("keeps the properties form open when its section is archived from the menu", 
     .poll(() => controller.getSnapshot().head!.document.sections[0].archived)
     .toBe(true);
   await expect
-    .element(main().getByRole("checkbox", { name: "Archived" }))
-    .toBeChecked();
+    .element(main().getByRole("heading", { name: /^Career details/ }))
+    .toHaveFocus();
+  await expect
+    .element(main().getByRole("button", { name: "Open section" }))
+    .toBeVisible();
   await settled(controller);
 });

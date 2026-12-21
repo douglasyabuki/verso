@@ -13,6 +13,7 @@ import { LivePreview } from "@/stores/output/live-preview";
 
 class PreviewWorker {
   static instance: PreviewWorker;
+
   onmessage: ((event: { data: PreviewWorkerOutput }) => void) | null = null;
   jobs: PreviewRequest[] = [];
   stopped: number[] = [];
@@ -35,12 +36,15 @@ class PreviewWorker {
 }
 
 function setup() {
+  PreviewWorker.instance = undefined!;
   vi.stubGlobal("Worker", PreviewWorker);
   vi.useFakeTimers();
   const document = createCareerDocument();
   const name = document.profile.fields[0];
   name.wording["en-US"] = "Saved";
+  document.summary.wording["en-US"] = "Platform engineer.";
   const resume = createResume(document, "en-US");
+  resume.summaryIncluded = true;
   document.resumes = [resume];
   const head: CareerHead = {
     workspaceId: "owner",
@@ -74,6 +78,52 @@ function finish(
   });
 }
 
+it("pins a capture to the reviewed content while ordinary saved actions follow new heads", async () => {
+  const { preview, state, resume, controller } = setup();
+  try {
+    preview.configure(resume.id, false, false, controller, false);
+    const capture = preview.requestCapture(controller, state.head, resume.id);
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const changed = structuredClone(state.head);
+    changed.revision++;
+    changed.document.profile.fields[0].wording["en-US"] = "Different";
+    preview.observe({ ...state, head: changed }, false);
+    await expect(capture).rejects.toThrow(/changed/);
+    expect(preview.getSnapshot().actions).toEqual([]);
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("reports readiness blockers through Issues and lets failed capture renders retry", async () => {
+  const { preview, state, resume, controller } = setup();
+  try {
+    const capture = preview.requestCapture(controller, state.head, resume.id);
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    worker.reply({
+      kind: "failed",
+      id: worker.jobs[0].id,
+      message: "Render interrupted",
+      log: "",
+    });
+    await expect(capture).rejects.toThrow("Render interrupted");
+    const retry = preview.requestCapture(controller, state.head, resume.id);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    const issue = {
+      id: "name",
+      recordId: "profile",
+      code: "missing-wording",
+      message: "Enter a name.",
+    } as const;
+    worker.reply({ kind: "blocked", id: worker.jobs[1].id, issues: [issue] });
+    await expect(retry).rejects.toThrow(/Issues/);
+    expect(preview.getIssues()).toEqual([issue]);
+  } finally {
+    preview.dispose();
+  }
+});
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -82,11 +132,11 @@ afterEach(() => {
 it("joins the one saved request, follows a newer head, and cancels delivery on resume switch", async () => {
   const { preview, state, resume } = setup();
   const download = vi.fn();
-  const publish = vi.fn();
+  const capture = vi.fn();
   try {
     preview.requestSaved("download", download);
     preview.requestSaved("download", download);
-    preview.requestSaved("publish", publish);
+    preview.requestSaved("capture", capture);
     await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
     const worker = PreviewWorker.instance;
     const [first] = worker.jobs;
@@ -98,7 +148,7 @@ it("joins the one saved request, follows a newer head, and cancels delivery on r
     expect(download).not.toHaveBeenCalled();
     finish(worker, worker.jobs[1], "saved-head");
     await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(1));
-    expect(publish).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledTimes(1);
     expect(download).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "saved", revision: 2 }),
     );
@@ -219,7 +269,6 @@ it("prepares both committed resumes on one worker and joins a matching download"
       preview.getComparison().get(resume.id)?.output,
     );
     expect(preview.getComparison().get(resume.id)?.phase).toBe("ready");
-    expect(preview.getSnapshot().automaticRelease).toBeNull();
     expect(worker.jobs[1]).toMatchObject({
       resumeId: right.id,
       draft: null,

@@ -346,6 +346,9 @@ export function usePdfDocument({
         cancelAnimationFrame(frame);
         frame = requestAnimationFrame(() => {
           if (cancelled || !viewer) return;
+          // A hidden viewer (display: none) has no layout: PDF.js cannot fit or
+          // scroll its pages and logs an error. Showing it resizes it again.
+          if (!container.current?.getClientRects().length) return;
           const value = viewer.currentScaleValue;
           if (value === "page-fit" || value === "page-width")
             viewer.currentScaleValue = value;

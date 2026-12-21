@@ -1,9 +1,14 @@
 import { layoutScopeComparison } from "@/lib/career/layout";
 import { applyScope, readScope } from "@/lib/career/model";
-import type { CareerDocument } from "@/types-and-constants/career";
+import type {
+  CareerDocument,
+  CareerEntry,
+  CareerSection,
+} from "@/types-and-constants/career";
 
 /** Committed workspace state shared by every storage backend. */
 export type CommittedHead = {
+  collectionId?: string;
   workspaceId: string;
   revision: number;
   generation: number;
@@ -28,7 +33,50 @@ export type ScopeRequest = {
 /** Outcome of a pure scope commit or reviewed replacement decision. */
 export type CommitDecision<H extends CommittedHead> =
   | { ok: true; head: H }
-  | { ok: false; reason: "replaced" | "conflict"; message: string };
+  | {
+      ok: false;
+      reason: "replaced" | "conflict" | "archived";
+      message: string;
+    };
+
+/** Find the archive preventing a Career details edit.
+ * @param document Current committed workspace.
+ * @param scope Editing scope.
+ * @param values Proposed values, including destinations for composite creation.
+ * @returns The record that needs Restore, or undefined for an editable scope.
+ * @example archiveBarrier(document, "entry/role-id")
+ */
+export function archiveBarrier(
+  document: CareerDocument,
+  scope: string,
+  values?: unknown,
+): { kind: "section" | "entry"; id: string } | undefined {
+  const [kind, id] = scope.split("/");
+  let section: CareerSection | undefined;
+  let entry: CareerEntry | undefined;
+  if (kind === "entry" || kind === "language-evidence") {
+    const attachment = (
+      kind === "language-evidence"
+        ? (readScope(document, scope) ?? values)
+        : undefined
+    ) as { sectionId?: string; languageEntryId?: string } | undefined;
+    const entryId = kind === "entry" ? id : attachment?.languageEntryId;
+    section = document.sections.find((item) => {
+      entry = item.entries.find((candidate) => candidate.id === entryId);
+      return !!entry;
+    });
+    if (kind === "language-evidence") {
+      const destination = document.sections.find(
+        (item) => item.id === attachment?.sectionId,
+      );
+      if (destination?.archived) return { kind: "section", id: destination.id };
+    }
+  } else if (["section", "entries", "new-entry"].includes(kind)) {
+    section = document.sections.find((item) => item.id === id);
+  }
+  if (section?.archived) return { kind: "section", id: section.id };
+  if (entry?.archived) return { kind: "entry", id: entry.id };
+}
 
 /** Compare JSON scope values structurally, keeping array order and ignoring object key order.
  * @param left First scope.
@@ -129,13 +177,31 @@ export function commitScopeRequest<H extends CommittedHead>(
       reason: "replaced",
       message: "Workspace was replaced. Compare or restore this draft as new.",
     };
+  const current = readScope(head.document, request.scope);
+  const barrier = archiveBarrier(head.document, request.scope, request.values);
+  if (barrier)
+    return {
+      ok: false,
+      reason: "archived",
+      message: `Restore ${barrier.kind} to edit. Your draft is retained.`,
+    };
   if (
-    !sameScopedValues(
-      request.scope,
-      readScope(head.document, request.scope),
-      request.baseline,
-    )
+    (request.scope.startsWith("entry/") ||
+      request.scope.startsWith("section/")) &&
+    current &&
+    typeof current === "object" &&
+    "archived" in current &&
+    request.values &&
+    typeof request.values === "object" &&
+    "archived" in request.values &&
+    request.values.archived !== current.archived
   )
+    return {
+      ok: false,
+      reason: "conflict",
+      message: "Use the Archive or Restore action to change archive status.",
+    };
+  if (!sameScopedValues(request.scope, current, request.baseline))
     return {
       ok: false,
       reason: "conflict",

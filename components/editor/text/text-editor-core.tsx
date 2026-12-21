@@ -114,6 +114,9 @@ export function TextEditorCore({
     enablePasteRules: false,
     injectCSS: false,
     editorProps: {
+      // ProseMirror ignores CSS scroll padding; keep the caret above sticky form actions.
+      scrollThreshold: { top: 0, right: 0, bottom: 112, left: 0 },
+      scrollMargin: { top: 5, right: 5, bottom: 112, left: 5 },
       attributes: {
         id,
         "data-issue-field": fieldKey,

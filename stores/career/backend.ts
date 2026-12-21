@@ -1,9 +1,41 @@
-import type { CareerHead, SaveRequest } from "@/stores/career/persistence";
 import type {
-  AccountOperationStatus,
-  AutomaticReleaseAuthorization,
-} from "@/types-and-constants/account";
+  RecordDeleteAttempt,
+  RecordOperationRequest,
+  RecordOperationResult,
+} from "@/lib/career/record-deletion";
+import type {
+  ResumeDeleteRequest,
+  ResumeOperationRequest,
+  ResumeOperationResult,
+  ResumeReview,
+} from "@/lib/career/resume-deletion";
+import type { VersionSnapshot } from "@/lib/career/versions";
+import type { CareerHead, SaveRequest } from "@/stores/career/persistence";
+import type { AccountOperationStatus } from "@/types-and-constants/account";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
+import type {
+  CollectionReview,
+  IncomingVersion,
+  PreparedVersion,
+  VersionDeleteRequest,
+  VersionMetadata,
+} from "@/types-and-constants/versions";
+
+/** What a reviewed replacement adopts and the collections its review counted. */
+export type ReplaceOptions = {
+  /** Packaged versions for the incoming workspace; omitted for a workspace-only import. */
+  versions?: IncomingVersion[];
+  /** Version IDs the review showed; a changed set rejects the replacement as `conflict`. */
+  collections?: CollectionReview;
+  /** Account only: called as staged version uploads finish. */
+  progress?: (done: number, total: number) => void;
+};
+
+/** A consistent committed workspace with its active versions and original payloads. */
+export type CollectionExport = {
+  head: CareerHead;
+  versions: { metadata: VersionMetadata; snapshot: string; pdf: Blob }[];
+};
 
 /** Workspace identity and revision a whole-workspace operation was reviewed against. */
 export type WorkspaceIdentity = Pick<
@@ -47,6 +79,28 @@ export type WorkspaceResetOutcome =
  * Every method rejects with `CareerStorageError` codes or storage exceptions.
  */
 export interface CareerBackend {
+  captureVersion?(prepared: PreparedVersion): Promise<void>;
+  reconcileVersion?(
+    collectionId: string,
+    resumeId: string,
+  ): Promise<"committed" | "retired" | null>;
+  /** Newest-first metadata of the active collection. */
+  listVersions?(): Promise<VersionMetadata[]>;
+  /** One stored artifact; guest snapshots are canonical text. */
+  versionPart?(
+    key: Pick<VersionMetadata, "collectionId" | "versionId">,
+    part: "pdf" | "snapshot",
+  ): Promise<Blob | string | VersionSnapshot | undefined>;
+  deleteVersion?(request: VersionDeleteRequest): Promise<void>;
+  reviewResumeDeletion?(scope: string): Promise<ResumeReview>;
+  /** Commit a reviewed deletion or its Undo, or retire an unresolved request. */
+  resumeOperation?(
+    request: ResumeOperationRequest,
+    mode: "commit" | "retire",
+  ): Promise<ResumeOperationResult>;
+  /** Deletions this browser retains for Undo. */
+  resumeDeletions?(): Promise<ResumeDeleteRequest[]>;
+  discardResumeDeletions?(ids: string[]): Promise<void>;
   /** Storage owner; drives status wording and cross-tab channel isolation. */
   readonly kind: "guest" | "account";
   /** BroadcastChannel name shared only by tabs of the same owner. */
@@ -73,17 +127,37 @@ export interface CareerBackend {
     fresh: boolean,
     workspaceId: string,
   ): Promise<void>;
-  commit(
-    operationId: string,
-  ): Promise<CareerHead & { automaticRelease?: AutomaticReleaseAuthorization }>;
+  commit(operationId: string): Promise<CareerHead>;
   acknowledge(operationId: string): Promise<void>;
+  prepareRecordDeletion?(attempt: RecordDeleteAttempt): Promise<void>;
+  recordDeletionAttempts?(): Promise<RecordDeleteAttempt[]>;
+  recordOperation?(
+    request: RecordOperationRequest,
+    mode: "first" | "retry" | "retire",
+  ): Promise<RecordOperationResult>;
+  recordOperationStatus?(
+    request: RecordOperationRequest,
+  ): Promise<"committed" | "cancelled" | "unknown">;
+  claimRecordUndo?(id: string, token: string): Promise<boolean>;
+  finishRecordUndo?(
+    id: string,
+    token: string,
+    register?: () => boolean,
+  ): Promise<boolean>;
   /** Replace (or roll back when `incoming` is undefined) the reviewed revision.
    * `kind` labels account receipts; guest storage ignores it. */
   replace(
     reviewed: CareerHead,
     incoming?: CareerDocument,
     kind?: "replace" | "import",
+    options?: ReplaceOptions,
   ): Promise<CareerHead>;
+  /** Version IDs of the active and previous collections, for a replacement review. */
+  collections?(): Promise<CollectionReview>;
+  /** The committed workspace with its active versions, for a Backup with versions. */
+  exportCollection?(): Promise<CollectionExport>;
+  /** Account only: discard staged uploads of replacements closed without adopting them. */
+  discardStaged?(): Promise<void>;
   previous(): Promise<CareerHead | undefined>;
   /** Permanently delete the reviewed workspace's data and adopt a fresh workspace.
    * Throws `conflict` when the workspace changed since review; accounts may return a

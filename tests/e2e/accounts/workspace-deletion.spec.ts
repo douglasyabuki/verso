@@ -79,7 +79,7 @@ async function count(table: string, userId: string) {
 function storedDrafts(page: Page, userId: string) {
   return page.evaluate(async (name) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open(name, 1);
+      const open = indexedDB.open(name);
       open.onsuccess = () => resolve(open.result);
       open.onerror = () => reject(open.error);
     });
@@ -140,9 +140,11 @@ test("deletes the account workspace and public PDFs, keeps the session, and clea
 
   const dialog = await openDeletion(page);
   await expect(dialog).toContainText("You'll stay signed in");
-  await expect(dialog).toContainText("including pinned versions");
   await expect(dialog).toContainText(
-    "1 public PDF link and 2 published versions",
+    "including shared versions and pinned legacy releases",
+  );
+  await expect(dialog).toContainText(
+    "0 version share links, 1 legacy public PDF link and 2 published versions",
   );
   await confirmDeletion(page);
   await expect(page.getByText("Workspace data deleted")).toBeVisible();
@@ -202,7 +204,9 @@ test("blocks an older-format account workspace, keeps it on cancel or a stale re
   const dialog = page.getByRole("alertdialog", {
     name: "Delete workspace data permanently?",
   });
-  await expect(dialog).toContainText("including pinned versions");
+  await expect(dialog).toContainText(
+    "including shared versions and pinned legacy releases",
+  );
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect((await workspaceRow(userId)).workspaceId).toBe(workspaceId);
 

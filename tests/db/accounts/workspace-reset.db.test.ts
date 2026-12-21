@@ -26,6 +26,7 @@ import {
 } from "@/tests/support/db/database";
 import {
   pdf,
+  publishLegacy,
   releaseMetadata,
   seedWorkspace,
 } from "@/tests/support/db/releases";
@@ -86,8 +87,14 @@ function sectionSave(head: CommittedHead): AccountSaveRequest {
 async function publishedOwner() {
   const userId = await createUser(database.prisma, randomUUID());
   const head = await seedWorkspace(database, userId);
-  const first = await createRelease(userId, releaseMetadata(head), pdf("one"));
-  await createRelease(
+  const first = await publishLegacy(
+    database,
+    userId,
+    releaseMetadata(head),
+    pdf("one"),
+  );
+  await publishLegacy(
+    database,
     userId,
     releaseMetadata(head, { advance: false }),
     pdf("two"),
@@ -222,13 +229,13 @@ describe("workspace data deletion", () => {
     expect(await accountOperationStatus(userId, randomUUID())).toMatchObject({
       status: "unknown",
     });
-    // Stale Saves and releases from the deleted workspace are rejected.
+    // Stale Saves and legacy releases from the deleted workspace are rejected.
     await expect(
       commitAccountSave(userId, sectionSave(head)),
     ).rejects.toMatchObject({ code: "replaced" });
     await expect(
       createRelease(userId, releaseMetadata(head), pdf("stale")),
-    ).rejects.toMatchObject({ code: "replaced" });
+    ).rejects.toMatchObject({ code: "conflict" });
     expect((await counts(userId)).links).toBe(0);
   });
 

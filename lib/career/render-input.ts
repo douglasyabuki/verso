@@ -77,6 +77,8 @@ export type ResolvedResumeOutput = {
   issues: ResumeOutputIssue[];
   /** Renderer input; present only when ready. */
   input: RendererResume | null;
+  /** Resolved renderer content, even when readiness blocks compilation. */
+  resolved: RendererResume | null;
   /** Font packs the visible text needs, in load order. */
   packs: string[];
   /** Selected heading text and source in PDF order, including blank blockers. */
@@ -266,6 +268,7 @@ export function resolveResumeOutput(
     return {
       ready: false,
       input: null,
+      resolved: null,
       packs: [],
       headings: [],
       provenance: [],
@@ -755,55 +758,49 @@ export function resolveResumeOutput(
     (issue, index) =>
       issues.findIndex((other) => other.id === issue.id) === index,
   );
-  if (unique.length)
-    return {
-      ready: false,
-      issues: unique,
-      input: null,
-      packs: [],
-      headings,
-      provenance: visible,
-    };
-
   const rows = contactRows(contacts, resume.layout).map((row) => row.length);
   const contactAlignment = resolvedContactAlignment(resume.layout);
   const contactItemGap = resume.layout.contactItemGap;
   const hasMultipleOnRow = rows.some((size) => size > 1);
+  const resolved: RendererResume = {
+    language: tag,
+    form,
+    direction: pageDirection(tag),
+    settings: templateSettings(resume.layout),
+    layout: {
+      contactSeparator: resume.layout.contactSeparator,
+      contactRows: rows,
+      contactRowGap: resume.layout.contactRowGap,
+      ...(contacts.length &&
+      contactAlignment !== resume.layout.headerAlignment &&
+      (contactAlignment !== "space-between" || hasMultipleOnRow)
+        ? { contactAlignment }
+        : {}),
+      ...(hasMultipleOnRow && typeof contactItemGap === "number"
+        ? { contactItemGap }
+        : {}),
+    },
+    name,
+    revision,
+    ...(summary ? { summary } : {}),
+    sections,
+    contacts,
+    headingsCased: true,
+    labels: { page: "", of: "/" },
+  };
   return {
-    ready: true,
-    issues: [],
+    ready: unique.length === 0,
+    issues: unique,
     headings,
     provenance: visible,
-    packs: packsFor(
-      visible.map(({ text }) => text),
-      form,
-    ),
-    input: {
-      language: tag,
-      form,
-      direction: pageDirection(tag),
-      settings: templateSettings(resume.layout),
-      layout: {
-        contactSeparator: resume.layout.contactSeparator,
-        contactRows: rows,
-        contactRowGap: resume.layout.contactRowGap,
-        ...(contacts.length &&
-        contactAlignment !== resume.layout.headerAlignment &&
-        (contactAlignment !== "space-between" || hasMultipleOnRow)
-          ? { contactAlignment }
-          : {}),
-        ...(hasMultipleOnRow && typeof contactItemGap === "number"
-          ? { contactItemGap }
-          : {}),
-      },
-      name,
-      revision,
-      ...(summary ? { summary } : {}),
-      sections,
-      contacts,
-      headingsCased: true,
-      labels: { page: "", of: "/" },
-    },
+    packs: unique.length
+      ? []
+      : packsFor(
+          visible.map(({ text }) => text),
+          form,
+        ),
+    input: unique.length ? null : resolved,
+    resolved,
   };
 }
 

@@ -447,3 +447,47 @@ it("closes a viewer whose first page is still loading without an unhandled rejec
     URL.revokeObjectURL(url);
   }
 });
+
+it("skips fitting a hidden viewer and fits it again when shown", async () => {
+  await page.viewport(1440, 900);
+  const errors = vi.spyOn(console, "error");
+  const url = URL.createObjectURL(
+    new Blob([previewPdf()], { type: "application/pdf" }),
+  );
+  const screen = await render(
+    frame(
+      <PdfPreview document={{ key: "hidden", url, fileName: "Hidden.pdf" }} />,
+    ),
+  );
+  try {
+    const zoom = screen.getByRole("textbox", { name: "PDF zoom" });
+    await expect.element(zoom).toBeEnabled();
+    // Hide a viewer that has finished its first render, like a closed preview.
+    await expect
+      .poll(() => document.querySelector(".pdfViewer .page[data-loaded]"))
+      .not.toBeNull();
+    const frames = () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+    await frames();
+    const width = (zoom.element() as HTMLInputElement).value;
+    const host = screen.container.firstElementChild as HTMLElement;
+    host.style.display = "none";
+    await frames();
+    host.style.width = "600px";
+    host.style.display = "flex";
+    await frames();
+    expect(
+      errors.mock.calls.filter(([message]) =>
+        String(message).includes("offsetParent"),
+      ),
+    ).toEqual([]);
+    await expect
+      .poll(() => (zoom.element() as HTMLInputElement).value)
+      .not.toBe(width);
+  } finally {
+    await screen.unmount();
+    URL.revokeObjectURL(url);
+  }
+});

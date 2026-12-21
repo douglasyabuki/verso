@@ -849,7 +849,7 @@ export function LayoutFields({
                     <p className="text-xs text-muted-foreground">
                       {reusableRules?.rules.length
                         ? `Includes arrangement settings for ${reusableRules.rules.map(({ label }) => label).join(", ")}. Loading binds each to the section with the same name, or to the only section of its kind. Change them in a resume’s Layout.`
-                        : "Use Save layout as preset… in a resume’s Layout to capture section arrangements and field appearance."}
+                        : "Use Save layout as preset in a resume’s Layout to capture section arrangements and field appearance."}
                     </p>
                   ))}
               </DisclosureGuide>

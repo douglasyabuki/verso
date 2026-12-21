@@ -564,6 +564,69 @@ describe("restored schema-2 editing controls", () => {
     }
   });
 
+  it("lists every section while ordering and levels the first text line with the row controls", async () => {
+    const controller = await controllerOwner();
+    const long = {
+      id: "long-section",
+      kind: "custom",
+      icon: "file-text",
+      name: "Community leadership and volunteering ".repeat(6).trim(),
+      archived: false,
+      heading: {},
+    };
+    expect(await controller.command(`new-section/${long.id}`, long)).toBe(true);
+    const names = controller
+      .getSnapshot()
+      .head!.document.sections.map((section) => section.name);
+    await page.viewport(1280, 900);
+    window.history.replaceState({}, "", "?scope=sections");
+    const screen = await render(<CareerWorkspace controller={controller} />);
+    try {
+      const form = screen.getByRole("region", { name: "Editing form" });
+      await expect
+        .element(
+          form.getByRole("button", {
+            name: `Reorder ${long.name}`,
+            exact: true,
+          }),
+        )
+        .toBeVisible();
+      expect(
+        [...form.element().querySelectorAll("[data-sort-handle]")].map(
+          (handle) => handle.getAttribute("aria-label"),
+        ),
+      ).toEqual(names.map((name) => `Reorder ${name}`));
+      await expect.element(form.getByRole("searchbox")).not.toBeInTheDocument();
+
+      const center = (rect: DOMRect) => rect.top + rect.height / 2;
+      const lines = (name: string) => {
+        const range = document.createRange();
+        range.selectNodeContents(
+          form.getByText(name, { exact: true }).element(),
+        );
+        return [...range.getClientRects()];
+      };
+      for (const name of names) {
+        const controls = [`Reorder ${name}`, `Move ${name} down`].map((label) =>
+          center(
+            form
+              .getByRole("button", { name: label, exact: true })
+              .element()
+              .getBoundingClientRect(),
+          ),
+        );
+        for (const control of controls)
+          expect(
+            Math.abs(center(lines(name)[0]) - control),
+          ).toBeLessThanOrEqual(0.5);
+      }
+      expect(lines(names[0])).toHaveLength(1);
+      expect(lines(long.name).length).toBeGreaterThan(1);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("keeps filtered ordering and canceled keyboard drags in the draft until explicit Save", async () => {
     const controller = await controllerOwner();
     const section = controller.getSnapshot().head!.document.sections[0];

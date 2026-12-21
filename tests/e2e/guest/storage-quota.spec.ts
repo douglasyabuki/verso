@@ -1,6 +1,19 @@
 import { expect, test } from "@playwright/test";
 
 import { installHarness } from "@/tests/support/e2e/career-harness";
+import type { IncomingVersion } from "@/types-and-constants/versions";
+
+type GuestStorage = Awaited<
+  ReturnType<Window["careerHarness"]["openCareerStorage"]>
+>;
+/** Writes prepared in the page before its storage quota is restricted. */
+type QuotaFixture = {
+  head: Parameters<GuestStorage["replace"]>[0];
+  incoming: NonNullable<Parameters<GuestStorage["replace"]>[1]>;
+  capture: Parameters<GuestStorage["captureVersion"]>[0];
+  versions: IncomingVersion[];
+  collections: Awaited<ReturnType<GuestStorage["collections"]>>;
+};
 
 test("real quota failures abort Save and replacement without partial changes or recovery loss", async ({
   page,
@@ -147,4 +160,117 @@ test("real quota failures abort Save and replacement without partial changes or 
     }
   });
   expect(retried).toEqual({ revision: initial.head.revision + 1, drafts: [] });
+});
+
+test("real quota failures abort version capture and Backup with versions replacement without partial writes", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120_000);
+  await page.goto("/app");
+  await installHarness(page);
+  const pdfBytes = 2 * 1024 * 1024;
+  const initial = await page.evaluate(async (size) => {
+    const harness = window.careerHarness;
+    const storage = await harness.openCareerStorage();
+    try {
+      const { document, resume } = harness.showcaseWorkspace();
+      const head = await storage.replace(await storage.load(), document);
+      await storage.captureVersion(
+        await harness.prepareGuestVersion(
+          head,
+          resume.id,
+          harness.randomPdf(4096),
+        ),
+      );
+      // Prepare both writes before restricting quota, so only the commits fail.
+      const incoming = structuredClone(document);
+      const quota = {
+        head,
+        incoming,
+        capture: await harness.prepareGuestVersion(
+          head,
+          resume.id,
+          harness.randomPdf(size),
+        ),
+        versions: [
+          await harness.incomingVersion(
+            incoming,
+            resume.id,
+            harness.randomPdf(size),
+          ),
+        ],
+        collections: await storage.collections(),
+      };
+      (window as unknown as { quota: QuotaFixture }).quota = quota;
+      return {
+        head,
+        versions: await storage.listVersions(),
+        collections: quota.collections,
+        previous: (await storage.previous()) ?? null,
+      };
+    } finally {
+      storage.close();
+    }
+  }, pdfBytes);
+  const origin = new URL(page.url()).origin;
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 1 });
+  // Chromium caches bucket space for 30 seconds; see the test above.
+  await new Promise((resolve) => setTimeout(resolve, 31_000));
+  const attempt = (review: "prepared" | "fresh") =>
+    page.evaluate(async (review) => {
+      const { quota } = window as unknown as { quota: QuotaFixture };
+      const storage = await window.careerHarness.openCareerStorage();
+      try {
+        const outcomes: string[] = [];
+        for (const action of [
+          () => storage.captureVersion(quota.capture),
+          async () =>
+            storage.replace(quota.head, quota.incoming, "replace", {
+              versions: quota.versions,
+              collections:
+                review === "fresh"
+                  ? await storage.collections()
+                  : quota.collections,
+            }),
+        ]) {
+          try {
+            await action();
+            outcomes.push("committed");
+          } catch (error) {
+            outcomes.push((error as Error).name);
+          }
+        }
+        return {
+          outcomes,
+          head: await storage.load(),
+          versions: await storage.listVersions(),
+          collections: await storage.collections(),
+          previous: (await storage.previous()) ?? null,
+        };
+      } finally {
+        storage.close();
+      }
+    }, review);
+  try {
+    const result = await attempt("prepared");
+    expect(result.outcomes).toEqual([
+      "QuotaExceededError",
+      "QuotaExceededError",
+    ]);
+    expect(result.head).toEqual(initial.head);
+    expect(result.versions).toEqual(initial.versions);
+    expect(result.collections).toEqual(initial.collections);
+    expect(result.previous).toEqual(initial.previous);
+  } finally {
+    await cdp.send("Storage.overrideQuotaForOrigin", { origin });
+    await cdp.detach();
+  }
+  // The same prepared writes commit once space is available; the capture
+  // changes the outgoing collection, so the replacement is reviewed again.
+  const retried = await attempt("fresh");
+  expect(retried.outcomes).toEqual(["committed", "committed"]);
+  expect(retried.versions).toHaveLength(1);
+  expect(retried.collections.previous).toHaveLength(2);
 });

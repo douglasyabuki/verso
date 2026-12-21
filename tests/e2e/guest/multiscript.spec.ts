@@ -13,7 +13,7 @@ import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 // Every PDF here comes from the production renderer in the preview worker.
-test.describe.configure({ timeout: 240_000 });
+test.describe.configure({ timeout: 120_000 });
 
 async function seed(page: Page, document: CareerDocument, destination: string) {
   await page.goto("/app");
@@ -36,7 +36,7 @@ async function seed(page: Page, document: CareerDocument, destination: string) {
 }
 
 async function downloadSaved(page: Page, specimenPath?: string) {
-  const downloaded = page.waitForEvent("download", { timeout: 180_000 });
+  const downloaded = page.waitForEvent("download", { timeout: 110_000 });
   await chooseSavedPdfAction(page, "Download saved PDF");
   const file = await downloaded;
   if (specimenPath) await file.saveAs(specimenPath);
@@ -288,7 +288,7 @@ for (const tag of ["en-US", "ar-SA", "ja-JP"]) {
     const output = page.getByRole("region", { name: "Resume PDF output" });
     await expect(output.getByRole("status").first()).toContainText(
       "Saved PDF · Revision",
-      { timeout: 180_000 },
+      { timeout: 110_000 },
     );
     // Write in this resume: append to its full name, preview the draft, then Save.
     const name = page.getByRole("group", { name: "Profile · Full name" });
@@ -386,7 +386,7 @@ test("a failed refresh keeps the last PDF out of date and Retry recovers", async
   const output = page.getByRole("region", { name: "Resume PDF output" });
   await expect(output.getByRole("status").first()).toContainText(
     "Saved PDF · Revision",
-    { timeout: 180_000 },
+    { timeout: 110_000 },
   );
   // Hangul needs the Korean font pack and no Han forms; fail its first download.
   let blocked = true;

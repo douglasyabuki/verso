@@ -65,15 +65,66 @@ export function routeId(value: string): string {
 export async function readReleaseUpload(
   request: Request,
 ): Promise<{ metadata: ReleaseRequestMetadata; pdf: Uint8Array }> {
-  const tooLarge = () =>
-    new AccountStoreError(
-      "payload_too_large",
-      "This PDF is larger than the 4 MiB release limit.",
-    );
+  return readPdfUpload(
+    request,
+    releaseMetadataSchema,
+    MAX_UPLOAD_BYTES,
+    "This PDF is larger than the 4 MiB release limit.",
+  );
+}
+
+/** Read a request body without buffering more than its limit.
+ * @param request Authenticated upload.
+ * @param maximum Byte limit.
+ * @param message Action-specific size feedback.
+ * @returns {Promise<Uint8Array<ArrayBuffer>>} The original bytes; throws `payload_too_large` past the limit.
+ * @example await readBoundedBody(request, VERSION_LIMITS.pdfBytes, "Too large.")
+ */
+export async function readBoundedBody(
+  request: Request,
+  maximum: number,
+  message: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const tooLarge = () => new AccountStoreError("payload_too_large", message);
   const declared = Number(request.headers.get("content-length") ?? 0);
-  if (declared > MAX_UPLOAD_BYTES) throw tooLarge();
-  const body = await request.arrayBuffer();
-  if (body.byteLength > MAX_UPLOAD_BYTES) throw tooLarge();
+  if (declared > maximum) throw tooLarge();
+  const reader = request.body?.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maximum) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(Uint8Array.from(value));
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+/** Parse one bounded multipart PDF with strict metadata.
+ * @param request Authenticated upload.
+ * @param schema Metadata validator.
+ * @param maximum Request byte limit including multipart overhead.
+ * @param message Action-specific size feedback.
+ * @returns Parsed metadata and original bytes, or a typed rejection.
+ * @example await readPdfUpload(request,schema,limit,message)
+ */
+export async function readPdfUpload<T>(
+  request: Request,
+  schema: z.ZodType<T>,
+  maximum: number,
+  message: string,
+) {
+  const body = new Blob([await readBoundedBody(request, maximum, message)]);
   let form: FormData;
   try {
     form = await new Response(body, {
@@ -87,12 +138,14 @@ export async function readReleaseUpload(
   const pdf = form.get("pdf");
   if (
     keys.join(",") !== "metadata,pdf" ||
+    form.getAll("metadata").length !== 1 ||
+    form.getAll("pdf").length !== 1 ||
     typeof metadata !== "string" ||
     !(pdf instanceof Blob)
   )
     throw new AccountStoreError("invalid", "The request is malformed.");
   return {
-    metadata: releaseMetadataSchema.parse(JSON.parse(metadata)),
+    metadata: schema.parse(JSON.parse(metadata)),
     pdf: new Uint8Array(await pdf.arrayBuffer()),
   };
 }

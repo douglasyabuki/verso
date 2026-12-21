@@ -3,6 +3,8 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Room for sticky form actions; excludes landscape phones and high zoom. */
+@custom-variant tall (@media (min-height: 30rem));
 
 /* Switch appearance in one paint while retaining normal interaction transitions. */
 html[data-theme-switching],

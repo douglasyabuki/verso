@@ -4,8 +4,6 @@ import { cn } from "cn";
 import {
   FileText,
   Languages,
-  LayoutDashboard,
-  ListOrdered,
   Monitor,
   Palette,
   Settings,
@@ -29,6 +27,7 @@ import {
 import {
   type ResumeActions,
   ResumeActionsMenu,
+  resumeViews,
 } from "@/components/career/resume-workspace";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
@@ -87,7 +86,7 @@ import { WorkspaceToolbarView } from "@/components/workspace/workspace-toolbar-v
 import { useListEntrance } from "@/hooks/use-list-entrance";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useWorkspaceLayout } from "@/hooks/workspace/use-workspace-layout";
-import { isResumeComparison } from "@/lib/career/navigation";
+import { isResumeComparison, versionComparison } from "@/lib/career/navigation";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 type CareerNavigation = {
@@ -153,7 +152,8 @@ function ResumeSidebarCollection({
   const libraryDestination = libraryDestinationKind(destination) !== null;
   const comparingResumes = isResumeComparison(destination);
   const resumeDestination =
-    destination.startsWith("resume-") && !comparingResumes;
+    (destination.startsWith("resume-") && !comparingResumes) ||
+    versionComparison(destination) !== null;
   const activeResumeId = resumeDestination ? destination.split("/")[1] : null;
   if (libraryDestination && expansion.destination !== destination) {
     setExpansion({ destination, id: null });
@@ -268,14 +268,7 @@ function ResumeSidebarCollection({
               </QuickActionsContextMenu>
               {expanded && (
                 <ResumePagesSub id={`resume-pages-${resume.id}`}>
-                  {(
-                    [
-                      ["resume-overview", "Overview", LayoutDashboard],
-                      ["resume-content", "Content & order", ListOrdered],
-                      ["resume-wording", "Wording", Languages],
-                      ["resume-layout", "Layout", Palette],
-                    ] as const
-                  ).map(([prefix, label, Icon]) => (
+                  {resumeViews.map(([prefix, label, Icon]) => (
                     <QuickActionsContextMenu
                       key={prefix}
                       actions={[openAction(() => go(`${prefix}/${resume.id}`))]}
@@ -394,6 +387,9 @@ function CareerSidebar({
     <QuickActionsContextMenu key={value} actions={actions ?? []}>
       <SidebarMenuItem>
         <SidebarMenuButton
+          data-career-row={
+            value.startsWith("list/") ? value.slice(5) : undefined
+          }
           className={cn(actions && "pe-9")}
           isActive={
             destination === value ||
@@ -406,7 +402,7 @@ function CareerSidebar({
         >
           {icon}
           <span className="truncate">{label}</span>
-          {archived && <ContentStatusBadge state="archived" />}
+          {archived && <ContentStatusBadge state="archived" iconOnly />}
         </SidebarMenuButton>
         {actions && (
           <QuickActionsMenu
@@ -646,12 +642,14 @@ export function CareerWorkspaceShell({
       )
     : undefined;
   const comparingResumes = isResumeComparison(destination);
+  const comparingVersions = versionComparison(destination) !== null;
   const fullWidth =
     Boolean(libraryDestination) ||
     comparingResumes ||
+    comparingVersions ||
     ["overview", "backups", "languages", "resumes"].includes(destination);
   const resume =
-    !comparingResumes && destination.startsWith("resume")
+    comparingVersions || (!comparingResumes && destination.startsWith("resume"))
       ? document.resumes.find((item) => item.id === destination.split("/")[1])
       : undefined;
   const previewAvailable = document.resumes.length > 0 && !fullWidth;
@@ -662,8 +660,11 @@ export function CareerWorkspaceShell({
   const editor = (
     <div
       className={cn(
-        "@container h-full overflow-auto p-4 sm:p-6",
-        fullWidth && "md:p-8 xl:p-10",
+        "@container relative h-full overflow-auto p-(--scroll-inset) [--scroll-inset:--spacing(4)] sm:[--scroll-inset:--spacing(6)]",
+        fullWidth &&
+          "md:[--scroll-inset:--spacing(8)] xl:[--scroll-inset:--spacing(10)]",
+        // Focused and invalid fields stop above sticky form actions.
+        "tall:has-data-sticky-actions:scroll-pb-28 tall:has-[[data-sticky-actions]_[role=alert]]:scroll-pb-48",
       )}
       data-workspace-scroll
     >
@@ -786,16 +787,33 @@ export function CareerWorkspaceShell({
                                   ? () => open(`resume-overview/${resume.id}`)
                                   : undefined,
                             },
+                            ...(comparingVersions
+                              ? [
+                                  {
+                                    label: "Versions",
+                                    onClick: () =>
+                                      open(`resume-versions/${resume.id}`),
+                                  },
+                                ]
+                              : []),
                             {
-                              label: destination.startsWith("resume-layout/")
-                                ? "Layout"
-                                : destination.startsWith("resume-content/")
-                                  ? "Content & order"
-                                  : destination.startsWith("resume-wording/")
-                                    ? "Wording"
-                                    : destination.startsWith("resume-details/")
-                                      ? "Properties"
-                                      : "Overview",
+                              label: comparingVersions
+                                ? "Compare versions"
+                                : destination.startsWith("resume-versions/")
+                                  ? "Versions"
+                                  : destination.startsWith("resume-layout/")
+                                    ? "Layout"
+                                    : destination.startsWith("resume-content/")
+                                      ? "Content & order"
+                                      : destination.startsWith(
+                                            "resume-wording/",
+                                          )
+                                        ? "Wording"
+                                        : destination.startsWith(
+                                              "resume-details/",
+                                            )
+                                          ? "Properties"
+                                          : "Overview",
                             },
                           ]
                         : undefined
@@ -811,7 +829,9 @@ export function CareerWorkspaceShell({
                           ? "Wording"
                           : destination.startsWith("resume-details/")
                             ? "Properties"
-                            : undefined
+                            : destination.startsWith("resume-versions/")
+                              ? "Versions"
+                              : undefined
                     : undefined
                 }
                 history={history}

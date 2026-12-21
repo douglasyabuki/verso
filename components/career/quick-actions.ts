@@ -3,8 +3,12 @@ import {
   ArchiveRestore,
   Columns2,
   Copy,
+  Download,
+  FileDiff,
   FilePlus2,
+  Globe,
   Languages,
+  Link2Off,
   ListOrdered,
   Palette,
   Pencil,
@@ -33,6 +37,7 @@ export type CareerActions = {
   addSection: () => void;
   createEntry: (sectionId: string, open: CareerNavigationAction) => void;
   toggleSectionArchived: (sectionId: string) => void;
+  deleteSection: (sectionId: string) => void;
   createLibraryItem: (kind: "preset" | "starter") => void;
   /** A Save is running; commands are unavailable until it settles. */
   busy: boolean;
@@ -54,8 +59,12 @@ export function createEntryQuickAction(
     key: "create-entry",
     label: CAREER_TERMS[section.kind].addEntry,
     icon: Plus,
-    disabled: busy || section.entries.length >= 300,
-    hint: busy ? busyHint : "Limit of 300 entries reached.",
+    disabled: busy || section.archived || section.entries.length >= 300,
+    hint: busy
+      ? busyHint
+      : section.archived
+        ? "Restore section to edit."
+        : "Limit of 300 entries reached.",
     onSelect,
   };
 }
@@ -116,7 +125,7 @@ export function resumeQuickActions(
       ? [
           {
             key: "blank-defaults",
-            label: "Use saved layout for new blank resumes…",
+            label: "Use saved layout for new blank resumes",
             icon: Palette,
             disabled: actions.saving,
             hint: busyHint,
@@ -134,7 +143,103 @@ export function resumeQuickActions(
   ];
 }
 
-/** Career section menu. Sections are archived, never deleted, so there is no negative action. */
+/** The Versions card's create command, disabled with its reason while a Save runs or the saved resume cannot become a version.
+ * @param saving Whether a Save is in progress.
+ * @param blocker Why the saved resume cannot be captured, or null.
+ * @returns Create version, ready for a header button.
+ * @example createVersionAction(false, versionBlocker(head.document, resume.id))
+ */
+export function createVersionAction(
+  saving: boolean,
+  blocker: string | null,
+): Omit<QuickAction, "onSelect"> {
+  return {
+    key: "create-version",
+    label: "Create version",
+    icon: Plus,
+    disabled: saving || Boolean(blocker),
+    hint: saving ? busyHint : (blocker ?? undefined),
+  };
+}
+
+/** Version row: compare, download and, for accounts, sharing (with Copy link once shared) first; Stop sharing and Delete last after a divider. */
+export function versionQuickActions(
+  count: number,
+  busy: boolean,
+  actions: {
+    compare: () => void;
+    compareCurrent: () => void;
+    download: () => void;
+    delete: () => void;
+  },
+  sharing?: {
+    shared: boolean;
+    open: () => void;
+    copy: () => void;
+    stop: () => void;
+  },
+): QuickAction[] {
+  return [
+    {
+      key: "compare",
+      label: "Compare",
+      icon: Columns2,
+      disabled: count < 2,
+      hint: "Create at least two versions to compare.",
+      onSelect: actions.compare,
+    },
+    {
+      key: "compare-current",
+      label: "Compare with current saved resume",
+      icon: FileDiff,
+      onSelect: actions.compareCurrent,
+    },
+    {
+      key: "download",
+      label: "Download PDF",
+      icon: Download,
+      onSelect: actions.download,
+    },
+    ...(sharing
+      ? [
+          {
+            key: "share",
+            label: sharing.shared ? "Public link" : "Share PDF",
+            icon: Globe,
+            onSelect: sharing.open,
+          },
+          ...(sharing.shared
+            ? [
+                {
+                  key: "copy-link",
+                  label: "Copy link",
+                  icon: Copy,
+                  onSelect: sharing.copy,
+                },
+                {
+                  key: "stop-sharing",
+                  label: "Stop sharing",
+                  icon: Link2Off,
+                  destructive: true,
+                  onSelect: sharing.stop,
+                },
+              ]
+            : []),
+        ]
+      : []),
+    {
+      key: "delete",
+      label: "Delete version",
+      icon: Trash2,
+      destructive: true,
+      disabled: busy,
+      hint: busyHint,
+      onSelect: actions.delete,
+    },
+  ];
+}
+
+/** Shared Career details section actions. */
 export function sectionQuickActions(
   section: CareerSection,
   actions: CareerActions,
@@ -142,7 +247,10 @@ export function sectionQuickActions(
   { includeCreateEntry = false, openLabel = "Open/Edit" } = {},
 ): QuickAction[] {
   return [
-    { ...openAction(() => open(`list/${section.id}`)), label: openLabel },
+    {
+      ...openAction(() => open(`list/${section.id}`)),
+      label: section.archived ? "Open section" : openLabel,
+    },
     ...(includeCreateEntry
       ? [
           createEntryQuickAction(section, actions.busy, () =>
@@ -152,7 +260,7 @@ export function sectionQuickActions(
       : []),
     {
       key: "properties",
-      label: "Edit properties",
+      label: section.archived ? "View properties" : "Edit properties",
       icon: Settings2,
       onSelect: () => open(`section/${section.id}`),
     },
@@ -163,6 +271,64 @@ export function sectionQuickActions(
       disabled: actions.busy,
       hint: busyHint,
       onSelect: () => actions.toggleSectionArchived(section.id),
+    },
+    {
+      key: "delete",
+      label: "Delete section",
+      icon: Trash2,
+      disabled: actions.busy,
+      destructive: true,
+      onSelect: () => actions.deleteSection(section.id),
+    },
+  ];
+}
+
+/** Shared Career details entry actions for a list row or open editor. */
+export function entryQuickActions(
+  section: CareerSection,
+  entry: CareerEntry,
+  {
+    duplicate,
+    archive,
+    remove,
+    busy,
+  }: {
+    duplicate: () => void;
+    archive: () => void;
+    remove: () => void;
+    busy: boolean;
+  },
+): QuickAction[] {
+  return [
+    ...(!section.archived && !entry.archived
+      ? [
+          {
+            key: "duplicate",
+            label: "Duplicate entry",
+            icon: Copy,
+            onSelect: duplicate,
+            disabled: busy || section.entries.length >= 300,
+          },
+        ]
+      : []),
+    ...(!section.archived || entry.archived
+      ? [
+          {
+            key: "archive",
+            label: entry.archived ? "Restore entry" : "Archive entry",
+            icon: entry.archived ? ArchiveRestore : Archive,
+            disabled: busy,
+            onSelect: archive,
+          },
+        ]
+      : []),
+    {
+      key: "delete",
+      label: "Delete entry",
+      icon: Trash2,
+      destructive: true,
+      disabled: busy,
+      onSelect: remove,
     },
   ];
 }

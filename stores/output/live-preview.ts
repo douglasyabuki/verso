@@ -11,10 +11,14 @@ import type {
   PreviewWorkerOutput,
   PreviewWorkerResult,
 } from "@/lib/career/preview-protocol";
+import {
+  freezeResume,
+  VERSION_BLOCKED,
+  VERSION_CHANGED,
+} from "@/lib/career/versions";
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
 import type { PreviewOutput } from "@/stores/output/preview-coordinator";
-import type { AutomaticReleaseAuthorization } from "@/types-and-constants/account";
 import type {
   CareerDraft,
   CareerResume,
@@ -26,7 +30,7 @@ export type DraftPreview = Omit<PreviewOutput, "revision" | "trigger"> & {
   kind: "draft";
 };
 export type ResumePreview = SavedPreview | DraftPreview;
-export type SavedPdfAction = "download" | "publish";
+export type SavedPdfAction = "download" | "capture";
 type Lane = "saved" | "draft";
 type Phase = "idle" | "pending" | "updating" | "blocked" | "failed" | "paused";
 type Failure = { message: string; log: string };
@@ -59,7 +63,6 @@ type Snapshot = {
   candidate: ResumePreview | null;
   displayed: ResumePreview | null;
   saved: SavedPreview | null;
-  automaticRelease: { output: SavedPreview; authorization: AutomaticReleaseAuthorization } | null;
   draft: boolean;
   matchesSaved: boolean;
   phase: Phase;
@@ -68,14 +71,12 @@ type Snapshot = {
   savedFailure: Failure | null;
   actions: readonly SavedPdfAction[];
   downloadUrl: string | null;
-  review: { output: SavedPreview; workspaceId: string } | null;
 };
 
 const empty: Snapshot = {
   candidate: null,
   displayed: null,
   saved: null,
-  automaticRelease: null,
   draft: false,
   matchesSaved: false,
   phase: "idle",
@@ -83,7 +84,6 @@ const empty: Snapshot = {
   failure: null,
   savedFailure: null,
   actions: [],
-  review: null,
   downloadUrl: null,
 };
 
@@ -92,6 +92,13 @@ const empty: Snapshot = {
  */
 export class LivePreview {
   private state = empty;
+  private owner: CareerController | null = null;
+  private capture: {
+    snapshot: string | null;
+    resumeId: string;
+    head: CareerHead;
+    reject: (error: Error) => void;
+  } | null = null;
   private listeners = new Set<() => void>();
   private issueListeners = new Set<() => void>();
   private worker: Worker | null = null;
@@ -114,7 +121,6 @@ export class LivePreview {
   private savedHead: CareerHead | null = null;
   private draftVersion: CareerDraft | null = null;
   private candidateJob: Job | null = null;
-  private authorization: AutomaticReleaseAuthorization | null = null;
   private readySaved: SavedPreview | null = null;
   private readyDraft: DraftPreview | null = null;
   private urls = new Set<string>();
@@ -225,8 +231,11 @@ export class LivePreview {
     controller: CareerController,
     live = true,
   ) {
+    if (this.owner && this.owner !== controller) this.dispose();
+    this.owner = controller;
     const opened = editor && !this.editor;
-    const resumed = (automaticSaved && !this.automaticSaved) || (live && !this.live);
+    const resumed =
+      (automaticSaved && !this.automaticSaved) || (live && !this.live);
     this.selected = resumeId;
     this.editor = editor;
     this.automaticSaved = automaticSaved;
@@ -272,6 +281,7 @@ export class LivePreview {
       previous &&
       head &&
       resume &&
+      previous.head.collectionId === head.collectionId &&
       previous.head.workspaceId === head.workspaceId &&
       previous.head.generation === head.generation &&
       previous.resume.id === resume.id;
@@ -281,13 +291,11 @@ export class LivePreview {
       previous?.draft?.draftVersion !== draft?.draftVersion ||
       previous?.draft?.baseline !== draft?.baseline;
     const savingChanged = this.saving !== state.saving;
-    const authorization = state.storageMode === "account" && head && resume &&
-      state.automaticRelease?.workspaceId === head.workspaceId &&
-      state.automaticRelease.generation === head.generation &&
-      state.automaticRelease.resumeId === resume.id ? state.automaticRelease : null;
-    const authorizationChanged = authorization !== this.authorization;
-    if (!headChanged && !draftChanged && !savingChanged && !authorizationChanged && sameIdentity) return;
+    if (!headChanged && !draftChanged && !savingChanged && sameIdentity)
+      return;
     if (!sameIdentity && previous) this.resetPane();
+    if (this.capture && headChanged && head && !this.matchesCapture(head))
+      this.rejectCapture(VERSION_CHANGED);
     this.target = head && resume ? { head, resume, draft, scope } : null;
     this.saving = state.saving;
     this.syncComparison();
@@ -301,14 +309,13 @@ export class LivePreview {
     )
       this.conflict = Boolean(draftConflict(head, draft));
     else if (!draft) this.conflict = false;
-    this.authorization = authorization;
     if (headChanged || !sameIdentity) {
       this.savedHead = null;
-      this.publish({ saved: null, automaticRelease: null, savedFailure: null });
+      this.publish({ saved: null, savedFailure: null });
       this.savedIntent = Boolean(
         this.target &&
         (this.actions.size ||
-          this.editor || authorization ||
+          this.editor ||
           (sameIdentity && this.automaticSaved)),
       );
       this.inspectSaved = Boolean(this.target && !this.savedIntent);
@@ -317,14 +324,9 @@ export class LivePreview {
         this.readySaved = cached;
         this.savedHead = head;
         this.savedIntent = false;
-        this.publish({ saved: cached, automaticRelease: this.releaseFor(cached) });
+        this.publish({ saved: cached });
         if (!draft) this.offer(cached, null);
       }
-    }
-    if (authorizationChanged && !headChanged && sameIdentity) {
-      const output = this.currentSaved();
-      if (output) this.publish({ automaticRelease: this.releaseFor(output) });
-      else if (authorization) this.savedIntent = true;
     }
     if (draftChanged || headChanged) {
       this.draftVersion = null;
@@ -499,15 +501,79 @@ export class LivePreview {
     this.schedule(true);
   }
 
-  /** Prepare or open review for the currently saved bytes. @example preview.publishSaved() */
-  publishSaved = () => {
-    this.requestSaved("publish", (output) => {
-      if (this.target)
-        this.publish({
-          review: { output, workspaceId: this.target.head.workspaceId },
-        });
+  private matchesCapture(head: CareerHead) {
+    const pin = this.capture;
+    if (
+      !pin ||
+      pin.head.collectionId !== head.collectionId ||
+      pin.head.workspaceId !== head.workspaceId ||
+      pin.head.generation !== head.generation
+    )
+      return false;
+    if (head === pin.head) return true;
+    try {
+      return (
+        freezeResume(head.document, pin.resumeId).snapshot === pin.snapshot
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private rejectCapture(message: string) {
+    if (!this.capture) return;
+    this.capture.reject(new Error(message));
+    this.capture = null;
+    this.actions.delete("capture");
+    this.publish({ actions: [...this.actions.keys()] });
+  }
+
+  /** Pin the review while the saved worker lane renders, even in Manual mode or with the pane hidden.
+   * @param owner Controller that initiated this review.
+   * @param head Acknowledged head at review time.
+   * @param resumeId Selected resume.
+   * @returns Saved bytes and frozen content. Rejects on selection, owner, generation or snapshot change.
+   * @example await preview.requestCapture(controller,head,resumeId)
+   */
+  async requestCapture(
+    owner: CareerController,
+    head: CareerHead,
+    resumeId: string,
+  ) {
+    if (
+      this.owner !== owner ||
+      !this.target ||
+      this.target.resume.id !== resumeId ||
+      this.capture
+    )
+      throw new Error(VERSION_CHANGED);
+    let frozen: ReturnType<typeof freezeResume> | null = null;
+    try {
+      frozen = freezeResume(head.document, resumeId);
+    } catch (error) {
+      // Let the worker populate Issues with navigation targets for blocked output.
+      if (!(error instanceof Error) || error.message !== VERSION_BLOCKED)
+        throw error;
+    }
+    const output = await new Promise<SavedPreview>((resolve, reject) => {
+      this.capture = {
+        head,
+        resumeId,
+        snapshot: frozen?.snapshot ?? null,
+        reject,
+      };
+      if (!this.target || !this.matchesCapture(this.target.head))
+        return this.rejectCapture(VERSION_CHANGED);
+      this.requestSaved("capture", (saved) => {
+        if (!this.target || !this.matchesCapture(this.target.head))
+          return this.rejectCapture(VERSION_CHANGED);
+        this.capture = null;
+        resolve(saved);
+      });
     });
-  };
+    if (!frozen) throw new Error(VERSION_BLOCKED);
+    return { output, frozen };
+  }
 
   /** Return only the saved PDF verified for the currently observed head. @example preview.currentSaved() */
   currentSaved = () => {
@@ -552,6 +618,7 @@ export class LivePreview {
     this.comparisonOrder = [];
     this.publishComparison(emptyComparison);
     this.resetPane();
+    this.owner = null;
     this.head = null;
     this.target = null;
     this.visible = false;
@@ -575,7 +642,6 @@ export class LivePreview {
       this.readyDraft,
       this.state.displayed,
       this.state.candidate,
-      this.state.review?.output,
       ...Array.from(this.comparison.values(), ({ output }) => output),
     ];
     for (const url of this.urls)
@@ -638,12 +704,12 @@ export class LivePreview {
   }
 
   private resetPane() {
+    this.rejectCapture(VERSION_CHANGED);
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     this.readySaved = null;
     this.readyDraft = null;
     this.savedHead = null;
-    this.authorization = null;
     this.candidateJob = null;
     this.draftVersion = null;
     this.savedIntent = false;
@@ -694,7 +760,7 @@ export class LivePreview {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     if (this.active || this.saving) return;
-    const priority = this.actions.size > 0 || Boolean(this.authorization && this.savedIntent);
+    const priority = this.actions.size > 0;
     const comparisonId = this.comparisonOrder.find(
       (id) => this.comparison.get(id)?.phase === "pending",
     );
@@ -715,8 +781,7 @@ export class LivePreview {
     if (!this.target) return;
     const draft = this.draftIntent;
     const manual = draft === "manual";
-    const idle =
-      this.visible && !this.text && !this.gesture && !this.sorting;
+    const idle = this.visible && !this.text && !this.gesture && !this.sorting;
     const draftEligible =
       draft && !this.conflict && (manual || (this.live && idle));
     // Without automatic saved output, only readiness inspection runs on its own.
@@ -782,12 +847,6 @@ export class LivePreview {
   private dropCandidate() {
     this.candidateJob = null;
     this.publish({ candidate: null });
-  }
-
-  private releaseFor(output: SavedPreview): Snapshot["automaticRelease"] {
-    return this.authorization?.fingerprint === output.tag.fingerprint
-      ? { output, authorization: this.authorization }
-      : null;
   }
 
   private async run(lane: Lane, manual: boolean, comparisonTarget?: Target) {
@@ -928,6 +987,9 @@ export class LivePreview {
   }
 
   private failSaved(failure: Failure) {
+    this.rejectCapture(
+      this.state.phase === "blocked" ? VERSION_BLOCKED : failure.message,
+    );
     if (this.actions.size) {
       this.actions.clear();
       this.publish({ savedFailure: failure, actions: [] });
@@ -981,7 +1043,7 @@ export class LivePreview {
         ...base,
         kind: "saved",
         revision: prior?.kind === "saved" ? prior.revision : head.revision,
-        trigger: this.authorization ? "committed-change" : "editor-open",
+        trigger: "editor-open",
       };
       const forPane =
         this.isPaneJob(job) &&
@@ -997,7 +1059,7 @@ export class LivePreview {
       if (forPane) {
         this.savedIntent = false;
         this.inspectSaved = false;
-        this.publish({ saved, automaticRelease: this.releaseFor(saved) });
+        this.publish({ saved });
         this.deliver();
         if (!this.target?.draft) this.offer(saved, job.comparison ? null : job);
       }
