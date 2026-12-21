@@ -257,7 +257,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   stored PDF; confirming creates one public link at `/pdf/v/…` that serves those
   bytes as `resume.pdf`. Dates and history stay private. Each version has
   at most one link, and an account has at most 10 shared versions across the
-  current and previous workspace. **Stop sharing** on the row or in Settings ›
+  current and previous workspace. **Copy link** on a shared version's row copies
+  its URL. **Stop sharing** on the row or in Settings ›
   Public PDFs ends the link; sharing again creates a new URL.
 - **Delete resume** shows how many private versions, version share URLs and
   legacy public PDF URLs it removes before you confirm. Undo restores the resume

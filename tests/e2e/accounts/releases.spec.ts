@@ -173,6 +173,14 @@ test.describe("public PDFs", () => {
       row.getByRole("button", { name: /^Actions for version/ }),
     ).toBeFocused();
     await expect(row.getByRole("button", { name: /^Shared/ })).toBeVisible();
+    // The row menu copies the same link without opening the dialog.
+    await page.evaluate(() => sessionStorage.removeItem("copied-public-url"));
+    await row.getByRole("button", { name: /^Actions for version/ }).click();
+    await page.getByRole("menuitem", { name: "Copy link" }).click();
+    await expect(page.getByText("Link copied")).toBeVisible();
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("copied-public-url")),
+    ).toBe(new URL(url, accountsTestEnv.BETTER_AUTH_URL).href);
 
     const served = await anonymous.get(url);
     expect(served.status()).toBe(200);

@@ -158,14 +158,17 @@ export function ShareVersion({
             <dd>{fileSize(version.pdfBytes)}</dd>
           </dl>
           {share && url && !confirmStop && (
-            <a
-              className="break-all underline"
-              href={RELEASE_ROUTES.shared(share.token)}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {url}
-            </a>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border p-2 ps-3">
+              <a
+                className="min-w-0 flex-1 break-all underline"
+                href={RELEASE_ROUTES.shared(share.token)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {url}
+              </a>
+              <CopyLinkButton url={url} label="Copy link" />
+            </div>
           )}
           {!share && (
             <>
@@ -228,16 +231,13 @@ export function ShareVersion({
             </>
           ) : share && url ? (
             <>
-              <Button variant="outline" onClick={close}>
-                Done
-              </Button>
-              <CopyLinkButton primary url={url} label="Copy link" />
               <Button
                 variant="destructive"
                 onClick={() => setConfirmStop(true)}
               >
                 Stop sharing
               </Button>
+              <Button onClick={close}>Done</Button>
             </>
           ) : (
             <>

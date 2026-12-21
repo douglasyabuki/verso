@@ -16,16 +16,10 @@ export function publicUrl(path: string): string {
     : new URL(path, window.location.origin).toString();
 }
 
-/** Copy a public URL with feedback and a prompt to copy it manually on failure. */
-export function CopyLinkButton({
-  url,
-  label,
-  primary = false,
-}: {
-  url: string;
-  label: string;
-  primary?: boolean;
-}) {
+/** Copy a public URL with feedback and a prompt to copy it manually on failure.
+ * Place it beside the URL it copies; in a wrapping row the failure note takes its own line.
+ */
+export function CopyLinkButton({ url, label }: { url: string; label: string }) {
   const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
     if (feedback !== "copied") return;
@@ -43,8 +37,9 @@ export function CopyLinkButton({
   return (
     <>
       <Button
-        variant={primary ? "default" : "outline"}
-        size={primary ? "default" : "sm"}
+        variant="outline"
+        size="sm"
+        className="shrink-0"
         onClick={() => void copy()}
       >
         {feedback === "copied" ? (
@@ -55,10 +50,8 @@ export function CopyLinkButton({
         {feedback === "copied" ? "Copied" : label}
       </Button>
       {feedback === "failed" && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {primary
-            ? "Clipboard unavailable. Copy the URL above."
-            : "Clipboard unavailable."}
+        <p role="status" className="basis-full text-sm text-muted-foreground">
+          Clipboard unavailable. Copy the link manually.
         </p>
       )}
     </>

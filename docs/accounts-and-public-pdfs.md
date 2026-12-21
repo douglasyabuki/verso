@@ -251,7 +251,7 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   replays the same request. `components/career/share-version.tsx` reviews the
   exact stored PDF before **Share PDF**, then offers Copy link and Stop sharing.
   Version rows (`components/career/resume-versions.tsx`) show **Shared** or
-  **Private**. The workspace reloads the list when the account generation changes.
+  **Private**; a shared row's menu also offers Copy link. The workspace reloads the list when the account generation changes.
 
 ### Legacy links
 

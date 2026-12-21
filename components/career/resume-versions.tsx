@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 
+import { publicUrl } from "@/components/career/copy-link";
 import { CreateVersion } from "@/components/career/create-version";
 import {
   createVersionAction,
@@ -46,6 +47,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { QuickActionsMenu } from "@/components/ui/quick-actions";
+import { toast } from "@/components/ui/toast";
 import type { Releases } from "@/hooks/releases/use-releases";
 import { versionBlocker } from "@/lib/career/versions";
 import { errorMessage } from "@/lib/error-message";
@@ -53,6 +55,7 @@ import { downloadFile, fileSlug } from "@/lib/output/files";
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { LivePreview } from "@/stores/output/live-preview";
 import type { CareerResume } from "@/types-and-constants/career";
+import { RELEASE_ROUTES } from "@/types-and-constants/releases";
 import type { VersionMetadata } from "@/types-and-constants/versions";
 
 /** Narrow screens show a status badge as its icon alone, like the sidebar's Archived badge; the label stays available to assistive technology and on hover. */
@@ -188,6 +191,23 @@ export function ResumeVersions({
     setReturnTo(version.versionId);
     setSharing({ version, stop });
   };
+  const copyLink = async (version: VersionMetadata) => {
+    const share = shareOf(version);
+    if (!share) return;
+    try {
+      await navigator.clipboard.writeText(
+        publicUrl(RELEASE_ROUTES.shared(share.token)),
+      );
+      toast.add({ type: "success", title: "Link copied" });
+    } catch {
+      toast.add({
+        type: "error",
+        title: "Link not copied",
+        description:
+          "Clipboard unavailable. Open Public link to copy it manually.",
+      });
+    }
+  };
   const download = async (version: VersionMetadata) => {
     setDownloadError("");
     try {
@@ -307,6 +327,7 @@ export function ResumeVersions({
                     ? {
                         shared,
                         open: () => openShare(version, false),
+                        copy: () => void copyLink(version),
                         stop: () => openShare(version, true),
                       }
                     : undefined,

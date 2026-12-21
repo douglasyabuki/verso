@@ -162,7 +162,7 @@ export function createVersionAction(
   };
 }
 
-/** Version row: compare, download and, for accounts, sharing first; Stop sharing and Delete last after a divider. */
+/** Version row: compare, download and, for accounts, sharing (with Copy link once shared) first; Stop sharing and Delete last after a divider. */
 export function versionQuickActions(
   count: number,
   busy: boolean,
@@ -172,7 +172,12 @@ export function versionQuickActions(
     download: () => void;
     delete: () => void;
   },
-  sharing?: { shared: boolean; open: () => void; stop: () => void },
+  sharing?: {
+    shared: boolean;
+    open: () => void;
+    copy: () => void;
+    stop: () => void;
+  },
 ): QuickAction[] {
   return [
     {
@@ -205,6 +210,12 @@ export function versionQuickActions(
           },
           ...(sharing.shared
             ? [
+                {
+                  key: "copy-link",
+                  label: "Copy link",
+                  icon: Copy,
+                  onSelect: sharing.copy,
+                },
                 {
                   key: "stop-sharing",
                   label: "Stop sharing",
