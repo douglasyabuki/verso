@@ -6,7 +6,7 @@ import {
 
 const opaqueId = "[A-Za-z0-9_-]{1,120}";
 const resourceRoute = new RegExp(
-  `^(list|entry|section|entries|selection|new-section|resume|resume-overview|resume-details|resume-content|resume-wording|resume-layout|preset|starter|starter-create|language-evidence)/${opaqueId}$|^new-entry/${opaqueId}/${opaqueId}$`,
+  `^(list|entry|section|entries|selection|new-section|resume|resume-overview|resume-versions|resume-details|resume-content|resume-wording|resume-layout|preset|starter|starter-create|language-evidence)/${opaqueId}$|^new-entry/${opaqueId}/${opaqueId}$`,
 );
 const comparisonRoute = new RegExp(`^resume-compare(?:/${opaqueId})?$`);
 const versionRoute = new RegExp(
@@ -99,7 +99,7 @@ export function destinationScope(destination: string): string | null {
   if (["profile", "summary", "sections"].includes(destination))
     return destination;
   return resourceRoute.test(destination) &&
-    !/^(list|resume-overview)\//.test(destination)
+    !/^(list|resume-overview|resume-versions)\//.test(destination)
     ? destination
     : null;
 }

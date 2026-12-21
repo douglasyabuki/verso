@@ -1,6 +1,7 @@
 "use client";
 
-import { Globe } from "lucide-react";
+import { cn } from "cn";
+import { Globe, Lock } from "lucide-react";
 import {
   type ReactNode,
   useEffect,
@@ -54,6 +55,9 @@ import type { LivePreview } from "@/stores/output/live-preview";
 import type { CareerResume } from "@/types-and-constants/career";
 import type { VersionMetadata } from "@/types-and-constants/versions";
 
+/** Narrow screens show a status badge as its icon alone, like the sidebar's Archived badge; the label stays available to assistive technology and on hover. */
+const compactBadge = "max-sm:size-5 max-sm:p-0!";
+
 /** Name a version by when it was captured, including seconds to tell close captures apart.
  * @param capturedAt ISO capture time.
  * @returns {string} Date and time in the browser's locale.
@@ -89,9 +93,49 @@ export function useVersionList(
   return { versions: owned, error: versionsError };
 }
 
+/** Overview rows: how many versions a resume has and when the latest was created.
+ * @param props Version owner, its current state, and the resume.
+ * @returns `dt`/`dd` pairs for the Overview summary list.
+ * @example <dl><VersionSummary controller={controller} state={state} resumeId={resume.id} /></dl>
+ */
+export function VersionSummary({
+  controller,
+  state,
+  resumeId,
+}: {
+  controller: CareerController;
+  state: CareerState;
+  resumeId: string;
+}) {
+  const { versions, error } = useVersionList(controller, state, resumeId);
+  const latest = versions?.reduce<VersionMetadata | undefined>(
+    (newest, version) =>
+      !newest || version.capturedAt > newest.capturedAt ? version : newest,
+    undefined,
+  );
+  const pending = versions ? null : error ? "Unavailable" : "Loading…";
+  return (
+    <>
+      <dt>Versions</dt>
+      <dd>{pending ?? versions?.length}</dd>
+      <dt>Latest version</dt>
+      <dd>
+        {pending ??
+          (latest ? (
+            <time dateTime={latest.capturedAt}>
+              {versionDate(latest.capturedAt)}
+            </time>
+          ) : (
+            "None yet"
+          ))}
+      </dd>
+    </>
+  );
+}
+
 /** List one resume's versions with their sharing status and row actions.
  * @param props Controller with its current state, the saved resume, the preview coordinator and unsaved-changes guard for Create version, comparison navigation (with the older version, or with the current saved resume), and the account's release store (null for guests).
- * @returns The Versions section of Overview.
+ * @returns The Versions view's list card.
  * @example <ResumeVersions controller={controller} state={state} resume={resume} preview={preview} guard={guard} compare={openComparison} releases={null} />
  */
 export function ResumeVersions({
@@ -207,25 +251,41 @@ export function ResumeVersions({
               data-quick-actions-row
               className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
             >
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
                 <time
                   dateTime={version.capturedAt}
-                  className="text-base font-medium"
+                  className="text-sm font-medium tabular-nums"
                 >
                   {date}
                 </time>
                 {shared ? (
-                  <Button
+                  <Badge
                     variant="outline"
-                    size="xs"
-                    aria-label={`Shared: public link for version from ${date}`}
-                    onClick={() => openShare(version, false)}
+                    title="Shared"
+                    className={cn(
+                      compactBadge,
+                      "cursor-pointer outline-none hover:bg-muted",
+                    )}
+                    render={
+                      <button
+                        type="button"
+                        aria-label={`Shared: public link for version from ${date}`}
+                        onClick={() => openShare(version, false)}
+                      />
+                    }
                   >
                     <Globe aria-hidden="true" data-icon="inline-start" />
-                    Shared
-                  </Button>
+                    <span className="max-sm:sr-only">Shared</span>
+                  </Badge>
                 ) : (
-                  <Badge variant="outline">Private</Badge>
+                  <Badge
+                    variant="outline"
+                    title="Private"
+                    className={compactBadge}
+                  >
+                    <Lock aria-hidden="true" data-icon="inline-start" />
+                    <span className="max-sm:sr-only">Private</span>
+                  </Badge>
                 )}
               </div>
               <QuickActionsMenu

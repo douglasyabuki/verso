@@ -4,8 +4,6 @@ import { cn } from "cn";
 import {
   FileText,
   Languages,
-  LayoutDashboard,
-  ListOrdered,
   Monitor,
   Palette,
   Settings,
@@ -29,6 +27,7 @@ import {
 import {
   type ResumeActions,
   ResumeActionsMenu,
+  resumeViews,
 } from "@/components/career/resume-workspace";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
@@ -269,14 +268,7 @@ function ResumeSidebarCollection({
               </QuickActionsContextMenu>
               {expanded && (
                 <ResumePagesSub id={`resume-pages-${resume.id}`}>
-                  {(
-                    [
-                      ["resume-overview", "Overview", LayoutDashboard],
-                      ["resume-content", "Content & order", ListOrdered],
-                      ["resume-wording", "Wording", Languages],
-                      ["resume-layout", "Layout", Palette],
-                    ] as const
-                  ).map(([prefix, label, Icon]) => (
+                  {resumeViews.map(([prefix, label, Icon]) => (
                     <QuickActionsContextMenu
                       key={prefix}
                       actions={[openAction(() => go(`${prefix}/${resume.id}`))]}
@@ -795,20 +787,33 @@ export function CareerWorkspaceShell({
                                   ? () => open(`resume-overview/${resume.id}`)
                                   : undefined,
                             },
+                            ...(comparingVersions
+                              ? [
+                                  {
+                                    label: "Versions",
+                                    onClick: () =>
+                                      open(`resume-versions/${resume.id}`),
+                                  },
+                                ]
+                              : []),
                             {
                               label: comparingVersions
                                 ? "Compare versions"
-                                : destination.startsWith("resume-layout/")
-                                  ? "Layout"
-                                  : destination.startsWith("resume-content/")
-                                    ? "Content & order"
-                                    : destination.startsWith("resume-wording/")
-                                      ? "Wording"
+                                : destination.startsWith("resume-versions/")
+                                  ? "Versions"
+                                  : destination.startsWith("resume-layout/")
+                                    ? "Layout"
+                                    : destination.startsWith("resume-content/")
+                                      ? "Content & order"
                                       : destination.startsWith(
-                                            "resume-details/",
+                                            "resume-wording/",
                                           )
-                                        ? "Properties"
-                                        : "Overview",
+                                        ? "Wording"
+                                        : destination.startsWith(
+                                              "resume-details/",
+                                            )
+                                          ? "Properties"
+                                          : "Overview",
                             },
                           ]
                         : undefined
@@ -824,7 +829,9 @@ export function CareerWorkspaceShell({
                           ? "Wording"
                           : destination.startsWith("resume-details/")
                             ? "Properties"
-                            : undefined
+                            : destination.startsWith("resume-versions/")
+                              ? "Versions"
+                              : undefined
                     : undefined
                 }
                 history={history}

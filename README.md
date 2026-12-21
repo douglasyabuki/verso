@@ -241,13 +241,14 @@ resumes, customize each resume, and generate PDFs in the browser.
   narrow screens. The welcome page respects reduced-motion preferences. The workspace lives at
   `/app` for guests and account owners.
   Deep links such as `/app/settings/account` survive reload and sign-in.
-- **Create version** in the Versions card of a resume’s Overview stores its saved
+- **Create version** in a resume’s **Versions** view stores its saved
   content, layout, wording and exact PDF privately in this browser for guests or
   in the signed-in account. Resolve open drafts first. It stays unavailable, with
   the reason shown, until the saved resume prints a summary or a section with
   entries and its PDF has no blocking issues. Manual preview can generate the saved PDF
   on demand. Capture does not publish or change the editable resume. **Versions**
-  on Overview lists them newest first. Each row can open **Compare**, **Compare
+  lists them newest first, and the resume’s Overview shows how many there are and
+  when the latest was created. Each row can open **Compare**, **Compare
   with current saved resume**, **Download PDF** or **Delete version**. Compare
   shows the content and the stored PDFs of any two versions of the resume, or of a
   version and the resume as it is saved now, whose PDF is prepared and checked

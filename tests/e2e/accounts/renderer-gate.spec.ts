@@ -152,7 +152,7 @@ test(
     expect(fingerprints.alternate).not.toBe(fingerprints.baseline);
 
     // Capture and share on the baseline build.
-    await page.goto(`/app/resume-overview/${item.resumeId}`);
+    await page.goto(`/app/resume-versions/${item.resumeId}`);
     const original = await createVersion(page);
     expect(original.metadata.fingerprint).toBe(fingerprints.baseline);
     const rows = page
@@ -199,7 +199,7 @@ test(
       );
 
       // A capture on the alternate build records its own renderer and bytes.
-      await other.goto(`/app/resume-overview/${item.resumeId}`);
+      await other.goto(`/app/resume-versions/${item.resumeId}`);
       const updated = await createVersion(other);
       expect(updated.metadata.fingerprint).toBe(fingerprints.alternate);
       expect(sha256(updated.pdf)).not.toBe(sha256(original.pdf));

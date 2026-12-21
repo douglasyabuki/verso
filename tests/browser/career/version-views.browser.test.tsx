@@ -81,7 +81,7 @@ async function open(destination: string) {
 it("lists versions newest first and moves focus to the next row after deleting one", async () => {
   await page.viewport(390, 844);
   const { owner, resume } = await seed();
-  await open(`resume-overview/${resume.id}`);
+  await open(`resume-versions/${resume.id}`);
   const list = page.getByRole("list", { name: "Versions", exact: true });
   await expect.element(list).toBeVisible();
   const rows = () =>
@@ -126,6 +126,39 @@ it("lists versions newest first and moves focus to the next row after deleting o
   }
   await expect.element(page.getByText("No versions yet")).toBeVisible();
   expect(await owner.listVersions()).toEqual([]);
+});
+
+it("summarizes versions on Overview and lists them in the Versions view", async () => {
+  await page.viewport(1440, 900);
+  const { resume } = await seed();
+  await open(`resume-overview/${resume.id}`);
+  const value = (term: string) =>
+    [...document.querySelectorAll("dt")].find((dt) => dt.textContent === term)
+      ?.nextElementSibling?.textContent;
+  await expect.poll(() => value("Versions")).toBe("3");
+  expect(value("Latest version")).toBe(labels[2]);
+  const list = page.getByRole("list", { name: "Versions", exact: true });
+  expect(list.query()).toBeNull();
+
+  await page.getByRole("tab", { name: "Versions", exact: true }).click();
+  expect(window.location.pathname + window.location.search).toMatch(
+    new RegExp(`resume-versions/${resume.id}$`),
+  );
+  await expect.element(list).toBeVisible();
+  await expect
+    .element(page.getByRole("tab", { name: "Versions", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+});
+
+it("shows that a resume has no versions yet on Overview", async () => {
+  const { document: workspace, resume } = showcaseWorkspace();
+  await (await storage()).load(workspace);
+  await open(`resume-overview/${resume.id}`);
+  const value = (term: string) =>
+    [...document.querySelectorAll("dt")].find((dt) => dt.textContent === term)
+      ?.nextElementSibling?.textContent;
+  await expect.poll(() => value("Versions")).toBe("0");
+  expect(value("Latest version")).toBe("None yet");
 });
 
 it("compares the selected version with its nearest older one and keeps each PDF's page", async () => {
@@ -210,7 +243,7 @@ it("explains a deep link to a version that is gone and keeps the resume reachabl
   const { resume } = await seed();
   await open(`version-compare/${resume.id}/${crypto.randomUUID()}`);
   await expect.element(page.getByText("Version unavailable")).toBeVisible();
-  await page.getByRole("button", { name: "Back to overview" }).click();
+  await page.getByRole("button", { name: "Back to versions" }).click();
   await expect
     .element(page.getByRole("list", { name: "Versions", exact: true }))
     .toBeVisible();
@@ -225,7 +258,7 @@ it("compares a version with the current saved resume from its row menu", async (
     { [fullName]: "Ana Souza" },
     { [fullName]: "Ana Current" },
   );
-  await open(`resume-overview/${resume.id}`);
+  await open(`resume-versions/${resume.id}`);
   await page
     .getByRole("button", { name: `Actions for version from ${labels[0]}` })
     .click();
@@ -299,7 +332,7 @@ const inVersionsHeader = () =>
 it("keeps Create version as the Versions card's header action with or without versions", async () => {
   await page.viewport(1440, 900);
   const { resume } = await seed();
-  await open(`resume-overview/${resume.id}`);
+  await open(`resume-versions/${resume.id}`);
   await expect.element(createButton()).toBeEnabled();
   expect(inVersionsHeader()).toBe(true);
 });
@@ -308,7 +341,7 @@ it("offers Create version only from the header when the list is empty", async ()
   await page.viewport(390, 844);
   const { document, resume } = showcaseWorkspace();
   await (await storage()).load(document);
-  await open(`resume-overview/${resume.id}`);
+  await open(`resume-versions/${resume.id}`);
   await expect.element(page.getByText("No versions yet")).toBeVisible();
   expect(createButton().elements()).toHaveLength(1);
   expect(inVersionsHeader()).toBe(true);
@@ -337,7 +370,7 @@ it.each([
     change(workspace);
     const owner = await storage();
     await owner.load(workspace.document);
-    await open(`resume-overview/${workspace.resume.id}`);
+    await open(`resume-versions/${workspace.resume.id}`);
     const create = createButton();
     await expect.element(create).toBeDisabled();
     await expect.element(create).toHaveAccessibleDescription(reason);

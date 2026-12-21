@@ -65,7 +65,10 @@ import {
 } from "@/components/career/quick-actions";
 import { RecoveryList } from "@/components/career/recovery-list";
 import { ResumeComparison } from "@/components/career/resume-comparison";
-import { ResumeVersions } from "@/components/career/resume-versions";
+import {
+  ResumeVersions,
+  VersionSummary,
+} from "@/components/career/resume-versions";
 import {
   CareerResumeCollection,
   ResumeActionsMenu,
@@ -1392,7 +1395,7 @@ export function CareerWorkspace({
   const activeResume = documentValue?.resumes.find(
     (item) =>
       item.id === destination.split("/")[1] &&
-      /^(resume|resume-overview|resume-details|resume-content|resume-wording|resume-layout|selection)\//.test(
+      /^(resume|resume-overview|resume-versions|resume-details|resume-content|resume-wording|resume-layout|selection)\//.test(
         destination,
       ),
   );
@@ -3272,7 +3275,7 @@ export function CareerWorkspace({
     !["library", "presets", "starters", "resumes", "backups"].includes(
       destination,
     ) &&
-    !destination.startsWith("resume-overview/");
+    !/^resume-(?:overview|versions)\//.test(destination);
   const orderShown =
     listSection && (!listSection.archived || controller.isDirty("order"));
   // Form and order errors appear beside their own Save when it is on screen.
@@ -4009,23 +4012,29 @@ export function CareerWorkspace({
                   document={documentValue}
                   resume={activeResume}
                   versions={
-                    <ResumeVersions
-                      key={activeResume.id}
+                    <VersionSummary
                       controller={controller}
                       state={state}
-                      resume={activeResume}
-                      preview={preview.coordinator}
-                      guard={(action) =>
-                        resolveTargets(controller.navigationTargets(), action)
-                      }
-                      compare={({ resumeId, versionId }, current) =>
-                        navigate(
-                          `version-compare/${resumeId}/${versionId}${current ? "/current" : ""}`,
-                        )
-                      }
-                      releases={accountMode ? releases : null}
+                      resumeId={activeResume.id}
                     />
                   }
+                />
+              ) : destination.startsWith("resume-versions/") && activeResume ? (
+                <ResumeVersions
+                  key={activeResume.id}
+                  controller={controller}
+                  state={state}
+                  resume={activeResume}
+                  preview={preview.coordinator}
+                  guard={(action) =>
+                    resolveTargets(controller.navigationTargets(), action)
+                  }
+                  compare={({ resumeId, versionId }, current) =>
+                    navigate(
+                      `version-compare/${resumeId}/${versionId}${current ? "/current" : ""}`,
+                    )
+                  }
+                  releases={accountMode ? releases : null}
                 />
               ) : versionRoute && versionResume ? (
                 <VersionComparison
@@ -4041,7 +4050,7 @@ export function CareerWorkspace({
                   withCurrent={versionRoute.current}
                   coordinator={preview.coordinator}
                   onIssue={openOutputIssue}
-                  back={() => navigate(`resume-overview/${versionResume.id}`)}
+                  back={() => navigate(`resume-versions/${versionResume.id}`)}
                 />
               ) : comparingResumes ? (
                 state.head && (

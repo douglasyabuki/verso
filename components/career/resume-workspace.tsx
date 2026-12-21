@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   FileText,
+  History,
   Languages,
   LayoutDashboard,
   ListOrdered,
@@ -782,6 +783,15 @@ export function ResumeActionsMenu({
   );
 }
 
+/** A resume's pages, in tab and sidebar order: route prefix, label, and icon. */
+export const resumeViews = [
+  ["resume-overview", "Overview", LayoutDashboard],
+  ["resume-content", "Content & order", ListOrdered],
+  ["resume-wording", "Wording", Languages],
+  ["resume-layout", "Layout", Palette],
+  ["resume-versions", "Versions", History],
+] as const;
+
 /** Present route-controlled resume tabs while leaving dirty navigation with the workspace owner. */
 export function ResumeViewTabs({
   resume,
@@ -813,13 +823,7 @@ export function ResumeViewTabs({
       </div>
     );
   }
-  const views = [
-    ["resume-overview", "Overview", LayoutDashboard],
-    ["resume-content", "Content & order", ListOrdered],
-    ["resume-wording", "Wording", Languages],
-    ["resume-layout", "Layout", Palette],
-  ] as const;
-  const active = views.some(
+  const active = resumeViews.some(
     ([prefix]) => destination === `${prefix}/${resume.id}`,
   )
     ? destination
@@ -834,7 +838,7 @@ export function ResumeViewTabs({
     >
       <div className="max-w-full overflow-x-auto px-1 pt-1 pb-2">
         <TabsList variant="line" aria-label="Resume views">
-          {views.map(([prefix, label, Icon]) => (
+          {resumeViews.map(([prefix, label, Icon]) => (
             <TabsTrigger
               key={prefix}
               value={`${prefix}/${resume.id}`}
@@ -857,6 +861,11 @@ export function ResumeViewTabs({
   );
 }
 
+/** Summarize a resume: name, language, selected content, and its private versions.
+ * @param props Saved workspace, the resume, and the version count and latest-date rows.
+ * @returns The Overview card.
+ * @example <ResumeOverview document={document} resume={resume} versions={<VersionSummary ... />} />
+ */
 export function ResumeOverview({
   document,
   resume,
@@ -864,6 +873,7 @@ export function ResumeOverview({
 }: {
   document: CareerDocument;
   resume: CareerResume;
+  /** `dt`/`dd` rows appended to the summary list. */
   versions?: ReactNode;
 }) {
   const content = effectiveResume(document, resume);
@@ -897,10 +907,10 @@ export function ResumeOverview({
             <dd>{sections.length}</dd>
             <dt>Selected entries</dt>
             <dd>{entryCount}</dd>
+            {versions}
           </dl>
         </CardContent>
       </Card>
-      {versions}
     </div>
   );
 }

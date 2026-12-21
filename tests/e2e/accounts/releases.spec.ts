@@ -110,7 +110,7 @@ test.describe("public PDFs", () => {
     });
     const { userId } = await signIn(page.context());
     const resumeId = await seedReadyWorkspace(userId);
-    await page.goto(`/app/resume-overview/${resumeId}`);
+    await page.goto(`/app/resume-versions/${resumeId}`);
     // First open on a freshly started server can exceed the default timeout.
     await expect(status(page, /^Saved to account · revision 1$/)).toBeVisible({
       timeout: 15_000,
@@ -263,7 +263,7 @@ test.describe("public PDFs", () => {
         entries: [],
       };
     });
-    await page.goto(`/app/resume-overview/${resumeId}`);
+    await page.goto(`/app/resume-versions/${resumeId}`);
     await expect(status(page, /^Saved to account · revision 1$/)).toBeVisible({
       timeout: 15_000,
     });

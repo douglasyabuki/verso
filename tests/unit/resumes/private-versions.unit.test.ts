@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 
 import {
   destinationExists,
+  destinationScope,
   parseDestination,
   versionComparison,
 } from "@/lib/career/navigation";
@@ -135,6 +136,15 @@ it("opens a comparison with the nearest older version, or the newest other one",
   expect(comparisonPair(versions, "a")).toEqual(["a", "c"]);
   expect(comparisonPair(versions, "missing")).toBeNull();
   expect(comparisonPair(versions.slice(0, 1), "c")).toBeNull();
+});
+
+it("opens a saved resume's Versions view without an editing scope", () => {
+  const { document, resume } = showcaseWorkspace();
+  const destination = `resume-versions/${resume.id}`;
+  expect(parseDestination(destination)).toBe(destination);
+  expect(destinationScope(destination)).toBeNull();
+  expect(destinationExists(document, destination)).toBe(true);
+  expect(destinationExists(document, "resume-versions/gone")).toBe(false);
 });
 
 it("accepts version comparison links only for a saved resume", () => {

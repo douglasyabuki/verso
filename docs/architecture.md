@@ -419,8 +419,8 @@ switch to blank before creating the resume.
 
 ## Private resume capture
 
-**Create version** is the header action of the Overview's Versions card
-(`createVersionAction`). `versionBlocker` disables it for the committed head, with
+**Create version** is the header action of the Versions card on the resume's
+Versions view, `resume-versions/<resume>` (`createVersionAction`). `versionBlocker` disables it for the committed head, with
 the reason in the card description, when the resume prints neither a summary nor a
 section with entries, or when saved output has blocking issues; `freezeResume`
 enforces the same rules at capture. The button uses the workspace form and order guard before
@@ -442,8 +442,9 @@ existed continuously since review. A generation-local start revision for each
 active resume fences deletion followed by recreation or Undo.
 
 `CareerController.loadVersions` publishes the active collection's metadata.
-Overview lists one resume's versions and `version-compare/<resume>/<version>`
-compares two of them. The route needs a saved resume; a version that is missing or
+The Versions view lists one resume's versions, Overview shows their count and
+latest capture date, and `version-compare/<resume>/<version>` compares two of
+them; its breadcrumb and unavailable state lead back to Versions. The route needs a saved resume; a version that is missing or
 belongs to another resume shows an unavailable state. A comparison opens with the
 selected version on the right and its nearest older version on the left. For the
 oldest version, it opens with that version on the left and the newest one on the

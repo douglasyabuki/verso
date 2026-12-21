@@ -107,9 +107,9 @@ export function ReleasesPanel({
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-2">
         <p className="text-sm">
-          Use <strong>Share PDF</strong> on a version in a resume’s Overview.
-          Each shared version has one unlisted link that always shows the same
-          PDF.
+          Use <strong>Share PDF</strong> on a version in a resume’s Versions
+          view. Each shared version has one unlisted link that always shows the
+          same PDF.
         </p>
         {policy}
       </div>

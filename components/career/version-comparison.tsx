@@ -344,9 +344,9 @@ function VersionPdfs({
 
 /** Compare two private versions of one resume from their stored content and
  * PDFs, or one version with the resume as it is saved now.
- * @param props Controller with its current state, the owning resume, the version that opened the view, whether it opened against the current saved resume, the preview coordinator and issue opener for that side, and a way back to Overview.
+ * @param props Controller with its current state, the owning resume, the version that opened the view, whether it opened against the current saved resume, the preview coordinator and issue opener for that side, and a way back to Versions.
  * @returns The shared comparison, or why the version cannot be compared.
- * @example <VersionComparison controller={controller} state={state} resume={resume} versionId={id} withCurrent={false} coordinator={coordinator} onIssue={openIssue} back={openOverview} />
+ * @example <VersionComparison controller={controller} state={state} resume={resume} versionId={id} withCurrent={false} coordinator={coordinator} onIssue={openIssue} back={openVersions} />
  */
 export function VersionComparison({
   controller,
@@ -485,7 +485,7 @@ export function VersionComparison({
         </EmptyHeader>
         <EmptyContent>
           <Button variant="outline" size="sm" onClick={back}>
-            Back to overview
+            Back to versions
           </Button>
         </EmptyContent>
       </Empty>

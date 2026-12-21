@@ -34,7 +34,7 @@ for (const language of ["en-US", "ar-SA", "zh-Hans-CN"]) {
         storage.close();
       }
     }, document);
-    await page.goto(`/app/resume-overview/${resumeId}`);
+    await page.goto(`/app/resume-versions/${resumeId}`);
     await page.getByRole("button", { name: "Create version" }).click();
     await expect(page.getByRole("dialog")).toContainText(
       "Private version created.",

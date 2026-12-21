@@ -27,7 +27,7 @@ test("checks the private capture receipt after losing the upload response and re
   const methods: string[] = [];
   await page.route("**/api/account/versions", async (route) => {
     const method = route.request().method();
-    // Overview also lists versions; only capture requests are under test.
+    // The Versions view also lists versions; only capture requests are under test.
     if (method === "GET") return route.continue();
     methods.push(method);
     if (methods.length === 1) {
@@ -36,7 +36,7 @@ test("checks the private capture receipt after losing the upload response and re
       await route.abort();
     } else await route.continue();
   });
-  await page.goto("/app/resume-overview/" + resume.id);
+  await page.goto("/app/resume-versions/" + resume.id);
   const create = page.getByRole("button", { name: "Create version" });
   await create.click({ timeout: 20000 });
   await expect(page.getByRole("dialog")).toContainText("unconfirmed", {
@@ -68,7 +68,7 @@ test("reviews a resume deletion, revokes its version share and legacy URLs, and 
   );
   // Wide enough to show both PDFs side by side.
   await page.setViewportSize({ width: 1600, height: 900 });
-  await page.goto("/app/resume-overview/" + resume.id);
+  await page.goto("/app/resume-versions/" + resume.id);
   const dialog = (name: string) => page.getByRole("dialog", { name });
   const create = page.getByRole("button", { name: "Create version" });
   for (let i = 0; i < 2; i++) {

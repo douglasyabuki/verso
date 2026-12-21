@@ -65,7 +65,7 @@ for (const tag of ["ar-SA", "ja-JP"]) {
       "Edited",
     );
 
-    await page.goto(`/app/resume-overview/${resumeId}`);
+    await page.goto(`/app/resume-versions/${resumeId}`);
     await page.getByRole("button", { name: "Create version" }).click();
     const created = page.getByRole("dialog", { name: "Create version" });
     await expect(created).toContainText("created", { timeout: 90_000 });
