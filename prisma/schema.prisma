@@ -276,6 +276,7 @@ model VersionShare {
   collectionId String
   versionId    String
   operationId  String
+  viewCount    Int           @default(0)
   createdAt    DateTime      @default(now())
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   version      ResumeVersion @relation(fields: [userId, collectionId, versionId], references: [userId, collectionId, versionId], onDelete: Cascade, onUpdate: Restrict)

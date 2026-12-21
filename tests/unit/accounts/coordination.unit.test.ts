@@ -213,6 +213,52 @@ const list: ReleaseList = {
   usage: { links: 0, bytes: 0, shares: 0 },
 };
 
+it("coalesces release refreshes and ignores a stale response after revocation", async () => {
+  const share: ReleaseList["shares"][number] = {
+    id: "share",
+    token: "token",
+    collectionId: "collection",
+    versionId: "version",
+    resumeId: "resume",
+    viewCount: 1,
+    capturedAt: "2026-12-20T00:00:00.000Z",
+    slot: "active",
+    createdAt: "2026-12-20T00:00:00.000Z",
+  };
+  const shared = {
+    ...list,
+    shares: [share],
+    usage: { ...list.usage, shares: 1 },
+  };
+  const stale = Promise.withResolvers<Response>();
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(shared))
+    .mockRejectedValueOnce(new TypeError("network"))
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json(list));
+  const store = new ReleaseStore(
+    { userId: "u", sessionId: "s" },
+    { fetch: fetcher },
+  );
+
+  await store.load();
+  await expect(store.load()).rejects.toMatchObject({ code: "offline" });
+  expect(store.getSnapshot().list?.shares[0].viewCount).toBe(1);
+
+  const first = store.load();
+  const second = store.load();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  await store.revokeShare(share.id);
+  stale.resolve(Response.json(shared));
+  await Promise.all([first, second]);
+  expect(store.getSnapshot()).toMatchObject({
+    list,
+    loading: false,
+    busy: null,
+  });
+});
+
 const version = {
   versionId: "version",
   collectionId: "collection",

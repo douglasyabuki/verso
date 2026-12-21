@@ -173,6 +173,7 @@ test.describe("public PDFs", () => {
       row.getByRole("button", { name: /^Actions for version/ }),
     ).toBeFocused();
     await expect(row.getByRole("button", { name: /^Shared/ })).toBeVisible();
+    await expect(row.getByText("0 views", { exact: true })).toBeVisible();
     // The row menu copies the same link without opening the dialog.
     await page.evaluate(() => sessionStorage.removeItem("copied-public-url"));
     await row.getByRole("button", { name: /^Actions for version/ }).click();
@@ -189,6 +190,15 @@ test.describe("public PDFs", () => {
       'filename="resume.pdf"',
     );
     expect((await served.body()).equals(versionBytes)).toBe(true);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(row.getByText("1 view", { exact: true })).toBeVisible();
+
+    const resumeTabs = page.getByRole("tablist", { name: "Resume views" });
+    await resumeTabs.getByRole("tab", { name: "Overview" }).click();
+    expect((await anonymous.head(url)).status()).toBe(200);
+    expect((await anonymous.get(url)).status()).toBe(200);
+    await resumeTabs.getByRole("tab", { name: "Versions" }).click();
+    await expect(row.getByText("2 views", { exact: true })).toBeVisible();
 
     await page.goto("/app/settings/releases");
     const list = page.getByRole("list", { name: "Shared versions" });
@@ -203,6 +213,9 @@ test.describe("public PDFs", () => {
     await expect(page.getByText("No shared versions.")).toBeVisible();
     expect((await anonymous.get(url)).status()).toBe(404);
     expect(await shareCount(userId)).toBe(0);
+    await page.goto(`/app/resume-versions/${resumeId}`);
+    await expect(row.getByText("Private", { exact: true })).toBeVisible();
+    await expect(row.getByText(/\d+ views?/)).toHaveCount(0);
   });
 
   test("keeps legacy links frozen but revocable in Settings", async ({

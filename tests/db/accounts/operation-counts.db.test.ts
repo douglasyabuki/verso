@@ -270,8 +270,8 @@ it("records database statements for version shares, lists, revocation, and publi
     pinnedDownload,
   };
   console.info("Public PDF database statements", JSON.stringify(report));
-  // Public downloads never touch sessions: one read, no writes.
-  expect(shareDownload).toEqual({ total: 1, reads: 1, writes: 0 });
+  // Public downloads never touch sessions. A version GET counts and serves in one statement.
+  expect(shareDownload).toEqual({ total: 1, reads: 0, writes: 1 });
   expect(latestDownload).toEqual({ total: 1, reads: 1, writes: 0 });
   expect(pinnedDownload).toEqual({ total: 1, reads: 1, writes: 0 });
   expect(list.writes).toBe(0);

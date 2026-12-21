@@ -1406,7 +1406,11 @@ export function CareerWorkspace({
   const releases = useReleases({
     session: account?.session,
     onSessionInvalid: () => account?.store.invalidate(),
+    versionsDestination: destination.startsWith("resume-versions/")
+      ? destination
+      : undefined,
   });
+  const releaseStore = releases?.store;
   const accountMode = state.storageMode === "account";
   // Replacement, restore and reset move version shares between workspace slots.
   const shareGeneration = accountMode ? state.head?.generation : undefined;
@@ -1415,8 +1419,8 @@ export function CareerWorkspace({
     const seen = seenShareGeneration.current;
     seenShareGeneration.current = shareGeneration;
     if (seen !== undefined && shareGeneration !== seen)
-      void releases?.store.load().catch(() => {});
-  }, [releases, shareGeneration]);
+      void releaseStore?.load({ supersede: true }).catch(() => {});
+  }, [releaseStore, shareGeneration]);
   const preview = useLivePreview(
     controller,
     activeResume?.id ?? "",
@@ -1594,7 +1598,7 @@ export function CareerWorkspace({
     const { mode, resumeId, nextId, impact } = deleted;
     const links =
       impact.latest.length + impact.pinned.length + impact.shares.length;
-    if (links) void releases?.store.load();
+    if (links) void releaseStore?.load({ supersede: true }).catch(() => {});
     const removed = [
       impact.versions.length &&
         `${impact.versions.length} private ${impact.versions.length === 1 ? "version" : "versions"} deleted`,

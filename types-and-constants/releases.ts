@@ -104,6 +104,7 @@ export type VersionShareSummary = {
   token: string;
   collectionId: string;
   versionId: string;
+  viewCount: number;
   resumeId: string;
   capturedAt: string;
   /** Whether the version belongs to the active or the previous workspace. */

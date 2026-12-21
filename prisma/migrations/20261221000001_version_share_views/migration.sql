@@ -1,0 +1,1 @@
+ALTER TABLE "version_share" ADD COLUMN "viewCount" INTEGER NOT NULL DEFAULT 0;

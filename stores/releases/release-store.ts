@@ -57,6 +57,7 @@ export class ReleaseStore {
   };
   private listeners = new Set<() => void>();
   private abort = new AbortController();
+  private pendingLoad: Promise<ReleaseList> | null = null;
   private prepared = new Map<string, string>();
   private readonly fetcher: typeof fetch;
   private readonly createId: () => string;
@@ -90,13 +91,14 @@ export class ReleaseStore {
     path: string,
     init: { method?: string; body?: BodyInit; json?: unknown } = {},
   ): Promise<T> {
+    const signal = this.abort.signal;
     let response: Response;
     try {
       response = await this.fetcher(path, {
         method: init.method ?? "GET",
         credentials: "same-origin",
         cache: "no-store",
-        signal: this.abort.signal,
+        signal,
         headers: {
           [ACCOUNT_SESSION_HEADER]: this.identity.sessionId,
           ...(init.json === undefined
@@ -114,6 +116,7 @@ export class ReleaseStore {
     } catch {
       throw new ReleaseError("offline", OFFLINE);
     }
+    if (signal.aborted) throw new ReleaseError("offline", OFFLINE);
     if (response.ok) return payload as T;
     const { code, message } = (payload ?? {}) as {
       code?: AccountErrorCode;
@@ -134,31 +137,51 @@ export class ReleaseStore {
     work: () => Promise<T>,
     adopt: (result: T) => ReleaseList,
   ): Promise<T> {
-    this.publish({ busy, error: null });
+    const signal = this.abort.signal;
+    this.pendingLoad = null;
+    this.publish({ busy, loading: false, error: null });
     try {
       const result = await work();
-      this.publish({ list: adopt(result), busy: null, error: null });
+      if (signal.aborted) throw new ReleaseError("offline", OFFLINE);
+      this.pendingLoad = null;
+      this.publish({
+        list: adopt(result),
+        busy: null,
+        loading: false,
+        error: null,
+      });
       return result;
     } catch (error) {
-      if (this.abort.signal.aborted) throw error;
-      this.publish({ busy: null, error: (error as Error).message });
+      if (!signal.aborted)
+        this.publish({ busy: null, error: (error as Error).message });
       throw error;
     }
   }
 
-  /** Load links, release history, and usage (one request).
-   * @returns {Promise<ReleaseList>} Current list.
+  /** Load links, release history, and usage, sharing an in-flight load by default.
+   * @param options Set `supersede` after a workspace change to start a fresh request.
+   * @returns {Promise<ReleaseList>} The list returned by the server.
    * @example await store.load()
    */
-  async load(): Promise<ReleaseList> {
+  async load({
+    supersede = false,
+  }: { supersede?: boolean } = {}): Promise<ReleaseList> {
+    if (this.pendingLoad && !supersede) return this.pendingLoad;
+    const request = this.request<ReleaseList>(RELEASE_ROUTES.releases);
+    this.pendingLoad = request;
     this.publish({ loading: true, error: null });
     try {
-      const list = await this.request<ReleaseList>(RELEASE_ROUTES.releases);
-      this.publish({ list, loading: false });
+      const list = await request;
+      if (this.pendingLoad === request) {
+        this.pendingLoad = null;
+        this.publish({ list, loading: false });
+      }
       return list;
     } catch (error) {
-      if (!this.abort.signal.aborted)
+      if (this.pendingLoad === request) {
+        this.pendingLoad = null;
         this.publish({ loading: false, error: (error as Error).message });
+      }
       throw error;
     }
   }
@@ -279,8 +302,11 @@ export class ReleaseStore {
    * @example await store.reset()
    */
   async reset(): Promise<void> {
+    this.abort.abort();
+    this.start();
+    this.pendingLoad = null;
     this.prepared.clear();
-    this.publish({ error: null });
+    this.publish({ list: null, busy: null, loading: false, error: null });
     await this.load().catch(() => {});
   }
 
@@ -296,6 +322,7 @@ export class ReleaseStore {
   /** Abort in-flight requests and drop listeners when the owner unmounts. */
   dispose() {
     this.abort.abort();
+    this.pendingLoad = null;
     this.listeners.clear();
   }
 }

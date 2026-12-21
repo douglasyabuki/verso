@@ -281,7 +281,8 @@ export function ResumeVersions({
       <ul ref={list} aria-label="Versions" className="flex flex-col divide-y">
         {versions.map((version) => {
           const date = versionDate(version.capturedAt);
-          const shared = Boolean(shareOf(version));
+          const share = shareOf(version);
+          const shared = Boolean(share);
           return (
             <li
               key={version.versionId}
@@ -323,6 +324,12 @@ export function ResumeVersions({
                     <Lock aria-hidden="true" data-icon="inline-start" />
                     <span className="max-sm:sr-only">Private</span>
                   </Badge>
+                )}
+                {typeof share?.viewCount === "number" && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {share.viewCount.toLocaleString()}{" "}
+                    {share.viewCount === 1 ? "view" : "views"}
+                  </span>
                 )}
               </div>
               <QuickActionsMenu

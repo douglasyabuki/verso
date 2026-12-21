@@ -216,7 +216,7 @@ unshared. Sharing again creates a new URL.
 ### Version shares
 
 - Storage: `version_share` (`id`, 256-bit base64url `token`, `collectionId`,
-  `versionId`, the creating `operationId`) references `resume_version` with
+  `versionId`, the creating `operationId`, `viewCount`) references `resume_version` with
   `ON DELETE CASCADE` and `ON UPDATE RESTRICT`. Each version has at most one
   share (`(userId, collectionId, versionId)` is unique). Deleting a version, or
   discarding its collection, revokes its share in the same statement; a shared
@@ -233,11 +233,15 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   independent of the legacy quotas. The share and its receipt commit together.
   `DELETE /api/account/versions/shares/<id>` removes an owned share and is
   idempotent. Both return the full list.
-- Public `/pdf/v/<token>` calls `connection()`, needs no session and reads the
-  share, version and PDF with one SQL statement. It serves the stored bytes
+- Public `/pdf/v/<token>` calls `connection()` and needs no session. A GET
+  increments the link's counter and returns the stored PDF in one SQL statement.
+  Repeat visits, owners, and automated requests that retrieve the PDF each
+  count. HEAD requests and requests that find no PDF do not count. The route serves the stored bytes
   unchanged as inline `resume.pdf` with `no-store`, nosniff, noindex and
   no-referrer, and shares the common 404. Capture dates, history and
-  resume names never leave the account.
+  resume names never leave the account. The count is available only in the
+  owner's release list. Existing links start at zero on rollout. Revoking a
+  share deletes its counter along with its URL.
 - Replacement keeps shares with their collection: the outgoing pair becomes the
   previous workspace and its shares stay live; a replacement that discards the
   previous collection revokes its shares. Rollback swaps both slots, so sharing
@@ -250,8 +254,10 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   version and retains it only after an unanswered request, so **Retry share**
   replays the same request. `components/career/share-version.tsx` reviews the
   exact stored PDF before **Share PDF**, then offers Copy link and Stop sharing.
-  Version rows (`components/career/resume-versions.tsx`) show **Shared** or
-  **Private**; a shared row's menu also offers Copy link. The workspace reloads the list when the account generation changes.
+  Version rows (`components/career/resume-versions.tsx`) show **Shared** with its
+  view count or **Private**. A shared row's menu also offers Copy link. The
+  workspace reloads the list when the account generation changes, when the owner
+  opens Versions, and when they return to the editor tab with Versions open.
 
 ### Legacy links
 
@@ -273,9 +279,10 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   all previous, all from a discarded copy (`gone`), `mixed`, `unverified`, or
   `none` when nothing is served.
 - Database statement regression bounds (`tests/db/accounts/operation-counts.db.test.ts`, including the 2-read
-  session lookup for owner routes): every public download 1 read; list 9 reads;
-  share 16 (2 writes); stop sharing 10 (1 write). Treat these as regression
-  bounds and justify new public-download cost before adding queries.
+  session lookup for owner routes): public version GET 1 update returning the PDF,
+  legacy public download 1 read, list 9 reads, share 16 (2 writes), and stop
+  sharing 10 (1 write). Treat these as regression bounds and justify new
+  public-download cost before adding queries.
 
 ## Release limits and verification boundaries
 
