@@ -6,6 +6,8 @@ import { render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
 import { VERSION_BLOCKED, VERSION_EMPTY } from "@/lib/career/versions";
+import { CareerStorage } from "@/stores/career/persistence";
+import { previewPdf } from "@/tests/fixtures/pdf";
 import { showcaseWorkspace } from "@/tests/fixtures/showcase";
 import {
   controllerOwner,
@@ -14,6 +16,10 @@ import {
   setupCareerTests,
   storage,
 } from "@/tests/support/browser/career";
+
+vi.mock("@/components/output/lazy-pdf-preview", async () => ({
+  default: (await import("@/components/output/pdf-preview")).default,
+}));
 
 setupCareerTests();
 afterEach(() => {
@@ -77,6 +83,214 @@ async function open(destination: string) {
   await render(<CareerWorkspace controller={controller} />);
   return controller;
 }
+
+const previewDialog = () => page.getByRole("dialog", { name: "Preview PDF" });
+const versionMenu = (label: string) =>
+  page.getByRole("button", { name: `Actions for version from ${label}` });
+const previewAction = () =>
+  page.getByRole("menuitem", { name: "Preview PDF", exact: true });
+
+async function previewVersion(label: string) {
+  await versionMenu(label).click();
+  await previewAction().click();
+}
+
+it("previews the exact stored guest PDF with desktop and narrow keyboard controls", async () => {
+  await page.viewport(1440, 900);
+  const { owner, resume, save } = await seed();
+  const current = (await owner.load()).document.resumes.find(
+    ({ id }) => id === resume.id,
+  )!;
+  await save(
+    `selection/${resume.id}`,
+    current.selection,
+    current.selection.map((section) => ({ ...section, hidden: true })),
+  );
+  const created = vi.spyOn(URL, "createObjectURL");
+  const revoked = vi.spyOn(URL, "revokeObjectURL");
+  const terminated = vi.spyOn(Worker.prototype, "terminate");
+  await open(`resume-versions/${resume.id}`);
+  const location = window.location.href;
+  await expect.element(createButton()).toBeDisabled();
+
+  await expect.element(versionMenu(labels[0])).toBeVisible();
+  (versionMenu(labels[0]).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(previewAction()).toBeVisible();
+  expect(previewAction().element().nextElementSibling?.textContent).toBe(
+    "Download PDF",
+  );
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+  await expect.element(previewAction()).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+
+  const dialog = previewDialog();
+  await expect.element(dialog.getByRole("heading")).toHaveFocus();
+  expect(dialog.element().querySelector("time")?.textContent).toBe(labels[0]);
+  const number = dialog.getByRole("textbox", { name: "PDF page number" });
+  await expect.element(number).toBeEnabled();
+  const blobIndex = created.mock.calls.findIndex(
+    ([blob]) => blob instanceof Blob && blob.type === "application/pdf",
+  );
+  const blob = created.mock.calls[blobIndex][0] as Blob;
+  expect(new Uint8Array(await blob.arrayBuffer())).toEqual(
+    previewPdf("version 1", 3),
+  );
+  const url = created.mock.results[blobIndex].value;
+  expect(window.location.href).toBe(location);
+  await expect
+    .poll(
+      () =>
+        dialog
+          .getByRole("region", { name: "PDF document pages" })
+          .element()
+          .querySelector("canvas")?.width ?? 0,
+    )
+    .toBeGreaterThan(0);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(versionMenu(labels[0])).toHaveFocus();
+  expect(revoked).toHaveBeenCalledWith(url);
+
+  await page.viewport(390, 844);
+  await previewVersion(labels[0]);
+  await expect.element(dialog.getByRole("heading")).toHaveFocus();
+  const bounds = dialog.element().getBoundingClientRect();
+  expect(bounds.left).toBeGreaterThanOrEqual(0);
+  expect(bounds.right).toBeLessThanOrEqual(390);
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  await userEvent.keyboard("{Tab}");
+  await expect.element(close).toHaveFocus();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  expect(dialog.element().contains(document.activeElement)).toBe(true);
+  await expect.element(number).toBeEnabled();
+  await number.fill("2");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(number).toHaveValue("2");
+  const zoom = dialog.getByRole("textbox", { name: "PDF zoom" });
+  await zoom.fill("150");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(zoom).toHaveValue("150%");
+  const pages = dialog.getByRole("region", { name: "PDF document pages" });
+  expect(pages.element().scrollWidth).toBeGreaterThan(
+    pages.element().clientWidth,
+  );
+  (pages.element() as HTMLElement).focus();
+  const scrollTop = pages.element().scrollTop;
+  await userEvent.keyboard("{PageDown}");
+  await expect.poll(() => pages.element().scrollTop).toBeGreaterThan(scrollTop);
+  const workerTerminations = terminated.mock.calls.length;
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(versionMenu(labels[0])).toHaveFocus();
+  await expect
+    .poll(() => terminated.mock.calls.length)
+    .toBeGreaterThan(workerTerminations);
+
+  await previewVersion(labels[2]);
+  await expect.element(number).toBeEnabled();
+  await expect.element(number).toHaveValue("1");
+  await expect.element(dialog.getByText("/ 1", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Fit page", exact: true }).click();
+  await expect
+    .element(dialog.getByRole("button", { name: "Fit page", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+});
+
+it.each(["Escape", "workspace replacement"])(
+  "ignores a pending PDF read after closing by %s",
+  async (reason) => {
+    await page.viewport(390, 844);
+    const { owner, resume, document } = await seed();
+    const controller = await open(`resume-versions/${resume.id}`);
+    const pending = Promise.withResolvers<Blob>();
+    const artifact = vi.spyOn(controller, "versionPart");
+    const read = vi
+      .spyOn(CareerStorage.prototype, "versionPart")
+      .mockImplementationOnce(() => pending.promise);
+    const created = vi.spyOn(URL, "createObjectURL");
+    await previewVersion(labels[0]);
+    const dialog = previewDialog();
+    await expect
+      .element(dialog.getByText("Loading version PDF…"))
+      .toBeVisible();
+    await expect.poll(() => read.mock.calls.length).toBe(1);
+
+    if (reason === "Escape") await userEvent.keyboard("{Escape}");
+    else
+      expect(
+        await controller.replace(await owner.load(), document, "replace", {
+          collections: await owner.collections(),
+        }),
+      ).toEqual({ ok: true });
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    if (reason === "Escape") {
+      await expect.element(versionMenu(labels[0])).toHaveFocus();
+      await previewVersion(labels[2]);
+      await expect
+        .element(dialog.getByRole("textbox", { name: "PDF page number" }))
+        .toBeEnabled();
+    }
+    const stale = new Blob([previewPdf("Late PDF")], {
+      type: "application/pdf",
+    });
+    pending.resolve(stale);
+    await artifact.mock.results[0].value;
+    expect(created.mock.calls.some(([blob]) => blob === stale)).toBe(false);
+    if (reason === "Escape") {
+      expect(dialog.element().querySelector("time")?.textContent).toBe(
+        labels[2],
+      );
+      await expect
+        .element(dialog.getByText("/ 1", { exact: true }))
+        .toBeVisible();
+    } else await expect.element(dialog).not.toBeInTheDocument();
+  },
+);
+
+it("retries failed reads and rendering, then reports a removed version", async () => {
+  await page.viewport(390, 844);
+  const { resume } = await seed();
+  const controller = await open(`resume-versions/${resume.id}`);
+  const invalid = new Blob(["Not a PDF"], { type: "application/pdf" });
+  const created = vi.spyOn(URL, "createObjectURL");
+  const revoked = vi.spyOn(URL, "revokeObjectURL");
+  vi.spyOn(CareerStorage.prototype, "versionPart")
+    .mockRejectedValueOnce(new Error("PDF read failed."))
+    .mockResolvedValueOnce(invalid);
+
+  await previewVersion(labels[2]);
+  const dialog = previewDialog();
+  const alert = dialog.getByRole("alert");
+  const retry = dialog.getByRole("button", { name: "Retry PDF" });
+  await expect.element(alert).toHaveTextContent(/PDF read failed/);
+  await retry.click();
+  await expect
+    .element(alert)
+    .toHaveTextContent(/stored PDF could not be opened/);
+  const invalidIndex = created.mock.calls.findIndex(
+    ([blob]) => blob === invalid,
+  );
+  expect(revoked).toHaveBeenCalledWith(
+    created.mock.results[invalidIndex].value,
+  );
+  await retry.click();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "PDF page number" }))
+    .toBeEnabled();
+
+  await controller.deleteVersion(controller.getSnapshot().versions![0]);
+  await expect
+    .element(alert)
+    .toHaveTextContent("This version is no longer available.");
+  await expect.element(retry).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("heading", { name: "Versions", exact: true }))
+    .toHaveFocus();
+});
 
 it("lists versions newest first and moves focus to the next row after deleting one", async () => {
   await page.viewport(390, 844);

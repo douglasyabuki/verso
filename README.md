@@ -249,7 +249,9 @@ resumes, customize each resume, and generate PDFs in the browser.
   on demand. Capture does not publish or change the editable resume. **Versions**
   lists them newest first, and the resume’s Overview shows how many there are and
   when the latest was created. Each row can open **Compare**, **Compare
-  with current saved resume**, **Download PDF** or **Delete version**. Compare
+  with current saved resume**, **Preview PDF**, **Download PDF** or **Delete
+  version**. Preview PDF opens the exact stored PDF in a dialog for both guests
+  and signed-in users, even while the current resume has no ready PDF. Compare
   shows the content and the stored PDFs of any two versions of the resume, or of a
   version and the resume as it is saved now, whose PDF is prepared and checked
   like any saved PDF. Deleting a version is permanent and stops its public link.

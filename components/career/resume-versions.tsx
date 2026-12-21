@@ -21,6 +21,10 @@ import {
   type ShareIntent,
   ShareVersion,
 } from "@/components/career/share-version";
+import {
+  VersionPdfPreview,
+  versionPreviewLifetime,
+} from "@/components/career/version-pdf-preview";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -174,6 +178,17 @@ export function ResumeVersions({
   const [deleteError, setDeleteError] = useState("");
   const [downloadError, setDownloadError] = useState("");
   const [sharing, setSharing] = useState<ShareIntent | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<{
+    controller: CareerController;
+    lifetime: string;
+    version: VersionMetadata;
+    open: boolean;
+  } | null>(null);
+  const lifetime = versionPreviewLifetime(state);
+  const sameWorkspace =
+    pdfPreview?.controller === controller && pdfPreview.lifetime === lifetime;
+  if (pdfPreview?.open && !sameWorkspace)
+    setPdfPreview({ ...pdfPreview, open: false });
   const shares = releases?.state.list?.shares;
   const shareOf = (version: VersionMetadata) =>
     shares?.find(
@@ -208,13 +223,15 @@ export function ResumeVersions({
       });
     }
   };
+  const pdfFilename = (version: VersionMetadata) =>
+    `${fileSlug(resume.name)}-${version.capturedAt.slice(0, 19).replace(/[T:]/g, "-")}.pdf`;
   const download = async (version: VersionMetadata) => {
     setDownloadError("");
     try {
       const pdf = await controller.versionPart(version, "pdf");
       downloadFile(
         new Uint8Array(await pdf.arrayBuffer()),
-        `${fileSlug(resume.name)}-${version.capturedAt.slice(0, 19).replace(/[T:]/g, "-")}.pdf`,
+        pdfFilename(version),
         "application/pdf",
       );
     } catch (failure) {
@@ -315,6 +332,13 @@ export function ResumeVersions({
                   {
                     compare: () => compare(version),
                     compareCurrent: () => compare(version, true),
+                    preview: () =>
+                      setPdfPreview({
+                        controller,
+                        lifetime,
+                        version,
+                        open: true,
+                      }),
                     download: () => void download(version),
                     delete: () => {
                       setReturnTo(version.versionId);
@@ -449,6 +473,31 @@ export function ResumeVersions({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {pdfPreview && (
+        <VersionPdfPreview
+          controller={controller}
+          lifetime={lifetime}
+          version={pdfPreview.version}
+          date={versionDate(pdfPreview.version.capturedAt)}
+          resumeName={resume.name}
+          fileName={pdfFilename(pdfPreview.version)}
+          open={pdfPreview.open && sameWorkspace}
+          missing={
+            versions !== null &&
+            !versions.some(
+              ({ collectionId, versionId }) =>
+                collectionId === pdfPreview.version.collectionId &&
+                versionId === pdfPreview.version.versionId,
+            )
+          }
+          onClose={() => setPdfPreview({ ...pdfPreview, open: false })}
+          finalFocus={() =>
+            sameWorkspace
+              ? rowAction(pdfPreview.version.versionId)
+              : heading.current
+          }
+        />
+      )}
       {releases && (
         <ShareVersion
           releases={releases}

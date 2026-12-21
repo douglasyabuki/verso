@@ -4,6 +4,7 @@ import {
   Columns2,
   Copy,
   Download,
+  Eye,
   FileDiff,
   FilePlus2,
   Globe,
@@ -162,13 +163,14 @@ export function createVersionAction(
   };
 }
 
-/** Version row: compare, download and, for accounts, sharing (with Copy link once shared) first; Stop sharing and Delete last after a divider. */
+/** Version row: compare, preview, download and sharing actions, followed by destructive actions. */
 export function versionQuickActions(
   count: number,
   busy: boolean,
   actions: {
     compare: () => void;
     compareCurrent: () => void;
+    preview: () => void;
     download: () => void;
     delete: () => void;
   },
@@ -193,6 +195,12 @@ export function versionQuickActions(
       label: "Compare with current saved resume",
       icon: FileDiff,
       onSelect: actions.compareCurrent,
+    },
+    {
+      key: "preview",
+      label: "Preview PDF",
+      icon: Eye,
+      onSelect: actions.preview,
     },
     {
       key: "download",

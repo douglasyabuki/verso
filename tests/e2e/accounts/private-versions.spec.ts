@@ -84,10 +84,36 @@ test("reviews a resume deletion, revokes its version share and legacy URLs, and 
     .getByRole("list", { name: "Versions", exact: true })
     .getByRole("listitem");
   await expect(rows).toHaveCount(2);
+  const preview = async () => {
+    const trigger = rows
+      .first()
+      .getByRole("button", { name: /^Actions for version/ });
+    const artifact = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/account/versions" &&
+        url.searchParams.get("part") === "pdf" &&
+        response.request().method() === "GET"
+      );
+    });
+    await trigger.click();
+    await page
+      .getByRole("menuitem", { name: "Preview PDF", exact: true })
+      .click();
+    expect((await artifact).ok()).toBe(true);
+    await expect(
+      dialog("Preview PDF").getByRole("textbox", { name: "PDF page number" }),
+    ).toBeEnabled({ timeout: 30_000 });
+    await page.keyboard.press("Escape");
+    await expect(dialog("Preview PDF")).toBeHidden();
+    await expect(trigger).toBeFocused();
+  };
+  await preview();
   const shared = await shareVersion(page, rows.first());
   await expect(
     rows.first().getByRole("button", { name: /^Shared/ }),
   ).toBeVisible();
+  await preview();
   const legacy = await seedLegacyLink(
     userId,
     resume.id,
@@ -133,6 +159,7 @@ test("reviews a resume deletion, revokes its version share and legacy URLs, and 
 
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await main.getByRole("button", { name: "Open resume" }).click();
+  await page.getByRole("tab", { name: "Versions", exact: true }).click();
   await expect(rows).toHaveCount(2);
   // Undo restores the versions unshared; revoked URLs stay revoked.
   await expect(rows.getByText("Private", { exact: true })).toHaveCount(2);

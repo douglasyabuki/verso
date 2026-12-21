@@ -442,6 +442,11 @@ existed continuously since review. A generation-local start revision for each
 active resume fences deletion followed by recreation or Undo.
 
 `CareerController.loadVersions` publishes the active collection's metadata.
+**Preview PDF** reads the selected version's stored PDF through
+`CareerController.versionPart` and opens it in the single-document viewer. The
+Versions view releases the viewer and its object URL on close or workspace
+change and ignores reads that finish after their preview has closed.
+
 The Versions view lists one resume's versions, Overview shows their count and
 latest capture date, and `version-compare/<resume>/<version>` compares two of
 them; its breadcrumb and unavailable state lead back to Versions. The route needs a saved resume; a version that is missing or
