@@ -284,7 +284,16 @@ export class ReleaseStore {
     await this.load().catch(() => {});
   }
 
-  /** Abort in-flight requests and drop listeners when the owner changes. */
+  /** Accept requests again after `dispose`. A store kept across an unmount and
+   * remount, such as React Strict Mode's development remount, would otherwise
+   * fail every later request at once and report it as unanswered.
+   * @example store.start()
+   */
+  start() {
+    if (this.abort.signal.aborted) this.abort = new AbortController();
+  }
+
+  /** Abort in-flight requests and drop listeners when the owner unmounts. */
   dispose() {
     this.abort.abort();
     this.listeners.clear();
