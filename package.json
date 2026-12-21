@@ -22,7 +22,7 @@
     "test:e2e:all": "playwright test",
     "test:e2e:accounts": "playwright test --config=playwright.accounts.config.ts --project=chromium --grep-invert @renderer-gate",
     "test:e2e:accounts:all": "playwright test --config=playwright.accounts.config.ts --grep-invert @renderer-gate",
-    "test:e2e:renderer": "playwright test --config=playwright.accounts.config.ts --project=chromium --grep @renderer-gate",
+    "test:e2e:renderer": "playwright test --config=playwright.renderer.config.ts",
     "test:measure": "playwright test --config=playwright.measure.config.ts",
     "test:unit": "vitest run --project unit",
     "test:browser": "vitest run --project browser",

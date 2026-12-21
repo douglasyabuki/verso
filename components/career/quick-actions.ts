@@ -3,8 +3,12 @@ import {
   ArchiveRestore,
   Columns2,
   Copy,
+  Download,
+  FileDiff,
   FilePlus2,
+  Globe,
   Languages,
+  Link2Off,
   ListOrdered,
   Palette,
   Pencil,
@@ -135,6 +139,91 @@ export function resumeQuickActions(
       icon: Trash2,
       destructive: true,
       onSelect: () => actions.delete(resume),
+    },
+  ];
+}
+
+/** The Versions card's create command, disabled with its reason while a Save runs or the saved resume cannot become a version.
+ * @param saving Whether a Save is in progress.
+ * @param blocker Why the saved resume cannot be captured, or null.
+ * @returns Create version, ready for a header button.
+ * @example createVersionAction(false, versionBlocker(head.document, resume.id))
+ */
+export function createVersionAction(
+  saving: boolean,
+  blocker: string | null,
+): Omit<QuickAction, "onSelect"> {
+  return {
+    key: "create-version",
+    label: "Create version",
+    icon: Plus,
+    disabled: saving || Boolean(blocker),
+    hint: saving ? busyHint : (blocker ?? undefined),
+  };
+}
+
+/** Version row: compare, download and, for accounts, sharing first; Stop sharing and Delete last after a divider. */
+export function versionQuickActions(
+  count: number,
+  busy: boolean,
+  actions: {
+    compare: () => void;
+    compareCurrent: () => void;
+    download: () => void;
+    delete: () => void;
+  },
+  sharing?: { shared: boolean; open: () => void; stop: () => void },
+): QuickAction[] {
+  return [
+    {
+      key: "compare",
+      label: "Compare",
+      icon: Columns2,
+      disabled: count < 2,
+      hint: "Create at least two versions to compare.",
+      onSelect: actions.compare,
+    },
+    {
+      key: "compare-current",
+      label: "Compare with current saved resume",
+      icon: FileDiff,
+      onSelect: actions.compareCurrent,
+    },
+    {
+      key: "download",
+      label: "Download PDF",
+      icon: Download,
+      onSelect: actions.download,
+    },
+    ...(sharing
+      ? [
+          {
+            key: "share",
+            label: sharing.shared ? "Public link" : "Share PDF",
+            icon: Globe,
+            onSelect: sharing.open,
+          },
+          ...(sharing.shared
+            ? [
+                {
+                  key: "stop-sharing",
+                  label: "Stop sharing",
+                  icon: Link2Off,
+                  destructive: true,
+                  onSelect: sharing.stop,
+                },
+              ]
+            : []),
+        ]
+      : []),
+    {
+      key: "delete",
+      label: "Delete version",
+      icon: Trash2,
+      destructive: true,
+      disabled: busy,
+      hint: busyHint,
+      onSelect: actions.delete,
     },
   ];
 }

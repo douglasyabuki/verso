@@ -9,6 +9,9 @@ const resourceRoute = new RegExp(
   `^(list|entry|section|entries|selection|new-section|resume|resume-overview|resume-details|resume-content|resume-wording|resume-layout|preset|starter|starter-create|language-evidence)/${opaqueId}$|^new-entry/${opaqueId}/${opaqueId}$`,
 );
 const comparisonRoute = new RegExp(`^resume-compare(?:/${opaqueId})?$`);
+const versionRoute = new RegExp(
+  `^version-compare/(${opaqueId})/(${opaqueId})(/current)?$`,
+);
 const views = new Set([
   "overview",
   "profile",
@@ -38,7 +41,8 @@ export function parseDestination(input: unknown): string {
     settingsPanel(input) ||
     views.has(input) ||
     resourceRoute.test(input) ||
-    isResumeComparison(input)
+    isResumeComparison(input) ||
+    versionComparison(input)
   )
     return input.replace(/^selection\//, "resume-content/");
   return "unavailable";
@@ -51,6 +55,25 @@ export function parseDestination(input: unknown): string {
  */
 export function isResumeComparison(destination: string): boolean {
   return comparisonRoute.test(destination);
+}
+
+/** Read the resume and starting version from a version comparison route.
+ * A trailing `/current` compares the version with the current saved resume.
+ * @param destination Workspace destination.
+ * @returns Both IDs and whether the other side is the current saved resume, or null for any other destination.
+ * @example versionComparison("version-compare/application/v1/current")?.current // true
+ */
+export function versionComparison(
+  destination: string,
+): { resumeId: string; versionId: string; current: boolean } | null {
+  const match = versionRoute.exec(destination);
+  return (
+    match && {
+      resumeId: match[1],
+      versionId: match[2],
+      current: Boolean(match[3]),
+    }
+  );
 }
 
 /** Identify a validated Settings destination.
@@ -120,7 +143,11 @@ export function destinationExists(
   if (kind === "preset") return document.presets.some((item) => item.id === id);
   if (kind === "starter")
     return document.starters.some((item) => item.id === id);
-  if (kind.startsWith("resume") || kind === "selection")
+  if (
+    kind.startsWith("resume") ||
+    kind === "selection" ||
+    kind === "version-compare"
+  )
     return document.resumes.some((item) => item.id === id);
   if (kind === "entry")
     return document.sections.some((section) =>

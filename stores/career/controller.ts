@@ -31,7 +31,23 @@ import {
   type RecordHistoryRequest,
   recordUndoBytes,
 } from "@/lib/career/record-deletion";
+import {
+  RESUME_BUNDLE_EXPIRED,
+  type ResumeDeleteRequest,
+  type ResumeImpact,
+  type ResumeRestoreRequest,
+  type ResumeReview,
+  reviewResumeDeletion,
+  scopeResumeId,
+} from "@/lib/career/resume-deletion";
 import { createResume } from "@/lib/career/resumes";
+import { type ArchivedVersion, backupParts } from "@/lib/career/version-backup";
+import {
+  freezeResume,
+  VERSION_CHANGED,
+  versionDigests,
+  type VersionSnapshot,
+} from "@/lib/career/versions";
 import { errorMessage } from "@/lib/error-message";
 import {
   AccountSync,
@@ -39,6 +55,7 @@ import {
 } from "@/stores/career/account-sync";
 import type {
   CareerBackend,
+  ReplaceOptions,
   WorkspaceIdentity,
   WorkspaceResetOutcome,
 } from "@/stores/career/backend";
@@ -50,7 +67,7 @@ import {
   saveFailureReason,
   type SaveRequest,
 } from "@/stores/career/persistence";
-import type { AutomaticReleaseAuthorization } from "@/types-and-constants/account";
+import type { LivePreview } from "@/stores/output/live-preview";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
 import {
   describeSaveStatus,
@@ -62,6 +79,10 @@ import {
   devicePreferenceDefaults,
   type DevicePreferences,
 } from "@/types-and-constants/settings";
+import type {
+  CollectionReview,
+  VersionMetadata,
+} from "@/types-and-constants/versions";
 
 export type CareerDraftTarget = "form" | "order";
 
@@ -80,7 +101,49 @@ type ScopeStep = {
   before: unknown;
   after: unknown;
   bytes: number;
+  /** Deletion whose retained private versions this step restores. */
+  bundle?: string;
+  /** Private versions removed with, or restored to, this step's resume. */
+  versions?: string[];
 };
+
+type ResumeReviewMode = "delete" | "undo" | "redo";
+
+/** A resume deletion awaiting confirmation, also when Undo or Redo would remove
+ * a resume with private versions or public URLs. */
+export type ResumeReviewState = {
+  mode: ResumeReviewMode;
+  scope: string;
+  name: string;
+  /** Null until the affected records are read. */
+  review: ResumeReview | null;
+  status: "loading" | "ready" | "committing" | "unconfirmed";
+  message: string;
+};
+
+/** One dispatched resume deletion, kept until its outcome is confirmed. */
+type ResumeAttempt = {
+  mode: ResumeReviewMode;
+  request: ResumeDeleteRequest;
+  impact: ResumeImpact;
+  value: unknown;
+  /** History entry that an Undo or Redo moves. */
+  step?: ScopeStep;
+  /** The user confirmed this deletion in the review dialog. */
+  reviewed: boolean;
+};
+
+const RETRY_HISTORY = "Retry the interrupted history action first.";
+const RESUME_UNCONFIRMED =
+  "Your account has not confirmed the deletion. Retry to check it.";
+
+/** Name the Web Lock a tab holds while its history can restore a deletion.
+ * @param id Deletion operation ID.
+ * @returns {string} Lock name shared by this browser's tabs.
+ * @example bundleLock(request.operationId)
+ */
+const bundleLock = (id: string) => `verso-resume-undo/${id}`;
+
 type RecordStep = {
   record: RecordDeleteAttempt & {
     inverse: NonNullable<RecordDeleteAttempt["inverse"]>;
@@ -98,7 +161,7 @@ type TabMessage =
       revision: number;
       generation: number;
     }
-  | { type: "replaced" | "reset" | "recovery" };
+  | { type: "replaced" | "reset" | "recovery" | "versions" };
 
 /** Account deletion work this tab still has to resolve or finish. */
 export type WorkspaceDeletionStatus =
@@ -154,7 +217,6 @@ export type CareerState = {
   preferenceStatus: string;
   ready: boolean;
   head: CareerHead | null;
-  automaticRelease?: AutomaticReleaseAuthorization | null;
   draft: CareerDraft | null;
   orderDraft: CareerDraft | null;
   orderError: string;
@@ -184,6 +246,18 @@ export type CareerState = {
     RecordDeleteAttempt,
     "request" | "sectionId"
   > | null;
+  /** Newest-first private versions of the active collection; null until loaded. */
+  versions: VersionMetadata[] | null;
+  versionsError: string;
+  resumeReview: ResumeReviewState | null;
+  /** Latest deletion confirmed through a review, for feedback and focus. */
+  deletedResume: {
+    mode: ResumeReviewMode;
+    resumeId: string;
+    /** Resume listed after the deleted one, for focus. */
+    nextId?: string;
+    impact: ResumeImpact;
+  } | null;
   /** The stored workspace is in an unsupported format. It is never written; the
    * owner can review its identity and delete it to start fresh. */
   blocked: {
@@ -232,6 +306,10 @@ export class CareerController {
     workspaceDeletion: null,
     recordDeletion: null,
     recoveredRecordDeletion: null,
+    versions: null,
+    versionsError: "",
+    resumeReview: null,
+    deletedResume: null,
     blocked: null,
     workspaceReset: null,
   };
@@ -241,7 +319,6 @@ export class CareerController {
   /** True while a deletion is sent or resolved; recovery writes wait and resume on failure. */
   private deletionInFlight = false;
   private storage: CareerBackend | null = null;
-  private automaticResumeId: string | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private maxTimer: ReturnType<typeof setTimeout> | undefined;
   private channel: BroadcastChannel | null = null;
@@ -265,6 +342,14 @@ export class CareerController {
     request: SaveRequest;
   } | null = null;
   private pendingRecordHistory: RecordHistoryRequest | null = null;
+  private resumeAttempt: ResumeAttempt | null = null;
+  private pendingRestore: {
+    step: ScopeStep;
+    request: ResumeRestoreRequest;
+  } | null = null;
+  /** Retained deletions this tab's history references, with their lock releases. */
+  private bundles = new Map<string, () => void>();
+  private versionRead = 0;
   private recordRecoveryTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Owner kind for status wording before (or without) an open backend. */
@@ -419,6 +504,27 @@ export class CareerController {
       redoCount: this.redo.length,
     };
     this.listeners.forEach((listener) => listener());
+    this.settleBundles();
+  }
+
+  /** Forget history and unresolved history work when its generation ends.
+   * @returns {void} No value; publication retires the dropped deletions.
+   * @example this.clearHistory()
+   */
+  private clearHistory(): void {
+    this.undo = [];
+    this.redo = [];
+    this.pendingHistory = null;
+    this.pendingRestore = null;
+    this.resumeAttempt = null;
+    this.committedIds.clear();
+    this.versionRead++;
+    this.state = {
+      ...this.state,
+      versions: null,
+      versionsError: "",
+      resumeReview: null,
+    };
   }
 
   /** Select one independent editing lane without copying its state.
@@ -453,6 +559,206 @@ export class CareerController {
         ? { orderRecoveryStatus: recoveryStatus }
         : {}),
     });
+  }
+
+  private capturing = false;
+
+  /** Capture one private version after the form and order guard has resolved.
+   * @param resumeId Reviewed resume.
+   * @param preview This workspace's worker coordinator.
+   * @param progress Dialog progress listener.
+   * @returns A confirmed creation or prior commitment. Throws on unavailable storage, stale output or uncertain dispatch.
+   * @example await controller.createVersion(id,preview,setProgress)
+   */
+  async createVersion(
+    resumeId: string,
+    preview: LivePreview,
+    progress: (message: string) => void,
+  ) {
+    const { head } = this.state;
+    const storage = this.storage;
+    const eligible = () =>
+      !this.disposed &&
+      !this.session &&
+      this.storage === storage &&
+      this.state.durable &&
+      !this.state.saving &&
+      !this.state.workspaceDeletion &&
+      !(
+        this.state.saveStatus.kind === "failed" &&
+        (this.state.error || this.state.orderError)
+      ) &&
+      !this.hasUnsavedChanges() &&
+      ["durable", "account"].includes(this.state.storageMode) &&
+      !["offline-cached", "unavailable", "saving", "opening"].includes(
+        this.state.saveStatus.kind,
+      );
+    if (
+      this.capturing ||
+      !storage?.captureVersion ||
+      !head?.collectionId ||
+      !eligible()
+    )
+      throw new Error(
+        "Finish saving to your account or browser storage before creating a version. Tab-only changes cannot be captured.",
+      );
+    this.capturing = true;
+    try {
+      const { workspaceId, collectionId, generation, revision } = head;
+      if (storage.reconcileVersion) {
+        progress("Checking the previous attempt…");
+        const status = await storage.reconcileVersion(collectionId, resumeId);
+        if (status === "committed") {
+          this.versionsChanged();
+          return "The previous version was created.";
+        }
+        if (status === "retired")
+          throw new Error(
+            "The previous attempt was retired without creating a version. Review the saved resume again.",
+          );
+      }
+      progress("Preparing the saved PDF…");
+      const { output, frozen } = await preview.requestCapture(
+        this,
+        head,
+        resumeId,
+      );
+      const bytes = Uint8Array.from(output.bytes);
+      const fingerprint = output.tag.fingerprint;
+      const { snapshotSha256, pdfSha256 } = await versionDigests(
+        frozen,
+        bytes,
+        fingerprint,
+      );
+      const current = this.state.head;
+      if (
+        !eligible() ||
+        current?.collectionId !== collectionId ||
+        current.generation !== generation ||
+        current.workspaceId !== workspaceId ||
+        (current !== head &&
+          freezeResume(current.document, resumeId).snapshot !== frozen.snapshot)
+      )
+        throw new Error(VERSION_CHANGED);
+      const request = Object.freeze({
+        operationId: crypto.randomUUID(),
+        workspaceId,
+        collectionId,
+        generation,
+        revision,
+        resumeId,
+        snapshotSha256,
+        pdfSha256,
+        fingerprint,
+      });
+      progress("Storing the private version…");
+      await storage.captureVersion(
+        Object.freeze({
+          request,
+          snapshot: frozen.snapshot,
+          pdf: new Blob([bytes], { type: "application/pdf" }),
+        }),
+      );
+      this.versionsChanged();
+      return "Private version created.";
+    } finally {
+      this.capturing = false;
+    }
+  }
+
+  /** Read the active collection's private versions for Overview and comparison.
+   * @returns {Promise<void>} Completion; failures are published in `versionsError`.
+   * @example await controller.loadVersions()
+   */
+  async loadVersions(): Promise<void> {
+    const { storage } = this;
+    const read = ++this.versionRead;
+    const publish = (patch: Partial<CareerState>) => {
+      if (read === this.versionRead) this.publish(patch);
+    };
+    if (!storage?.listVersions || !this.state.durable)
+      return publish({ versions: [], versionsError: "" });
+    try {
+      publish({ versions: await storage.listVersions(), versionsError: "" });
+    } catch (error) {
+      publish({
+        versionsError:
+          saveFailureReason(error) === "offline"
+            ? "Versions could not be loaded. Check your connection and try again."
+            : errorMessage(error),
+      });
+    }
+  }
+
+  /** Refresh versions here and in this owner's other tabs.
+   * @returns {void} No value.
+   * @example this.versionsChanged()
+   */
+  private versionsChanged(): void {
+    this.announce("versions");
+    void this.loadVersions();
+  }
+
+  /** Read one stored version artifact.
+   * @param version Listed version.
+   * @param part Original PDF bytes, or the frozen resume content.
+   * @returns PDF Blob or parsed snapshot. Throws when the version is no longer available.
+   * @example const pdf = await controller.versionPart(version, "pdf")
+   */
+  async versionPart(version: VersionMetadata, part: "pdf"): Promise<Blob>;
+  async versionPart(
+    version: VersionMetadata,
+    part: "snapshot",
+  ): Promise<VersionSnapshot>;
+  async versionPart(
+    version: VersionMetadata,
+    part: "pdf" | "snapshot",
+  ): Promise<Blob | VersionSnapshot> {
+    let value;
+    try {
+      value = await this.storage?.versionPart?.(version, part);
+    } catch (error) {
+      if (saveFailureReason(error) === "offline")
+        throw new Error(
+          "This version could not be loaded. Check your connection and try again.",
+        );
+      throw error;
+    }
+    if (!value) throw new Error("This version is no longer available.");
+    return typeof value === "string"
+      ? (JSON.parse(value) as VersionSnapshot)
+      : value;
+  }
+
+  /** Permanently delete one private version. Repeating an unconfirmed deletion is safe.
+   * @param version Listed version.
+   * @returns {Promise<void>} Completion after storage confirms it; rejects with a message to show.
+   * @example await controller.deleteVersion(version)
+   */
+  async deleteVersion(version: VersionMetadata): Promise<void> {
+    const { head } = this.state;
+    if (!this.storage?.deleteVersion || !head)
+      throw new Error("Version storage is unavailable.");
+    const { workspaceId, generation, revision } = head;
+    const { versionId, collectionId, resumeId } = version;
+    try {
+      await this.storage.deleteVersion({
+        versionId,
+        collectionId,
+        resumeId,
+        workspaceId,
+        generation,
+        revision,
+      });
+    } catch (error) {
+      if (saveFailureReason(error) === "offline")
+        throw new Error(
+          "Your account has not confirmed the deletion. Check your connection and try again.",
+        );
+      throw error;
+    }
+    this.announce("versions");
+    await this.loadVersions();
   }
 
   /** Detect unsaved changes in either independently saved lane.
@@ -596,6 +902,7 @@ export class CareerController {
         await this.reconcilePending();
       }
       await this.recoverRecordDeletion();
+      if (!offlineStart) await this.retireBundles();
     } catch (error) {
       if (this.disposed || lifecycle !== this.lifecycle) return;
       if (
@@ -672,6 +979,10 @@ export class CareerController {
       void this.reloadRecovery();
       return;
     }
+    if (message?.type === "versions") {
+      if (this.state.versions) void this.loadVersions();
+      return;
+    }
     if (
       message &&
       (message.type === "saved" || message.type === "checked") &&
@@ -697,7 +1008,7 @@ export class CareerController {
   private announce(type: TabMessage["type"], at = Date.now()): void {
     const head = this.state.head;
     const message: TabMessage =
-      type === "recovery"
+      type === "recovery" || type === "versions"
         ? { type }
         : type === "replaced" || type === "reset" || !head
           ? { type: type === "reset" ? "reset" : "replaced" }
@@ -724,6 +1035,7 @@ export class CareerController {
     if (reason === "online") {
       await this.reconcilePending();
       await this.recoverRecordDeletion();
+      if (!this.state.resumeReview) await this.resolveResumeAttempt();
     }
   }
 
@@ -818,10 +1130,7 @@ export class CareerController {
         head.generation !== this.state.head.generation ||
         head.revision !== this.state.head.revision;
       if (head.generation !== this.state.head?.generation) {
-        this.undo = [];
-        this.redo = [];
-        this.pendingHistory = null;
-        this.committedIds.clear();
+        this.clearHistory();
       }
       this.publish({
         head,
@@ -883,7 +1192,6 @@ export class CareerController {
       if (draft?.operationId && draft.fingerprint)
         pending.set(draft.operationId, draft);
     let resolved = 0;
-    let authorization: AutomaticReleaseAuthorization | undefined;
     for (const draft of pending.values()) {
       const operationId = draft.operationId!;
       let status;
@@ -905,12 +1213,6 @@ export class CareerController {
         continue;
       }
       resolved++;
-      if (
-        status.automaticRelease &&
-        (!authorization ||
-          status.automaticRelease.revision > authorization.revision)
-      )
-        authorization = status.automaticRelease;
       for (const target of ["form", "order"] as const) {
         const lane = this.draftFor(target);
         if (
@@ -929,20 +1231,10 @@ export class CareerController {
       this.accountSync?.observe(Date.now());
       if (this.state.head)
         this.publish({
-          ...(authorization ? { automaticRelease: authorization } : {}),
           saveStatus: { kind: "saved", revision: this.state.head.revision },
         });
     }
     return resolved;
-  }
-
-  /** Set the eligible resume to capture in the next new account Save.
-   * @param resumeId Currently previewed, opted-in resume, or undefined.
-   * @returns No value. Prepared Saves retain their original choice.
-   * @example controller.setAutomaticReleaseResume(resume.id)
-   */
-  setAutomaticReleaseResume(resumeId: string | undefined): void {
-    this.automaticResumeId = resumeId;
   }
 
   /** Start a clean editing scope; callers must resolve an existing dirty scope first.
@@ -1253,11 +1545,10 @@ export class CareerController {
       )
         applyScope(head.document, draft.scope, draft.values);
       const operationId = draft.operationId ?? crypto.randomUUID();
+      // Automatic publication ended; only a prepared request keeps its original field.
       const automaticResumeId = draft.operationId
         ? draft.automaticResumeId
-        : !memory && this.storage?.kind === "account"
-          ? this.automaticResumeId
-          : undefined;
+        : undefined;
       const fingerprint =
         draft.fingerprint ?? scopeFingerprint({ ...draft, automaticResumeId });
       const captured = {
@@ -1281,7 +1572,6 @@ export class CareerController {
         automaticResumeId,
       };
       let next: CareerHead;
-      let automaticRelease: AutomaticReleaseAuthorization | undefined;
       if (memory) {
         const decision = commitScopeRequest(head, request);
         if (!decision.ok)
@@ -1304,10 +1594,7 @@ export class CareerController {
           !draft.operationId,
           head.workspaceId,
         );
-        const { automaticRelease: authorization, ...committed } =
-          await this.storage.commit(operationId);
-        next = committed;
-        automaticRelease = authorization;
+        next = await this.storage.commit(operationId);
         try {
           await this.storage.acknowledge(operationId);
         } catch {
@@ -1404,7 +1691,6 @@ export class CareerController {
       if (rebased && !memory) this.pendingRecovery[target] = rebased;
       this.publishFor(target, {
         head: next,
-        ...(automaticRelease ? { automaticRelease } : {}),
         draft:
           rebased ?? (reopen ? this.pristineDraft(next, draft.scope) : null),
         saveStatus: memory
@@ -1472,11 +1758,528 @@ export class CareerController {
       return;
     }
     this.undo.push(step);
+    this.trimHistory();
+  }
+
+  /** Drop the oldest Undo entries beyond the count and byte budgets.
+   * @returns {void} No value; a dropped entry is disclosed as a history boundary.
+   * @example this.trimHistory()
+   */
+  private trimHistory(): void {
     let bytes = this.undo.reduce((sum, item) => sum + item.bytes, 0);
     while (this.undo.length > 100 || bytes > CAREER_HISTORY_BYTES) {
       bytes -= this.undo.shift()!.bytes;
       this.publish({ historyBoundary: true });
     }
+  }
+
+  /** Review a resume deletion before offering confirmation in `resumeReview`.
+   * @param resumeId Saved resume.
+   * @returns {Promise<void>} Completion once the affected records or an error are published.
+   * @example await controller.reviewResumeDeletion(resume.id)
+   */
+  async reviewResumeDeletion(resumeId: string): Promise<void> {
+    if (
+      this.state.resumeReview?.status === "committing" ||
+      !(await this.resumeHistoryReady())
+    )
+      return;
+    await this.loadReview("delete", `resume/${resumeId}`);
+  }
+
+  /** Resolve an earlier unconfirmed deletion before starting another.
+   * @returns {Promise<boolean>} True when no deletion is outstanding.
+   * @example if (!(await this.resumeHistoryReady())) return
+   */
+  private async resumeHistoryReady(): Promise<boolean> {
+    if (!this.resumeAttempt) return true;
+    if ((await this.resolveResumeAttempt()) !== "pending") return true;
+    this.publish({
+      error:
+        "Your account has not confirmed an earlier resume deletion. Reconnect, then try again.",
+    });
+    return false;
+  }
+
+  /** Read the affected records, catching up first when the account is newer.
+   * @param scope Deletion scope.
+   * @returns Review bound to the saved content this tab shows.
+   * @example const review = await this.readReview("resume/application")
+   */
+  private async readReview(scope: string): Promise<ResumeReview> {
+    const { head } = this.state;
+    if (this.session || !this.storage?.reviewResumeDeletion) {
+      // Tab-only Saves never touch stored versions or public URLs.
+      const review = head && (await reviewResumeDeletion(head, scope, [], []));
+      if (!review) throw new Error("This resume no longer exists.");
+      return review;
+    }
+    const review = await this.storage.reviewResumeDeletion(scope);
+    if (review.request.revision !== head?.revision) await this.refresh();
+    return review;
+  }
+
+  /** Publish a fresh review, replacing any earlier one.
+   * @param mode Delete, or the history direction that removes the resume.
+   * @param scope Deletion scope.
+   * @param message Reason a previous confirmation did not apply.
+   * @returns Completion; a failed read stays open for retry.
+   * @example await this.loadReview("delete", "resume/application")
+   */
+  private async loadReview(
+    mode: ResumeReviewMode,
+    scope: string,
+    message = "",
+  ): Promise<void> {
+    const id = scopeResumeId(scope);
+    const loading: ResumeReviewState = {
+      mode,
+      scope,
+      name:
+        this.state.head?.document.resumes.find((item) => item.id === id)
+          ?.name ?? "",
+      review: null,
+      status: "loading",
+      message,
+    };
+    this.publish({ resumeReview: loading });
+    const settle = (patch: Partial<ResumeReviewState>) => {
+      if (this.state.resumeReview === loading)
+        this.publish({
+          resumeReview: { ...loading, status: "ready", ...patch },
+        });
+    };
+    try {
+      const review = await this.readReview(scope);
+      settle({ review, name: review.impact.name });
+    } catch (error) {
+      settle({
+        message:
+          saveFailureReason(error) === "offline"
+            ? "The affected versions and URLs could not be checked. Check your connection and try again."
+            : errorMessage(error),
+      });
+    }
+  }
+
+  /** Read the affected records again after a failed review.
+   * @returns {Promise<void>} Completion of the new review.
+   * @example await controller.retryResumeReview()
+   */
+  async retryResumeReview(): Promise<void> {
+    const open = this.state.resumeReview;
+    if (open && !open.review) await this.loadReview(open.mode, open.scope);
+  }
+
+  /** Commit the reviewed deletion, or retry its unconfirmed request.
+   * @returns {Promise<boolean>} True after confirmation. Otherwise the review shows what to do next.
+   * @example await controller.confirmResumeDeletion()
+   */
+  async confirmResumeDeletion(): Promise<boolean> {
+    const open = this.state.resumeReview;
+    const { head } = this.state;
+    if (!open?.review || !head || this.state.saving) return false;
+    if (this.hasUnsavedChanges()) {
+      this.publish({
+        resumeReview: {
+          ...open,
+          message: "Save or discard open edits before deleting this resume.",
+        },
+      });
+      return false;
+    }
+    const { review, mode, scope } = open;
+    const source = mode === "undo" ? this.undo : this.redo;
+    const step = mode === "delete" ? undefined : source.at(-1);
+    if (step && (!("scope" in step) || step.scope !== scope)) {
+      this.publish({ resumeReview: null });
+      return false;
+    }
+    return this.commitResumeDeletion(
+      this.resumeAttempt ?? {
+        mode,
+        request: { ...review.request, operationId: crypto.randomUUID() },
+        impact: review.impact,
+        value: structuredClone(readScope(head.document, scope)),
+        step,
+        reviewed: true,
+      },
+    );
+  }
+
+  /** Close the review. An unconfirmed deletion is cancelled, or adopted when it had committed.
+   * @returns {Promise<void>} Completion of any cancellation.
+   * @example await controller.closeResumeReview()
+   */
+  async closeResumeReview(): Promise<void> {
+    if (this.state.resumeReview?.status === "committing") return;
+    this.publish({ resumeReview: null });
+    await this.resolveResumeAttempt();
+  }
+
+  /** Dispatch one deletion and apply its outcome.
+   * @param attempt Immutable request with the history it changes.
+   * @returns {Promise<boolean>} True on confirmation. A changed review opens again; a lost response keeps the attempt for retry.
+   * @example await this.commitResumeDeletion(attempt)
+   */
+  private async commitResumeDeletion(attempt: ResumeAttempt): Promise<boolean> {
+    const { head, resumeReview: open } = this.state;
+    const { request, mode } = attempt;
+    if (!head) return false;
+    this.publish({
+      saving: true,
+      error: "",
+      saveStatus: { kind: "saving" },
+      ...(open
+        ? { resumeReview: { ...open, status: "committing", message: "" } }
+        : {}),
+    });
+    try {
+      let next = head;
+      let retained = false;
+      if (this.session) next = applyCommitted(head, request.scope, null);
+      else {
+        if (!this.storage?.resumeOperation)
+          throw new CareerStorageError("storage", "Storage unavailable.");
+        // The lock precedes the durable record, so no other tab retires it.
+        if (!this.resumeAttempt) await this.holdBundle(request.operationId);
+        this.resumeAttempt = attempt;
+        ({ head: next, retained } = await this.storage.resumeOperation(
+          request,
+          "commit",
+        ));
+      }
+      this.completeResumeDeletion(attempt, next, retained);
+      return true;
+    } catch (error) {
+      const reason = saveFailureReason(error);
+      const unconfirmed = reason === "offline" || reason === "session";
+      if (!unconfirmed) this.resumeAttempt = null;
+      if (reason === "session") this.accountSync?.pause();
+      const message = unconfirmed ? RESUME_UNCONFIRMED : errorMessage(error);
+      this.publish({
+        saving: false,
+        saveStatus: { kind: "failed", reason },
+        ...(this.state.resumeReview
+          ? {
+              resumeReview: {
+                ...this.state.resumeReview,
+                status: unconfirmed ? "unconfirmed" : "ready",
+                message,
+              },
+            }
+          : { error: message }),
+      });
+      if (reason === "conflict" || reason === "replaced") {
+        await this.refresh();
+        if (this.state.head?.generation === request.generation)
+          await this.loadReview(mode, request.scope, errorMessage(error));
+      }
+      return false;
+    } finally {
+      this.publish({ saving: false });
+      if (this.refreshPending) void this.refresh();
+    }
+  }
+
+  /** Cancel an unconfirmed deletion, or adopt it when the account had committed it.
+   * @returns Outcome; `pending` when the account did not answer.
+   * @example await this.resolveResumeAttempt()
+   */
+  private async resolveResumeAttempt(): Promise<
+    "none" | "committed" | "cancelled" | "pending"
+  > {
+    const attempt = this.resumeAttempt;
+    if (!attempt || !this.storage?.resumeOperation) return "none";
+    try {
+      const { status, head, retained } = await this.storage.resumeOperation(
+        attempt.request,
+        "retire",
+      );
+      if (this.resumeAttempt !== attempt) return "none";
+      if (status === "committed")
+        this.completeResumeDeletion(attempt, head, retained);
+      else {
+        this.resumeAttempt = null;
+        this.adoptRecordCommit(head);
+      }
+      return status;
+    } catch {
+      return "pending";
+    }
+  }
+
+  /** Move history and adopt a confirmed deletion.
+   * @param attempt Confirmed deletion.
+   * @param head Head after the deletion.
+   * @param retained Whether Undo can restore the private versions.
+   * @returns {void} No value.
+   * @example this.completeResumeDeletion(attempt, head, true)
+   */
+  private completeResumeDeletion(
+    attempt: ResumeAttempt,
+    head: CareerHead,
+    retained: boolean,
+  ): void {
+    const { mode, request, impact, value, step, reviewed } = attempt;
+    const { versions } = impact;
+    const resumeId = scopeResumeId(request.scope);
+    const resumes = this.state.head?.document.resumes ?? [];
+    const index = resumes.findIndex((resume) => resume.id === resumeId);
+    const nextId = index < 0 ? undefined : resumes[index + 1]?.id;
+    this.resumeAttempt = null;
+    const bundle = retained ? { bundle: request.operationId } : {};
+    const removal = { before: value, after: null, versions, ...bundle };
+    if (mode === "delete")
+      this.addStep({ ...removal, scope: request.scope, bytes: impact.bytes });
+    else if (step) {
+      const source = mode === "undo" ? this.undo : this.redo;
+      if (source.at(-1) === step) source.pop();
+      const moved = { ...step, versions, ...bundle };
+      if (mode === "undo")
+        this.redo.push(retained ? { ...moved, bytes: impact.bytes } : moved);
+      else if (impact.undo) {
+        this.undo.push({ ...moved, bytes: impact.bytes });
+        this.trimHistory();
+      } else {
+        this.undo = [];
+        this.publish({ historyBoundary: true });
+      }
+    }
+    this.adoptRecordCommit(head);
+    this.publish({
+      resumeReview: null,
+      ...(reviewed
+        ? {
+            deletedResume: {
+              mode,
+              resumeId,
+              nextId,
+              impact,
+            },
+          }
+        : {}),
+    });
+    if (versions.length) this.versionsChanged();
+  }
+
+  /** Undo a creation or redo a deletion. Versions or public URLs that this history
+   * entry does not already cover open a review instead of committing.
+   * @param direction History direction that removes the resume.
+   * @param step Entry at the top of that direction.
+   * @param head Current head.
+   * @returns {Promise<boolean>} True after a confirmed removal; false when a review opened or it failed.
+   * @example await this.removeResumeStep("undo", step, head)
+   */
+  private async removeResumeStep(
+    direction: "undo" | "redo",
+    step: ScopeStep,
+    head: CareerHead,
+  ): Promise<boolean> {
+    this.publish({ saving: true, saveStatus: { kind: "saving" } });
+    let attempt: ResumeAttempt;
+    try {
+      const saved = direction === "undo" ? step.after : step.before;
+      const matches = () =>
+        this.state.head &&
+        sameScopedValues(
+          step.scope,
+          readScope(this.state.head.document, step.scope),
+          saved,
+        );
+      if (!matches())
+        throw new Error(
+          "History scope changed. Review current content; history cannot overwrite it.",
+        );
+      // A refresh while reading must apply immediately, not after this Save settles.
+      this.publish({ saving: false });
+      const review = await this.readReview(step.scope);
+      if (!matches() || this.state.head?.generation !== head.generation)
+        throw new Error(
+          "History scope changed. Review current content; history cannot overwrite it.",
+        );
+      const { impact } = review;
+      const expected = direction === "redo" ? (step.versions ?? []) : [];
+      if (
+        impact.versions.join() !== expected.join() ||
+        impact.latest.length ||
+        impact.pinned.length
+      ) {
+        this.publish({
+          saveStatus: { kind: "saved", revision: this.state.head.revision },
+          resumeReview: {
+            mode: direction,
+            scope: step.scope,
+            name: impact.name,
+            review,
+            status: "ready",
+            message: "",
+          },
+        });
+        return false;
+      }
+      attempt = {
+        mode: direction,
+        request: { ...review.request, operationId: crypto.randomUUID() },
+        impact,
+        value: saved,
+        step,
+        reviewed: false,
+      };
+    } catch (error) {
+      this.publish({
+        saving: false,
+        error: errorMessage(error),
+        saveStatus: { kind: "failed", reason: saveFailureReason(error) },
+      });
+      return false;
+    }
+    return this.commitResumeDeletion(attempt);
+  }
+
+  /** Restore a deleted resume with its retained private versions.
+   * @param direction History direction that restores the resume.
+   * @param step Entry at the top of that direction.
+   * @param head Current head.
+   * @returns {Promise<boolean>} True after confirmation. Expired versions drop the entry and leave the resume deleted.
+   * @example await this.restoreResumeStep("undo", step, head)
+   */
+  private async restoreResumeStep(
+    direction: "undo" | "redo",
+    step: ScopeStep,
+    head: CareerHead,
+  ): Promise<boolean> {
+    const pending = this.pendingRestore;
+    const source = direction === "undo" ? this.undo : this.redo;
+    this.publish({ saving: true, saveStatus: { kind: "saving" } });
+    try {
+      if (pending && pending.step !== step) throw new Error(RETRY_HISTORY);
+      if (!this.storage?.resumeOperation || !head.collectionId)
+        throw new CareerStorageError("storage", "Storage unavailable.");
+      const request: ResumeRestoreRequest = pending?.request ?? {
+        kind: "resume-restore",
+        operationId: crypto.randomUUID(),
+        deletionId: step.bundle!,
+        workspaceId: head.workspaceId,
+        collectionId: head.collectionId,
+        generation: head.generation,
+        revision: head.revision,
+        scope: step.scope,
+      };
+      this.pendingRestore = { step, request };
+      const result = await this.storage.resumeOperation(request, "commit");
+      this.pendingRestore = null;
+      // The versions are active again, so there is nothing left to retire.
+      this.bundles.get(request.deletionId)?.();
+      this.bundles.delete(request.deletionId);
+      source.pop();
+      const { before, after, scope, versions } = step;
+      (direction === "undo" ? this.redo : this.undo).push({
+        scope,
+        before,
+        after,
+        versions,
+        bytes: new TextEncoder().encode(JSON.stringify([before, after]))
+          .byteLength,
+      });
+      this.adoptRecordCommit(result.head);
+      this.versionsChanged();
+      return true;
+    } catch (error) {
+      const reason = saveFailureReason(error);
+      const expired =
+        (error as { serverCode?: string } | null)?.serverCode === "not_found";
+      if (!["offline", "session", "storage"].includes(reason))
+        this.pendingRestore = pending?.step === step ? null : pending;
+      if (expired) {
+        source.pop();
+        this.publish({ historyBoundary: true });
+      }
+      if (reason === "conflict" || reason === "replaced")
+        this.refreshPending = true;
+      this.publish({
+        error: expired ? RESUME_BUNDLE_EXPIRED : errorMessage(error),
+        saveStatus: { kind: "failed", reason },
+      });
+      return false;
+    } finally {
+      this.publish({ saving: false });
+      if (this.refreshPending) void this.refresh();
+    }
+  }
+
+  /** Hold a Web Lock while this tab's history can restore a deletion, so other
+   * tabs do not retire its versions.
+   * @param id Deletion operation ID.
+   * @returns {Promise<void>} Resolves once the lock is held, or when locks are unavailable.
+   * @example await this.holdBundle(request.operationId)
+   */
+  private holdBundle(id: string): Promise<void> {
+    return new Promise((ready) => {
+      const fallback = () => {
+        if (!this.bundles.has(id)) this.bundles.set(id, () => {});
+        ready();
+      };
+      if (!navigator.locks) return fallback();
+      navigator.locks
+        .request(
+          bundleLock(id),
+          () =>
+            new Promise<void>((release) => {
+              this.bundles.set(id, release);
+              ready();
+            }),
+        )
+        .catch(fallback);
+    });
+  }
+
+  /** Retire retained versions that this tab's history no longer references.
+   * A failure leaves their durable record for a later start to retire.
+   * @returns {void} No value.
+   * @example this.settleBundles()
+   */
+  private settleBundles(): void {
+    if (!this.bundles.size) return;
+    const live = new Set([
+      this.resumeAttempt?.request.operationId,
+      ...[...this.undo, ...this.redo].map((step) =>
+        "bundle" in step ? step.bundle : undefined,
+      ),
+    ]);
+    const expired = [...this.bundles.keys()].filter((id) => !live.has(id));
+    if (!expired.length) return;
+    for (const id of expired) {
+      this.bundles.get(id)!();
+      this.bundles.delete(id);
+    }
+    void this.storage?.discardResumeDeletions?.(expired).catch(() => {});
+  }
+
+  /** Retire deletions left by closed tabs, first settling any unconfirmed request.
+   * @returns {Promise<void>} Completion; failures retry at the next start.
+   * @example await this.retireBundles()
+   */
+  private async retireBundles(): Promise<void> {
+    const { storage } = this;
+    if (!storage?.resumeDeletions || !navigator.locks) return;
+    try {
+      for (const request of await storage.resumeDeletions()) {
+        const id = request.operationId;
+        if (this.bundles.has(id)) continue;
+        await navigator.locks.request(
+          bundleLock(id),
+          { ifAvailable: true },
+          async (lock) => {
+            if (!lock) return;
+            // Guest deletions commit with their record, so only accounts can be unresolved.
+            if (storage.kind === "account")
+              await storage.resumeOperation?.(request, "retire");
+            await storage.discardResumeDeletions?.([id]);
+          },
+        );
+      }
+    } catch {}
   }
 
   /** Execute a distinct committed command using the same scope-safe Save boundary.
@@ -1924,12 +2727,33 @@ export class CareerController {
       });
       return false;
     }
+    if (this.state.saving) return false;
+    if (this.resumeAttempt) {
+      const outcome = await this.resolveResumeAttempt();
+      if (outcome === "committed") return true;
+      if (outcome === "pending") return this.resumeHistoryReady();
+    }
     const source = direction === "undo" ? this.undo : this.redo;
     const step = source.at(-1);
     const head = this.state.head;
     if (!step || !head || this.state.saving) return false;
+    if (this.pendingRestore && this.pendingRestore.step !== step) {
+      this.publish({ error: RETRY_HISTORY });
+      return false;
+    }
     if ("record" in step) return this.recordHistory(direction, step, head);
     if (this.pendingRecordHistory) return false;
+    if (
+      !this.session &&
+      !this.pendingHistory &&
+      /^(resume|starter-create)\//.test(step.scope)
+    ) {
+      const target = direction === "undo" ? step.before : step.after;
+      if (target === null && this.storage?.reviewResumeDeletion)
+        return this.removeResumeStep(direction, step, head);
+      if (target !== null && step.bundle)
+        return this.restoreResumeStep(direction, step, head);
+    }
     const baseline = direction === "undo" ? step.after : step.before;
     const values = direction === "undo" ? step.before : step.after;
     this.publish({ saving: true, saveStatus: { kind: "saving" } });
@@ -2292,13 +3116,15 @@ export class CareerController {
    * @param reviewed Destination head reviewed by the user.
    * @param incoming Validated incoming content, or undefined for rollback.
    * @param kind Whether incoming content is from a file or the browser's guest workspace.
+   * @param options Incoming versions (none for a workspace-only file) and the collections the review counted.
    * @returns Acknowledged adoption or a failure for this review to display.
-   * @example await controller.replace(reviewed, incoming)
+   * @example await controller.replace(reviewed, incoming, "replace", { versions, collections })
    */
   async replace(
     reviewed: CareerHead,
     incoming?: CareerDocument,
     kind: "replace" | "import" = "replace",
+    options: ReplaceOptions = {},
   ): Promise<WorkspaceReplacementResult> {
     if (
       !this.storage ||
@@ -2316,12 +3142,14 @@ export class CareerController {
     this.publish({ saving: true });
     try {
       if (incoming) validateDocument(incoming);
-      const head = await this.storage.replace(reviewed, incoming, kind);
+      const head = await this.storage.replace(
+        reviewed,
+        incoming,
+        kind,
+        options,
+      );
       const recovery = await this.readRecovery().catch(() => undefined);
-      this.undo = [];
-      this.redo = [];
-      this.pendingHistory = null;
-      this.committedIds.clear();
+      this.clearHistory();
       this.publish({
         head,
         error: recovery
@@ -2332,6 +3160,7 @@ export class CareerController {
         ...(recovery ? { recovery } : {}),
       });
       this.announce("replaced");
+      void this.loadVersions();
       return { ok: true };
     } catch (error) {
       return {
@@ -2572,11 +3401,8 @@ export class CareerController {
     this.timer = undefined;
     this.maxTimer = undefined;
     this.workspaceEpoch++;
-    this.undo = [];
-    this.redo = [];
-    this.pendingHistory = null;
+    this.clearHistory();
     this.pendingRecordHistory = null;
-    this.committedIds.clear();
     this.pristineDraftIds.clear();
     this.pendingRecovery = {};
     this.recoveryRead++;
@@ -2612,6 +3438,78 @@ export class CareerController {
       const result = await this.resolveWorkspaceDeletion(marker.operationId);
       if (!result.ok && result.reason === "pending") return;
     }
+  }
+
+  /** Read the version IDs a replacement or restore review shows and later rechecks.
+   * @returns {Promise<CollectionReview>} Active and previous version IDs; both empty when the storage keeps no versions.
+   * @example await controller.collections()
+   */
+  async collections(): Promise<CollectionReview> {
+    return (
+      (await this.storage?.collections?.()) ?? {
+        active: [],
+        previous: null,
+      }
+    );
+  }
+
+  /** Discard staged account uploads after a replacement review closed unadopted.
+   * @returns {Promise<void>} Completion; never throws.
+   * @example await controller.discardStagedImport()
+   */
+  async discardStagedImport(): Promise<void> {
+    await this.storage?.discardStaged?.().catch(() => undefined);
+  }
+
+  /** Package the saved workspace with its active private versions as one Backup with versions.
+   * @returns {Promise<Blob>} The file, at most 72 MiB. Throws when saved content changed meanwhile (state is refreshed), a payload no longer matches, or the file would be too large.
+   * @example download(await controller.exportBackup(), BACKUP_FILENAME)
+   */
+  async exportBackup(): Promise<Blob> {
+    const storage = this.storage;
+    const known = this.state.head;
+    if (!storage?.exportCollection || !known || !this.state.durable)
+      throw new Error(
+        "Durable saving must be available to download a backup with versions.",
+      );
+    let exported;
+    try {
+      exported = await storage.exportCollection();
+    } catch (error) {
+      if (saveFailureReason(error) === "conflict") void this.refresh();
+      if (saveFailureReason(error) === "offline")
+        throw new Error(
+          "The backup could not be prepared. Check your connection and try again.",
+        );
+      throw error;
+    }
+    const { head, versions } = exported;
+    if (
+      head.workspaceId !== known.workspaceId ||
+      head.generation !== known.generation ||
+      head.revision !== known.revision
+    ) {
+      void this.refresh();
+      throw new Error(
+        "Saved content changed while the backup was prepared. Try again.",
+      );
+    }
+    const archived: ArchivedVersion[] = [];
+    for (const { metadata, snapshot, pdf } of versions) {
+      const { collectionId, ...entry } = metadata;
+      void collectionId;
+      archived.push({
+        metadata: entry,
+        snapshot,
+        pdf: new Uint8Array(await pdf.arrayBuffer()),
+      });
+    }
+    const { parts } = await backupParts(
+      head.workspaceId,
+      head.document,
+      archived,
+    );
+    return new Blob(parts, { type: "application/json" });
   }
 
   /** Read one previous workspace for review/export before adoption.
@@ -2669,7 +3567,12 @@ export class CareerController {
     const closing = this.flushRecovery()
       .then(() => Promise.all(this.recoveryRemovals))
       .finally(() => storage?.close())
-      .then(() => {});
+      .then(() => {
+        // A remount keeps this tab's history, and with it the locks.
+        if (!this.disposed) return;
+        for (const release of this.bundles.values()) release();
+        this.bundles.clear();
+      });
     this.disposed = true;
     this.lifecycle++;
     clearTimeout(this.recordRecoveryTimer);
@@ -2739,10 +3642,7 @@ export class CareerController {
         );
       const recovery = await this.readRecovery().catch(() => undefined);
       this.session = false;
-      this.undo = [];
-      this.redo = [];
-      this.pendingHistory = null;
-      this.committedIds.clear();
+      this.clearHistory();
       this.publish({
         head: next,
         error: recovery

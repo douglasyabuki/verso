@@ -252,7 +252,8 @@ export function DeleteAccount({
                   <p className="font-medium">Deleted</p>
                   <ul className="list-disc pl-5 text-muted-foreground">
                     <li>
-                      Your account workspace and its one previous workspace
+                      Your account workspace and its one previous workspace,
+                      including private resume versions and their PDFs
                     </li>
                     <li>
                       Connected Google and GitHub sign-in methods and all

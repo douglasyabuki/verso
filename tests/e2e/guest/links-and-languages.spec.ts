@@ -37,7 +37,7 @@ async function seed(page: Page, document: CareerDocument, destination: string) {
 }
 
 async function inspectSaved(page: Page, specimenPath?: string) {
-  const downloaded = page.waitForEvent("download", { timeout: 150_000 });
+  const downloaded = page.waitForEvent("download", { timeout: 110_000 });
   await chooseSavedPdfAction(page, "Download saved PDF");
   const file = await downloaded;
   if (specimenPath) await file.saveAs(specimenPath);
@@ -70,7 +70,7 @@ for (const [resumeId, expected] of Object.entries(expectations))
   test(`renders sample links, icons, and language evidence in ${resumeId}`, async ({
     page,
   }, testInfo) => {
-    test.setTimeout(180_000);
+    test.setTimeout(120_000);
     const sample = JSON.parse(
       await readFile("public/examples/alex-morgan.schema-2.json", "utf8"),
     ) as { document: CareerDocument };
@@ -114,7 +114,7 @@ for (const [resumeId, expected] of Object.entries(expectations))
 test("formats shared certification dates independently in each resume and in draft PDF output", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   const { document } = integrationCase("en-US");
   const [yearFirst] = document.resumes;
   const certificates = document.sections.find(
@@ -265,7 +265,7 @@ test("formats shared certification dates independently in each resume and in dra
 test("uses independent attachment choices in draft and downloaded PDFs for both resumes", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(240_000);
+  test.setTimeout(120_000);
   const { document } = integrationCase("en-US");
   const [first] = document.resumes;
   const certificates = document.sections.find(

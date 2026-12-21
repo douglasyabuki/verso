@@ -29,7 +29,8 @@ editor with fictional content, but cannot reproduce that comparison alone.
 
 The Part 1 guest-only handoff passed its desktop Chromium gates on 2026-12-03.
 The integration release reruns those renderer gates and adds guest and account
-storage, reviewed and automatic publication, and the Han pack memory scenarios.
+storage, reviewed and automatic publication (retired at the legacy release
+cutover), and the Han pack memory scenarios.
 The Verso DVI exporter writes the PDFs. The shipped reader remains PDF.js 5.5.207
 with the hash-pinned worker patch. Mobile emulation checks the responsive editor,
 preview controls, and download. Native mobile selection and clipboard behavior
@@ -558,15 +559,30 @@ fixture, set `VERSO_PROOF_PYTHON` to a Python environment with `fonttools==4.69.
 and `brotli==1.2.1` and run
 `node tools/compiler-proof/multiscript/packs.mjs arabic-2.012`.
 
-Run these commands from the repository root. The account spec command skips the
-font-only publication test, which builds a second app and runs only through
-`npm run test:e2e:renderer`. The account tests use a fresh
-isolated PGlite database and seeded Better Auth sessions.
+The legacy release cutover retired automatic and reviewed publication, so the
+account publication spec that produced the observations above no longer exists;
+they remain historical evidence only.
+
+`npm run test:e2e:renderer` is now the version-capture renderer gate
+(`tests/e2e/accounts/renderer-gate.spec.ts`, tag `@renderer-gate`). Its Playwright
+configuration starts the account database and baseline build, then
+`tools/compiler-proof/multiscript/alternate-app.mjs` builds a second production
+server whose lock differs only in the committed Arabic 2.012 pack. The test checks
+that both origins serve exactly their locked assets, then:
+
+- captures and shares an `ar-SA` version on the baseline build;
+- shows the alternate build rejecting that capture request with 409 while the
+  baseline accepts it, so the server fingerprint check binds a capture to its
+  renderer;
+- serves the shared version from the alternate origin with its original bytes;
+- captures a new version on the alternate build with the alternate fingerprint,
+  different PDF bytes, and the same page text and sizes.
+
+On 2026-12-21 it passed (one test, 9 s; 2.6 minutes with both builds). Run the
+guest check from the repository root:
 
 ```sh
 npm run test:e2e -- tests/e2e/guest/content-languages.spec.ts
-npm run test:e2e:accounts -- tests/e2e/accounts/multiscript-publication.spec.ts
-npm run test:e2e:renderer
 ```
 
 The shared Han specimen can also be checked outside the application with

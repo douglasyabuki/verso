@@ -10,6 +10,7 @@ import {
   ACCOUNT_SESSION_HEADER,
   WORKSPACE_DELETION,
 } from "@/types-and-constants/account";
+import { VERSION_LIMITS } from "@/types-and-constants/versions";
 
 /** Request bodies carry at most one workspace plus small request metadata. */
 const MAX_BODY_BYTES = ACCOUNT_REQUEST_BYTES;
@@ -28,6 +29,7 @@ const STATUS: Record<AccountErrorCode, number> = {
   quota_exceeded: 409,
   reauthenticate: 403,
   deletion_cancelled: 409,
+  review_required: 409,
   unavailable: 503,
 };
 
@@ -162,6 +164,8 @@ export const workspaceCheckSchema = z.strictObject({
 });
 
 /** Strict body schema for reviewed replacement, import, or rollback. */
+const versionIds = z.array(z.uuid()).max(VERSION_LIMITS.perCollection);
+
 export const replaceRequestSchema = z.strictObject({
   operationId: z.uuid(),
   kind: z.enum(["replace", "rollback", "import"]),
@@ -171,6 +175,21 @@ export const replaceRequestSchema = z.strictObject({
     generation: revision,
   }),
   document: z.unknown().optional(),
+  staged: z
+    .strictObject({
+      collectionId: z.uuid(),
+      manifestHash: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .optional(),
+  collections: z
+    .strictObject({
+      active: versionIds,
+      previous: versionIds.nullable(),
+      shares: z
+        .strictObject({ active: versionIds, previous: versionIds })
+        .optional(),
+    })
+    .optional(),
 });
 
 const reviewedIdentity = z.strictObject({

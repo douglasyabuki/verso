@@ -13,20 +13,25 @@ datasource db {
 // Better Auth core tables.
 
 model User {
-  id            String                    @id
-  name          String
-  email         String                    @unique
-  emailVerified Boolean                   @default(false)
-  image         String?
-  createdAt     DateTime                  @default(now())
-  updatedAt     DateTime                  @updatedAt
-  sessions      Session[]
-  accounts      Account[]
-  workspace     AccountWorkspace?
-  previous      AccountPreviousWorkspace?
-  operations    AccountOperation[]
-  publicLinks   PublicLink[]
-  releases      PublicRelease[]
+  id              String                    @id
+  name            String
+  email           String                    @unique
+  emailVerified   Boolean                   @default(false)
+  image           String?
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+  sessions        Session[]
+  accounts        Account[]
+  workspace       AccountWorkspace?
+  previous        AccountPreviousWorkspace?
+  operations      AccountOperation[]
+  publicLinks     PublicLink[]
+  releases        PublicRelease[]
+  versions        ResumeVersion[]
+  versionReceipts VersionReceipt[]
+  resumeDeletions ResumeDeletion[]
+  versionImport   VersionImport?
+  versionShares   VersionShare[]
 
   @@map("user")
 }
@@ -82,6 +87,8 @@ model Verification {
 // Verso account workspace: one committed schema-2 snapshot per user.
 
 model AccountWorkspace {
+  collectionId       String    @default(dbgenerated("gen_random_uuid()::text"))
+  resumeStarts       Json      @default("{}")
   userId             String    @id
   workspaceId        String
   revision           Int
@@ -98,13 +105,14 @@ model AccountWorkspace {
 
 // The single "one previous workspace" kept by replacement, import, and rollback.
 model AccountPreviousWorkspace {
-  userId      String   @id
-  workspaceId String
-  revision    Int
-  generation  Int
-  document    Json
-  updatedAt   DateTime @updatedAt
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  collectionId String   @default(dbgenerated("gen_random_uuid()::text"))
+  userId       String   @id
+  workspaceId  String
+  revision     Int
+  generation   Int
+  document     Json
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("account_previous_workspace")
 }
@@ -168,6 +176,8 @@ model PublicRelease {
   workspaceId    String
   revision       Int
   generation     Int
+  // Collection that owned the resume at publication; null when unverified.
+  collectionId   String?
   fingerprint    String
   sourceSha256   String
   locale         String
@@ -187,4 +197,104 @@ model PublicRelease {
   @@unique([userId, operationId])
   @@index([userId])
   @@map("public_release")
+}
+
+model ResumeVersion {
+  userId         String
+  collectionId   String
+  versionId      String
+  workspaceId    String
+  generation     Int
+  revision       Int
+  resumeId       String
+  capturedAt     DateTime    @default(now())
+  rendererId     String
+  fingerprint    String
+  snapshotSha256 String
+  pdfSha256      String
+  snapshotBytes  Int
+  pdfBytes       Int
+  snapshot       Json
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pdf            VersionPdf?
+  share          VersionShare?
+
+  @@id([userId, collectionId, versionId])
+  @@map("resume_version")
+}
+
+// A deleted resume kept for Undo. Its private versions keep their rows under the
+// inactive collection ID `deleted/<deletionId>` until Undo or retirement.
+model ResumeDeletion {
+  userId       String
+  deletionId   String
+  workspaceId  String
+  collectionId String
+  generation   Int
+  scope        String
+  value        Json
+  bytes        Int
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, deletionId])
+  @@map("resume_deletion")
+}
+
+model VersionPdf {
+  userId       String
+  collectionId String
+  versionId    String
+  pdf          Bytes
+  version      ResumeVersion @relation(fields: [userId, collectionId, versionId], references: [userId, collectionId, versionId], onDelete: Cascade)
+
+  @@id([userId, collectionId, versionId])
+  @@map("version_pdf")
+}
+
+model VersionReceipt {
+  userId       String
+  operationId  String
+  requestHash  String
+  collectionId String
+  retired      Boolean @default(false)
+  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, operationId])
+  @@map("version_receipt")
+}
+
+// One public URL for one stored version PDF. Revoking deletes the row, so the URL
+// returns 404 for good and sharing again issues a fresh token. Deleting the
+// version or discarding its collection removes the share with it; moving a
+// shared version to another collection is refused, so a share never follows a
+// version out of the active or previous workspace.
+model VersionShare {
+  id           String        @id
+  userId       String
+  token        String        @unique
+  collectionId String
+  versionId    String
+  operationId  String
+  createdAt    DateTime      @default(now())
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  version      ResumeVersion @relation(fields: [userId, collectionId, versionId], references: [userId, collectionId, versionId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([userId, collectionId, versionId])
+  @@unique([userId, operationId])
+  @@map("version_share")
+}
+
+// One staged import per account: a Backup with versions or a guest workspace
+// uploaded in bounded requests. Its versions are ResumeVersion rows under
+// `collectionId`, which no reader lists until a reviewed replacement adopts it.
+model VersionImport {
+  userId       String   @id
+  collectionId String
+  manifest     Json
+  manifestHash String
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("version_import")
 }

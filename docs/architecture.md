@@ -227,8 +227,7 @@ history and portable exports. Live preview (on by default) is a checkbox in the 
 preview's **PDF preview options** (…) menu, and a **Live**/**Manual** badge beside
 the preview title reports the current view. On, Layout, Wording, and Content &
 order render drafts as they change and every view renders saved output after each
-Save. Off, drafts and saved output wait for **Update preview**; a resume that
-releases automatically still renders saved output after Save. The preference uses
+Save. Off, drafts and saved output wait for **Update preview**. The preference uses
 a versioned IndexedDB record separate from cleanup intents, stored under the
 version-1 `automaticRefresh` key that older builds read. Writes are serialized;
 load failures and tab-only failures are shown in the preview header with a retry.
@@ -336,7 +335,7 @@ extension with the draft schema, which accepts unfinished current gap text, so
 the group count, the field reset, and **Reset group** keep working while the
 other arrangements stay editable; Save, preview, and import require a number from
 the shared `LINK_GAP` bounds. Draft previews project the unsaved Layout values,
-while download, PDF comparison, and publication resolve the committed values.
+while download, PDF comparison, and version capture resolve the committed values.
 
 Content & order owns profile inclusion and sequence. Layout owns positional contact
 row sizes, name and contact alignment, icons, separators, spacing, and optional
@@ -418,6 +417,92 @@ starter cards open the same review with the starter selected. If the selected
 starter becomes unavailable, the user must choose another starter or explicitly
 switch to blank before creating the resume.
 
+## Private resume capture
+
+**Create version** is the header action of the Overview's Versions card
+(`createVersionAction`). `versionBlocker` disables it for the committed head, with
+the reason in the card description, when the resume prints neither a summary nor a
+section with entries, or when saved output has blocking issues; `freezeResume`
+enforces the same rules at capture. The button uses the workspace form and order guard before
+calling `CareerController.createVersion`. A discarded draft contributes nothing to
+the capture. Stored recovery stays separate. The controller requires durable
+storage and uses the acknowledged head, with no change to Save history.
+`LivePreview.requestCapture` binds a saved action to the controller, workspace,
+collection, generation, resume and frozen content. It can reuse a matching saved
+PDF or run the worker in Manual mode. Readiness failures use the preview Issues
+footer. A changed review requires a new capture.
+
+`lib/career/versions.ts` uses the resolved renderer input and the included side
+of the resume comparison rows. Canonical snapshot JSON records the template,
+layout, visible text, field provenance, labels, stable IDs, order and wording
+sources. A change from shared to custom wording can change the snapshot even
+when the PDF fingerprint stays the same. The reviewed revision is metadata.
+A newer head is eligible only if both identities match and the resume has
+existed continuously since review. A generation-local start revision for each
+active resume fences deletion followed by recreation or Undo.
+
+`CareerController.loadVersions` publishes the active collection's metadata.
+Overview lists one resume's versions and `version-compare/<resume>/<version>`
+compares two of them. The route needs a saved resume; a version that is missing or
+belongs to another resume shows an unavailable state. A comparison opens with the
+selected version on the right and its nearest older version on the left. For the
+oldest version, it opens with that version on the left and the newest one on the
+right. `buildVersionComparison` matches the frozen rows by ID. A row stored on one
+side only is an inclusion change.
+
+`version-compare/<resume>/<version>/current`, from **Compare with current saved
+resume**, pairs the version with a side labeled **Current saved resume**. A resume
+with a single version opens the same way. Either selector can pick the current
+side. Its content is `frozenGroups` of the committed head, the grouping a capture
+stores, so unused Career details stay out and a resume that is not ready can still
+be compared. Its PDF is the committed resume prepared by the preview coordinator,
+with the same readiness issues, retry and previous-PDF status as resume
+comparison. It is prepared only while the PDFs tab is open. Drafts never appear on
+either side.
+
+Resume and version comparison share `ComparisonView` and `PdfComparison`, which own
+the selectors, filters, zoom, pane toggle and reading positions. Version PDFs come
+from stored bytes. Their object URLs and viewers are released when a version leaves
+the pair or the PDFs tab closes.
+
+### Sharing versions
+
+Public sharing starts from a stored account version, never from the editor or the
+committed preview. The version row's **Share PDF** opens a review of the stored
+bytes, and the server serves exactly those bytes at `/pdf/v/<token>`. The release
+store owns the share list and per-version operation IDs; rows read it through
+`useReleases`. **Download saved PDF** stays in the preview options menu. Legacy
+latest links are frozen and managed only in Settings › Public PDFs. See
+[version shares](accounts-and-public-pdfs.md#version-shares).
+
+### Resume deletion and history
+
+Every command that removes a resume goes through `lib/career/resume-deletion.ts`:
+Delete resume, Undo of a creation, and Redo of a deletion. The controller reads the
+affected versions and public URLs, then commits against that exact review.
+
+- Delete resume always shows the review. Undo and Redo show it only when there are
+  versions or URLs that the history entry does not already cover. Otherwise they
+  commit after the same authoritative recheck.
+- A changed set of versions or URLs needs a new confirmation, even when the counts
+  match. Unrelated Saves do not.
+- The opposite history step restores the resume with its private versions, or leaves
+  it deleted when they are no longer available. Restored versions are unshared; it
+  never restores a public URL.
+- The bundle counts towards the 32 MiB history budget. The review says before
+  confirmation when it does not fit. Redo of such a creation restores only the
+  resume.
+- An unconfirmed account deletion keeps its request. **Retry deletion** sends the
+  same one, and closing the review retires it.
+- A tab holds the Web Lock `verso-resume-undo/<operation>` while its history can
+  restore a deletion. When the entry leaves history, the tab discards the retained
+  versions. A later start discards those whose lock is free. Without Web Locks, that
+  start-up cleanup is skipped and storage limits apply.
+- Tab-only sessions never change stored versions or public URLs.
+
+See [storage and recovery](recovery-files.md#private-version-storage) and
+[account versions](accounts-and-public-pdfs.md#private-versions).
+
 ## Readiness and output
 
 `lib/career/render-input.ts` (`resolveResumeOutput`) resolves everything a resume
@@ -425,7 +510,7 @@ shows exactly once: visible wording (resume override first, then career wording 
 the resume's exact tag, never another language or built-in text), contacts and
 icons, links, dates, casing, directions, Han forms, and the field each value came
 from. Readiness (`lib/career/readiness.ts`), draft and saved previews, comparison,
-download, and the server's publication check all use it. Blockers are a missing full
+download, and version capture all use it. Blockers are a missing full
 name, a missing heading for a visible section or for visible summary prose, selected
 title/degree, selected achievement wording, the name of a selected attached test or
 certificate, a visible character outside the versioned repertoire

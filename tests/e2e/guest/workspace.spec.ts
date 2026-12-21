@@ -354,7 +354,7 @@ test("two tabs preserve unrelated saves and retain same-scope drafts on conflict
 function storedRecords(page: Page) {
   return page.evaluate(async () => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open("verso-local", 1);
+      const open = indexedDB.open("verso-local");
       open.onsuccess = () => resolve(open.result);
       open.onerror = () => reject(open.error);
     });

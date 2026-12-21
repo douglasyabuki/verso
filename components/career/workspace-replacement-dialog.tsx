@@ -12,24 +12,76 @@ import {
 } from "@/components/ui/dialog";
 import type { CareerHead } from "@/stores/career/persistence";
 import type { CareerDocument } from "@/types-and-constants/career";
+import type {
+  CollectionReview,
+  IncomingVersion,
+} from "@/types-and-constants/versions";
 
-export type WorkspaceReplacement = { head: CareerHead } & (
+/** A reviewed replacement, import, or restore with the version IDs the review counted. */
+export type WorkspaceReplacement = {
+  head: CareerHead;
+  collections: CollectionReview;
+} & (
   | {
       kind: "replace" | "import";
       incoming: CareerDocument;
+      /** Versions that move with the incoming workspace; absent for a workspace-only file. */
+      versions?: IncomingVersion[];
       filename?: string;
     }
   | { kind: "restore"; previous: CareerHead }
 );
 
+const versionCount = (count: number) =>
+  count === 0
+    ? "No private versions"
+    : `${count} private ${count === 1 ? "version" : "versions"}`;
+
+const linkCount = (count: number) =>
+  `${count} public version ${count === 1 ? "link" : "links"}`;
+
+/** Explain which version shares stay live in the previous slot and which stop working.
+ * @param review The open replacement or restore review.
+ * @returns Account sharing notes, or nothing when no version is shared.
+ * @example <ShareNotes review={review} />
+ */
+function ShareNotes({ review }: { review: WorkspaceReplacement }) {
+  const shares = review.collections.shares;
+  const live = shares?.active.length ?? 0;
+  const expiring =
+    review.kind !== "restore" && review.collections.previous
+      ? (shares?.previous.length ?? 0)
+      : 0;
+  if (!live && !expiring) return null;
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      {expiring > 0 && (
+        <p>
+          {linkCount(expiring)} from the older workspace copy{" "}
+          {expiring === 1 ? "stops" : "stop"} working when it is removed.
+        </p>
+      )}
+      {live > 0 && (
+        <p>
+          {linkCount(live)} from the current workspace{" "}
+          {live === 1 ? "stays" : "stay"} live while it is kept as the previous
+          workspace. Stop sharing in Settings › Public PDFs.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function WorkspaceSummary({
   title,
   document,
   filename,
+  versions,
 }: {
   title: string;
   document: CareerDocument;
   filename?: string;
+  versions: number;
 }) {
   const { sections, resumes } = document;
   return (
@@ -42,7 +94,8 @@ function WorkspaceSummary({
       )}
       <p className="mt-1 text-xs text-muted-foreground">
         {sections.length} {sections.length === 1 ? "section" : "sections"} ·{" "}
-        {resumes.length} {resumes.length === 1 ? "resume" : "resumes"}
+        {resumes.length} {resumes.length === 1 ? "resume" : "resumes"} ·{" "}
+        {versionCount(versions).replace(/^No/, "no")}
       </p>
       {resumes.length > 0 && (
         <ul className="mt-2 list-disc ps-4 text-sm wrap-anywhere">
@@ -60,6 +113,7 @@ export function WorkspaceReplacementDialog({
   saving,
   stale,
   error,
+  progress,
   onConfirm,
   onClose,
 }: {
@@ -67,11 +121,20 @@ export function WorkspaceReplacementDialog({
   saving: boolean;
   stale: boolean;
   error: string;
+  /** Upload status while an account stages incoming versions. */
+  progress?: string;
   onConfirm: () => void;
   onClose: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const restoring = review?.kind === "restore";
+  const outgoing = review?.collections.active.length ?? 0;
+  const superseded = review?.collections.previous;
+  const incoming = !review
+    ? 0
+    : review.kind === "restore"
+      ? (superseded?.length ?? 0)
+      : (review.versions?.length ?? 0);
 
   return (
     <Dialog
@@ -95,20 +158,36 @@ export function WorkspaceReplacementDialog({
             </DialogTitle>
             <DialogDescription>
               {restoring
-                ? "The current saved workspace will become the previous workspace."
-                : "Confirming will replace your saved workspace. Verso will keep a copy of the workspace you have now."}{" "}
+                ? "The current saved workspace and its private versions will become the previous workspace."
+                : "Confirming will replace your saved workspace. Verso will keep a copy of the workspace you have now, with its private versions."}{" "}
               Unsaved recovery drafts are kept separately.
             </DialogDescription>
           </DialogHeader>
           {review.kind === "import" && (
             <p className="text-sm">
-              Nothing is merged. Your guest workspace stays in this browser.
+              Nothing is merged. Your guest workspace and its private versions
+              stay in this browser.
             </p>
           )}
+          {!restoring && superseded && (
+            <p className="text-sm">
+              {superseded.length
+                ? `This replaces the older workspace copy and permanently removes its ${versionCount(superseded.length)}.`
+                : "This replaces the older workspace copy, which has no private versions."}
+            </p>
+          )}
+          {!restoring && !review.versions && review.kind === "replace" && (
+            <p className="text-sm text-muted-foreground">
+              This file contains no private versions, so the incoming workspace
+              starts without any.
+            </p>
+          )}
+          <ShareNotes review={review} />
           <div className="grid gap-3 sm:grid-cols-2">
             <WorkspaceSummary
               title="Current saved workspace"
               document={review.head.document}
+              versions={outgoing}
             />
             <WorkspaceSummary
               title={restoring ? "Previous workspace" : "Incoming workspace"}
@@ -118,8 +197,14 @@ export function WorkspaceReplacementDialog({
                   ? review.previous.document
                   : review.incoming
               }
+              versions={incoming}
             />
           </div>
+          {saving && progress && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {progress}
+            </p>
+          )}
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>

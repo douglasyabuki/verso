@@ -26,7 +26,7 @@ import { AccountMenu } from "@/components/account/account-menu";
 import {
   AccountPanel,
   GuestImport,
-  readGuestWorkspace,
+  readGuestPackage,
   SignOutConfirmation,
 } from "@/components/account/account-panel";
 import { ReleasesPanel } from "@/components/account/releases-panel";
@@ -49,13 +49,13 @@ import { CareerWorkspaceShell } from "@/components/career/career-workspace-shell
 import { ConflictPanel } from "@/components/career/conflict-panel";
 import { ContentLanguagePicker } from "@/components/career/content-language-picker";
 import { DeleteCareerRecord } from "@/components/career/delete-career-record";
+import { DeleteResume } from "@/components/career/delete-resume";
 import { DeleteWorkspaceData } from "@/components/career/delete-workspace-data";
 import { DraftRecoveryDialog } from "@/components/career/draft-recovery-dialog";
 import { FormActions } from "@/components/career/form-actions";
 import { LayoutFields } from "@/components/career/layout-editor";
 import { libraryDestinationKind } from "@/components/career/library-navigation";
 import { LiveOutput } from "@/components/career/live-output";
-import { LivePdfRelease } from "@/components/career/live-pdf-release";
 import {
   type CareerActions,
   careerDetailsQuickActions,
@@ -65,6 +65,7 @@ import {
 } from "@/components/career/quick-actions";
 import { RecoveryList } from "@/components/career/recovery-list";
 import { ResumeComparison } from "@/components/career/resume-comparison";
+import { ResumeVersions } from "@/components/career/resume-versions";
 import {
   CareerResumeCollection,
   ResumeActionsMenu,
@@ -83,6 +84,7 @@ import {
   SetupEditor,
   SetupLibrary,
 } from "@/components/career/setup-library";
+import { VersionComparison } from "@/components/career/version-comparison";
 import {
   type WorkspaceReplacement,
   WorkspaceReplacementDialog,
@@ -170,6 +172,7 @@ import {
   isResumeComparison,
   parseDestination,
   settingsPanel,
+  versionComparison,
 } from "@/lib/career/navigation";
 import {
   HAN_FORM_LABELS,
@@ -192,6 +195,7 @@ import {
 } from "@/lib/career/resumes";
 import { captureStarter } from "@/lib/career/starters";
 import { CAREER_TERMS } from "@/lib/career/terminology";
+import { BACKUP_FILENAME } from "@/lib/career/version-backup";
 import { errorMessage } from "@/lib/error-message";
 import { focusAndReveal, scrollMotion, scrollToElement } from "@/lib/scroll";
 import type {
@@ -202,6 +206,7 @@ import { openAccountBackend } from "@/stores/career/account-backend";
 import {
   CareerController,
   type CareerDraftTarget,
+  type CareerState,
 } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
 import type { LivePreview } from "@/stores/output/live-preview";
@@ -223,15 +228,21 @@ import {
 import type { SaveFailureReason } from "@/types-and-constants/career-status";
 import { appLayoutDefaults } from "@/types-and-constants/layout";
 import { defaultSectionIcons } from "@/types-and-constants/section-icons";
+import {
+  type IncomingVersion,
+  VERSION_BACKUP_BYTES,
+} from "@/types-and-constants/versions";
 
 function download(value: unknown, filename: string) {
   const url = URL.createObjectURL(
-    new Blob(
-      [typeof value === "string" ? value : JSON.stringify(value, null, 2)],
-      {
-        type: "application/json;charset=utf-8",
-      },
-    ),
+    value instanceof Blob
+      ? value
+      : new Blob(
+          [typeof value === "string" ? value : JSON.stringify(value, null, 2)],
+          {
+            type: "application/json;charset=utf-8",
+          },
+        ),
   );
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -993,6 +1004,7 @@ export function CareerWorkspace({
     issueNavigation?: boolean;
   } | null>(null);
   const [review, setReview] = useState<WorkspaceReplacement | null>(null);
+  const [replacementProgress, setReplacementProgress] = useState("");
   // The open "Workspace replaced" toast; its Undo applies only to this generation.
   const replacementToast = useRef<{
     id: string;
@@ -1086,6 +1098,7 @@ export function CareerWorkspace({
   } | null>(null);
   const deleteReviewVersion = useRef(0);
   const handledRecoveredDeletion = useRef<string | undefined>(undefined);
+  const handledResumeDeletion = useRef<CareerState["deletedResume"]>(null);
   const [recordRecoveryClosed, setRecordRecoveryClosed] = useState(false);
   const [draftRecoveryOpen, setDraftRecoveryOpen] = useState(false);
   const [addingResume, setAddingResume] = useState(false);
@@ -1392,22 +1405,20 @@ export function CareerWorkspace({
     onSessionInvalid: () => account?.store.invalidate(),
   });
   const accountMode = state.storageMode === "account";
-  const releaseLinks = releases?.state.list?.links;
-  const automaticResumeIds = useMemo(
-    () =>
-      accountMode
-        ? (releaseLinks ?? [])
-            .filter((link) => link.autoRelease)
-            .map((link) => link.resumeId)
-        : [],
-    [accountMode, releaseLinks],
-  );
+  // Replacement, restore and reset move version shares between workspace slots.
+  const shareGeneration = accountMode ? state.head?.generation : undefined;
+  const seenShareGeneration = useRef(shareGeneration);
+  useEffect(() => {
+    const seen = seenShareGeneration.current;
+    seenShareGeneration.current = shareGeneration;
+    if (seen !== undefined && shareGeneration !== seen)
+      void releases?.store.load().catch(() => {});
+  }, [releases, shareGeneration]);
   const preview = useLivePreview(
     controller,
     activeResume?.id ?? "",
     keepPreviewCurrent,
     state.preferences.livePreview,
-    automaticResumeIds,
   );
   const previewResume =
     activeResume ??
@@ -1573,6 +1584,45 @@ export function CareerWorkspace({
     // navigate reads the live route and performs the existing draft guard.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.recoveredRecordDeletion, state.saving, documentValue]);
+  useEffect(() => {
+    const deleted = state.deletedResume;
+    if (!deleted || deleted === handledResumeDeletion.current) return;
+    handledResumeDeletion.current = deleted;
+    const { mode, resumeId, nextId, impact } = deleted;
+    const links =
+      impact.latest.length + impact.pinned.length + impact.shares.length;
+    if (links) void releases?.store.load();
+    const removed = [
+      impact.versions.length &&
+        `${impact.versions.length} private ${impact.versions.length === 1 ? "version" : "versions"} deleted`,
+      links && `${links} public ${links === 1 ? "URL" : "URLs"} revoked`,
+    ].filter(Boolean);
+    toast.add({
+      type: "success",
+      title: `${impact.name || "Untitled resume"} deleted`,
+      description: removed.join(" · ") || undefined,
+    });
+    if (
+      mode === "delete" ||
+      route.current.destination.split("/")[1] === resumeId
+    )
+      navigate("resumes", undefined, undefined, mode !== "delete");
+    if (mode !== "delete") return;
+    // Let the dialog close and the collection render before choosing a target.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        (
+          (nextId &&
+            document.querySelector<HTMLElement>(
+              `[aria-label="Resume collection"] [data-list-id="${CSS.escape(nextId)}"] [data-resume-actions]`,
+            )) ||
+          document.querySelector<HTMLElement>("[data-workspace-heading]")
+        )?.focus(),
+      ),
+    );
+    // navigate reads the live route; each deletion is handled once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.deletedResume]);
   /** Reopen the current destination's form after its draft was resolved in place. */
   const reopenForm = () => {
     const current = route.current.destination;
@@ -1701,6 +1751,18 @@ export function CareerWorkspace({
       );
     download(content, "verso-workspace.json");
   };
+  const [backupPending, setBackupPending] = useState(false);
+  const exportBackup = async () => {
+    setBackupPending(true);
+    setDataError(null);
+    try {
+      download(await controller.exportBackup(), BACKUP_FILENAME);
+    } catch (error) {
+      setDataError({ section: "workspace", message: errorMessage(error) });
+    } finally {
+      setBackupPending(false);
+    }
+  };
   const canExportDrafts = exportableDrafts(controller).length > 0;
   const downloadRecovery = (allowRaw: boolean) => {
     const drafts = exportableDrafts(controller);
@@ -1736,6 +1798,7 @@ export function CareerWorkspace({
       | {
           kind: "replace";
           incoming: CareerDocument;
+          versions?: IncomingVersion[];
           section: "workspace" | "sample";
           filename?: string;
         }
@@ -1777,12 +1840,12 @@ export function CareerWorkspace({
         return;
       }
       void (async () => {
+        const guest =
+          source.kind === "import" ? await readGuestPackage() : undefined;
         const incoming =
-          source.kind === "replace"
-            ? source.incoming
-            : source.kind === "import"
-              ? (await readGuestWorkspace())?.document
-              : undefined;
+          source.kind === "replace" ? source.incoming : guest?.document;
+        const versions =
+          source.kind === "replace" ? source.versions : guest?.versions;
         if (source.kind === "import" && !incoming)
           throw new Error("No workspace is saved in this browser as a guest.");
         if (!isCurrent()) return;
@@ -1812,13 +1875,17 @@ export function CareerWorkspace({
             "Saved content changed while opening the review. Open it again to review the current workspace.",
           );
         }
+        const collections = await controller.collections();
+        if (!isCurrent()) return;
         if (source.kind === "restore" && previous) {
-          setReview({ head, kind: "restore", previous });
+          setReview({ head, collections, kind: "restore", previous });
         } else if (source.kind !== "restore" && incoming) {
           setReview({
             head,
+            collections,
             kind: source.kind,
             incoming,
+            versions: versions?.length ? versions : undefined,
             filename: source.kind === "replace" ? source.filename : undefined,
           });
         }
@@ -1937,10 +2004,23 @@ export function CareerWorkspace({
   const confirmWorkspaceReview = async () => {
     if (!review || staleReview) return;
     const restored = review.kind === "restore";
+    setReplacementProgress("");
     const result = await controller.replace(
       review.head,
       review.kind === "restore" ? undefined : review.incoming,
       review.kind === "import" ? "import" : "replace",
+      {
+        collections: review.collections,
+        ...(review.kind !== "restore" && review.versions
+          ? {
+              versions: review.versions,
+              progress: (done, total) =>
+                setReplacementProgress(
+                  `Uploading private versions… ${done} of ${total}`,
+                ),
+            }
+          : {}),
+      },
     );
     if (!result.ok) {
       setReviewFailure(result);
@@ -1987,7 +2067,8 @@ export function CareerWorkspace({
         typeof source === "function" ? await source(job.signal) : source;
       if (!isCurrent()) return;
       const recovery = section === "drafts";
-      if (file.size > (recovery ? RECOVERY_BYTES : WORKSPACE_BYTES))
+      // The worker applies the 4-MiB ceiling to workspace-only files.
+      if (file.size > (recovery ? RECOVERY_BYTES : VERSION_BACKUP_BYTES))
         throw new Error("Import exceeds its byte limit.");
       const envelope = await importPortable(
         file,
@@ -2002,7 +2083,13 @@ export function CareerWorkspace({
         if (isCurrent() && filename) setRecoveryImportFilename(filename);
       } else if (section !== "drafts") {
         requestWorkspaceReview(
-          { kind: "replace", incoming: envelope.document, section, filename },
+          {
+            kind: "replace",
+            incoming: envelope.document,
+            versions: envelope.versions,
+            section,
+            filename,
+          },
           job.signal,
         );
       }
@@ -2070,13 +2157,18 @@ export function CareerWorkspace({
   const scope =
     destination === "backups" ? "backups" : (state.draft?.scope ?? destination);
   const comparingResumes = isResumeComparison(destination);
+  const versionRoute = versionComparison(destination);
+  const versionResume =
+    versionRoute &&
+    documentValue.resumes.find((resume) => resume.id === versionRoute.resumeId);
+  const comparing = comparingResumes || Boolean(versionRoute);
   const libraryKind = libraryDestinationKind(destination);
   const libraryDestination = libraryKind !== null;
   const careerDetailsChild =
     /^(?:(?:profile|summary|sections)$|(?:list|entry|entries|section|new-section|new-entry|language-evidence)\/)/.test(
       destination,
     );
-  const scopeId = comparingResumes ? "" : scope.split("/")[1];
+  const scopeId = comparing ? "" : scope.split("/")[1];
   // These forms are their own page, so Save and Cancel keep them open.
   const staysOpen =
     /^(?:(?:profile|summary)$|(?:section|resume-details)\/)/.test(scope);
@@ -2132,23 +2224,25 @@ export function CareerWorkspace({
                 ? "Resumes"
                 : comparingResumes
                   ? "Compare resumes"
-                  : activeResume
-                    ? activeResume.name || "Untitled resume"
-                    : scope === "profile"
-                      ? "Profile"
-                      : scope === "summary"
-                        ? "Summary"
-                        : scope === "languages"
-                          ? "Content languages"
-                          : scope === "backups"
-                            ? "Backups & settings"
-                            : scope === "sections"
-                              ? "Section order"
-                              : scope.startsWith("selection/")
-                                ? "Resume content & order"
-                                : contextSection
-                                  ? contextSection.name || contextSection.kind
-                                  : "Career details · Overview";
+                  : versionRoute
+                    ? "Compare versions"
+                    : activeResume
+                      ? activeResume.name || "Untitled resume"
+                      : scope === "profile"
+                        ? "Profile"
+                        : scope === "summary"
+                          ? "Summary"
+                          : scope === "languages"
+                            ? "Content languages"
+                            : scope === "backups"
+                              ? "Backups & settings"
+                              : scope === "sections"
+                                ? "Section order"
+                                : scope.startsWith("selection/")
+                                  ? "Resume content & order"
+                                  : contextSection
+                                    ? contextSection.name || contextSection.kind
+                                    : "Career details · Overview";
   const iconKind =
     scope === "profile"
       ? "profile"
@@ -2922,6 +3016,11 @@ export function CareerWorkspace({
             Validating import… Your saved workspace is unchanged.
           </p>
         )}
+        {section === "workspace" && backupPending && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Preparing backup with versions…
+          </p>
+        )}
         {error && (
           <Alert variant="destructive">
             <AlertTitle>Action needs attention</AlertTitle>
@@ -2937,7 +3036,7 @@ export function CareerWorkspace({
     <div className="flex flex-col gap-4">
       <SettingsSection
         title="Workspace"
-        description="Backups contain saved career details, resumes, and workspace settings. Importing a backup opens a review before replacing the workspace."
+        description="Backups contain saved career details, resumes, and workspace settings. A backup with versions also contains your private versions and their PDFs. Importing either opens a review before replacing the workspace."
       >
         <div className="flex flex-col gap-1 text-xs text-muted-foreground">
           {accountMode ? (
@@ -2971,6 +3070,15 @@ export function CareerWorkspace({
           >
             <Download data-icon="inline-start" aria-hidden="true" />
             Download workspace backup
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={backupPending || !state.durable}
+            onClick={() => void exportBackup()}
+          >
+            <Download data-icon="inline-start" aria-hidden="true" />
+            Download backup with versions
           </Button>
           <RestoreFileButton
             id="workspace-import"
@@ -3119,6 +3227,7 @@ export function CareerWorkspace({
         publicLinks={
           releases?.state.list
             ? {
+                shares: releases.state.list.shares.length,
                 links: releases.state.list.links.length,
                 releases: releases.state.list.links.reduce(
                   (sum, link) => sum + link.releases.length,
@@ -3159,7 +3268,7 @@ export function CareerWorkspace({
     Boolean(state.draft) &&
     !settingsDraft &&
     !missingDestination &&
-    !comparingResumes &&
+    !comparing &&
     !["library", "presets", "starters", "resumes", "backups"].includes(
       destination,
     ) &&
@@ -3347,7 +3456,8 @@ export function CareerWorkspace({
         guard={(action) =>
           resolveTargets(controller.navigationTargets(), action)
         }
-        commit={async (scope, values, after, reviewed) => {
+        deleteResume={(id) => void controller.reviewResumeDeletion(id)}
+        commit={async (scope, values, after) => {
           // Collection navigation already resolved mounted drafts. Each command opens a recoverable immutable Save scope.
           if (
             controller
@@ -3358,7 +3468,7 @@ export function CareerWorkspace({
           for (const target of controller.navigationTargets())
             if ((await controller.cancel(target)).kind !== "discarded")
               return false;
-          const saved = await controller.command(scope, values, reviewed);
+          const saved = await controller.command(scope, values);
           if (saved) navigate(after);
           else {
             setLocalError(controller.getSnapshot().error);
@@ -3409,12 +3519,10 @@ export function CareerWorkspace({
                   resume={previewResume}
                   visible={visible}
                   showSelector={!activeResume}
-                  canPublish={Boolean(accountMode && releases)}
                   onIssue={openOutputIssue}
                   reading={reading}
                   livePreview={{
                     enabled: state.preferences.livePreview,
-                    forced: preview.automaticRelease,
                     editor: keepPreviewCurrent,
                     change: (livePreview) =>
                       void controller.changePreferences({ livePreview }),
@@ -3425,13 +3533,6 @@ export function CareerWorkspace({
               ) : null
             }
           >
-            {state.head && (
-              <LivePdfRelease
-                coordinator={preview.coordinator}
-                releases={accountMode ? releases : null}
-                workspaceId={state.head.workspaceId}
-              />
-            )}
             {state.recoveryCleanupPending && (
               <Alert>
                 <AlertTitle>Recovery cleanup pending</AlertTitle>
@@ -3472,13 +3573,15 @@ export function CareerWorkspace({
                 <p className="mt-1 text-xs text-muted-foreground">
                   {activeResume
                     ? `This resume · ${contentLanguage}`
-                    : destination === "resumes" || comparingResumes
-                      ? "Resumes · Independent content and wording"
-                      : libraryDestination
-                        ? "Library - Reusable configurations"
-                        : destination === "backups"
-                          ? "Workspace"
-                          : "Career details · Shared content"}
+                    : versionResume
+                      ? `${versionResume.name || "Untitled resume"} · Private versions`
+                      : destination === "resumes" || comparingResumes
+                        ? "Resumes · Independent content and wording"
+                        : libraryDestination
+                          ? "Library - Reusable configurations"
+                          : destination === "backups"
+                            ? "Workspace"
+                            : "Career details · Shared content"}
                 </p>
               </div>
               {destination === "resumes" && (
@@ -3905,6 +4008,40 @@ export function CareerWorkspace({
                 <ResumeOverview
                   document={documentValue}
                   resume={activeResume}
+                  versions={
+                    <ResumeVersions
+                      key={activeResume.id}
+                      controller={controller}
+                      state={state}
+                      resume={activeResume}
+                      preview={preview.coordinator}
+                      guard={(action) =>
+                        resolveTargets(controller.navigationTargets(), action)
+                      }
+                      compare={({ resumeId, versionId }, current) =>
+                        navigate(
+                          `version-compare/${resumeId}/${versionId}${current ? "/current" : ""}`,
+                        )
+                      }
+                      releases={accountMode ? releases : null}
+                    />
+                  }
+                />
+              ) : versionRoute && versionResume ? (
+                <VersionComparison
+                  key={JSON.stringify([
+                    destination,
+                    state.head?.workspaceId,
+                    state.head?.generation,
+                  ])}
+                  controller={controller}
+                  state={state}
+                  resume={versionResume}
+                  versionId={versionRoute.versionId}
+                  withCurrent={versionRoute.current}
+                  coordinator={preview.coordinator}
+                  onIssue={openOutputIssue}
+                  back={() => navigate(`resume-overview/${versionResume.id}`)}
                 />
               ) : comparingResumes ? (
                 state.head && (
@@ -4564,6 +4701,7 @@ export function CareerWorkspace({
                 </DialogFooter>
               </DialogContent>
             </Dialog>
+            <DeleteResume review={state.resumeReview} controller={controller} />
             {state.recordDeletion && recordRecoveryClosed && (
               <Button
                 variant="outline"
@@ -4612,7 +4750,11 @@ export function CareerWorkspace({
                       ? "Saved content changed since this review. Close it and review the current workspace again."
                       : (reviewFailure?.message ?? "")
               }
-              onClose={() => setReview(null)}
+              progress={replacementProgress}
+              onClose={() => {
+                setReview(null);
+                void controller.discardStagedImport();
+              }}
               onConfirm={() => void confirmWorkspaceReview()}
             />
           </CareerWorkspaceShell>

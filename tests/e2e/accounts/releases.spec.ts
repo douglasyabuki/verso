@@ -1,28 +1,26 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, type Page, type Route, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 import { createCareerDocument, createEntry } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
 import { accountsTestEnv } from "@/playwright.accounts.config";
 import {
   database,
-  editFullName,
-  latestUrl,
-  releaseCount,
-  saveButton,
+  seedLegacyLink,
   setupAccountTests,
   signIn,
   status,
 } from "@/tests/support/e2e/accounts";
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
-import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
-import { ACCOUNT_SESSION_HEADER } from "@/types-and-constants/account";
+import {
+  chooseSavedPdfAction,
+  shareVersion,
+} from "@/tests/support/e2e/pdf-actions";
 import { CURRENT_ROLE_WORDING } from "@/types-and-constants/career";
-import type { ReleaseRequestMetadata } from "@/types-and-constants/releases";
 setupAccountTests();
 
-test.describe("public PDF releases", () => {
+test.describe("public PDFs", () => {
   /** Seed a committed account workspace whose only resume is ready for output. */
   async function seedReadyWorkspace(
     userId: string,
@@ -70,29 +68,37 @@ test.describe("public PDF releases", () => {
     const pdf = page.getByRole("region", { name: "Resume PDF output" });
     await pdf.getByRole("button", { name: "Update preview" }).click();
     await expect(pdf.getByText(/^Saved PDF \u00b7 Revision \d+$/)).toBeVisible({
-      timeout: 150_000,
+      timeout: 110_000,
     });
     return pdf;
   }
 
-  async function copyPublishedLink(page: Page, label: string, path: string) {
-    const published = page.getByRole("dialog", { name: "PDF published" });
-    await expect(published.getByRole("link")).toHaveAttribute("href", path);
-    await published.getByRole("button", { name: label, exact: true }).click();
-    await expect(
-      published.getByRole("button", { name: "Copied" }),
-    ).toBeVisible();
-    expect(
-      await page.evaluate(() => sessionStorage.getItem("copied-public-url")),
-    ).toBe(new URL(path, accountsTestEnv.BETTER_AUTH_URL).href);
-    await published.getByRole("button", { name: "Done" }).click();
+  async function createVersion(page: Page) {
+    await page.getByRole("button", { name: "Create version" }).click();
+    const created = page.getByRole("dialog", { name: "Create version" });
+    await expect(created).toContainText("created", { timeout: 110_000 });
+    await created.getByRole("button", { name: "Close" }).click();
+    return page
+      .getByRole("list", { name: "Versions", exact: true })
+      .getByRole("listitem")
+      .first();
   }
 
-  test("publishes latest and pinned PDFs, retries, rolls back, automatically publishes, and revokes", async ({
+  const shareCount = async (userId: string) =>
+    Number(
+      (
+        await database.query<{ count: string }>(
+          `SELECT count(*) FROM version_share WHERE "userId" = $1`,
+          [userId],
+        )
+      ).rows[0].count,
+    );
+
+  test("shares a version PDF, checks a lost response, copies the link, and stops sharing in Settings", async ({
     page,
     request: anonymous,
   }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(120_000);
     await page.addInitScript(() => {
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -102,278 +108,146 @@ test.describe("public PDF releases", () => {
         },
       });
     });
-    const { userId, sessionId } = await signIn(page.context());
+    const { userId } = await signIn(page.context());
     const resumeId = await seedReadyWorkspace(userId);
     await page.goto(`/app/resume-overview/${resumeId}`);
     // First open on a freshly started server can exceed the default timeout.
     await expect(status(page, /^Saved to account · revision 1$/)).toBeVisible({
       timeout: 15_000,
     });
-    // Publish lives in this menu, which keeps focus after the dialog closes.
-    const publish = page
-      .getByRole("region", { name: "Resume PDF output" })
-      .getByRole("button", { name: "PDF preview options" });
-    const openPublish = () => chooseSavedPdfAction(page, "Publish saved PDF");
-    await expect(publish).toBeEnabled();
-    const dialog = page.getByRole("dialog", { name: "Publish this PDF" });
-    const publishLatest = dialog.getByRole("button", {
-      name: "Publish PDF",
-      exact: true,
-    });
-    const publishPinned = dialog.getByRole("button", {
-      name: "Publish pinned version",
-    });
-
-    await openPublish();
-    await expect(dialog).toContainText("A new unlisted link is created", {
-      timeout: 150_000,
-    });
-    expect(await releaseCount(userId)).toBe(0);
-    await publishPinned.click();
-    await expect(
-      page.getByRole("dialog", { name: "PDF published" }),
-    ).toContainText("No latest version has been selected.");
-    const latest = await latestUrl(userId);
-    await copyPublishedLink(page, "Copy pinned link", `${latest}/1`);
-    await expect(publish).toBeFocused();
-    expect((await anonymous.get(latest)).status()).toBe(404);
-    const first = await anonymous.get(`${latest}/1`);
-    expect(first.status()).toBe(200);
-    expect(first.headers()["content-type"]).toBe("application/pdf");
-    expect(first.headers()["cache-control"]).toBe("no-store");
-    expect(first.headers()["content-disposition"]).toContain(
-      "ana-public-en-us-v1.pdf",
-    );
-    const firstBytes = await first.body();
-    expect(firstBytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
-    const pdfText = async (bytes: Buffer) => {
-      await installPdfInspector(page);
-      return page.evaluate(async (base64) => {
-        const pdf = await window.careerPdf.inspectPdf(base64);
-        return pdf.pages
-          .map(({ text }) => text)
-          .join(" ")
-          .replace(/\s+/g, " ");
-      }, bytes.toString("base64"));
-    };
-    expect(await pdfText(firstBytes)).toContain("08/2025 – Present");
-
-    await page.goto(`/app/resume-wording/${resumeId}`);
-    const currentRoleLabel = page.getByRole("textbox", {
-      name: "Current role label",
-      exact: true,
-    });
-    await currentRoleLabel.fill("In progress");
-    await page.getByRole("button", { name: "Update preview" }).click();
-    await expect(
-      page.getByText("Draft PDF \u00b7 Unsaved", { exact: true }),
-    ).toBeVisible({ timeout: 150_000 });
-    await openPublish();
-    const reviewed = dialog.getByRole("link", {
-      name: "Open the saved PDF being reviewed",
-    });
-    await expect(reviewed).toBeVisible({ timeout: 150_000 });
-    const reviewedBytes = await reviewed.evaluate(async (link) => {
-      const response = await fetch((link as HTMLAnchorElement).href);
-      return Array.from(new Uint8Array(await response.arrayBuffer()));
-    });
-    await publishLatest.click();
-    await copyPublishedLink(page, "Copy latest link", latest);
-    expect(
-      (await (await anonymous.get(latest)).body()).equals(
-        Buffer.from(reviewedBytes),
-      ),
-    ).toBe(true);
-    const reviewedText = await pdfText(Buffer.from(reviewedBytes));
-    expect(reviewedText).toContain("08/2025 – Present");
-    expect(reviewedText).not.toMatch(/In progress|10\/2024/);
+    // Publishing the current saved PDF is gone; Download saved PDF stays.
     await page
-      .getByRole("region", { name: "Editing form" })
-      .getByRole("button", { name: "Cancel", exact: true })
+      .getByRole("region", { name: "Resume PDF output" })
+      .getByRole("button", { name: "PDF preview options" })
       .click();
-    expect(
-      (await anonymous.get(latest)).headers()["content-disposition"],
-    ).toContain("ana-public-en-us-v2.pdf");
+    await expect(
+      page.getByRole("menuitem", { name: "Download saved PDF" }),
+    ).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /Publish/ })).toHaveCount(
+      0,
+    );
+    await page.keyboard.press("Escape");
 
-    // Drop the response after the server stores the pinned version.
-    await editFullName(page, "Ana Released");
-    await saveButton(page).click();
-    await expect(status(page, /^Saved to account · revision 2$/)).toBeVisible();
-    await page.goto(`/app/resume-overview/${resumeId}`);
-    await compile(page);
-    const releasesRoute = "**/api/account/releases";
-    const loseResponse = async (route: Route) => {
-      if (route.request().method() !== "POST") return route.continue();
+    const row = await createVersion(page);
+    const downloaded = page.waitForEvent("download");
+    await row.getByRole("button", { name: /^Actions for version/ }).click();
+    await page.getByRole("menuitem", { name: "Download PDF" }).click();
+    const stream = await (await downloaded).createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    const versionBytes = Buffer.concat(chunks);
+
+    // Drop the first response after the server stores the share.
+    let dropped = false;
+    await page.route("**/api/account/versions/shares", async (route) => {
+      if (dropped) return route.continue();
+      dropped = true;
       const response = await route.fetch();
-      expect(response.ok()).toBe(true);
-      await route.abort("failed");
-    };
-    await page.route(releasesRoute, loseResponse);
-    await openPublish();
-    await publishPinned.click();
-    await expect(dialog.getByText("Publication unconfirmed")).toBeVisible();
-    expect(await releaseCount(userId)).toBe(3);
-    await page.unroute(releasesRoute, loseResponse);
-    await dialog.getByRole("button", { name: "Close" }).click();
-    await openPublish();
-    await dialog.getByRole("button", { name: "Retry publish" }).click();
-    await copyPublishedLink(page, "Copy pinned link", `${latest}/3`);
-    expect(await releaseCount(userId)).toBe(3);
-    expect(
-      (await anonymous.get(latest)).headers()["content-disposition"],
-    ).toContain("ana-public-en-us-v2.pdf");
-    expect(
-      (await anonymous.get(`${latest}/3`)).headers()["content-disposition"],
-    ).toContain("ana-released-en-us-v3.pdf");
-
-    await openPublish();
-    await publishLatest.click();
-    await copyPublishedLink(page, "Copy latest link", latest);
-    expect((await anonymous.get(`${latest}/1`)).status()).toBe(200);
-    expect(
-      Buffer.compare(
-        await (await anonymous.get(`${latest}/1`)).body(),
-        firstBytes,
-      ),
-    ).toBe(0);
-    const current = await anonymous.get(latest);
-    expect(current.headers()["content-disposition"]).toContain(
-      "ana-released-en-us-v4.pdf",
-    );
-
-    // Roll back from Settings › Public PDFs; latest serves release 1 again.
-    await page.goto("/app/settings/releases");
-    const panel = page.getByRole("region", {
-      name: "Public link for Public application",
+      expect(response.status()).toBe(200);
+      await route.abort();
     });
-    await panel
+    await row.getByRole("button", { name: /^Actions for version/ }).click();
+    await page
+      .getByRole("menuitem", { name: "Share PDF", exact: true })
+      .click();
+    const review = page.getByRole("dialog", { name: "Share this version" });
+    await expect(review).toContainText("0 of 10 version links in use.");
+    await review
+      .getByRole("button", { name: "Share PDF", exact: true })
+      .click();
+    await expect(review).toContainText("Sharing unconfirmed");
+    expect(await shareCount(userId)).toBe(1);
+    await review.getByRole("button", { name: "Retry share" }).click();
+    const shared = page.getByRole("dialog", { name: "Public link" });
+    const link = shared.getByRole("link", { name: /\/pdf\/v\// });
+    await expect(link).toBeVisible();
+    expect(await shareCount(userId)).toBe(1);
+    const url = (await link.getAttribute("href"))!;
+    await shared.getByRole("button", { name: "Copy link" }).click();
+    await expect(shared.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("copied-public-url")),
+    ).toBe(new URL(url, accountsTestEnv.BETTER_AUTH_URL).href);
+    await shared.getByRole("button", { name: "Done" }).click();
+    await expect(
+      row.getByRole("button", { name: /^Actions for version/ }),
+    ).toBeFocused();
+    await expect(row.getByRole("button", { name: /^Shared/ })).toBeVisible();
+
+    const served = await anonymous.get(url);
+    expect(served.status()).toBe(200);
+    expect(served.headers()["cache-control"]).toBe("no-store");
+    expect(served.headers()["content-disposition"]).toContain(
+      'filename="resume.pdf"',
+    );
+    expect((await served.body()).equals(versionBytes)).toBe(true);
+
+    await page.goto("/app/settings/releases");
+    const list = page.getByRole("list", { name: "Shared versions" });
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await expect(list).toContainText("Public application");
+    await expect(page.getByText("1 of 10 shared")).toBeVisible();
+    await list.getByRole("button", { name: "Stop sharing" }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Stop sharing" })
+      .click();
+    await expect(page.getByText("No shared versions.")).toBeVisible();
+    expect((await anonymous.get(url)).status()).toBe(404);
+    expect(await shareCount(userId)).toBe(0);
+  });
+
+  test("keeps legacy links frozen but revocable in Settings", async ({
+    page,
+    request: anonymous,
+  }) => {
+    test.setTimeout(120_000);
+    const { userId } = await signIn(page.context());
+    const resumeId = await seedReadyWorkspace(userId);
+    const bytes = Buffer.from("%PDF-1.7\n%%EOF\n");
+    const latest = await seedLegacyLink(userId, resumeId, bytes);
+    await page.goto("/app/settings/releases");
+    const link = page.getByRole("region", {
+      name: "Legacy public link for Public application",
+    });
+    await expect(link.getByText("Current workspace")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(
+      page.getByText("Publishing to these links has ended."),
+    ).toBeVisible();
+    await expect(
+      link.getByRole("button", { name: /Make latest|Restore/ }),
+    ).toHaveCount(0);
+    await expect(link.getByRole("checkbox")).toHaveCount(0);
+    for (const path of [latest, `${latest}/1`, `${latest}/2`])
+      expect((await anonymous.get(path)).status()).toBe(200);
+
+    await link
       .getByRole("listitem", { name: "Release 1" })
-      .getByRole("button", { name: "Make latest" })
+      .getByRole("button", { name: "Revoke" })
       .click();
     await expect(
-      panel.getByRole("listitem", { name: "Release 1" }),
-    ).toContainText("Latest");
-    expect(
-      Buffer.compare(await (await anonymous.get(latest)).body(), firstBytes),
-    ).toBe(0);
+      link.getByRole("listitem", { name: "Release 1" }).getByText("Revoked"),
+    ).toBeVisible();
+    expect((await anonymous.get(`${latest}/1`)).status()).toBe(404);
+    expect((await anonymous.get(latest)).status()).toBe(200);
 
-    // Automatic publishing follows a confirmed Save that changes the PDF.
-    await panel
-      .getByRole("checkbox", { name: "Release automatically after Save" })
-      .click();
-    await expect(
-      panel.getByRole("checkbox", { name: "Release automatically after Save" }),
-    ).toBeChecked();
-    // Customize the full name in this resume's Wording view so its preview stays visible.
-    await page.goto(`/app/resume-wording/${resumeId}`);
-    await expect(publish).toBeEnabled({ timeout: 150_000 });
-    await expect(
-      page.getByRole("button", { name: "Search PDF", exact: true }),
-    ).toBeEnabled({ timeout: 150_000 });
-    await page.evaluate(
-      (id) => navigator.locks.request(`verso-release-${id}`, () => {}),
-      userId,
-    );
-    expect(await releaseCount(userId)).toBe(4);
-    expect(
-      (await anonymous.get(latest)).headers()["content-disposition"],
-    ).toContain("ana-public-en-us-v1.pdf");
-    const nameCard = page.getByRole("group", {
-      name: "Profile · Full name",
-      exact: true,
-    });
-    await nameCard
-      .getByRole("button", { name: "Customize", exact: true })
-      .click();
-    await nameCard
-      .getByRole("textbox", { name: "Profile · Full name", exact: true })
-      .fill("Ana Automatic");
-    await currentRoleLabel.fill("Ongoing");
-    await saveButton(page).click();
-    await expect(status(page, /^Saved to account · revision 3$/)).toBeVisible();
-    // The open tab compiles the confirmed Save and publishes it; no reload.
-    await expect.poll(() => releaseCount(userId), { timeout: 150_000 }).toBe(5);
-    await expect
-      .poll(
-        async () =>
-          (await anonymous.get(latest)).headers()["content-disposition"],
-      )
-      .toContain("ana-automatic-en-us-v5.pdf");
-    expect(await pdfText(await (await anonymous.get(latest)).body())).toContain(
-      "08/2025 – Ongoing",
-    );
-
-    const authorization = await database.query<{ operationId: string }>(
-      `SELECT "operationId" FROM account_operation
-       WHERE "userId" = $1 AND "automaticOutcome" = 'published'`,
-      [userId],
-    );
-    const captured =
-      Promise.withResolvers<Awaited<ReturnType<Route["request"]>>>();
-    const holdAutomatic = async (route: Route) => {
-      if (route.request().method() !== "POST") return route.continue();
-      const request = route.request();
-      await route.abort("failed");
-      captured.resolve(request);
-    };
-    await page.route(releasesRoute, holdAutomatic);
-    await nameCard
-      .getByRole("textbox", { name: "Profile · Full name", exact: true })
-      .fill("Ana Changed Again");
-    await saveButton(page).click();
-    const upload = await captured.promise;
-    const form = await new Response(new Uint8Array(upload.postDataBuffer()!), {
-      headers: { "content-type": upload.headers()["content-type"] },
-    }).formData();
-    await page.unroute(releasesRoute, holdAutomatic);
-    const metadata = JSON.parse(
-      String(form.get("metadata")),
-    ) as ReleaseRequestMetadata;
-    expect(metadata.saveOperationId).toBeTruthy();
-    expect(metadata.saveOperationId).not.toBe(
-      authorization.rows[0].operationId,
-    );
-    const file = form.get("pdf") as File;
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const send = (value: ReleaseRequestMetadata) =>
-      page.request.post("/api/account/releases", {
-        headers: {
-          origin: accountsTestEnv.BETTER_AUTH_URL,
-          [ACCOUNT_SESSION_HEADER]: sessionId,
-        },
-        multipart: {
-          metadata: JSON.stringify(value),
-          pdf: { name: "compiled.pdf", mimeType: "application/pdf", buffer },
-        },
-      });
-    const rejected = await send({
-      ...metadata,
-      saveOperationId: authorization.rows[0].operationId,
-    });
-    expect(rejected.status()).toBe(409);
-    expect((await rejected.json()).code).toBe("conflict");
-    expect(await releaseCount(userId)).toBe(5);
-    expect((await send(metadata)).ok()).toBe(true);
-    expect(await releaseCount(userId)).toBe(6);
-
-    // Revoking the link stops every URL immediately.
-    await page.goto("/app/settings/releases");
-    await panel.getByRole("button", { name: "Revoke link" }).click();
+    await link.getByRole("button", { name: "Revoke link" }).click();
     await page
       .getByRole("alertdialog")
       .getByRole("button", { name: "Revoke link" })
       .click();
-    await expect(page.getByText("No public releases yet.")).toBeVisible();
-    expect((await anonymous.get(latest)).status()).toBe(404);
-    expect((await anonymous.get(`${latest}/1`)).status()).toBe(404);
-    expect(await releaseCount(userId)).toBe(0);
+    await expect(link).toHaveCount(0);
+    for (const path of [latest, `${latest}/1`, `${latest}/2`])
+      expect((await anonymous.get(path)).status()).toBe(404);
   });
 
-  test("publishes the saved bytes of a resume with page breaks set", async ({
+  test("shares the saved bytes of a resume with page breaks set", async ({
     page,
     request: anonymous,
   }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(120_000);
     const { userId } = await signIn(page.context());
     const resumeId = await seedReadyWorkspace(userId, (resume, sectionId) => {
       resume.layout.entryLayouts = {
@@ -394,28 +268,27 @@ test.describe("public PDF releases", () => {
       timeout: 15_000,
     });
     await compile(page);
-    const downloaded = page.waitForEvent("download", { timeout: 150_000 });
+    const downloaded = page.waitForEvent("download", { timeout: 110_000 });
     await chooseSavedPdfAction(page, "Download saved PDF");
     const saved = await (await downloaded).createReadStream();
     const chunks: Buffer[] = [];
     for await (const chunk of saved) chunks.push(chunk as Buffer);
     const savedBytes = Buffer.concat(chunks);
 
-    await chooseSavedPdfAction(page, "Publish saved PDF");
-    const dialog = page.getByRole("dialog", { name: "Publish this PDF" });
-    await expect(dialog).toContainText("A new unlisted link is created", {
-      timeout: 150_000,
-    });
-    await dialog
-      .getByRole("button", { name: "Publish pinned version" })
-      .click();
-    await expect(
-      page.getByRole("dialog", { name: "PDF published" }),
-    ).toBeVisible();
-    expect(await releaseCount(userId)).toBe(1);
-    const published = await anonymous.get(`${await latestUrl(userId)}/1`);
+    const url = await shareVersion(page, await createVersion(page));
+    const published = await anonymous.get(url);
     expect(published.status()).toBe(200);
     // The server accepted the kept output's fingerprint and stores its bytes.
-    expect((await published.body()).equals(savedBytes)).toBe(true);
+    const bytes = await published.body();
+    expect(bytes.equals(savedBytes)).toBe(true);
+    await installPdfInspector(page);
+    const text = await page.evaluate(
+      async (base64) =>
+        (await window.careerPdf.inspectPdf(base64)).pages
+          .map(({ text }) => text)
+          .join(" "),
+      bytes.toString("base64"),
+    );
+    expect(text).toContain("Present");
   });
 });

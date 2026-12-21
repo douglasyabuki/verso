@@ -11,16 +11,19 @@ import {
   status,
 } from "@/tests/support/e2e/accounts";
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
-import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
+import {
+  chooseSavedPdfAction,
+  shareVersion,
+} from "@/tests/support/e2e/pdf-actions";
 import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 
 setupAccountTests();
-test.describe.configure({ timeout: 180_000 });
+test.describe.configure({ timeout: 120_000 });
 
-// Publication does not depend on the script; these cover right-to-left and Han/kana.
+// Sharing does not depend on the script; these cover right-to-left and Han/kana.
 // Every integration language is checked by tools/compiler-proof/multiscript/app.mjs.
 for (const tag of ["ar-SA", "ja-JP"]) {
-  test(`reviews and publishes the downloaded saved ${tag} PDF`, async ({
+  test(`saves, downloads, and shares a ${tag} version PDF`, async ({
     page,
     request,
   }) => {
@@ -62,28 +65,31 @@ for (const tag of ["ar-SA", "ja-JP"]) {
       "Edited",
     );
 
-    await chooseSavedPdfAction(page, "Publish saved PDF");
-    const review = page.getByRole("dialog", { name: "Publish this PDF" });
-    const reviewed = review.getByRole("link", {
-      name: "Open the saved PDF being reviewed",
-    });
-    const reviewedBytes = await reviewed.evaluate(async (link) =>
-      Array.from(
-        new Uint8Array(
-          await (await fetch((link as HTMLAnchorElement).href)).arrayBuffer(),
-        ),
-      ),
+    await page.goto(`/app/resume-overview/${resumeId}`);
+    await page.getByRole("button", { name: "Create version" }).click();
+    const created = page.getByRole("dialog", { name: "Create version" });
+    await expect(created).toContainText("created", { timeout: 90_000 });
+    await created.getByRole("button", { name: "Close" }).click();
+    const url = await shareVersion(
+      page,
+      page
+        .getByRole("list", { name: "Versions", exact: true })
+        .getByRole("listitem")
+        .first(),
     );
-    expect(Buffer.from(reviewedBytes).equals(downloaded)).toBe(true);
-    await review
-      .getByRole("button", { name: "Publish PDF", exact: true })
-      .click();
-    const published = page.getByRole("dialog", { name: "PDF published" });
-    await expect(published.getByRole("link")).toBeVisible();
-    const url = await published.getByRole("link").getAttribute("href");
-    const publicPdf = await request.get(url!);
+    const publicPdf = await request.get(url);
     expect(publicPdf.ok()).toBe(true);
     expect(publicPdf.headers()["cache-control"]).toBe("no-store");
-    expect((await publicPdf.body()).equals(downloaded)).toBe(true);
+    expect(publicPdf.headers()["content-disposition"]).toContain(
+      'filename="resume.pdf"',
+    );
+    // Navigation replaced the page that held the inspector.
+    await installPdfInspector(page);
+    const shared = await page.evaluate(
+      (base64) => window.careerPdf.inspectPdf(base64),
+      (await publicPdf.body()).toString("base64"),
+    );
+    expect((shared.info as { Language?: string }).Language).toBe(tag);
+    expect(shared.pages.map(({ text }) => text).join(" ")).toContain("Edited");
   });
 }

@@ -24,7 +24,6 @@ const empty: ReleaseStoreState = {
   loading: false,
   busy: null,
   error: null,
-  uncertain: false,
 };
 
 const noop = () => () => {};

@@ -4,7 +4,6 @@ import { cn } from "cn";
 import {
   Download,
   FileText,
-  Globe,
   Hand,
   MoreHorizontal,
   Radio,
@@ -59,8 +58,6 @@ function savedFile(output: SavedPreview) {
 export type LivePreviewControl = {
   /** The browser preference: drafts update as edited, saved output after each Save. */
   enabled: boolean;
-  /** Saved output updates after each Save regardless, because the resume releases automatically. */
-  forced: boolean;
   /** The destination edits a draft that the preview can show (Layout, Wording, Content & order). */
   editor: boolean;
   change: (next: boolean) => void;
@@ -70,9 +67,9 @@ export type LivePreviewControl = {
 };
 
 /** Describe whether this view updates on its own.
- * @param control The preference, any forced automatic release, and the destination kind.
+ * @param control The preference and the destination kind.
  * @returns The mode label and its explanation.
- * @example previewMode({ enabled: true, forced: false, editor: true, ... })
+ * @example previewMode({ enabled: true, editor: true, ... })
  */
 function previewMode(control: LivePreviewControl) {
   if (control.enabled)
@@ -81,11 +78,6 @@ function previewMode(control: LivePreviewControl) {
       hint: control.editor
         ? "Updates as you edit and after each Save."
         : "Updates after each Save.",
-    };
-  if (control.forced && !control.editor)
-    return {
-      live: true,
-      hint: "Updates after each Save while this resume releases automatically.",
     };
   return {
     live: false,
@@ -157,7 +149,6 @@ export function LiveOutput({
   resume,
   visible,
   showSelector,
-  canPublish,
   onIssue,
   reading,
   livePreview,
@@ -167,7 +158,6 @@ export function LiveOutput({
   resume: CareerResume;
   visible: boolean;
   showSelector: boolean;
-  canPublish: boolean;
   onIssue: (target: ResumeOutputTarget) => void;
   reading: ReadingPosition;
   livePreview: LivePreviewControl;
@@ -204,16 +194,6 @@ export function LiveOutput({
       icon: Download,
       onSelect: download,
     },
-    ...(canPublish
-      ? [
-          {
-            key: "publish",
-            label: "Publish saved PDF",
-            icon: Globe,
-            onSelect: coordinator.publishSaved,
-          },
-        ]
-      : []),
   ];
   const stage = (output: ResumePreview | null) =>
     output
@@ -314,8 +294,6 @@ export function LiveOutput({
                     size="icon-sm"
                     aria-label="PDF preview options"
                     aria-busy={state.actions.length > 0}
-                    // The release dialog returns focus here after Publish.
-                    data-publish-saved-pdf=""
                   />
                 }
               >

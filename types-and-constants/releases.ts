@@ -11,9 +11,20 @@ export const RELEASE_LIMITS = {
   pdfBytes: 4 * 1024 * 1024,
 } as const;
 
+/** Active version shares per account, across the active and previous workspaces. */
+export const VERSION_SHARE_LIMIT = 10;
+
+/** Message for legacy publication and latest-pointer changes after the cutover. */
+export const LEGACY_RELEASES_FROZEN =
+  "Publishing to legacy public links has ended. Share a version from the resume's Overview instead. Existing links keep serving their current PDFs until you revoke them.";
+
 /** Release API and public PDF routes. */
 export const RELEASE_ROUTES = {
   releases: "/api/account/releases",
+  shares: "/api/account/versions/shares",
+  share: (shareId: string) =>
+    `/api/account/versions/shares/${encodeURIComponent(shareId)}`,
+  shared: (token: string) => `/pdf/v/${encodeURIComponent(token)}`,
   link: (linkId: string) =>
     `/api/account/releases/links/${encodeURIComponent(linkId)}`,
   release: (releaseId: string) =>
@@ -66,23 +77,60 @@ export type ReleaseSummary = {
   createdAt: string;
 };
 
-/** One public link with its retained release history, newest first. */
+/** Which workspace verifiably owns every PDF a legacy link still serves.
+ * `current` and `previous` name the retained workspaces; `gone` is a collection
+ * that is no longer kept; `mixed` spans collections; `unverified` includes a PDF
+ * without authoritative provenance; `none` serves nothing. Only `current` links
+ * can be revoked by Delete resume. */
+export type LegacyProvenance =
+  "current" | "previous" | "gone" | "mixed" | "unverified" | "none";
+
+/** One legacy public link with its retained release history, newest first. */
 export type PublicLinkSummary = {
   id: string;
   token: string;
   resumeId: string;
   /** Resume name when the link was created or last released. */
   resumeName: string;
-  autoRelease: boolean;
   latestReleaseId: string | null;
+  provenance: LegacyProvenance;
   createdAt: string;
   releases: ReleaseSummary[];
 };
 
-/** All of an owner's links plus quota usage. */
+/** One live public URL for a stored version PDF. Its token never changes; revoking deletes it. */
+export type VersionShareSummary = {
+  id: string;
+  token: string;
+  collectionId: string;
+  versionId: string;
+  resumeId: string;
+  capturedAt: string;
+  /** Whether the version belongs to the active or the previous workspace. */
+  slot: "active" | "previous";
+  createdAt: string;
+};
+
+/** All of an owner's public URLs plus quota usage. */
 export type ReleaseList = {
   links: PublicLinkSummary[];
-  usage: { links: number; bytes: number };
+  shares: VersionShareSummary[];
+  usage: { links: number; bytes: number; shares: number };
+};
+
+/** Share one stored version PDF; retries reuse the operation ID. */
+export type ShareVersionRequest = {
+  operationId: string;
+  collectionId: string;
+  versionId: string;
+};
+
+/** Outcome of one share request. `shareId` is null when the share this request
+ * created has since been revoked; sharing again needs a new request. */
+export type ShareVersionResponse = {
+  list: ReleaseList;
+  shareId: string | null;
+  replayed: boolean;
 };
 
 /** Outcome of one release upload. */
@@ -97,10 +145,10 @@ export type CreateReleaseResponse = {
   unchanged: boolean;
 };
 
-/** Link-level actions. */
+/** Link-level actions. Legacy links are frozen, so the server refuses both. */
 export type LinkAction =
   | { action: "set-latest"; releaseId: string }
   | { action: "auto-release"; enabled: boolean };
 
-/** Release-level actions; deletion uses the DELETE method. */
+/** Release-level actions; deletion uses the DELETE method. Restoring a revoked legacy release is refused. */
 export type ReleaseAction = { action: "revoke" } | { action: "restore" };

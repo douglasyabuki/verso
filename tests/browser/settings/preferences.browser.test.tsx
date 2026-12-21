@@ -3,7 +3,6 @@ import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
-import { PreviewMode } from "@/components/career/live-output";
 import { createCareerDocument } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
 import { CareerController } from "@/stores/career/controller";
@@ -196,35 +195,6 @@ describe("Settings drafts and device preference persistence", () => {
     await controller.changePreferences({ livePreview: false });
     await expect
       .element(output.getByText("Manual", { exact: true }))
-      .toBeVisible();
-  });
-
-  it("labels saved output Live while a resume releases automatically, except for editor drafts", async () => {
-    const control = {
-      enabled: false,
-      forced: true,
-      editor: false,
-      change: () => {},
-      status: "",
-      retry: () => {},
-    };
-    const screen = await render(<PreviewMode control={control} />);
-    await expect
-      .element(screen.getByText("Live", { exact: true }))
-      .toBeVisible();
-    await screen.getByRole("button", { name: "About Preview updates" }).click();
-    await expect
-      .element(
-        page.getByText(
-          "Updates after each Save while this resume releases automatically.",
-        ),
-      )
-      .toBeVisible();
-    await screen.rerender(
-      <PreviewMode control={{ ...control, editor: true }} />,
-    );
-    await expect
-      .element(screen.getByText("Manual", { exact: true }))
       .toBeVisible();
   });
 

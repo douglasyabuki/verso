@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 
 import { type BrowserContext, type Page, test } from "@playwright/test";
 import { Client } from "pg";
@@ -78,6 +78,53 @@ export async function latestUrl(userId: string) {
     [userId],
   );
   return `/pdf/${result.rows[0].token}`;
+}
+
+/** Seed a legacy link with a latest release and one numbered release, as
+ * accounts published them before the cutover, owned by the active collection.
+ * @param userId Owner with a committed account workspace.
+ * @param resumeId Resume the link serves.
+ * @param pdf PDF bytes served by both releases.
+ * @returns {Promise<string>} The latest URL path.
+ * @example await seedLegacyLink(userId, resume.id, bytes)
+ */
+export async function seedLegacyLink(
+  userId: string,
+  resumeId: string,
+  pdf: Uint8Array,
+): Promise<string> {
+  const linkId = randomUUID();
+  const latestId = randomUUID();
+  const token = randomBytes(32).toString("base64url");
+  await database.query(
+    `INSERT INTO public_link (id, "userId", token, "resumeId", "resumeName", "nextNumber", "updatedAt")
+     VALUES ($1, $2, $3, $4, 'Application', 3, now())`,
+    [linkId, userId, token, resumeId],
+  );
+  for (const number of [1, 2])
+    await database.query(
+      `INSERT INTO public_release (id, "linkId", "userId", number, "operationId", "requestHash", "resumeId",
+         "workspaceId", revision, generation, "collectionId", fingerprint, "sourceSha256", locale, "templateId",
+         "runtimeId", "settingsSha256", "pdfSha256", bytes, "fileName", pdf)
+       SELECT $1, $2, $3, $4, $5, 'seed', $6, w."workspaceId", w.revision, w.generation, w."collectionId",
+         'sha256:seed', 'seed', 'en-US', 'seed', 'seed', 'seed', 'seed', $7, 'resume.pdf', $8
+       FROM account_workspace w WHERE w."userId" = $3`,
+      [
+        number === 2 ? latestId : randomUUID(),
+        linkId,
+        userId,
+        number,
+        randomUUID(),
+        resumeId,
+        pdf.byteLength,
+        Buffer.from(pdf),
+      ],
+    );
+  await database.query(
+    `UPDATE public_link SET "latestReleaseId" = $1 WHERE id = $2`,
+    [latestId, linkId],
+  );
+  return `/pdf/${token}`;
 }
 
 export async function releaseCount(userId: string) {

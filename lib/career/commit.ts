@@ -8,6 +8,7 @@ import type {
 
 /** Committed workspace state shared by every storage backend. */
 export type CommittedHead = {
+  collectionId?: string;
   workspaceId: string;
   revision: number;
   generation: number;

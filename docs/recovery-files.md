@@ -126,10 +126,19 @@ snapshot unchanged and needs no export decision.
 
 Validate incoming data before writes, then atomically recheck the reviewed revision,
 adopt incoming content, and preserve outgoing committed content as one previous
-workspace. Failure changes neither the active workspace nor the snapshot. Rollback
-uses the same checks and swaps the active and retained workspaces. The shared
-review shows resume names and counts for both workspaces and requires one
-explicit confirmation. Selecting the file already expresses the intent, so a
+workspace. Each workspace moves with its private version collection. Failure
+changes neither the active workspace nor the snapshot, nor either collection.
+Rollback uses the same checks and swaps the active and retained workspaces. The
+shared review shows resume names and counts for both workspaces, the private
+versions that are incoming, outgoing and, when an older copy exists, removed with
+it. It requires one explicit confirmation. The commit also rechecks the version
+IDs the review counted in the active and previous collections; any change
+rejects it as `conflict`. For accounts the review also counts the version shares
+of each slot: shares of the current workspace stay live while it is kept as the
+previous workspace, and shares of a discarded older copy stop working. It points
+to Settings › Public PDFs, and the commit rechecks the share IDs as well.
+Rollback swaps the slots, so sharing status follows the collections; an imported
+copy never carries shares. Selecting the file already expresses the intent, so a
 replacement that discards an older retained workspace asks for no export
 decision; the review is the same as for a first replacement.
 
@@ -186,7 +195,7 @@ Stale work is fenced in four ways:
 - Recovery writes and prepared requests carry the workspace the writer observed.
   Storage rejects them as `replaced` when the stored head names another workspace.
 - Queued writes from before a reset are dropped.
-- Saves, releases, and repeated deletions against the old ID fail their identity
+- Saves, shares, and repeated deletions against the old ID fail their identity
   checks.
 - Tabs learn of the reset from a `reset` notice, a rejected write, or a refresh.
   They then drop their open drafts and history and open the fresh Overview.
@@ -199,7 +208,8 @@ unresolved, open drafts remain and recovery resumes.
 
 The one supported content format is workspace schema 2 with template
 `yabuki-reference@2.0.0` (summary headings, per-resume Han forms, BCP 47 tags).
-Portable workspace files (`verso.workspace`, schemaVersion 2) and recovery files
+Portable workspace files (`verso.workspace`, schemaVersion 2), backups with
+versions (`verso.backup`, schemaVersion 1) and recovery files
 (`verso.recovery`, `.raw`, and `.manifest`, schemaVersion 1) carry
 `"template": "yabuki-reference@2.0.0"`; a file without it, or with another value, is
 rejected before parsing its contents and nothing is imported. A stored guest
@@ -217,8 +227,8 @@ recovery separately.
 Instead of the workspace, guest and account owners then see **This workspace can't
 be opened** (`components/career/blocked-workspace.tsx`). It offers the stored data
 as a JSON download and **Delete workspace data** with the same typed `DELETE`
-confirmation and, for accounts, the disclosure that latest and pinned public links
-stop working. The confirmation names the stored workspace ID, revision, and
+confirmation and, for accounts, the disclosure that version shares and latest and
+pinned public links stop working. The confirmation names the stored workspace ID, revision, and
 generation; `controller.deleteBlockedWorkspace` passes them to the same authoritative
 reset as Settings › Data (the guest IndexedDB transaction or the account
 `POST /api/account/workspace/reset` under the owner lock), which rechecks them before
@@ -238,9 +248,55 @@ races, two-tab scope conflicts, generation rejection, repeated rollback, protect
 cleanup, and restart/import recovery on isolated origins. Mocked exceptions alone
 do not prove transactional safety. No new verification is implied by this reference.
 
+## Private version storage
+
+IndexedDB version 2 assigns distinct collection IDs to existing active and
+previous guest heads during upgrade. Keys in `versions`, `versionSnapshots`
+and `versionPdfs` are collection ID and version ID. The metadata includes
+the immutable request hash and doubles as the receipt. The version ID is the
+operation ID. Prepare hashes outside the write transaction, then check the
+receipt, authoritative head, resume lifetime, canonical content and usage in
+one transaction before adding metadata, text and a PDF Blob. Listing metadata
+does not read the payload stores.
+
+Both backends allow 20 versions per resume, 100 per collection and 50 MiB of
+combined original PDF and UTF-8 canonical snapshot bytes per collection. Each
+artifact has an independent 4 MiB cap. A failed write never evicts versions.
+
+| Operation                              | Active after success                                    | Previous after success                             |
+| -------------------------------------- | ------------------------------------------------------- | -------------------------------------------------- |
+| Import Backup with versions            | Imported workspace and exactly its packaged versions    | Outgoing workspace and its version history         |
+| Import workspace-only backup           | Imported workspace with an empty version history        | Outgoing workspace and its version history         |
+| Import guest workspace into an account | Private copy of the guest workspace and active versions | Outgoing account workspace and its version history |
+| Undo replacement                       | Previous workspace and its version history              | Workspace and version history just left            |
+
+Every import adopts a fresh collection ID and removes the superseded previous
+collection. Rollback swaps the slots and keeps each collection's ID. Guest
+replacement writes the incoming rows, snapshots and PDF Blobs in the same
+IndexedDB transaction that swaps the heads; imported rows carry no capture
+receipt. Accounts stage first, as described in
+[account storage](accounts-and-public-pdfs.md#moving-versions-with-a-workspace).
+The guest source of a guest import stays unchanged. Workspace deletion clears
+both collections. Schema-2 workspace backups and recovery files contain no
+private artifacts.
+
+An ordinary Save cannot remove a resume that has versions. Deleting one commits the
+document, its receipt and the version change in one transaction, after rechecking the
+reviewed resume lifetime and version IDs. Deleted guest rows stay in their stores,
+marked with the deletion, and no list or read returns them. The record
+`resume-deletion/<operation>` in `preferences` holds the removed resume. Undo checks
+the limits again and restores both together. Discarding the record removes the hidden
+rows and their payloads. Retained deletions are trimmed to 32 MiB, oldest first.
+Replacement and workspace deletion discard them all.
+
+Deleting one version is permanent and leaves a small tombstone, so a delayed capture
+with the same operation ID cannot recreate it. Accounts keep only the deletion request
+in this browser, written before it is sent.
+
 ## Recovery exports
 
-**Download workspace backup** contains saved content only. **Export unsaved
+**Download workspace backup** contains saved content only; **Download backup
+with versions** adds the active private versions. **Export unsaved
 drafts** appears when there are stored drafts or active unsaved form or entry-order
 edits and preserves their latest versions with baseline context. Export never
 discards a draft. Keep the downloaded files until restoration and an explicit
@@ -269,6 +325,27 @@ survive. The result is a raw draft for manual salvage/reconciliation, not an
 importable file. Retain the originals; oversized or malformed values still need
 resolution within normal recovery limits.
 
+### Backup with versions
+
+**Download backup with versions** writes `verso.backup`, schemaVersion 1, with
+`template`, `exportedAt`, `workspaceId`, `document` and `versions`. It is read
+from one consistent state: a single IndexedDB transaction for guests, and for
+accounts a manifest checked again after the payloads are fetched. Each version
+keeps its version ID, resume ID, capture date, capture identity, renderer ID,
+fingerprint, digests and sizes. Its snapshot is the canonical JSON value and its
+PDF the original bytes in base64. Public links, receipts, drafts, staging and
+deletion inverses are excluded. Export rechecks every digest.
+
+The file is limited to 72 MiB. That covers a 4-MiB document and a full 50-MiB
+collection stored entirely as PDF bytes, whose base64 needs about 66.7 MiB, plus
+metadata; `tests/unit/resumes/backup-with-versions.unit.test.ts` round-trips a
+collection at every limit. **Import workspace backup** accepts both formats. The
+worker validates the envelope, the document, unique version IDs, each version's
+resume, the collection limits, sizes, PDF markers, canonical snapshots and both
+digests before the review opens. Any failure imports nothing. Changing a
+provisional limit requires changing the others together so that a supported
+collection still round-trips.
+
 Workspace JSON files have their own 4-MiB ceiling including envelope metadata.
 A document at its independent 4-MiB ceiling may exceed the backup-file ceiling;
 export reports this explicitly instead of downloading a file the app cannot import.
@@ -290,7 +367,8 @@ represent one creation or deletion. Earlier schema-2 `selection/<id>` drafts and
 prepared requests remain valid; their payloads and retry fingerprints are never
 rewritten to the newer scopes. The portable envelope versions remain unchanged.
 
-Deleting a resume does not delete its career records or unresolved recovery.
+Deleting a resume deletes its private versions, but not its career records or
+unresolved recovery.
 Restore as new requires an explicit active language and valid existing shared
 references. It opens a fresh resume creation draft without committing it and
 retains the original recovery separately. Dangling references or malformed values

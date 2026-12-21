@@ -59,6 +59,20 @@ export type ComparisonGroup = {
   entries: ComparisonEntry[];
 };
 
+/** One side of a comparison row, as frozen with a private version. */
+type FrozenRow = { id: string; label: string } & (
+  | ({ kind: "wording" } & WordingCell)
+  | ({ kind: "fact" } & TextCell)
+  | ({ kind: "order" } & OrderCell)
+);
+
+type FrozenEntry = { id: string; label: string; rows: FrozenRow[] };
+
+export type FrozenGroup = Pick<
+  ComparisonGroup,
+  "id" | "label" | "owner" | "icon"
+> & { rows: FrozenRow[]; entries: FrozenEntry[] };
+
 export type ComparisonFilters = {
   show: "content" | "all";
   section: string;
@@ -494,6 +508,114 @@ export function buildResumeComparison(
     ],
   };
   return [profile, summary, ...sectionGroups.values(), resumeOrder];
+}
+
+/** Match two lists by ID, placing right-only items after their right-side neighbor.
+ * @param left Items on the left.
+ * @param right Items on the right.
+ * @returns {[T | undefined, T | undefined][]} Pairs in reading order; a missing side is undefined.
+ * @example pairById([{ id: "a" }], [{ id: "b" }]) // [[undefined, { id: "b" }], [{ id: "a" }, undefined]]
+ */
+function pairById<T extends { id: string }>(
+  left: T[],
+  right: T[],
+): [T | undefined, T | undefined][] {
+  const ids = left.map(({ id }) => id);
+  const known = new Set(ids);
+  let previous = -1;
+  for (const { id } of right) {
+    if (known.has(id)) previous = ids.indexOf(id);
+    else ids.splice(++previous, 0, id);
+  }
+  const sides = mapPair(
+    [left, right],
+    (items) => new Map(items.map((item) => [item.id, item])),
+  );
+  return ids.map((id) => [sides[0].get(id), sides[1].get(id)]);
+}
+
+/** Compare one frozen row. A row stored on one side only is an inclusion change.
+ * @param left Row in the left version, if it was visible there.
+ * @param right Row in the right version, if it was visible there.
+ * @returns {ComparisonRow} Row with both cells and its change types.
+ * @example versionRow(undefined, row).changes // ["inclusion"]
+ */
+function versionRow(
+  left: FrozenRow | undefined,
+  right: FrozenRow | undefined,
+): ComparisonRow {
+  const { id, label, kind } = (right ?? left)!;
+  if (!left || !right) {
+    const empty = { value: "", items: [], included: false, source: "career" };
+    const cells = [left, right].map((row) =>
+      row ? { ...row, included: true } : empty,
+    );
+    return {
+      id,
+      label,
+      kind,
+      cells,
+      changes: ["inclusion"],
+      contentDifference: true,
+    } as unknown as ComparisonRow;
+  }
+  if (left.kind === "order" && right.kind === "order")
+    return comparisonRow(id, label, { kind: "order", cells: [left, right] });
+  if (left.kind === "order" || right.kind === "order")
+    throw new Error("These versions cannot be compared.");
+  if (
+    left.kind === "fact" &&
+    right.kind === "fact" &&
+    left.value === right.value
+  )
+    return comparisonRow(id, label, { kind: "fact", cells: [left, right] });
+  // Facts are shared between resumes but can change between versions of one resume.
+  const wording = (row: typeof left, other: typeof left): WordingCell => ({
+    value: row.value,
+    included: row.included,
+    source:
+      row.kind === "wording"
+        ? row.source
+        : other.kind === "wording"
+          ? other.source
+          : "career",
+  });
+  return comparisonRow(id, label, {
+    kind: "wording",
+    cells: [wording(left, right), wording(right, left)],
+  });
+}
+
+/** Compare the frozen rows of two private versions of one resume.
+ * @param left Groups stored with the left version.
+ * @param right Groups stored with the right version.
+ * @returns {ComparisonGroup[]} Matched groups, entries and rows, using the right version's labels.
+ * @example buildVersionComparison(older.groups, newer.groups)
+ */
+export function buildVersionComparison(
+  left: FrozenGroup[],
+  right: FrozenGroup[],
+): ComparisonGroup[] {
+  const rows = (pair: { rows: FrozenRow[] }[]) =>
+    pairById(pair[0].rows, pair[1].rows).map(([a, b]) => versionRow(a, b));
+  return pairById(left, right).map(([a, b]) => {
+    const { id, label, owner, icon } = (b ?? a)!;
+    const none: FrozenEntry = { id, label, rows: [] };
+    return {
+      id,
+      label,
+      owner,
+      icon,
+      rows: rows([a ?? none, b ?? none]),
+      entries: pairById(a?.entries ?? [], b?.entries ?? []).map(
+        ([first, second]) => {
+          const { id, label } = (second ?? first)!;
+          const empty: FrozenEntry = { id, label, rows: [] };
+          return { id, label, rows: rows([first ?? empty, second ?? empty]) };
+        },
+      ),
+    };
+  });
 }
 
 /** Filter cards while keeping the original section and entry structure.

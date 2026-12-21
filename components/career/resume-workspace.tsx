@@ -238,7 +238,10 @@ export function ResumeManager({
   getDocument,
   saveStarter,
   useLayoutForBlankResumes,
+  deleteResume,
 }: {
+  /** Review a deletion with the versions and public URLs it affects. */
+  deleteResume: (id: string) => void;
   getDocument: () => CareerDocument;
   saveStarter: (resume: CareerResume) => void;
   /** Review a resume's saved layout as the workspace default for new blank resumes. */
@@ -249,18 +252,12 @@ export function ResumeManager({
   document: CareerDocument;
   saving: boolean;
   navigate: (destination: string) => void;
-  commit: (
-    scope: string,
-    value: unknown,
-    after: string,
-    reviewed?: CareerResume,
-  ) => Promise<boolean>;
+  commit: (scope: string, value: unknown, after: string) => Promise<boolean>;
   createRequested: boolean;
   onCreateHandled: () => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [source, setSource] = useState<CareerResume | null>(null);
-  const [deleting, setDeleting] = useState<CareerResume | null>(null);
   const [name, setName] = useState("");
   const [color, setColor] = useState<CareerResume["color"]>("indigo");
   const [language, setLanguage] = useState("");
@@ -377,10 +374,7 @@ export function ResumeManager({
       }),
     delete: (resume) =>
       guard(() => {
-        const current = getResume(resume.id);
-        if (!current) return;
-        setDeleting(structuredClone(current));
-        setError("");
+        if (getResume(resume.id)) deleteResume(resume.id);
       }),
   };
   return (
@@ -639,57 +633,6 @@ export function ResumeManager({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog
-        open={Boolean(deleting)}
-        onOpenChange={(value) => {
-          if (!value && !busy) setDeleting(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete resume?</DialogTitle>
-            <DialogDescription>
-              Delete {deleting?.name || "Untitled resume"} ({deleting?.language}
-              )? Shared career content and recoverable drafts are retained.
-            </DialogDescription>
-          </DialogHeader>
-          {error && <p role="alert">{error}</p>}
-          <DialogFooter>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => setDeleting(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={busy}
-              onClick={() => {
-                if (!deleting) return;
-                if (
-                  JSON.stringify(
-                    document.resumes.find((item) => item.id === deleting.id),
-                  ) !== JSON.stringify(deleting)
-                ) {
-                  setError(
-                    "This resume changed. Close this dialog and review it before deleting.",
-                  );
-                  return;
-                }
-                setBusy(true);
-                void commit(`resume/${deleting.id}`, null, "resumes", deleting)
-                  .then((saved) => {
-                    if (saved) setDeleting(null);
-                  })
-                  .finally(() => setBusy(false));
-              }}
-            >
-              Delete resume
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }
@@ -830,6 +773,7 @@ export function ResumeActionsMenu({
           <Button
             variant="ghost"
             size="icon-sm"
+            data-resume-actions=""
             aria-label={`Actions for ${resume.name || "Untitled resume"}`}
           />
         )
@@ -916,9 +860,11 @@ export function ResumeViewTabs({
 export function ResumeOverview({
   document,
   resume,
+  versions,
 }: {
   document: CareerDocument;
   resume: CareerResume;
+  versions?: ReactNode;
 }) {
   const content = effectiveResume(document, resume);
   const sections = content.selection.filter((section) => !section.hidden);
@@ -930,27 +876,32 @@ export function ResumeOverview({
     0,
   );
   return (
-    <Card>
-      <CardHeader variant="bar">
-        <CardTitle size="section">Resume overview</CardTitle>
-        <CardDescription>
-          {contentLanguageName(resume.language)} · Independent content and
-          wording
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-          <dt>Name</dt>
-          <dd className="wrap-anywhere">{resume.name || "Untitled resume"}</dd>
-          <dt>Language</dt>
-          <dd>{contentLanguageName(resume.language)}</dd>
-          <dt>Selected sections</dt>
-          <dd>{sections.length}</dd>
-          <dt>Selected entries</dt>
-          <dd>{entryCount}</dd>
-        </dl>
-      </CardContent>
-    </Card>
+    <div className="flex min-w-0 flex-col gap-6">
+      <Card>
+        <CardHeader variant="bar">
+          <CardTitle size="section">Resume overview</CardTitle>
+          <CardDescription>
+            {contentLanguageName(resume.language)} · Independent content and
+            wording
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+            <dt>Name</dt>
+            <dd className="wrap-anywhere">
+              {resume.name || "Untitled resume"}
+            </dd>
+            <dt>Language</dt>
+            <dd>{contentLanguageName(resume.language)}</dd>
+            <dt>Selected sections</dt>
+            <dd>{sections.length}</dd>
+            <dt>Selected entries</dt>
+            <dd>{entryCount}</dd>
+          </dl>
+        </CardContent>
+      </Card>
+      {versions}
+    </div>
   );
 }
 

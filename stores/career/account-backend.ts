@@ -3,6 +3,7 @@ import {
   UnsupportedWorkspaceError,
   validateDocument,
 } from "@/lib/career/model";
+import { canonicalJson, sha256Hex } from "@/lib/career/output";
 import {
   type RecordDeleteAttempt,
   recordDigest,
@@ -10,7 +11,17 @@ import {
   type RecordOperationResult,
 } from "@/lib/career/record-deletion";
 import type {
+  ResumeDeleteRequest,
+  ResumeOperationRequest,
+  ResumeOperationResult,
+  ResumeReview,
+} from "@/lib/career/resume-deletion";
+import { reviewIds } from "@/lib/career/version-backup";
+import type { VersionSnapshot } from "@/lib/career/versions";
+import type {
   CareerBackend,
+  CollectionExport,
+  ReplaceOptions,
   WorkspaceIdentity,
   WorkspaceResetOutcome,
 } from "@/stores/career/backend";
@@ -25,18 +36,28 @@ import {
 import {
   ACCOUNT_ROUTES,
   ACCOUNT_SESSION_HEADER,
+  type AccountCollections,
   type AccountErrorCode,
   type AccountOperationStatus,
   type AccountReplaceRequest,
   type AccountResetCancelResponse,
   type AccountResetRequest,
   type AccountSaveResponse,
+  type AccountStagedParts,
   type AccountWorkspaceUnchanged,
-  type AutomaticReleaseAuthorization,
   WORKSPACE_DELETION,
 } from "@/types-and-constants/account";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
 import type { SaveFailureReason } from "@/types-and-constants/career-status";
+import type {
+  CollectionReview,
+  IncomingVersion,
+  PreparedVersion,
+  VersionDeleteRequest,
+  VersionMetadata,
+  VersionReceipt,
+  VersionRequest,
+} from "@/types-and-constants/versions";
 
 /** Signed-in owner whose requests this backend sends. */
 export type AccountIdentity = { userId: string; sessionId: string };
@@ -63,6 +84,7 @@ const FAILURES: Record<AccountErrorCode, SaveFailureReason> = {
   quota_exceeded: "invalid",
   reauthenticate: "session",
   deletion_cancelled: "invalid",
+  review_required: "conflict",
   unavailable: "offline",
 };
 
@@ -124,7 +146,13 @@ export class AccountCareerBackend implements CareerBackend {
    * replacement replays its receipt instead of failing as a second operation. */
   private replaceAttempts = new Map<
     string,
-    { operationId: string; incoming?: CareerDocument }
+    {
+      operationId: string;
+      incoming?: CareerDocument;
+      versions?: IncomingVersion[];
+      /** Fresh private collection the incoming versions are staged in. */
+      collectionId?: string;
+    }
   >();
 
   /** Server-confirmed deletions whose local cleanup failed, so a retry needs no request. */
@@ -146,14 +174,17 @@ export class AccountCareerBackend implements CareerBackend {
   /** Send one account API request, mapping every failure to a typed storage error.
    * Network failures and unavailable servers are `offline`: the outcome is unconfirmed.
    * @param path API route.
-   * @param body JSON body for POST requests.
-   * @returns Parsed JSON response.
+   * @param body JSON payload or multipart upload.
+   * @param method Mutation method when a body is sent.
+   * @param blob Read a successful response as bytes.
+   * @returns Parsed JSON response, or a Blob.
    * @example await this.request(ACCOUNT_ROUTES.workspace)
    */
   private async request<T>(
     path: string,
     body?: unknown,
-    method: "POST" | "PATCH" | "DELETE" = "POST",
+    method: "POST" | "PATCH" | "DELETE" | "PUT" = "POST",
+    blob = false,
   ): Promise<T> {
     let response: Response;
     try {
@@ -161,18 +192,32 @@ export class AccountCareerBackend implements CareerBackend {
         method: body === undefined ? "GET" : method,
         credentials: "same-origin",
         cache: "no-store",
-        signal: this.abort.signal,
+        signal:
+          path.startsWith(ACCOUNT_ROUTES.versions) ||
+          path.startsWith(ACCOUNT_ROUTES.imports)
+            ? AbortSignal.any([this.abort.signal, AbortSignal.timeout(60000)])
+            : this.abort.signal,
         headers: {
           [ACCOUNT_SESSION_HEADER]: this.identity.sessionId,
-          ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(body === undefined || body instanceof FormData
+            ? {}
+            : body instanceof Blob
+              ? { "content-type": "application/octet-stream" }
+              : { "content-type": "application/json" }),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body:
+          body instanceof FormData || body instanceof Blob
+            ? body
+            : body === undefined
+              ? undefined
+              : JSON.stringify(body),
       });
     } catch {
       throw new CareerStorageError("offline", OFFLINE);
     }
     let payload: unknown;
     try {
+      if (response.ok && blob) return (await response.blob()) as T;
       payload = await response.json();
     } catch {
       throw new CareerStorageError("offline", OFFLINE);
@@ -205,6 +250,202 @@ export class AccountCareerBackend implements CareerBackend {
   async load(): Promise<CareerHead> {
     const head = await this.request<CareerHead>(ACCOUNT_ROUTES.workspace);
     return this.adopt(head);
+  }
+
+  private readonly versionUploads = new Map<string, PreparedVersion>();
+
+  private async versionOutcome(
+    request: VersionRequest,
+    method: "PATCH" | "DELETE" | "POST",
+    pdf?: Blob,
+  ) {
+    const { operationId, collectionId, resumeId } = request;
+    const form = new FormData();
+    if (pdf) {
+      form.set("metadata", JSON.stringify(request));
+      form.set("pdf", pdf, "resume.pdf");
+    }
+    const finish = async () => {
+      await this.local.versionMarker(collectionId, resumeId, operationId);
+      this.versionUploads.delete(operationId);
+    };
+    let result: VersionReceipt;
+    try {
+      result = await this.request<VersionReceipt>(
+        ACCOUNT_ROUTES.versions,
+        pdf ? form : request,
+        method,
+      );
+    } catch (error) {
+      if (
+        error instanceof CareerStorageError &&
+        ["invalid", "conflict", "replaced"].includes(error.code)
+      ) {
+        await finish();
+        throw error;
+      }
+      throw new Error(
+        "Version creation is unconfirmed. Retry to check the account receipt.",
+      );
+    }
+    if (result?.status === "unknown" && method === "PATCH")
+      return result.status;
+    if (result?.status !== "committed" && result?.status !== "retired")
+      throw new Error(
+        "Version creation is unconfirmed. Retry to check the account receipt.",
+      );
+    await finish();
+    return result.status;
+  }
+
+  /** Check a prior receipt before retrying retained bytes or retiring a lost upload under the owner lock.
+   * @param collectionId Active collection.
+   * @param resumeId Reviewed resume.
+   * @returns Prior outcome, or null when no local attempt is outstanding.
+   * @example await backend.reconcileVersion(collectionId,resumeId)
+   */
+  async reconcileVersion(collectionId: string, resumeId: string) {
+    const marker = await this.local.versionMarker(collectionId, resumeId);
+    if (!marker) return null;
+    const status = await this.versionOutcome(marker, "PATCH");
+    if (status !== "unknown") return status;
+    const prepared = this.versionUploads.get(marker.operationId);
+    const outcome = prepared
+      ? await this.versionOutcome(prepared.request, "POST", prepared.pdf)
+      : await this.versionOutcome(marker, "DELETE");
+    if (outcome === "unknown")
+      throw new Error("Retry to check the previous attempt.");
+    return outcome;
+  }
+
+  /** Reserve a small durable marker before submitting a private PDF.
+   * @param prepared Stable request and exact bytes.
+   * @returns Confirmation only after a matching server receipt.
+   * @example await backend.captureVersion(prepared)
+   */
+  async captureVersion(prepared: PreparedVersion) {
+    const { request, pdf } = prepared;
+    const prior = await this.local.versionMarker(
+      request.collectionId,
+      request.resumeId,
+      request,
+    );
+    this.versionUploads.set(request.operationId, prepared);
+    const status = prior
+      ? await this.reconcileVersion(request.collectionId, request.resumeId)
+      : await this.versionOutcome(request, "POST", pdf);
+    if (status !== "committed")
+      throw new Error(
+        "The previous attempt was retired. Review the saved resume again.",
+      );
+  }
+
+  /** List the account's active private versions.
+   * @returns Newest-first metadata without payloads.
+   * @example await backend.listVersions()
+   */
+  listVersions(): Promise<VersionMetadata[]> {
+    return this.request<VersionMetadata[]>(ACCOUNT_ROUTES.versions);
+  }
+
+  /** Read one private artifact of the active collection.
+   * @param key Listed version.
+   * @param part Original PDF or frozen content.
+   * @returns PDF Blob or parsed snapshot. Throws when the version is unavailable.
+   * @example await backend.versionPart(version, "pdf")
+   */
+  versionPart(
+    {
+      collectionId,
+      versionId,
+    }: Pick<VersionMetadata, "collectionId" | "versionId">,
+    part: "pdf" | "snapshot",
+  ): Promise<Blob | VersionSnapshot> {
+    const query = new URLSearchParams({ collectionId, versionId, part });
+    return this.request(
+      `${ACCOUNT_ROUTES.versions}?${query}`,
+      undefined,
+      undefined,
+      part === "pdf",
+    );
+  }
+
+  /** Permanently delete one private version; repeating the request is safe.
+   * @param request Version and the resume lifetime it was listed in.
+   * @returns Completion after server acknowledgment.
+   * @example await backend.deleteVersion(request)
+   */
+  async deleteVersion(request: VersionDeleteRequest): Promise<void> {
+    const { versionId, collectionId, workspaceId, generation } = request;
+    const { revision, resumeId } = request;
+    await this.request(
+      `${ACCOUNT_ROUTES.versions}/${encodeURIComponent(versionId)}`,
+      { collectionId, workspaceId, generation, revision, resumeId },
+      "DELETE",
+    );
+  }
+
+  /** Review the versions and public URLs one resume deletion affects.
+   * @param scope `resume/<id>` or `starter-create/<id>`.
+   * @returns Server-derived impact and the request that confirms it.
+   * @example await backend.reviewResumeDeletion("resume/application")
+   */
+  reviewResumeDeletion(scope: string): Promise<ResumeReview> {
+    return this.request<ResumeReview>(
+      `${ACCOUNT_ROUTES.resumes}?${new URLSearchParams({ scope })}`,
+    );
+  }
+
+  /** Commit or retire a reviewed deletion or its Undo. A deletion is remembered
+   * locally first, so a reload can resolve it and retire its retained versions.
+   * @param request Immutable request; repeating it replays the server receipt.
+   * @param mode Commit, or retire an unresolved request.
+   * @returns Server-confirmed outcome and adopted head.
+   * @example await backend.resumeOperation(request, "commit")
+   */
+  async resumeOperation(
+    request: ResumeOperationRequest,
+    mode: "commit" | "retire",
+  ): Promise<ResumeOperationResult> {
+    const deletion = request.kind === "resume-delete";
+    if (deletion && mode === "commit")
+      await this.local.recordResumeDeletion(request);
+    const forget = (id: string) =>
+      this.local.discardResumeDeletions([id]).catch(() => {});
+    let result: ResumeOperationResult;
+    try {
+      result = await this.request<ResumeOperationResult>(
+        ACCOUNT_ROUTES.resumes,
+        request,
+        mode === "retire" ? "DELETE" : "POST",
+      );
+    } catch (error) {
+      if (
+        deletion &&
+        mode === "commit" &&
+        !["offline", "session"].includes(saveFailureReason(error))
+      )
+        await forget(request.operationId);
+      throw error;
+    }
+    if (deletion) {
+      if (!result.retained) await forget(request.operationId);
+    } else if (result.status === "committed") await forget(request.deletionId);
+    return { ...result, head: await this.adopt(result.head) };
+  }
+
+  /** @returns Account deletions this browser still retains. @example await backend.resumeDeletions() */
+  resumeDeletions = (): Promise<ResumeDeleteRequest[]> =>
+    this.local.resumeDeletions();
+
+  /** Retire deleted versions on the server, then forget them locally.
+   * @param ids Deletions no history entry references.
+   * @returns Completion; a failure keeps the local records for a later retry.
+   * @example await backend.discardResumeDeletions([deletionId])
+   */
+  async discardResumeDeletions(ids: string[]): Promise<void> {
+    await this.request(ACCOUNT_ROUTES.resumes, { deletionIds: ids }, "PATCH");
+    await this.local.discardResumeDeletions(ids);
   }
 
   /** Store the device's immutable Delete and eligible inverse before dispatch.
@@ -286,6 +527,7 @@ export class AccountCareerBackend implements CareerBackend {
       throw error;
     }
     this.head = {
+      collectionId: head.collectionId,
       workspaceId: head.workspaceId,
       revision: head.revision,
       generation: head.generation,
@@ -367,11 +609,7 @@ export class AccountCareerBackend implements CareerBackend {
    * @returns {Promise<CareerHead>} Acknowledged head.
    * @example await backend.commit(request.id)
    */
-  async commit(
-    operationId: string,
-  ): Promise<
-    CareerHead & { automaticRelease?: AutomaticReleaseAuthorization }
-  > {
+  async commit(operationId: string): Promise<CareerHead> {
     const request = await this.local.operation(operationId);
     if (!request)
       throw new CareerStorageError(
@@ -387,6 +625,7 @@ export class AccountCareerBackend implements CareerBackend {
     if (response.replayed && response.document) next = await this.load();
     else if (response.document)
       next = {
+        collectionId: head.collectionId,
         workspaceId: response.workspaceId,
         revision: response.revision,
         generation: response.generation,
@@ -406,7 +645,7 @@ export class AccountCareerBackend implements CareerBackend {
       // retry replays the receipt. Report it as cleanup pending, not failure.
       this.localAcknowledgmentFailed.add(operationId);
     }
-    return { ...next, automaticRelease: response.automaticRelease };
+    return next;
   }
 
   /** Mark the local receipt eligible for retention cleanup.
@@ -434,8 +673,11 @@ export class AccountCareerBackend implements CareerBackend {
     reviewed: CareerHead,
     incoming?: CareerDocument,
     kind: "replace" | "import" = "replace",
+    options: ReplaceOptions = {},
   ): Promise<CareerHead> {
     const kindValue = incoming ? kind : "rollback";
+    const versions =
+      incoming && options.versions?.length ? options.versions : undefined;
     const key = JSON.stringify([
       kindValue,
       reviewed.workspaceId,
@@ -443,10 +685,23 @@ export class AccountCareerBackend implements CareerBackend {
       reviewed.generation,
     ]);
     let attempt = this.replaceAttempts.get(key);
-    if (!attempt || attempt.incoming !== incoming) {
-      attempt = { operationId: crypto.randomUUID(), incoming };
+    if (
+      !attempt ||
+      attempt.incoming !== incoming ||
+      attempt.versions !== versions
+    ) {
+      attempt = {
+        operationId: crypto.randomUUID(),
+        incoming,
+        versions,
+        collectionId: versions && crypto.randomUUID(),
+      };
       this.replaceAttempts.set(key, attempt);
     }
+    const staged =
+      versions && attempt.collectionId
+        ? await this.stage(attempt.collectionId, versions, options.progress)
+        : undefined;
     const body: AccountReplaceRequest = {
       operationId: attempt.operationId,
       kind: kindValue,
@@ -456,10 +711,110 @@ export class AccountCareerBackend implements CareerBackend {
         generation: reviewed.generation,
       },
       ...(incoming ? { document: validateDocument(incoming) } : {}),
+      ...(staged ? { staged } : {}),
+      ...(options.collections ? { collections: options.collections } : {}),
     };
     const head = await this.request<CareerHead>(ACCOUNT_ROUTES.replace, body);
     this.replaceAttempts.delete(key);
     return this.adopt(head);
+  }
+
+  /** Upload incoming versions privately in bounded requests, skipping parts the server holds.
+   * @param collectionId Fresh collection of this replacement attempt.
+   * @param versions Validated incoming versions.
+   * @param progress Optional upload progress callback.
+   * @returns The stage identity the replacement names.
+   * @example await this.stage(collectionId, versions)
+   */
+  private async stage(
+    collectionId: string,
+    versions: IncomingVersion[],
+    progress?: (done: number, total: number) => void,
+  ): Promise<NonNullable<AccountReplaceRequest["staged"]>> {
+    const manifest = versions.map(({ metadata }) => metadata);
+    const held = await this.request<AccountStagedParts>(
+      ACCOUNT_ROUTES.imports,
+      {
+        collectionId,
+        versions: manifest,
+      },
+    );
+    let done = 0;
+    progress?.(done, versions.length);
+    for (const { metadata, snapshot, pdf } of versions) {
+      const path = `${ACCOUNT_ROUTES.imports}/${collectionId}/versions/${encodeURIComponent(metadata.versionId)}?part=`;
+      if (!held.snapshot.includes(metadata.versionId))
+        await this.request(path + "snapshot", new Blob([snapshot]), "PUT");
+      if (!held.pdf.includes(metadata.versionId))
+        await this.request(path + "pdf", pdf, "PUT");
+      progress?.(++done, versions.length);
+    }
+    return {
+      collectionId,
+      manifestHash: await sha256Hex(canonicalJson(manifest)),
+    };
+  }
+
+  /** Discard private staged uploads of replacements the user closed without adopting.
+   * @returns Completion; failures leave the stage for the next import or reset to replace.
+   * @example await backend.discardStaged()
+   */
+  async discardStaged(): Promise<void> {
+    for (const [key, { collectionId }] of this.replaceAttempts) {
+      if (!collectionId) continue;
+      this.replaceAttempts.delete(key);
+      await this.request(
+        `${ACCOUNT_ROUTES.imports}/${collectionId}`,
+        {},
+        "DELETE",
+      ).catch(() => undefined);
+    }
+  }
+
+  /** Read the version IDs a replacement review counts.
+   * @returns {Promise<CollectionReview>} Active and previous version and share IDs from one server read.
+   * @example await backend.collections()
+   */
+  async collections(): Promise<CollectionReview> {
+    const { active, previous, shares } = await this.request<AccountCollections>(
+      ACCOUNT_ROUTES.collections,
+    );
+    return { active: reviewIds(active), previous, shares };
+  }
+
+  /** Read the committed workspace with its active versions for a Backup with versions.
+   * Payloads are fetched one at a time and the collection is read again afterwards.
+   * @returns {Promise<CollectionExport>} Consistent head and versions. Throws `conflict` when content or versions changed meanwhile.
+   * @example await backend.exportCollection()
+   */
+  async exportCollection(): Promise<CollectionExport> {
+    const changed = () =>
+      new CareerStorageError(
+        "conflict",
+        "Saved content changed while the backup was prepared. Try again.",
+      );
+    const manifest = await this.request<AccountCollections>(
+      ACCOUNT_ROUTES.collections,
+    );
+    const head = this.head;
+    if (!head || !sameIdentity(head, manifest)) throw changed();
+    const versions: CollectionExport["versions"] = [];
+    for (const metadata of manifest.active)
+      versions.push({
+        metadata,
+        snapshot: canonicalJson(await this.versionPart(metadata, "snapshot")),
+        pdf: (await this.versionPart(metadata, "pdf")) as Blob,
+      });
+    const again = await this.request<AccountCollections>(
+      ACCOUNT_ROUTES.collections,
+    );
+    if (
+      !sameIdentity(again, manifest) ||
+      again.collectionId !== manifest.collectionId ||
+      reviewIds(again.active).join() !== reviewIds(manifest.active).join()
+    )
+      throw changed();
+    return { head, versions };
   }
 
   /** Read the account's one previous workspace.
@@ -552,6 +907,7 @@ export class AccountCareerBackend implements CareerBackend {
     by: "this-request" | "another-request" | "unknown",
   ): Promise<WorkspaceResetOutcome> {
     const fresh: CareerHead = {
+      collectionId: head.collectionId,
       workspaceId: head.workspaceId,
       revision: head.revision,
       generation: head.generation,
@@ -730,6 +1086,7 @@ export class AccountCareerBackend implements CareerBackend {
 
   /** Abort in-flight requests so late responses never reach another owner, then release databases. */
   close(): void {
+    this.versionUploads.clear();
     this.abort.abort();
     this.local.close();
     this.device.close();

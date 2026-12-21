@@ -87,7 +87,7 @@ import { WorkspaceToolbarView } from "@/components/workspace/workspace-toolbar-v
 import { useListEntrance } from "@/hooks/use-list-entrance";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useWorkspaceLayout } from "@/hooks/workspace/use-workspace-layout";
-import { isResumeComparison } from "@/lib/career/navigation";
+import { isResumeComparison, versionComparison } from "@/lib/career/navigation";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 type CareerNavigation = {
@@ -153,7 +153,8 @@ function ResumeSidebarCollection({
   const libraryDestination = libraryDestinationKind(destination) !== null;
   const comparingResumes = isResumeComparison(destination);
   const resumeDestination =
-    destination.startsWith("resume-") && !comparingResumes;
+    (destination.startsWith("resume-") && !comparingResumes) ||
+    versionComparison(destination) !== null;
   const activeResumeId = resumeDestination ? destination.split("/")[1] : null;
   if (libraryDestination && expansion.destination !== destination) {
     setExpansion({ destination, id: null });
@@ -649,12 +650,14 @@ export function CareerWorkspaceShell({
       )
     : undefined;
   const comparingResumes = isResumeComparison(destination);
+  const comparingVersions = versionComparison(destination) !== null;
   const fullWidth =
     Boolean(libraryDestination) ||
     comparingResumes ||
+    comparingVersions ||
     ["overview", "backups", "languages", "resumes"].includes(destination);
   const resume =
-    !comparingResumes && destination.startsWith("resume")
+    comparingVersions || (!comparingResumes && destination.startsWith("resume"))
       ? document.resumes.find((item) => item.id === destination.split("/")[1])
       : undefined;
   const previewAvailable = document.resumes.length > 0 && !fullWidth;
@@ -793,15 +796,19 @@ export function CareerWorkspaceShell({
                                   : undefined,
                             },
                             {
-                              label: destination.startsWith("resume-layout/")
-                                ? "Layout"
-                                : destination.startsWith("resume-content/")
-                                  ? "Content & order"
-                                  : destination.startsWith("resume-wording/")
-                                    ? "Wording"
-                                    : destination.startsWith("resume-details/")
-                                      ? "Properties"
-                                      : "Overview",
+                              label: comparingVersions
+                                ? "Compare versions"
+                                : destination.startsWith("resume-layout/")
+                                  ? "Layout"
+                                  : destination.startsWith("resume-content/")
+                                    ? "Content & order"
+                                    : destination.startsWith("resume-wording/")
+                                      ? "Wording"
+                                      : destination.startsWith(
+                                            "resume-details/",
+                                          )
+                                        ? "Properties"
+                                        : "Overview",
                             },
                           ]
                         : undefined

@@ -53,7 +53,7 @@ const panelDescriptions: Partial<Record<SettingsPanel, string>> = {
     "Appearance copied into new blank resumes. Existing resumes, presets, and starters keep their own. Changes require Save.",
   languages:
     "Languages your career content is written in. Changes require Save.",
-  releases: "Unlisted public links to released PDFs, stored in your account.",
+  releases: "Unlisted public links to shared version PDFs and legacy releases.",
 };
 
 /** Present durable Settings panels while keeping the underlying workspace mounted.

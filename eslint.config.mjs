@@ -14,6 +14,25 @@ export default defineConfig([
       "simple-import-sort/exports": "error",
     },
   },
+  {
+    // No single test may need more than two minutes. Startup work such as
+    // production builds belongs in Playwright's webServer, not in a test.
+    files: ["tests/**/*.ts", "tests/**/*.tsx"],
+    ignores: ["tests/measurements/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "CallExpression[callee.property.name='setTimeout'] > Literal[value>120000]",
+          "Property[key.name='timeout'] > Literal[value>120000]",
+          "CallExpression[callee.name=/^(it|test)$/] > Literal[value>120000]",
+        ].map((selector) => ({
+          selector,
+          message: "A test may take at most 2 minutes (120_000 ms).",
+        })),
+      ],
+    },
+  },
   prettier,
   globalIgnores([
     ".agents/skills/**",

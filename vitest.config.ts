@@ -14,6 +14,7 @@ export default defineConfig({
       "pdfjs-dist/web/pdf_viewer.mjs",
       "@base-ui/react/avatar",
       "@base-ui/react/switch",
+      "fflate",
     ],
   },
   resolve: { alias: { "@": path.resolve(".") } },

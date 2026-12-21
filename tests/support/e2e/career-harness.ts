@@ -28,7 +28,7 @@ export async function installHarness(page: Page) {
   bundled ??= build({
     stdin: {
       contents:
-        'export * from "./lib/career/model"; export * from "./lib/career/output"; export * from "./stores/career/controller"; export * from "./stores/career/persistence"; export * from "./lib/career/render-input"; export * from "./stores/output/renderer-compiler";',
+        'export * from "./lib/career/model"; export * from "./lib/career/output"; export * from "./stores/career/controller"; export * from "./stores/career/persistence"; export * from "./lib/career/render-input"; export * from "./stores/output/renderer-compiler"; export * from "./tests/support/e2e/version-harness";',
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -48,7 +48,8 @@ declare global {
       typeof import("@/stores/career/controller") &
       typeof import("@/stores/career/persistence") &
       typeof import("@/lib/career/render-input") &
-      typeof import("@/stores/output/renderer-compiler");
+      typeof import("@/stores/output/renderer-compiler") &
+      typeof import("./version-harness");
     careerPdf: typeof import("./pdf-inspector");
   }
 }

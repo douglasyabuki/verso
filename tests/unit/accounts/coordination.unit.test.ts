@@ -1,18 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { authErrorMessage } from "@/lib/account/auth-feedback";
-import {
-  automaticReleaseKey,
-  shouldReleaseAutomatically,
-} from "@/lib/releases/automatic";
 import { AccountSessionStore } from "@/stores/account/session";
 import { AccountSync } from "@/stores/career/account-sync";
-import { type PreviewOutput } from "@/stores/output/preview-coordinator";
 import { ReleaseStore } from "@/stores/releases/release-store";
-import {
-  type PublicLinkSummary,
-  type ReleaseList,
-} from "@/types-and-constants/releases";
+import type { ReleaseList } from "@/types-and-constants/releases";
+import type { VersionMetadata } from "@/types-and-constants/versions";
 
 const client = vi.hoisted(() => ({
   getSession: vi.fn(async () => ({ data: null, error: null })),
@@ -214,112 +207,29 @@ describe("account sync bounds", () => {
   });
 });
 
-const output = { resumeId: "resume", generation: 2, fingerprint: "f2" };
+const list: ReleaseList = {
+  links: [],
+  shares: [],
+  usage: { links: 0, bytes: 0, shares: 0 },
+};
 
-function link(patch: Partial<PublicLinkSummary> = {}): PublicLinkSummary {
-  return {
-    id: "link",
-    token: "t",
-    resumeId: "resume",
-    resumeName: "Application",
-    autoRelease: true,
-    latestReleaseId: "r1",
-    createdAt: "2026-11-16T00:00:00.000Z",
-    releases: [
-      {
-        id: "r1",
-        number: 1,
-        resumeId: "resume",
-        revision: 1,
-        generation: 2,
-        fingerprint: "f1",
-        locale: "en-US",
-        templateId: "yabuki-reference@2.0.0",
-        runtimeId: "x",
-        settingsSha256: "s",
-        sourceSha256: "s",
-        pdfSha256: "p",
-        bytes: 1,
-        fileName: "a.pdf",
-        revokedAt: null,
-        createdAt: "2026-11-16T00:00:00.000Z",
-      },
-    ],
-    ...patch,
-  };
-}
+const version = {
+  versionId: "version",
+  collectionId: "collection",
+  workspaceId: "workspace",
+  generation: 0,
+  revision: 1,
+  resumeId: "resume",
+  capturedAt: "2026-12-20T00:00:00.000Z",
+  rendererId: "renderer",
+  fingerprint: "sha256:f",
+  snapshotSha256: "s",
+  pdfSha256: "p",
+  snapshotBytes: 1,
+  pdfBytes: 1,
+} satisfies VersionMetadata;
 
-it("attempts only matching Save authorizations for opted-in links, even when latest has the same digest", () => {
-  const authorization = {
-    ...output,
-    saveOperationId: "save",
-    workspaceId: "workspace",
-    revision: 2,
-  };
-  const base = {
-    authorization,
-    link: link({
-      releases: [{ ...link().releases[0], fingerprint: output.fingerprint }],
-    }),
-    output,
-    workspaceId: authorization.workspaceId,
-    attempted: new Set<string>(),
-  };
-  expect(shouldReleaseAutomatically(base)).toBe(true);
-  expect(
-    shouldReleaseAutomatically({ ...base, authorization: undefined }),
-  ).toBe(false);
-  expect(
-    shouldReleaseAutomatically({ ...base, link: link({ autoRelease: false }) }),
-  ).toBe(false);
-  expect(shouldReleaseAutomatically({ ...base, link: undefined })).toBe(false);
-  expect(shouldReleaseAutomatically({ ...base, output: undefined })).toBe(
-    false,
-  );
-  expect(
-    shouldReleaseAutomatically({
-      ...base,
-      output: { ...output, resumeId: "other" },
-    }),
-  ).toBe(false);
-  expect(
-    shouldReleaseAutomatically({
-      ...base,
-      output: { ...output, generation: 3 },
-    }),
-  ).toBe(false);
-  expect(
-    shouldReleaseAutomatically({
-      ...base,
-      output: { ...output, fingerprint: "f1" },
-    }),
-  ).toBe(false);
-  expect(
-    shouldReleaseAutomatically({
-      ...base,
-      attempted: new Set([automaticReleaseKey(authorization)]),
-    }),
-  ).toBe(false);
-});
-
-const list: ReleaseList = { links: [], usage: { links: 0, bytes: 0 } };
-
-function previewOutput(): PreviewOutput {
-  return {
-    tag: { generation: 0, resumeId: "resume", fingerprint: "f" },
-    revision: 4,
-    resumeName: "Application",
-    language: "en-US",
-    targetPages: 1,
-    url: "blob:x",
-    key: "k",
-    bytes: new TextEncoder().encode("%PDF-1.7 %%EOF"),
-    trigger: "manual",
-    template: "yabuki-reference@2.0.0",
-  };
-}
-
-it("retries an unanswered release with the same operation ID and prepares a new one after success", async () => {
+it("retries an unanswered share with the same operation ID and prepares a new one after success", async () => {
   const sent: { operationId: string; session: string | null }[] = [];
   let fail = true;
   const store = new ReleaseStore(
@@ -330,43 +240,34 @@ it("retries an unanswered release with the same operation ID and prepares a new 
         return () => `op-${(next += 1)}`;
       })(),
       fetch: async (_path, init) => {
-        const form = init?.body as FormData;
+        const body = JSON.parse(String(init?.body));
         sent.push({
-          operationId: JSON.parse(String(form.get("metadata"))).operationId,
+          operationId: body.operationId,
           session: new Headers(init?.headers).get("X-Verso-Session"),
         });
-        if (fail) throw new TypeError("network");
-        return Response.json({
-          list,
-          linkId: "l",
-          releaseId: "r",
-          replayed: false,
-          unchanged: false,
+        expect(body).toMatchObject({
+          collectionId: version.collectionId,
+          versionId: version.versionId,
         });
+        if (fail) throw new TypeError("network");
+        return Response.json({ list, shareId: "share", replayed: false });
       },
     },
   );
-  const input = {
-    output: previewOutput(),
-    workspaceId: "w",
-    advance: true,
-    automatic: false,
-  };
-  await expect(store.release(input)).rejects.toMatchObject({ code: "offline" });
-  expect(store.getSnapshot()).toMatchObject({ uncertain: true });
+  await expect(store.share(version)).rejects.toMatchObject({
+    code: "offline",
+  });
+  expect(store.unconfirmed(version)).toBe(true);
   fail = false;
-  await store.release(input);
-  await store.release(input);
+  await store.share(version);
+  expect(store.unconfirmed(version)).toBe(false);
+  await store.share(version);
   expect(sent).toEqual([
     { operationId: "op-1", session: "s1" },
     { operationId: "op-1", session: "s1" },
     { operationId: "op-2", session: "s1" },
   ]);
-  expect(store.getSnapshot()).toMatchObject({
-    uncertain: false,
-    error: null,
-    list,
-  });
+  expect(store.getSnapshot()).toMatchObject({ error: null, list });
 });
 
 it("reports rejected releases with the server message and signals invalid sessions", async () => {

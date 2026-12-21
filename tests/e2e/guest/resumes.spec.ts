@@ -108,7 +108,7 @@ test("follows a readiness issue from narrow PDF view, saves its repair and resto
     .click();
   await page.getByRole("tab", { name: "PDF preview", exact: true }).click();
   await expect(pdf.getByText("Ready for PDF", { exact: true })).toBeVisible({
-    timeout: 150_000,
+    timeout: 110_000,
   });
   await expect(
     pdf.getByRole("button", { name: "Update preview" }),

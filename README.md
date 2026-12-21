@@ -145,7 +145,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   previous page and can add pages. Anything taller than one page still breaks
   (a too-tall section breaks only between entries), and the PDF preview, saved
   PDF, and PDF comparison name it above the pages; the warning does not block
-  Save, download, or publishing. The setting applies to the whole section, also
+  Save, download, or sharing. The setting applies to the whole section, also
   while an entry is arranged separately. **Reset group**, presets, starters,
   and blank-resume defaults carry it like section arrangements; a section a
   applied preset does not cover returns to Automatic.
@@ -209,8 +209,11 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Continue editing**, **Discard changes**, and **Decide later**. Draft files and
   the list of stored edits are under Settings › Data › **Draft recovery**.
   **Import unsaved drafts** shows the filename in the result and puts the drafts
-  in recovery. In Settings › Data › Workspace, **Import workspace backup**
-  shows the selected filename for review before you confirm replacement.
+  in recovery. Settings › Data › Workspace offers **Download workspace backup**
+  for saved content and **Download backup with versions**, which also contains
+  private versions and their PDFs. **Import workspace backup** accepts either file
+  and shows its filename and how many private versions are incoming, kept with
+  the previous copy, or removed with an older copy before you confirm replacement.
   Replacing closes Settings and shows a **Workspace replaced** notification whose
   **Undo** restores the previous saved workspace immediately. **Undo replacement**
   in Settings › Data › Workspace opens a review of that copy and stays available
@@ -219,7 +222,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   you type `DELETE` and removes unsaved drafts, recovery, history, and the previous
   workspace. Use **Import workspace backup** to recover saved content from a file
   after deletion. Guests clear only the workspace in this browser. Signed-in users
-  stay signed in, and their public PDF links, including pinned versions, stop working.
+  stay signed in, and their version share links and legacy public PDF links,
+  including pinned versions, stop working.
 - Browser-based PDF rendering and live PDF preview. In Layout, Wording, and
   Content & order, finish an interaction or leave the text fields to preview the
   open draft; other views refresh the saved PDF after each Save. Use **Update
@@ -237,19 +241,46 @@ resumes, customize each resume, and generate PDFs in the browser.
   narrow screens. The welcome page respects reduced-motion preferences. The workspace lives at
   `/app` for guests and account owners.
   Deep links such as `/app/settings/account` survive reload and sign-in.
+- **Create version** in the Versions card of a resume’s Overview stores its saved
+  content, layout, wording and exact PDF privately in this browser for guests or
+  in the signed-in account. Resolve open drafts first. It stays unavailable, with
+  the reason shown, until the saved resume prints a summary or a section with
+  entries and its PDF has no blocking issues. Manual preview can generate the saved PDF
+  on demand. Capture does not publish or change the editable resume. **Versions**
+  on Overview lists them newest first. Each row can open **Compare**, **Compare
+  with current saved resume**, **Download PDF** or **Delete version**. Compare
+  shows the content and the stored PDFs of any two versions of the resume, or of a
+  version and the resume as it is saved now, whose PDF is prepared and checked
+  like any saved PDF. Deleting a version is permanent and stops its public link.
+- Signed-in users can **Share PDF** from a version row. The review opens the exact
+  stored PDF; confirming creates one public link at `/pdf/v/…` that serves those
+  bytes as `resume.pdf`. Dates and history stay private. Each version has
+  at most one link, and an account has at most 10 shared versions across the
+  current and previous workspace. **Stop sharing** on the row or in Settings ›
+  Public PDFs ends the link; sharing again creates a new URL.
+- **Delete resume** shows how many private versions, version share URLs and
+  legacy public PDF URLs it removes before you confirm. Undo restores the resume
+  and its private versions unshared; revoked URLs stay revoked. Undoing or redoing
+  a step that would delete a resume asks for the same review when versions or
+  public URLs are affected. Legacy links that are not verified to serve only this
+  resume's PDFs stay live and can be revoked in Settings › Public PDFs.
 - Guest workspaces stored in this browser. Optional GitHub/Google sign-in adds
   account storage and cross-device freshness checks. Sign-up is explicit; Settings ›
   Account shows which providers are connected, connects or disconnects them (keeping
-  at least one), and permanently deletes the account. Configured accounts can
-  use **Publish saved PDF** to review and update a public latest link or publish a
-  pinned version. Settings › Public PDFs manages versions and automatic publishing.
+  at least one), and permanently deletes the account. Settings › Public PDFs lists
+  shared versions and legacy public links. Legacy links keep serving their current
+  PDFs, but publishing to them and automatic publishing have ended; each shows
+  whether its PDFs belong to the current workspace, the previous one, a mix, or
+  cannot be verified, and can be revoked or deleted. Shares from the current
+  workspace stay live while a replacement keeps it as the previous workspace and
+  stop when that copy is discarded; the replacement review lists both counts.
 
 Saving, draft recovery, PDF generation, backups, and publication are separate
 operations. The preview labels unsaved PDFs **Draft PDF · Unsaved** and keeps the
 last readable version visible while updating; if an update fails, that version is
 marked **Out of date** with the error and a **Retry** button. **Download saved PDF**
-and **Publish saved PDF**, in the preview's **PDF preview options** (…) menu, prepare
-the committed PDF on demand. Incomplete content can be saved. The preview’s
+in the preview's **PDF preview options** (…) menu prepares the committed PDF on
+demand. Incomplete content can be saved. The preview’s
 **Issues** list links to fields that need attention for Save or PDF generation.
 
 ## Technology
@@ -306,7 +337,7 @@ from the lock. If the checkout contains an LFS pointer, run `git lfs pull`.
 The [multiscript release gates](docs/compilation-proof.md#multiscript-release-gate)
 cover desktop Chromium 158.0.8127.18 with `pdfjs-dist` 5.5.207 and its hash-pinned
 worker patch. The integration checks cover guest and account workspaces and
-reviewed and automatic publication. Mobile emulation covers layout, preview
+shared version PDFs. Mobile emulation covers layout, preview
 controls, and saved downloads. Native mobile selection and clipboard behavior
 remain unverified.
 
@@ -367,25 +398,25 @@ third-party notices must remain available with the served compiler assets; see
 
 ## Development commands
 
-| Command                           | Purpose                                                        |
-| --------------------------------- | -------------------------------------------------------------- |
-| `npm run format:check`            | Check formatting                                               |
-| `npm run lint`                    | ESLint and import ordering                                     |
-| `npm run typecheck`               | Generate Prisma/Next route types and check TypeScript          |
-| `npm run build` / `npm start`     | Build and serve production output                              |
-| `npm run test:unit`               | Vitest Node domain and validation tests                        |
-| `npm run test:db`                 | Account/API tests against isolated PGlite                      |
-| `npm run test:browser`            | Real Chromium component and IndexedDB tests                    |
-| `npm run test:vitest`             | Unit, database, and browser tests in one run                   |
-| `npm run test:related -- <files>` | Vitest tests whose imports reach the given source files        |
-| `npm run test:changed`            | Vitest tests affected by uncommitted changes                   |
-| `npm run test:e2e`                | Core production guest flows in Chromium                        |
-| `npm run test:e2e:accounts`       | Core isolated account flows in Chromium                        |
-| `npm run test:e2e:all`            | Guest flows in Chromium, Firefox, and WebKit                   |
-| `npm run test:e2e:accounts:all`   | Account flows in Chromium, Firefox, and WebKit                 |
-| `npm run test:e2e:renderer`       | Renderer release gate: font-only publication across two builds |
-| `npm test`                        | Run unit, database, browser, guest E2E, then account E2E       |
-| `npm run test:measure`            | Separate production performance measurements                   |
+| Command                           | Purpose                                                  |
+| --------------------------------- | -------------------------------------------------------- |
+| `npm run format:check`            | Check formatting                                         |
+| `npm run lint`                    | ESLint and import ordering                               |
+| `npm run typecheck`               | Generate Prisma/Next route types and check TypeScript    |
+| `npm run build` / `npm start`     | Build and serve production output                        |
+| `npm run test:unit`               | Vitest Node domain and validation tests                  |
+| `npm run test:db`                 | Account/API tests against isolated PGlite                |
+| `npm run test:browser`            | Real Chromium component and IndexedDB tests              |
+| `npm run test:vitest`             | Unit, database, and browser tests in one run             |
+| `npm run test:related -- <files>` | Vitest tests whose imports reach the given source files  |
+| `npm run test:changed`            | Vitest tests affected by uncommitted changes             |
+| `npm run test:e2e`                | Core production guest flows in Chromium                  |
+| `npm run test:e2e:accounts`       | Core isolated account flows in Chromium                  |
+| `npm run test:e2e:all`            | Guest flows in Chromium, Firefox, and WebKit             |
+| `npm run test:e2e:accounts:all`   | Account flows in Chromium, Firefox, and WebKit           |
+| `npm run test:e2e:renderer`       | Version capture across a renderer update (two builds)    |
+| `npm test`                        | Run unit, database, browser, guest E2E, then account E2E |
+| `npm run test:measure`            | Separate production performance measurements             |
 
 Before browser tests, install the pinned engines into the shared test-browser path:
 
@@ -401,11 +432,7 @@ npx playwright install chromium firefox webkit
 ```
 
 E2E commands build fresh production servers on `127.0.0.1` ports 3100 (guest) and 3101
-(accounts). The font-only publication test builds a temporary second account app
-on port 3102 that serves the committed, hash-checked Noto Sans Arabic 2.012 pack in
-`tests/fixtures/renderer/`; it needs neither Python nor network access. Because of that second
-build it is excluded from `npm test` and the account commands; run `npm run test:e2e:renderer`
-for renderer, renderer-lock, or publication-fingerprint changes. The isolated account test database uses an OS-assigned loopback
+(accounts). The isolated account test database uses an OS-assigned loopback
 port. Tests use isolated origins and a seeded session without real OAuth credentials.
 No single E2E test may run longer than 5 minutes: a test that needs more is treated
 as a defect, not given a longer timeout. Run focused checks for the behavior being changed; documentation
@@ -427,8 +454,18 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
 
 - Browser clearing or eviction can remove guest content and local recovery,
   including unsent account edits. Download backups; recovery exports preserve
-  unsaved drafts separately. Workspace replacement retains **one previous workspace**,
-  not version history. Undo is bounded and is not a backup.
+  unsaved drafts separately. Workspace replacement retains **one previous workspace**
+  with its private versions. Replacing again discards the superseded collection.
+  Only a backup with versions carries private versions; importing a workspace
+  backup starts with none. Importing a guest workspace into an account copies its
+  private versions. Undo is bounded.
+- Private versions are limited to 20 per resume and 100 per workspace collection.
+  A collection can hold 50 MiB of snapshots and PDFs combined, with a 4 MiB cap
+  on each snapshot and each PDF. Deleting a resume removes its private versions.
+  They can be restored only while the deletion is in the Undo history of the tab
+  that made it. A resume whose versions exceed the 32 MiB history limit cannot be
+  restored; the confirmation says so. Deleting workspace data permanently clears
+  both collections.
 - Accounts use periodic/event-driven freshness checks rather than live coauthoring.
   Offline or uncertain Saves retain recoverable work; they are not confirmed server Saves.
   Guest content is imported into an account only through explicit reviewed replacement.
@@ -440,7 +477,8 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   a blocked screen that offers its stored data as JSON and **Delete workspace data**.
   Backups that use internal names, link icon choices, Languages, test results,
   entry arrangements, link settings, or newer header and date layout options require builds
-  that support those features. Workspace and backup files are capped at 4 MiB.
+  that support those features. Workspace backups are capped at 4 MiB and backups
+  with versions at 72 MiB.
   Recovery files are capped at 32 MiB, with an 8-MiB draft limit and separate
   raw-salvage export for oversized drafts.
 - Layout uses the supported single-column template and bundled fonts. A fictional
@@ -459,10 +497,11 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   Another signed-in device stops saving to the deleted workspace and clears its
   local recovery for it when it next reconnects. Offline devices keep it until then.
 - Deleting an account is permanent: its workspace, previous workspace, connected
-  sign-in methods, sessions, and public PDF links are removed. Download a backup first.
-- Public PDF links allow anyone holding the URL to download the published PDF.
-  Release quotas require explicit cleanup; publishing never silently removes older
-  releases. Revocation cannot retrieve copies already downloaded.
+  sign-in methods, sessions, version shares and public PDF links are removed.
+  Download a backup first.
+- Public PDF links allow anyone holding the URL to download the shared PDF.
+  Stopping a share or revoking a legacy link cannot retrieve copies already
+  downloaded. Legacy links cannot receive new PDFs; share a version instead.
 - Automated checks and historical compiler observations do not establish hosted
   OAuth/deployment acceptance, current visual/PDF acceptance, or physical-device behavior.
 

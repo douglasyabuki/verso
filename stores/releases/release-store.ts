@@ -1,27 +1,22 @@
-import type { PreviewOutput } from "@/stores/output/preview-coordinator";
 import {
   ACCOUNT_SESSION_HEADER,
   type AccountErrorCode,
 } from "@/types-and-constants/account";
 import {
-  type CreateReleaseResponse,
-  type LinkAction,
   RELEASE_ROUTES,
-  type ReleaseAction,
   type ReleaseList,
-  type ReleaseRequestMetadata,
+  type ShareVersionResponse,
 } from "@/types-and-constants/releases";
+import type { VersionMetadata } from "@/types-and-constants/versions";
 
 /** Observable release state for one signed-in owner. */
 export type ReleaseStoreState = {
   list: ReleaseList | null;
   loading: boolean;
-  /** Key of the action in flight (`release`, a link ID, or a release ID), if any. */
+  /** Key of the action in flight (`share`, a share, link, or release ID), if any. */
   busy: string | null;
   /** Last failure, cleared by the next successful request. */
   error: string | null;
-  /** True after the last release attempt ended without a server answer; retry reuses its operation ID. */
-  uncertain: boolean;
 };
 
 /** Typed release request failure. */
@@ -35,15 +30,6 @@ export class ReleaseError extends Error {
   }
 }
 
-/** Input for one release upload, taken from the current committed preview. */
-export type ReleaseInput = {
-  output: PreviewOutput;
-  workspaceId: string;
-  advance: boolean;
-  automatic: boolean;
-  saveOperationId?: string;
-};
-
 export type ReleaseStoreOptions = {
   fetch?: typeof fetch;
   onSessionInvalid?: () => void;
@@ -51,13 +37,13 @@ export type ReleaseStoreOptions = {
 };
 
 const OFFLINE =
-  "Account storage did not answer. Nothing is published until a release is confirmed; retry to check again.";
+  "Account storage did not answer. Nothing is shared until the server confirms it; retry to check again.";
 
-/** Client store for one owner's public links and releases. Requests carry the
- * session-binding header; each release is prepared once with a stable operation ID
- * that retries reuse, so an interrupted upload never publishes twice. Prepared
- * requests live in memory only: after a reload, the refreshed list shows whether an
- * interrupted release landed.
+/** Client store for one owner's version shares and legacy public links.
+ * Requests carry the session-binding header; each share request is prepared once
+ * with a stable operation ID that retries reuse, so an interrupted request never
+ * creates two links. Prepared requests live in memory only: after a reload, the
+ * refreshed list shows whether an interrupted share landed.
  * @param identity Session-derived owner and session ID.
  * @param options Optional fetch/ID factories for tests and a session-invalid callback.
  * @example const store = new ReleaseStore({ userId, sessionId }); await store.load();
@@ -68,7 +54,6 @@ export class ReleaseStore {
     loading: false,
     busy: null,
     error: null,
-    uncertain: false,
   };
   private listeners = new Set<() => void>();
   private abort = new AbortController();
@@ -178,79 +163,62 @@ export class ReleaseStore {
     }
   }
 
-  /** Upload one reviewed committed PDF. Retries of the same output and options reuse the operation ID.
-   * @param input Current committed preview output and release options.
-   * @returns {Promise<CreateReleaseResponse>} Stored, replayed, or unchanged release.
-   * @example await store.release({ output, workspaceId, advance: true, automatic: false })
+  /** Share one stored version PDF. A retry of the same version reuses its operation ID
+   * until the server answers, so a lost response is checked, never replayed blindly.
+   * @param version Version in the active collection.
+   * @returns {Promise<ShareVersionResponse>} Created or replayed share; `shareId` is null when it was revoked since.
+   * @example await store.share(version)
    */
-  async release(input: ReleaseInput): Promise<CreateReleaseResponse> {
-    const { output } = input;
-    const preparedKey = JSON.stringify([
-      output.key,
-      output.revision,
-      input.advance,
-      input.automatic,
-      input.saveOperationId,
-    ]);
-    let operationId = this.prepared.get(preparedKey);
+  async share(version: VersionMetadata): Promise<ShareVersionResponse> {
+    const key = `${version.collectionId}/${version.versionId}`;
+    let operationId = this.prepared.get(key);
     if (!operationId) {
       operationId = this.createId();
-      this.prepared.set(preparedKey, operationId);
+      this.prepared.set(key, operationId);
     }
-    const metadata: ReleaseRequestMetadata = {
-      operationId,
-      resumeId: output.tag.resumeId,
-      workspaceId: input.workspaceId,
-      revision: output.revision,
-      generation: output.tag.generation,
-      fingerprint: output.tag.fingerprint,
-      templateId: output.template,
-      advance: input.advance,
-      automatic: input.automatic,
-      saveOperationId: input.saveOperationId,
-    };
-    const form = new FormData();
-    form.set("metadata", JSON.stringify(metadata));
-    form.set(
-      "pdf",
-      new Blob([Uint8Array.from(output.bytes)], { type: "application/pdf" }),
-      "release.pdf",
-    );
     try {
       const result = await this.run(
-        "release",
+        "share",
         () =>
-          this.request<CreateReleaseResponse>(RELEASE_ROUTES.releases, {
+          this.request<ShareVersionResponse>(RELEASE_ROUTES.shares, {
             method: "POST",
-            body: form,
+            json: {
+              operationId,
+              collectionId: version.collectionId,
+              versionId: version.versionId,
+            },
           }),
         (response) => response.list,
       );
-      this.prepared.delete(preparedKey);
-      this.publish({ uncertain: false });
+      this.prepared.delete(key);
       return result;
     } catch (error) {
-      const uncertain =
-        error instanceof ReleaseError && error.code === "offline";
-      if (!uncertain) this.prepared.delete(preparedKey);
-      this.publish({ uncertain });
+      if (!(error instanceof ReleaseError && error.code === "offline"))
+        this.prepared.delete(key);
       throw error;
     }
   }
 
-  /** Apply a link action (move latest or toggle automatic release).
-   * @param linkId Link identity.
-   * @param action Validated action.
-   * @returns {Promise<ReleaseList>} Updated list.
-   * @example await store.updateLink(link.id, { action: "set-latest", releaseId })
+  /** Whether a share request for this version is waiting for a confirmed answer.
+   * @param version Version being shared.
+   * @returns {boolean} True after a request ended without an answer.
+   * @example store.unconfirmed(version)
    */
-  updateLink(linkId: string, action: LinkAction): Promise<ReleaseList> {
+  unconfirmed(version: VersionMetadata): boolean {
+    return this.prepared.has(`${version.collectionId}/${version.versionId}`);
+  }
+
+  /** Revoke one version share; its URL stops working for good.
+   * @param shareId Share identity.
+   * @returns {Promise<ReleaseList>} Updated list.
+   * @example await store.revokeShare(share.id)
+   */
+  revokeShare(shareId: string): Promise<ReleaseList> {
     return this.run(
-      linkId,
+      shareId,
       () =>
-        this.request<ReleaseList>(RELEASE_ROUTES.link(linkId), {
-          method: "PATCH",
-          json: action,
+        this.request<ReleaseList>(RELEASE_ROUTES.share(shareId), {
+          method: "DELETE",
         }),
       (list) => list,
     );
@@ -272,22 +240,18 @@ export class ReleaseStore {
     );
   }
 
-  /** Revoke or restore one release.
+  /** Revoke one numbered legacy release.
    * @param releaseId Release identity.
-   * @param action Validated action.
    * @returns {Promise<ReleaseList>} Updated list.
-   * @example await store.updateRelease(release.id, { action: "revoke" })
+   * @example await store.revokeRelease(release.id)
    */
-  updateRelease(
-    releaseId: string,
-    action: ReleaseAction,
-  ): Promise<ReleaseList> {
+  revokeRelease(releaseId: string): Promise<ReleaseList> {
     return this.run(
       releaseId,
       () =>
         this.request<ReleaseList>(RELEASE_ROUTES.release(releaseId), {
           method: "PATCH",
-          json: action,
+          json: { action: "revoke" },
         }),
       (list) => list,
     );
@@ -309,14 +273,14 @@ export class ReleaseStore {
     );
   }
 
-  /** Forget prepared uploads and reload the list after the workspace's data was deleted.
-   * Every link and release was deleted with it; a prepared upload would be rejected anyway.
+  /** Forget prepared requests and reload the list after the workspace's data was deleted.
+   * Every share, link and release was deleted with it; a prepared request would be rejected anyway.
    * @returns {Promise<void>} Completion of the reload; failures are kept in `error`.
    * @example await store.reset()
    */
   async reset(): Promise<void> {
     this.prepared.clear();
-    this.publish({ uncertain: false, error: null });
+    this.publish({ error: null });
     await this.load().catch(() => {});
   }
 

@@ -8,7 +8,6 @@ import {
   POST,
 } from "@/app/api/account/workspace/operations/route";
 import { servePublicPdf } from "@/lib/account/public-pdf";
-import { createRelease } from "@/lib/account/release-repository";
 import {
   accountOperationStatus,
   commitAccountSave,
@@ -31,6 +30,7 @@ import {
 } from "@/tests/support/db/database";
 import {
   pdf,
+  publishLegacy,
   releaseMetadata,
   seedWorkspace,
 } from "@/tests/support/db/releases";
@@ -100,7 +100,8 @@ function summarySave(head: CommittedHead): AccountSaveRequest {
 
 it("replays Delete after Undo and full receipt pruning while the compact marker still protects it", async () => {
   const { id, request, send, head, target, inverse } = await owner(true);
-  const release = await createRelease(
+  const release = await publishLegacy(
+    database,
     id,
     releaseMetadata(head),
     pdf("retained"),
