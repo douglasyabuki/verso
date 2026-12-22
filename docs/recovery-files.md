@@ -174,8 +174,8 @@ receipts, and cleanup intents, and adopts a
 fresh `createCareerDocument()` workspace. Open drafts need no separate Save or
 Discard. Deleting unsaved work this way is the only exception to the
 unresolved-draft and protected-receipt retention rules. Device preferences, other
-owners' data, and files already downloaded remain. Use **Import workspace backup**
-in Settings › Data › Workspace to recover saved content from a file. Unsaved
+owners' data, and files already downloaded remain. Use **Import backup…**
+in Settings › Data › Workspace › Backups to recover saved content from a file. Unsaved
 draft files can still be imported through **Draft recovery**.
 
 The fresh workspace gets a **new workspace ID** with revision and generation one
@@ -295,8 +295,10 @@ in this browser, written before it is sent.
 
 ## Recovery exports
 
-**Download workspace backup** contains saved content only; **Download backup
-with versions** adds the active private versions. **Export unsaved
+**Download backup** › **Workspace only** contains saved content only;
+**Workspace + private versions** adds the active private versions. It is
+unavailable while Saves stay in the tab, because that head was never committed
+to durable storage; the controller refuses it too. **Export unsaved
 drafts** appears when there are stored drafts or active unsaved form or entry-order
 edits and preserves their latest versions with baseline context. Export never
 discards a draft. Keep the downloaded files until restoration and an explicit
@@ -327,7 +329,7 @@ resolution within normal recovery limits.
 
 ### Backup with versions
 
-**Download backup with versions** writes `verso.backup`, schemaVersion 1, with
+**Workspace + private versions** writes `verso.backup`, schemaVersion 1, with
 `template`, `exportedAt`, `workspaceId`, `document` and `versions`. It is read
 from one consistent state: a single IndexedDB transaction for guests, and for
 accounts a manifest checked again after the payloads are fetched. Each version
@@ -339,10 +341,12 @@ deletion inverses are excluded. Export rechecks every digest.
 The file is limited to 72 MiB. That covers a 4-MiB document and a full 50-MiB
 collection stored entirely as PDF bytes, whose base64 needs about 66.7 MiB, plus
 metadata; `tests/unit/resumes/backup-with-versions.unit.test.ts` round-trips a
-collection at every limit. **Import workspace backup** accepts both formats. The
+collection at every limit. **Import backup…** accepts both formats. The
 worker validates the envelope, the document, unique version IDs, each version's
 resume, the collection limits, sizes, PDF markers, canonical snapshots and both
-digests before the review opens. Any failure imports nothing. Changing a
+digests before the review opens. Any failure imports nothing. The review states
+how many private versions will be imported, the same "none" for a workspace-only
+file and an empty `versions` list, and confirming imports all of them. Changing a
 provisional limit requires changing the others together so that a supported
 collection still round-trips.
 

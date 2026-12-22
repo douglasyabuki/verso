@@ -3462,15 +3462,20 @@ export class CareerController {
   }
 
   /** Package the saved workspace with its active private versions as one Backup with versions.
-   * @returns {Promise<Blob>} The file, at most 72 MiB. Throws when saved content changed meanwhile (state is refreshed), a payload no longer matches, or the file would be too large.
+   * @returns {Promise<Blob>} The file, at most 72 MiB. Throws in tab-only mode, when saved content changed meanwhile (state is refreshed), a payload no longer matches, or the file would be too large.
    * @example download(await controller.exportBackup(), BACKUP_FILENAME)
    */
   async exportBackup(): Promise<Blob> {
     const storage = this.storage;
     const known = this.state.head;
+    // Tab-only commits hold a head that durable storage never saw.
+    if (this.session)
+      throw new Error(
+        "Private versions can't be included while Saves stay in this tab. Return to durable saving to include them.",
+      );
     if (!storage?.exportCollection || !known || !this.state.durable)
       throw new Error(
-        "Durable saving must be available to download a backup with versions.",
+        "Durable saving must be available to download a backup with private versions.",
       );
     let exported;
     try {

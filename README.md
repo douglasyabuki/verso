@@ -209,11 +209,14 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Continue editing**, **Discard changes**, and **Decide later**. Draft files and
   the list of stored edits are under Settings › Data › **Draft recovery**.
   **Import unsaved drafts** shows the filename in the result and puts the drafts
-  in recovery. Settings › Data › Workspace offers **Download workspace backup**
-  for saved content and **Download backup with versions**, which also contains
-  private versions and their PDFs. **Import workspace backup** accepts either file
-  and shows its filename and how many private versions are incoming, kept with
-  the previous copy, or removed with an older copy before you confirm replacement.
+  in recovery. In Settings › Data › Workspace › **Backups**, **Download backup**
+  offers **Workspace only** (saved career details, resumes, and workspace
+  settings) and **Workspace + private versions**, which also contains private
+  versions and their PDFs. The second option is unavailable while Saves stay in
+  the tab, and the reason is shown below the buttons. **Import backup…** accepts
+  either file and shows its filename and how many private versions will be
+  imported (including none), kept with the previous copy, or removed with an
+  older copy before you confirm replacement. Every version in the file is imported.
   Replacing closes Settings and shows a **Workspace replaced** notification whose
   **Undo** restores the previous saved workspace immediately. **Undo replacement**
   in Settings › Data › Workspace opens a review of that copy and stays available
@@ -221,7 +224,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   a second replacement discards the copy kept by the first. **Delete workspace data**
   starts fresh after you press and hold the confirmation button for two seconds.
   It removes unsaved drafts, recovery, history, and the previous workspace.
-  Use **Import workspace backup** to recover saved content from a file
+  Use **Import backup…** to recover saved content from a file
   after deletion. Guests clear only the workspace in this browser. Signed-in users
   stay signed in, and their version share links and legacy public PDF links,
   including pinned versions, stop working.
@@ -463,9 +466,9 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   including unsent account edits. Download backups; recovery exports preserve
   unsaved drafts separately. Workspace replacement retains **one previous workspace**
   with its private versions. Replacing again discards the superseded collection.
-  Only a backup with versions carries private versions; importing a workspace
-  backup starts with none. Importing a guest workspace into an account copies its
-  private versions. Undo is bounded.
+  Only a **Workspace + private versions** backup carries private versions;
+  importing a **Workspace only** backup starts with none. Importing a guest
+  workspace into an account copies its private versions. Undo is bounded.
 - Private versions are limited to 20 per resume and 100 per workspace collection.
   A collection can hold 50 MiB of snapshots and PDFs combined, with a 4 MiB cap
   on each snapshot and each PDF. Deleting a resume removes its private versions.

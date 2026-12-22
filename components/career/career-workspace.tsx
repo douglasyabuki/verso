@@ -88,6 +88,7 @@ import {
   SetupLibrary,
 } from "@/components/career/setup-library";
 import { VersionComparison } from "@/components/career/version-comparison";
+import { WorkspaceBackups } from "@/components/career/workspace-backups";
 import {
   type WorkspaceReplacement,
   WorkspaceReplacementDialog,
@@ -898,11 +899,15 @@ function RestoreFileButton({
   id,
   label,
   icon: Icon,
+  variant = "outline",
+  className,
   onSelect,
 }: {
   id: string;
   label: string;
   icon: LucideIcon;
+  variant?: "outline" | "ghost";
+  className?: string;
   onSelect: (file: File) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -913,7 +918,8 @@ function RestoreFileButton({
         id={id}
         type="button"
         size="sm"
-        variant="outline"
+        variant={variant}
+        className={className}
         onClick={() => input.current?.click()}
       >
         <Icon data-icon="inline-start" aria-hidden="true" />
@@ -3025,7 +3031,7 @@ export function CareerWorkspace({
         )}
         {section === "workspace" && backupPending && (
           <p role="status" className="text-sm text-muted-foreground">
-            Preparing backup with versions…
+            Preparing backup with private versions…
           </p>
         )}
         {error && (
@@ -3043,7 +3049,7 @@ export function CareerWorkspace({
     <div className="flex flex-col gap-4">
       <SettingsSection
         title="Workspace"
-        description="Backups contain saved career details, resumes, and workspace settings. A backup with versions also contains your private versions and their PDFs. Importing either opens a review before replacing the workspace."
+        description="Saved career details, resumes, and workspace settings live here."
       >
         <div className="flex flex-col gap-1 text-xs text-muted-foreground">
           {accountMode ? (
@@ -3060,41 +3066,39 @@ export function CareerWorkspace({
           ) : null}
           <p role="status">{state.status}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              try {
-                exportWorkspace();
-              } catch (error) {
-                setDataError({
-                  section: "workspace",
-                  message: errorMessage(error),
-                });
-              }
-            }}
-          >
-            <Download data-icon="inline-start" aria-hidden="true" />
-            Download workspace backup
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={backupPending || !state.durable}
-            onClick={() => void exportBackup()}
-          >
-            <Download data-icon="inline-start" aria-hidden="true" />
-            Download backup with versions
-          </Button>
-          <RestoreFileButton
-            id="workspace-import"
-            label="Import workspace backup"
-            icon={FileUp}
-            onSelect={(file) => void importFile(file, "workspace")}
-          />
-        </div>
-        {dataSectionFeedback("workspace")}
+        <WorkspaceBackups
+          exportWorkspace={() => {
+            setDataError(null);
+            try {
+              exportWorkspace();
+            } catch (error) {
+              setDataError({
+                section: "workspace",
+                message: errorMessage(error),
+              });
+            }
+          }}
+          exportBackup={() => void exportBackup()}
+          pending={backupPending}
+          unavailableReason={
+            state.storageMode === "session"
+              ? "Private versions can't be included while Saves stay in this tab. Return to durable saving to include them."
+              : state.durable
+                ? undefined
+                : "Private versions can't be included because saving is unavailable."
+          }
+          importButton={
+            <RestoreFileButton
+              id="workspace-import"
+              label="Import backup…"
+              icon={FileUp}
+              variant="ghost"
+              className="w-full justify-start sm:w-auto"
+              onSelect={(file) => void importFile(file, "workspace")}
+            />
+          }
+          feedback={dataSectionFeedback("workspace")}
+        />
         {previousAvailable && (
           <div className="flex flex-col items-start gap-2">
             <p className="text-sm text-muted-foreground">
