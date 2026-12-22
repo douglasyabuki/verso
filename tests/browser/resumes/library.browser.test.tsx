@@ -529,20 +529,25 @@ it.each([
     await expect.element(trigger).toBeVisible();
     const card = primary.element().closest('[data-slot="card"]')!;
     expect([...card.querySelectorAll("button")]).toEqual([
-      primary.element(),
       trigger.element(),
+      primary.element(),
     ]);
+    // The menu sits beside the title; the primary action is in the footer.
+    expect(
+      trigger.element().closest('[data-slot="card-header"]'),
+    ).not.toBeNull();
+    expect(
+      primary.element().closest('[data-slot="card-footer"]'),
+    ).not.toBeNull();
     const cardBounds = card.getBoundingClientRect();
     const primaryBounds = primary.element().getBoundingClientRect();
     const triggerBounds = trigger.element().getBoundingClientRect();
     expect(primaryBounds.left).toBeGreaterThanOrEqual(cardBounds.left);
     expect(triggerBounds.right).toBeLessThanOrEqual(cardBounds.right);
-    expect(triggerBounds.top).toBeLessThan(primaryBounds.bottom);
+    expect(triggerBounds.bottom).toBeLessThanOrEqual(primaryBounds.top);
     expect(cardBounds.right).toBeLessThanOrEqual(360);
 
-    (primary.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Tab}");
-    await expect.element(trigger).toHaveFocus();
+    (trigger.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();

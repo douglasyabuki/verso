@@ -706,6 +706,21 @@ export function CareerResumeCollection({
                 )}{" "}
                 selected entries
               </CardDescription>
+              <CardAction>
+                <ResumeActionsMenu
+                  document={document}
+                  resume={resume}
+                  actions={actions}
+                  trigger={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      data-resume-actions=""
+                      aria-label={`Actions for ${resume.name || "Untitled resume"}`}
+                    />
+                  }
+                />
+              </CardAction>
             </CardHeader>
             <CardContent>
               <p className="text-xs text-muted-foreground">
@@ -713,7 +728,7 @@ export function CareerResumeCollection({
                 appearance
               </p>
             </CardContent>
-            <CardFooter className="flex flex-wrap justify-end gap-2">
+            <CardFooter className="mt-auto justify-end">
               <Button
                 variant="outline"
                 onClick={() => navigate(`resume-overview/${resume.id}`)}
@@ -721,11 +736,6 @@ export function CareerResumeCollection({
                 <FileText data-icon="inline-start" />
                 Open resume
               </Button>
-              <ResumeActionsMenu
-                document={document}
-                resume={resume}
-                actions={actions}
-              />
             </CardFooter>
           </Card>
         ))}

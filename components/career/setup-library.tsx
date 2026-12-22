@@ -10,6 +10,7 @@ import { CareerSectionIconPicker } from "@/components/content/career-section-ico
 import { Button } from "@/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardFooter,
@@ -186,8 +187,37 @@ export function SetupLibrary({
                   : ""}
                 {item.layout.paper.toUpperCase()} / {item.layout.font}
               </CardDescription>
+              <CardAction>
+                <QuickActionsMenu
+                  actions={libraryItemQuickActions(
+                    kind,
+                    records.length,
+                    disabled,
+                    {
+                      edit: () => navigate(`${kind}/${item.id}`),
+                      duplicate: () => {
+                        const copy = {
+                          ...structuredClone(item),
+                          id: crypto.randomUUID(),
+                          name: `${name} copy`.slice(0, 500),
+                        };
+                        navigate(`${kind}/${copy.id}`, copy);
+                      },
+                      delete: () => setDeleting(structuredClone(item)),
+                    },
+                  )}
+                  trigger={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Actions for ${name}`}
+                      disabled={disabled}
+                    />
+                  }
+                />
+              </CardAction>
             </CardHeader>
-            <CardFooter>
+            <CardFooter className="mt-auto justify-end">
               <Button
                 disabled={disabled}
                 onClick={() => {
@@ -201,33 +231,6 @@ export function SetupLibrary({
               >
                 {kind === "preset" ? "Apply preset" : "Create resume"}
               </Button>
-              <QuickActionsMenu
-                actions={libraryItemQuickActions(
-                  kind,
-                  records.length,
-                  disabled,
-                  {
-                    edit: () => navigate(`${kind}/${item.id}`),
-                    duplicate: () => {
-                      const copy = {
-                        ...structuredClone(item),
-                        id: crypto.randomUUID(),
-                        name: `${name} copy`.slice(0, 500),
-                      };
-                      navigate(`${kind}/${copy.id}`, copy);
-                    },
-                    delete: () => setDeleting(structuredClone(item)),
-                  },
-                )}
-                trigger={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Actions for ${name}`}
-                    disabled={disabled}
-                  />
-                }
-              />
             </CardFooter>
           </Card>
         );
