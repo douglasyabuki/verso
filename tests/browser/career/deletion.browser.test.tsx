@@ -123,6 +123,29 @@ async function openData(controller: CareerController) {
   return { settings, section };
 }
 
+it("dims Settings behind the deletion dialog with its own backdrop", async () => {
+  await seedGuest();
+  const controller = await controllerOwner();
+  const { settings, section } = await openData(controller);
+  // Settings is inert while the confirmation is open, so measure it first.
+  const bounds = settings.element().getBoundingClientRect();
+
+  await section.getByRole("button", { name: "Delete workspace data" }).click();
+  await expect
+    .element(
+      page.getByRole("alertdialog", {
+        name: "Delete workspace data permanently?",
+      }),
+    )
+    .toBeVisible();
+  const backdrop = document.querySelector('[data-slot="alert-dialog-overlay"]');
+  expect(backdrop).not.toBeNull();
+  // A corner of Settings, outside the centered confirmation, is covered.
+  expect(document.elementFromPoint(bounds.left + 8, bounds.top + 8)).toBe(
+    backdrop,
+  );
+});
+
 it("ignores short presses, cancels without changes, then deletes only the guest workspace after a hold", async () => {
   const { writer, head } = await seedGuest();
   await seedOtherOwner();
