@@ -166,10 +166,11 @@ explicit restore-as-new/reconciliation rather than silent dropping.
 ### Workspace data deletion
 
 Settings › Data › **Delete workspace data** is a dedicated operation, never a
-replacement: it keeps no previous workspace. After confirmation (typing `DELETE`),
-it permanently removes the active workspace's committed content, archived records,
-workspace settings, the one previous workspace, Undo/Redo history, open and stored
-drafts, recovery, prepared requests, receipts, and cleanup intents, and adopts a
+replacement: it keeps no previous workspace. After you press and hold the
+confirmation button for two seconds, it permanently removes the active workspace's
+committed content, archived records, workspace settings, the one previous
+workspace, Undo/Redo history, open and stored drafts, recovery, prepared requests,
+receipts, and cleanup intents, and adopts a
 fresh `createCareerDocument()` workspace. Open drafts need no separate Save or
 Discard. Deleting unsaved work this way is the only exception to the
 unresolved-draft and protected-receipt retention rules. Device preferences, other
@@ -182,8 +183,7 @@ higher than the deleted head. Only deletion changes a workspace ID: replacement 
 rollback keep it. A changed ID therefore proves the reviewed workspace is gone, and
 generation-ordered readers adopt the fresh head. The transaction rechecks the
 reviewed ID, revision, and generation; any change rejects it as `conflict` without
-writes. The confirmation then shows the updated workspace and requires `DELETE`
-again.
+writes. The dialog then shows the updated workspace and requires a fresh hold.
 
 Guests delete in one IndexedDB transaction over every `verso-local` store. It
 clears `previous`, `drafts`, `operations`, and `resolved-draft/*` keys, keeps
@@ -226,8 +226,8 @@ recovery separately.
 
 Instead of the workspace, guest and account owners then see **This workspace can't
 be opened** (`components/career/blocked-workspace.tsx`). It offers the stored data
-as a JSON download and **Delete workspace data** with the same typed `DELETE`
-confirmation and, for accounts, the disclosure that version shares and latest and
+as a JSON download and **Delete workspace data** with the same hold confirmation
+and, for accounts, the disclosure that version shares and latest and
 pinned public links stop working. The confirmation names the stored workspace ID, revision, and
 generation; `controller.deleteBlockedWorkspace` passes them to the same authoritative
 reset as Settings › Data (the guest IndexedDB transaction or the account

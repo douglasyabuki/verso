@@ -500,14 +500,10 @@ test("deletes guest workspace data across tabs and keeps backup import working",
     "Application",
   ]);
   const confirm = dialog.getByRole("button", {
-    name: "Delete workspace data",
+    name: "Hold to delete",
     exact: true,
   });
-  await expect(confirm).toBeDisabled();
-  await dialog
-    .getByRole("textbox", { name: "Type DELETE to confirm" })
-    .fill("DELETE");
-  await confirm.click();
+  await confirm.click({ delay: 2200 });
 
   await expect(page.getByText("Workspace data deleted")).toBeVisible();
   await expect(

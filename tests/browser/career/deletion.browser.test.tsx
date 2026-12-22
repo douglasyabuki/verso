@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
@@ -123,7 +123,7 @@ async function openData(controller: CareerController) {
   return { settings, section };
 }
 
-it("cancels without changes, then deletes only the guest workspace and opens a fresh Overview", async () => {
+it("ignores short presses, cancels without changes, then deletes only the guest workspace after a hold", async () => {
   const { writer, head } = await seedGuest();
   await seedOtherOwner();
   const controller = await controllerOwner();
@@ -147,19 +147,28 @@ it("cancels without changes, then deletes only the guest workspace and opens a f
     .element(dialog)
     .toHaveTextContent(/Saved content only; unsaved drafts aren.t included/);
   const confirm = dialog.getByRole("button", {
-    name: "Delete workspace data",
+    name: "Hold to delete",
   });
-  await expect.element(confirm).toBeDisabled();
-  await dialog.getByLabelText("Type DELETE to confirm").fill("delete");
-  await expect.element(confirm).toBeDisabled();
+  await expect
+    .element(confirm)
+    .toHaveAccessibleDescription(/Hold for 2 seconds.*Space or Enter/);
+  await confirm.click();
+  await expect.element(confirm).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
   expect(await rawStores("verso-local")).toEqual(before);
 
   await section.getByRole("button", { name: "Delete workspace data" }).click();
-  await dialog.getByLabelText("Type DELETE to confirm").fill("DELETE");
-  await confirm.click();
-  await expect.element(dialog).not.toBeInTheDocument();
+  await userEvent.keyboard("{Tab}{Tab}");
+  await expect.element(confirm).toHaveFocus();
+  await userEvent.keyboard("{Space>}");
+  try {
+    await expect.element(dialog, { timeout: 5000 }).not.toBeInTheDocument();
+  } finally {
+    await userEvent.keyboard("{/Space}");
+  }
   await expect.element(settings).not.toBeInTheDocument();
 
   const fresh = controller.getSnapshot();
@@ -198,8 +207,6 @@ it("requires fresh confirmation when a Save changes the workspace after review",
   const dialog = page.getByRole("alertdialog", {
     name: "Delete workspace data permanently?",
   });
-  await dialog.getByLabelText("Type DELETE to confirm").fill("DELETE");
-
   // Another tab saves after the dialog opened.
   const other = new CareerController();
   trackController(other);
@@ -215,15 +222,11 @@ it("requires fresh confirmation when a Save changes the workspace after review",
     .element(dialog.getByRole("status"))
     .toHaveTextContent(/changed since you opened this/);
   await expect
-    .element(dialog.getByRole("button", { name: "Delete workspace data" }))
+    .element(dialog.getByRole("button", { name: "Hold to delete" }))
     .toBeDisabled();
   await dialog
     .getByRole("button", { name: "Review updated workspace" })
     .click();
-  await expect
-    .element(dialog.getByLabelText("Type DELETE to confirm"))
-    .toHaveValue("");
-
   // A transaction-time recheck also rejects a stale reviewed identity.
   await expect(controller.deleteWorkspaceData(head)).resolves.toMatchObject({
     ok: false,
@@ -231,8 +234,9 @@ it("requires fresh confirmation when a Save changes the workspace after review",
   });
   expect((await writer.load()).workspaceId).toBe(head.workspaceId);
 
-  await dialog.getByLabelText("Type DELETE to confirm").fill("DELETE");
-  await dialog.getByRole("button", { name: "Delete workspace data" }).click();
+  await dialog.getByRole("button", { name: "Hold to delete" }).click({
+    delay: 2200,
+  });
   await expect.element(dialog).not.toBeInTheDocument();
   expect((await writer.load()).workspaceId).not.toBe(head.workspaceId);
 });
@@ -375,18 +379,18 @@ it("blocks an older-format guest workspace without writes and deletes it only af
   await expect
     .element(dialog)
     .toHaveTextContent(/Everything in the unsupported workspace/);
-  await dialog.getByLabelText("Type DELETE to confirm").fill("DELETE");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(await rawStores("verso-local")).toEqual(before);
 
   // Another tab running the earlier release saves while this review is open. The
   // transaction-time recheck refuses the stale confirmation and deletes nothing.
   await page.getByRole("button", { name: "Delete workspace data" }).click();
-  await dialog.getByLabelText("Type DELETE to confirm").fill("DELETE");
   older.revision = head.revision + 1;
   await storeOlder();
   before = await rawStores("verso-local");
-  await dialog.getByRole("button", { name: "Delete workspace data" }).click();
+  await dialog.getByRole("button", { name: "Hold to delete" }).click({
+    delay: 2200,
+  });
   await expect
     .poll(() => controller.getSnapshot().blocked?.revision, { timeout: 20_000 })
     .toBe(head.revision + 1);
@@ -397,8 +401,9 @@ it("blocks an older-format guest workspace without writes and deletes it only af
   await dialog
     .getByRole("button", { name: "Review updated workspace" })
     .click();
-  await dialog.getByLabelText("Type DELETE to confirm").fill("DELETE");
-  await dialog.getByRole("button", { name: "Delete workspace data" }).click();
+  await dialog.getByRole("button", { name: "Hold to delete" }).click({
+    delay: 2200,
+  });
   // Role queries ignore content behind the open dialog, so wait for storage.
   await expect
     .poll(() => controller.getSnapshot().blocked, { timeout: 20_000 })

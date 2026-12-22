@@ -218,9 +218,10 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Undo** restores the previous saved workspace immediately. **Undo replacement**
   in Settings › Data › Workspace opens a review of that copy and stays available
   after a reload while Verso has it. Verso keeps only one previous workspace, so
-  a second replacement discards the copy kept by the first. **Delete workspace data** starts fresh after
-  you type `DELETE` and removes unsaved drafts, recovery, history, and the previous
-  workspace. Use **Import workspace backup** to recover saved content from a file
+  a second replacement discards the copy kept by the first. **Delete workspace data**
+  starts fresh after you press and hold the confirmation button for two seconds.
+  It removes unsaved drafts, recovery, history, and the previous workspace.
+  Use **Import workspace backup** to recover saved content from a file
   after deletion. Guests clear only the workspace in this browser. Signed-in users
   stay signed in, and their version share links and legacy public PDF links,
   including pinned versions, stop working.
@@ -504,7 +505,8 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   local recovery for it when it next reconnects. Offline devices keep it until then.
 - Deleting an account is permanent: its workspace, previous workspace, connected
   sign-in methods, sessions, version shares and public PDF links are removed.
-  Download a backup first.
+  Download a backup first. In Settings › Account, press and hold the deletion
+  confirmation button for two seconds.
 - Public PDF links allow anyone holding the URL to download the shared PDF.
   Stopping a share or revoking a legacy link cannot retrieve copies already
   downloaded. Legacy links cannot receive new PDFs; share a version instead.

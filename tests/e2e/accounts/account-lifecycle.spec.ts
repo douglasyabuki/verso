@@ -61,13 +61,11 @@ test("deleting the account removes it and its sessions, then shows the welcome p
     name: "Delete your account permanently?",
   });
   const confirm = dialog.getByRole("button", {
-    name: "Permanently delete account",
+    name: "Hold to delete",
   });
-  await expect(confirm).toBeDisabled();
-  await dialog
-    .getByRole("textbox", { name: "Type DELETE to confirm" })
-    .fill("DELETE");
   await confirm.click();
+  await expect(confirm).toBeEnabled();
+  await confirm.click({ delay: 2200 });
 
   await expect(
     page.getByRole("heading", {
