@@ -3296,7 +3296,8 @@ export function CareerWorkspace({
     .join("\n");
   const settingsForm =
     state.draft && settingsDraft ? (
-      <div className="flex flex-col gap-4">
+      // Fills the panel so the actions rest at its bottom when the form is short.
+      <div className="flex flex-1 flex-col gap-4">
         {recoveryIssue("form")}
         <fieldset
           disabled={state.saving || formReviewOpen}
@@ -3338,7 +3339,7 @@ export function CareerWorkspace({
           status={
             controller.isDirty() ? state.recoveryStatus : "No unsaved changes"
           }
-          className="-mx-(--scroll-inset) -mb-(--scroll-inset) px-(--scroll-inset) [--card-spacing:--spacing(4)]"
+          className="-mx-(--scroll-inset) mt-auto -mb-(--scroll-inset) px-(--scroll-inset) [--card-spacing:--spacing(4)]"
         >
           <Button
             variant="outline"
