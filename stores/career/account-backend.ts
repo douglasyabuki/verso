@@ -54,6 +54,9 @@ import type {
   IncomingVersion,
   PreparedVersion,
   VersionDeleteRequest,
+  VersionDetailRequest,
+  VersionDetails,
+  VersionListItem,
   VersionMetadata,
   VersionReceipt,
   VersionRequest,
@@ -341,11 +344,41 @@ export class AccountCareerBackend implements CareerBackend {
   }
 
   /** List the account's active private versions.
-   * @returns Newest-first metadata without payloads.
+   * @returns Newest-first metadata with titles and note counts, without payloads.
    * @example await backend.listVersions()
    */
-  listVersions(): Promise<VersionMetadata[]> {
-    return this.request<VersionMetadata[]>(ACCOUNT_ROUTES.versions);
+  listVersions(): Promise<VersionListItem[]> {
+    return this.request<VersionListItem[]>(ACCOUNT_ROUTES.versions);
+  }
+
+  /** Read one active version's private title and notes.
+   * @param key Listed version.
+   * @returns Server details with notes newest first.
+   * @example await backend.versionDetails(version)
+   */
+  versionDetails({
+    collectionId,
+    versionId,
+  }: Pick<
+    VersionMetadata,
+    "collectionId" | "versionId"
+  >): Promise<VersionDetails> {
+    return this.request<VersionDetails>(
+      `${ACCOUNT_ROUTES.versions}/${encodeURIComponent(versionId)}/details?${new URLSearchParams({ collectionId })}`,
+    );
+  }
+
+  /** Commit one title or note change; repeating the same request replays its server receipt.
+   * @param request Immutable change request.
+   * @returns Server-confirmed details.
+   * @example await backend.changeVersionDetails(request)
+   */
+  changeVersionDetails(request: VersionDetailRequest): Promise<VersionDetails> {
+    const { versionId, ...body } = request;
+    return this.request<VersionDetails>(
+      `${ACCOUNT_ROUTES.versions}/${encodeURIComponent(versionId)}/details`,
+      body,
+    );
   }
 
   /** Read one private artifact of the active collection.
@@ -784,7 +817,7 @@ export class AccountCareerBackend implements CareerBackend {
 
   /** Read the committed workspace with its active versions for a Backup with versions.
    * Payloads are fetched one at a time and the collection is read again afterwards.
-   * @returns {Promise<CollectionExport>} Consistent head and versions. Throws `conflict` when content or versions changed meanwhile.
+   * @returns {Promise<CollectionExport>} Consistent head and versions. Throws `conflict` when content, versions, titles or notes changed meanwhile.
    * @example await backend.exportCollection()
    */
   async exportCollection(): Promise<CollectionExport> {
@@ -798,10 +831,22 @@ export class AccountCareerBackend implements CareerBackend {
     );
     const head = this.head;
     if (!head || !sameIdentity(head, manifest)) throw changed();
+    const revisions = ({ active }: AccountCollections) =>
+      active
+        .map(
+          ({ versionId, detailRevision }) => `${versionId}/${detailRevision}`,
+        )
+        .sort()
+        .join();
     const versions: CollectionExport["versions"] = [];
-    for (const metadata of manifest.active)
+    for (const { detailRevision, ...metadata } of manifest.active)
       versions.push({
-        metadata,
+        metadata: {
+          ...metadata,
+          ...(detailRevision
+            ? { details: await this.versionDetails(metadata) }
+            : {}),
+        },
         snapshot: canonicalJson(await this.versionPart(metadata, "snapshot")),
         pdf: (await this.versionPart(metadata, "pdf")) as Blob,
       });
@@ -811,7 +856,7 @@ export class AccountCareerBackend implements CareerBackend {
     if (
       !sameIdentity(again, manifest) ||
       again.collectionId !== manifest.collectionId ||
-      reviewIds(again.active).join() !== reviewIds(manifest.active).join()
+      revisions(again) !== revisions(manifest)
     )
       throw changed();
     return { head, versions };

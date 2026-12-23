@@ -17,7 +17,11 @@ import type {
   CollectionReview,
   IncomingVersion,
   PreparedVersion,
+  VersionArchiveEntry,
   VersionDeleteRequest,
+  VersionDetailRequest,
+  VersionDetails,
+  VersionListItem,
   VersionMetadata,
 } from "@/types-and-constants/versions";
 
@@ -34,7 +38,11 @@ export type ReplaceOptions = {
 /** A consistent committed workspace with its active versions and original payloads. */
 export type CollectionExport = {
   head: CareerHead;
-  versions: { metadata: VersionMetadata; snapshot: string; pdf: Blob }[];
+  versions: {
+    metadata: VersionArchiveEntry & Pick<VersionMetadata, "collectionId">;
+    snapshot: string;
+    pdf: Blob;
+  }[];
 };
 
 /** Workspace identity and revision a whole-workspace operation was reviewed against. */
@@ -84,8 +92,14 @@ export interface CareerBackend {
     collectionId: string,
     resumeId: string,
   ): Promise<"committed" | "retired" | null>;
-  /** Newest-first metadata of the active collection. */
-  listVersions?(): Promise<VersionMetadata[]>;
+  /** Newest-first metadata of the active collection, with titles and note counts. */
+  listVersions?(): Promise<VersionListItem[]>;
+  /** Title and notes of one active version, or undefined when it is gone. */
+  versionDetails?(
+    key: Pick<VersionMetadata, "collectionId" | "versionId">,
+  ): Promise<VersionDetails | undefined>;
+  /** Commit one title or note change; accounts replay a repeated request. */
+  changeVersionDetails?(request: VersionDetailRequest): Promise<VersionDetails>;
   /** One stored artifact; guest snapshots are canonical text. */
   versionPart?(
     key: Pick<VersionMetadata, "collectionId" | "versionId">,

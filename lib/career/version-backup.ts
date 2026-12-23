@@ -2,7 +2,15 @@ import { z } from "zod";
 
 import { validateDocument } from "@/lib/career/model";
 import { canonicalJson, sha256Hex } from "@/lib/career/output";
-import { hasPdfMarkers, versionLimit } from "@/lib/career/versions";
+import {
+  versionDetailsBytes,
+  versionDetailsSchema,
+} from "@/lib/career/version-details";
+import {
+  hasPdfMarkers,
+  versionLimit,
+  type VersionUsage,
+} from "@/lib/career/versions";
 import {
   CAREER_TEMPLATE,
   type CareerDocument,
@@ -41,9 +49,10 @@ const archiveShape = {
   pdfSha256: digest,
   snapshotBytes: z.number().int().positive().max(VERSION_LIMITS.snapshotBytes),
   pdfBytes: z.number().int().positive().max(VERSION_LIMITS.pdfBytes),
+  details: versionDetailsSchema.optional(),
 };
 
-/** Strict metadata of one packaged or staged version. */
+/** Strict metadata of one packaged or staged version, with its private details. */
 export const versionArchiveSchema: z.ZodType<VersionArchiveEntry> =
   z.strictObject(archiveShape);
 
@@ -141,15 +150,19 @@ export function archiveProblem(
 ): string | undefined {
   const resumes = document && new Set(document.resumes.map(({ id }) => id));
   const ids = new Set<string>();
-  const accepted: VersionArchiveEntry[] = [];
+  const accepted: VersionUsage[] = [];
   for (const entry of entries) {
     if (ids.has(entry.versionId)) return "A version appears twice.";
     ids.add(entry.versionId);
     if (resumes && !resumes.has(entry.resumeId))
       return "A version belongs to a resume that is not in the workspace.";
-    const limit = versionLimit(accepted, entry);
+    const usage = {
+      ...entry,
+      detailsBytes: versionDetailsBytes(entry.details),
+    };
+    const limit = versionLimit(accepted, usage);
     if (limit) return limit;
-    accepted.push(entry);
+    accepted.push(usage);
   }
 }
 

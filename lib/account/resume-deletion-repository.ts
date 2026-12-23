@@ -224,17 +224,22 @@ async function restoreResume(
     resumeId: true,
     snapshotBytes: true,
     pdfBytes: true,
+    details: { select: { bytes: true } },
   } as const;
+  const read = async (collectionId: string) =>
+    (
+      await tx.resumeVersion.findMany({
+        where: { userId, collectionId },
+        select,
+      })
+    ).map(({ details, ...row }) => ({ ...row, detailsBytes: details?.bytes }));
   const parked = { userId, collectionId: deletedCollection(deletionId) };
   const next = decideResumeRestore(
     head,
     request,
     bundle.value,
-    await tx.resumeVersion.findMany({ where: parked, select }),
-    await tx.resumeVersion.findMany({
-      where: { userId, collectionId },
-      select,
-    }),
+    await read(parked.collectionId),
+    await read(collectionId),
   );
   if (typeof next === "string") throw new AccountStoreError("conflict", next);
   await tx.resumeVersion.updateMany({ where: parked, data: { collectionId } });

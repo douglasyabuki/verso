@@ -42,6 +42,16 @@ import {
   sameCollections,
 } from "@/lib/career/version-backup";
 import {
+  applyVersionDetailChange,
+  capturedVersionDetails,
+  checkVersionDetailsBudget,
+  emptyVersionDetails,
+  VERSION_SCOPE_CHANGED,
+  VERSION_UNAVAILABLE,
+  VersionDetailError,
+  versionDetailsBytes,
+} from "@/lib/career/version-details";
+import {
   currentVersionScope,
   freezeResume,
   resumeStarts,
@@ -69,6 +79,9 @@ import type {
   CollectionReview,
   PreparedVersion,
   VersionDeleteRequest,
+  VersionDetailRequest,
+  VersionDetails,
+  VersionListItem,
   VersionMetadata,
   VersionRequest,
 } from "@/types-and-constants/versions";
@@ -156,7 +169,12 @@ const VERSION_MARKER = "version-attempt/";
 const IMPORTED = "imported";
 export const COLLECTIONS_CHANGED =
   "Private versions changed since review. Review the workspace again.";
-const VERSION_STORES = ["versions", "versionSnapshots", "versionPdfs"] as const;
+const VERSION_STORES = [
+  "versions",
+  "versionSnapshots",
+  "versionPdfs",
+  "versionDetails",
+] as const;
 const prefixRange = (prefix: string) =>
   IDBKeyRange.bound(prefix, prefix + "\uffff");
 const collectionRange = (collectionId: string) =>
@@ -225,7 +243,7 @@ export function deleteAccountStorage(
 export async function openCareerStorage(
   name = "verso-local",
 ): Promise<CareerStorage> {
-  const request = indexedDB.open(name, 2);
+  const request = indexedDB.open(name, 3);
   request.onupgradeneeded = (event) => {
     for (const store of STORES)
       if (!request.result.objectStoreNames.contains(store))
@@ -1485,11 +1503,16 @@ export class CareerStorage implements CareerBackend {
 
   /** Commit a guest version with its metadata receipt. All hashing precedes the write transaction.
    * @param prepared Immutable review and exact saved PDF.
-   * @returns Completion after all three writes or an identical receipt. Rejects stale reviews and quota failures.
+   * @returns Completion after every write, including the initial title, or an identical receipt. Rejects stale reviews and quota failures.
    * @example await storage.captureVersion(prepared)
    */
   async captureVersion({ request, pdf, snapshot }: PreparedVersion) {
-    const { operationId: versionId, collectionId, ...identity } = request;
+    const {
+      operationId: versionId,
+      collectionId,
+      title,
+      ...identity
+    } = request;
     const key = [collectionId, versionId];
     const requestHash = await sha256Hex(canonicalJson(request));
     const bytes = new Uint8Array(await pdf.arrayBuffer());
@@ -1545,8 +1568,14 @@ export class CareerStorage implements CareerBackend {
           snapshotBytes,
           pdfBytes,
         };
-        const limit = versionLimit(existing, metadata);
+        const details =
+          title === undefined ? undefined : capturedVersionDetails(title);
+        const limit = versionLimit(
+          await this.versionUsage(tx, collectionId, existing),
+          { ...metadata, detailsBytes: versionDetailsBytes(details) },
+        );
         if (limit) throw new Error(limit);
+        if (details) tx.objectStore("versionDetails").add(details, key);
         tx.objectStore("versions").add({ ...metadata, requestHash }, key);
         tx.objectStore("versionSnapshots").add(snapshot, key);
         tx.objectStore("versionPdfs").add(pdf, key);
@@ -1555,21 +1584,164 @@ export class CareerStorage implements CareerBackend {
   }
 
   /** List active guest metadata without opening snapshot or PDF stores.
-   * @returns Newest first, for this collection only.
+   * @returns Newest first with titles and note counts, for this collection only.
    * @example await storage.listVersions()
    */
-  async listVersions(): Promise<VersionMetadata[]> {
-    return this.transaction(["heads", "versions"], "readonly", async (tx) => {
-      const head = await requestResult<CareerHead>(
-        tx.objectStore("heads").get("guest"),
-      );
-      return (await this.activeVersions(tx, head))
-        .map(({ requestHash, ...metadata }) => {
-          void requestHash;
-          return metadata;
-        })
-        .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
-    });
+  async listVersions(): Promise<VersionListItem[]> {
+    return this.transaction(
+      ["heads", "versions", "versionDetails"],
+      "readonly",
+      async (tx) => {
+        const head = await requestResult<CareerHead>(
+          tx.objectStore("heads").get("guest"),
+        );
+        const rows = await this.activeVersions(tx, head);
+        if (!rows.length) return [];
+        const stored = await this.collectionDetails(tx, head.collectionId!);
+        return rows
+          .map(({ requestHash, ...metadata }) => {
+            void requestHash;
+            const { title, titleRevision, notes, revision } =
+              stored.get(metadata.versionId) ?? emptyVersionDetails();
+            return {
+              ...metadata,
+              title,
+              titleRevision,
+              noteCount: notes.length,
+              detailRevision: revision,
+            };
+          })
+          .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
+      },
+    );
+  }
+
+  /** Read every stored title and note record of one collection.
+   * @param tx Transaction including versionDetails.
+   * @param collectionId Active collection.
+   * @returns {Promise<Map<string, VersionDetails>>} Details by version ID; versions without any are absent.
+   * @example await this.collectionDetails(tx, head.collectionId)
+   */
+  private async collectionDetails(
+    tx: IDBTransaction,
+    collectionId: string,
+  ): Promise<Map<string, VersionDetails>> {
+    const store = tx.objectStore("versionDetails");
+    const range = collectionRange(collectionId);
+    const keys = await requestResult(store.getAllKeys(range));
+    const values = await requestResult<VersionDetails[]>(store.getAll(range));
+    return new Map(
+      keys.map((key, index) => [(key as string[])[1], values[index]]),
+    );
+  }
+
+  /** Add the size of each version's private details for the collection limits.
+   * @param tx Transaction including versionDetails.
+   * @param collectionId Collection the rows belong to.
+   * @param rows Version metadata.
+   * @returns Rows with `detailsBytes`.
+   * @example await this.versionUsage(tx, collectionId, existing)
+   */
+  private async versionUsage(
+    tx: IDBTransaction,
+    collectionId: string,
+    rows: StoredVersion[],
+  ) {
+    const stored = await this.collectionDetails(tx, collectionId);
+    return rows.map((row) => ({
+      ...row,
+      detailsBytes: versionDetailsBytes(stored.get(row.versionId)),
+    }));
+  }
+
+  /** Read one active version's private title and notes.
+   * @param key Listed version.
+   * @returns {Promise<VersionDetails | undefined>} Details, or undefined for inactive keys.
+   * @example await storage.versionDetails(version)
+   */
+  async versionDetails({
+    collectionId,
+    versionId,
+  }: Pick<VersionMetadata, "collectionId" | "versionId">): Promise<
+    VersionDetails | undefined
+  > {
+    return this.transaction(
+      ["heads", "versions", "versionDetails"],
+      "readonly",
+      async (tx) => {
+        const head = await requestResult<CareerHead>(
+          tx.objectStore("heads").get("guest"),
+        );
+        if (head?.collectionId !== collectionId) return;
+        const key = [collectionId, versionId];
+        const row = await requestResult<StoredVersion | undefined>(
+          tx.objectStore("versions").get(key),
+        );
+        if (!row || row.deletion) return;
+        return (
+          (await requestResult<VersionDetails | undefined>(
+            tx.objectStore("versionDetails").get(key),
+          )) ?? emptyVersionDetails()
+        );
+      },
+    );
+  }
+
+  /** Commit one title or note change in a transaction that never opens the capture's payloads.
+   * The transaction outcome is always known here, so guests keep no change receipts.
+   * @param request Change and the resume lifetime it was made in.
+   * @returns {Promise<VersionDetails>} Stored details. Throws `conflict` for a competing edit, a replaced workspace or a missing version, and `invalid` at a limit.
+   * @example await storage.changeVersionDetails(request)
+   */
+  async changeVersionDetails(
+    request: VersionDetailRequest,
+  ): Promise<VersionDetails> {
+    const { collectionId, versionId, resumeId, change } = request;
+    const key = [collectionId, versionId];
+    return this.transaction(
+      ["heads", "versions", "versionDetails"],
+      "readwrite",
+      async (tx) => {
+        const head = await requestResult<CareerHead>(
+          tx.objectStore("heads").get("guest"),
+        );
+        if (!currentVersionScope(head, request, head.resumeStarts ?? {}))
+          throw new CareerStorageError("conflict", VERSION_SCOPE_CHANGED);
+        const rows = await this.activeVersions(tx, head);
+        if (
+          !rows.some(
+            (row) => row.versionId === versionId && row.resumeId === resumeId,
+          )
+        )
+          throw new CareerStorageError("conflict", VERSION_UNAVAILABLE);
+        const stored = await this.collectionDetails(tx, collectionId);
+        const details = stored.get(versionId) ?? emptyVersionDetails();
+        try {
+          const next = applyVersionDetailChange(
+            details,
+            change,
+            new Date().toISOString(),
+          );
+          const others = rows.reduce(
+            (sum, row) =>
+              row.versionId === versionId
+                ? sum
+                : sum + versionDetailsBytes(stored.get(row.versionId)),
+            0,
+          );
+          checkVersionDetailsBudget(others, details, next);
+          if (next !== details) tx.objectStore("versionDetails").put(next, key);
+          return next;
+        } catch (error) {
+          if (error instanceof VersionDetailError)
+            throw new CareerStorageError(
+              error.code === "conflict" ? "conflict" : "invalid",
+              error.message,
+            );
+          throw error;
+        }
+      },
+    );
   }
 
   /** Read one private guest payload if its collection is still active.
@@ -1639,10 +1811,7 @@ export class CareerStorage implements CareerBackend {
           tx.objectStore("heads").get("guest"),
         );
         if (!currentVersionScope(head, request, head.resumeStarts ?? {}))
-          throw new CareerStorageError(
-            "conflict",
-            "This resume changed. Review its versions again.",
-          );
+          throw new CareerStorageError("conflict", VERSION_SCOPE_CHANGED);
         for (const store of VERSION_STORES) tx.objectStore(store).delete(key);
         tx.objectStore("preferences").put(
           true,
@@ -1812,8 +1981,8 @@ export class CareerStorage implements CareerBackend {
               head,
               request,
               bundle.value,
-              parked,
-              versions,
+              await this.versionUsage(tx, request.collectionId, parked),
+              await this.versionUsage(tx, request.collectionId, versions),
             );
             if (typeof decided === "string")
               throw new CareerStorageError("conflict", decided);
@@ -1981,6 +2150,7 @@ export class CareerStorage implements CareerBackend {
         const rows = (await this.activeVersions(tx, head)).sort((a, b) =>
           b.capturedAt.localeCompare(a.capturedAt),
         );
+        const stored = await this.collectionDetails(tx, head.collectionId!);
         const versions: CollectionExport["versions"] = [];
         for (const { requestHash, deletion, ...metadata } of rows) {
           void requestHash;
@@ -1994,7 +2164,12 @@ export class CareerStorage implements CareerBackend {
           );
           if (snapshot === undefined || !pdf)
             throw new Error("A stored version is incomplete.");
-          versions.push({ metadata, snapshot, pdf });
+          const details = stored.get(metadata.versionId);
+          versions.push({
+            metadata: { ...metadata, ...(details ? { details } : {}) },
+            snapshot,
+            pdf,
+          });
         }
         return { head, versions };
       },
@@ -2070,8 +2245,10 @@ export class CareerStorage implements CareerBackend {
             prefixRange(`${VERSION_DELETED}${prior.collectionId}/`),
           );
         }
-        for (const { metadata, snapshot, pdf } of versions) {
+        for (const { metadata: entry, snapshot, pdf } of versions) {
+          const { details, ...metadata } = entry;
           const key = [collectionId, metadata.versionId];
+          if (details) tx.objectStore("versionDetails").add(details, key);
           tx.objectStore("versions").add(
             {
               ...metadata,

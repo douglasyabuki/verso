@@ -13,6 +13,7 @@ import {
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
 import {
   chooseSavedPdfAction,
+  createVersion,
   shareVersion,
 } from "@/tests/support/e2e/pdf-actions";
 import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
@@ -66,10 +67,7 @@ for (const tag of ["ar-SA", "ja-JP"]) {
     );
 
     await page.goto(`/app/resume-versions/${resumeId}`);
-    await page.getByRole("button", { name: "Create version" }).click();
-    const created = page.getByRole("dialog", { name: "Create version" });
-    await expect(created).toContainText("created", { timeout: 90_000 });
-    await created.getByRole("button", { name: "Close" }).click();
+    await createVersion(page);
     const url = await shareVersion(
       page,
       page

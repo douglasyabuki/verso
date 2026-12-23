@@ -88,7 +88,7 @@ export type LegacyLink = {
 type StoredVersion = Pick<
   VersionMetadata,
   "versionId" | "resumeId" | "snapshotBytes" | "pdfBytes"
-> & { share?: { id: string } | null };
+> & { share?: { id: string } | null; detailsBytes?: number };
 
 /** A retained workspace that vouches for releases published while it was committed. */
 export type ProvenanceHead = Pick<

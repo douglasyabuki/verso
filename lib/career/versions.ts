@@ -18,6 +18,7 @@ import {
   type CareerResume,
 } from "@/types-and-constants/career";
 import {
+  VERSION_DETAIL_LIMITS,
   VERSION_LIMITS,
   type VersionMetadata,
   type VersionScope,
@@ -260,16 +261,22 @@ export function comparisonPair(
     : [versionId, versions[0].versionId];
 }
 
+/** What one version adds to its collection's limits. */
+export type VersionUsage = Pick<
+  VersionMetadata,
+  "resumeId" | "snapshotBytes" | "pdfBytes"
+> & {
+  /** Size of its private title and notes; omitted when it has none. */
+  detailsBytes?: number;
+};
+
 /** Check private collection capacity inside the committing transaction.
- * @param existing Metadata for this collection only.
+ * @param existing Metadata for this collection only, with the size of any titles and notes.
  * @param next Proposed version usage.
  * @returns {string | undefined} Applicable limit message or undefined if the write fits.
  * @example versionLimit(existing, next)
  */
-export function versionLimit(
-  existing: Pick<VersionMetadata, "resumeId" | "snapshotBytes" | "pdfBytes">[],
-  next: Pick<VersionMetadata, "resumeId" | "snapshotBytes" | "pdfBytes">,
-) {
+export function versionLimit(existing: VersionUsage[], next: VersionUsage) {
   if (
     existing.filter((row) => row.resumeId === next.resumeId).length >=
     VERSION_LIMITS.perResume
@@ -284,4 +291,12 @@ export function versionLimit(
     ) > VERSION_LIMITS.collectionBytes
   )
     return "This collection would exceed 50 MiB of private versions.";
+  if (
+    next.detailsBytes &&
+    existing.reduce(
+      (sum, row) => sum + (row.detailsBytes ?? 0),
+      next.detailsBytes,
+    ) > VERSION_DETAIL_LIMITS.collectionBytes
+  )
+    return "This collection would exceed 512 KiB of version titles and notes.";
 }

@@ -8,6 +8,9 @@ import {
   revokeAccountVersionShare,
   shareAccountVersion,
 } from "@/lib/account/version-share-repository";
+import { loadAccountWorkspace } from "@/lib/account/workspace-repository";
+import { sha256Hex } from "@/lib/career/output";
+import { freezeResume, VERSION_RENDERER } from "@/lib/career/versions";
 import {
   createUser,
   startTestDatabase,
@@ -17,12 +20,13 @@ import {
   captureVersion,
   pdf,
   seedWorkspace,
+  serverFingerprint,
 } from "@/tests/support/db/releases";
 import type { VersionRequest } from "@/types-and-constants/versions";
 
 let database: TestDatabase;
 let existingOwner: string;
-let existingVersion: VersionRequest;
+let existingVersion: Pick<VersionRequest, "collectionId" | "operationId">;
 const existingToken = randomBytes(32).toString("base64url");
 const existingShareId = randomUUID();
 const existingPdf = pdf("Already shared");
@@ -38,7 +42,38 @@ beforeAll(async () => {
   });
   existingOwner = await createUser(database.prisma, randomUUID());
   await seedWorkspace(database, existingOwner);
-  existingVersion = await captureVersion(existingOwner, existingPdf);
+  // The current client expects later columns, so insert this older capture directly.
+  const { document, workspaceId, revision, generation, collectionId } =
+    await loadAccountWorkspace(existingOwner);
+  existingVersion = {
+    collectionId: collectionId!,
+    operationId: randomUUID(),
+  };
+  const key = {
+    userId: existingOwner,
+    collectionId: existingVersion.collectionId,
+    versionId: existingVersion.operationId,
+  };
+  const { snapshot } = freezeResume(document, "resume");
+  await database.prisma.resumeVersion.create({
+    data: {
+      ...key,
+      workspaceId,
+      revision,
+      generation,
+      resumeId: "resume",
+      rendererId: VERSION_RENDERER,
+      fingerprint: serverFingerprint(document),
+      snapshotSha256: await sha256Hex(snapshot),
+      pdfSha256: await sha256Hex(existingPdf),
+      snapshotBytes: new TextEncoder().encode(snapshot).byteLength,
+      pdfBytes: existingPdf.byteLength,
+      snapshot: JSON.parse(snapshot),
+    },
+  });
+  await database.prisma.versionPdf.create({
+    data: { ...key, pdf: Uint8Array.from(existingPdf) },
+  });
   await database.prisma.$executeRaw`
     INSERT INTO "version_share" ("id", "userId", "token", "collectionId", "versionId", "operationId")
     VALUES (${existingShareId}, ${existingOwner}, ${existingToken},

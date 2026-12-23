@@ -22,6 +22,7 @@ import {
   validateDocument,
 } from "@/lib/career/model";
 import { destinationScope, settingsPanel } from "@/lib/career/navigation";
+import { canonicalJson } from "@/lib/career/output";
 import {
   CAREER_HISTORY_BYTES,
   type CareerRecordTarget,
@@ -43,6 +44,12 @@ import {
 } from "@/lib/career/resume-deletion";
 import { createResume } from "@/lib/career/resumes";
 import { type ArchivedVersion, backupParts } from "@/lib/career/version-backup";
+import {
+  followDetailChange,
+  singleLine,
+  VERSION_UNAVAILABLE,
+  versionTitleSchema,
+} from "@/lib/career/version-details";
 import {
   freezeResume,
   VERSION_CHANGED,
@@ -80,9 +87,14 @@ import {
   devicePreferenceDefaults,
   type DevicePreferences,
 } from "@/types-and-constants/settings";
-import type {
-  CollectionReview,
-  VersionMetadata,
+import {
+  type CollectionReview,
+  VERSION_DETAIL_LIMITS,
+  type VersionDetailChange,
+  type VersionDetailRequest,
+  type VersionDetails,
+  type VersionListItem,
+  type VersionMetadata,
 } from "@/types-and-constants/versions";
 
 export type CareerDraftTarget = "form" | "order";
@@ -248,7 +260,7 @@ export type CareerState = {
     "request" | "sectionId"
   > | null;
   /** Newest-first private versions of the active collection; null until loaded. */
-  versions: VersionMetadata[] | null;
+  versions: VersionListItem[] | null;
   versionsError: string;
   resumeReview: ResumeReviewState | null;
   /** Latest deletion confirmed through a review, for feedback and focus. */
@@ -528,6 +540,7 @@ export class CareerController {
     this.pendingRestore = null;
     this.resumeAttempt = null;
     this.committedIds.clear();
+    this.detailAttempts.clear();
     this.versionRead++;
     this.state = {
       ...this.state,
@@ -572,19 +585,28 @@ export class CareerController {
   }
 
   private capturing = false;
+  /** Unanswered title or note changes by version and record, retried before newer ones. */
+  private detailAttempts = new Map<string, VersionDetailRequest>();
 
   /** Capture one private version after the form and order guard has resolved.
    * @param resumeId Reviewed resume.
    * @param preview This workspace's worker coordinator.
    * @param progress Dialog progress listener.
-   * @returns A confirmed creation or prior commitment. Throws on unavailable storage, stale output or uncertain dispatch.
-   * @example await controller.createVersion(id,preview,setProgress)
+   * @param entered Private title; stored with the capture.
+   * @returns Confirmation text for the creation or a prior commitment. Throws on unavailable storage, stale output or uncertain dispatch.
+   * @example await controller.createVersion(id,preview,setProgress,"Designer · Dec 23")
    */
   async createVersion(
     resumeId: string,
     preview: LivePreview,
     progress: (message: string) => void,
-  ) {
+    entered: string,
+  ): Promise<{ title: string; description?: string }> {
+    const title = singleLine(entered);
+    if (!versionTitleSchema.safeParse(title).success)
+      throw new Error(
+        `Enter a version title of up to ${VERSION_DETAIL_LIMITS.title} characters.`,
+      );
     const { head } = this.state;
     const storage = this.storage;
     const eligible = () =>
@@ -620,7 +642,10 @@ export class CareerController {
         const status = await storage.reconcileVersion(collectionId, resumeId);
         if (status === "committed") {
           this.versionsChanged();
-          return "The previous version was created.";
+          return {
+            title: "Previous version created",
+            description: "It keeps the title from that attempt.",
+          };
         }
         if (status === "retired")
           throw new Error(
@@ -660,6 +685,7 @@ export class CareerController {
         snapshotSha256,
         pdfSha256,
         fingerprint,
+        title,
       });
       progress("Storing the private version…");
       await storage.captureVersion(
@@ -670,7 +696,7 @@ export class CareerController {
         }),
       );
       this.versionsChanged();
-      return "Private version created.";
+      return { title: "Private version created" };
     } finally {
       this.capturing = false;
     }
@@ -738,6 +764,102 @@ export class CareerController {
     return typeof value === "string"
       ? (JSON.parse(value) as VersionSnapshot)
       : value;
+  }
+
+  /** Read one version's private title and notes.
+   * @param version Listed version.
+   * @returns {Promise<VersionDetails>} Details with notes newest first. Throws when the version is no longer available.
+   * @example const { notes } = await controller.versionDetails(version)
+   */
+  async versionDetails(version: VersionMetadata): Promise<VersionDetails> {
+    let details;
+    try {
+      details = await this.storage?.versionDetails?.(version);
+    } catch (error) {
+      if (saveFailureReason(error) === "offline")
+        throw new Error(
+          "Notes could not be loaded. Check your connection and try again.",
+        );
+      throw error;
+    }
+    if (!details) throw new Error(VERSION_UNAVAILABLE);
+    return details;
+  }
+
+  /** Commit one title or note change. It never touches the capture, Save history or drafts.
+   * An unanswered change is resent with its original request before a different change to
+   * the same title or note, so a lost response cannot apply twice or add a second note.
+   * @param version Listed version.
+   * @param change Normalized change with the revision the user saw.
+   * @returns {Promise<VersionDetails>} Details after storage confirms the change; rejects with a message to show. Any rejection by storage reloads the list first.
+   * @example await controller.changeVersionDetails(version, { kind: "rename", title, revision: version.titleRevision })
+   */
+  async changeVersionDetails(
+    version: VersionMetadata,
+    change: VersionDetailChange,
+  ): Promise<VersionDetails> {
+    const { head, durable } = this.state;
+    const { storage } = this;
+    if (!storage?.changeVersionDetails || !head || !durable)
+      throw new Error("Version storage is unavailable.");
+    const { workspaceId, generation, revision } = head;
+    const { versionId, collectionId, resumeId } = version;
+    const record = JSON.stringify([
+      collectionId,
+      versionId,
+      "noteId" in change ? change.noteId : "title",
+    ]);
+    const send = async (request: VersionDetailRequest) => {
+      this.detailAttempts.set(record, request);
+      try {
+        const details = await storage.changeVersionDetails!(request);
+        this.detailAttempts.delete(record);
+        return details;
+      } catch (error) {
+        // Any other rejection proves that this request never commits.
+        if (!["offline", "session"].includes(saveFailureReason(error)))
+          this.detailAttempts.delete(record);
+        throw error;
+      }
+    };
+    const pending = this.detailAttempts.get(record);
+    let next = change;
+    let details: VersionDetails | undefined;
+    try {
+      // The same text with a newer revision is a new decision: the user has
+      // seen a later saved value and is replacing it.
+      if (pending && canonicalJson(pending.change) === canonicalJson(change))
+        details = await send(pending);
+      else if (pending)
+        try {
+          await send(pending);
+          next = followDetailChange(pending.change, change);
+        } catch (error) {
+          if (this.detailAttempts.has(record)) throw error;
+        }
+      details ??= await send({
+        operationId: crypto.randomUUID(),
+        versionId,
+        collectionId,
+        resumeId,
+        workspaceId,
+        generation,
+        revision,
+        change: next,
+      });
+    } catch (error) {
+      const reason = saveFailureReason(error);
+      if (reason === "offline")
+        throw new Error(
+          "Your account has not confirmed this change. Check your connection and try again.",
+        );
+      // A rejected change means that the list may be out of date.
+      if (reason !== "session") await this.loadVersions();
+      throw error;
+    }
+    this.announce("versions");
+    await this.loadVersions();
+    return details;
   }
 
   /** Permanently delete one private version. Repeating an unconfirmed deletion is safe.

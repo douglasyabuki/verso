@@ -150,7 +150,7 @@ export function createVersionAction(
   };
 }
 
-/** Version row: compare, preview, download and sharing actions, followed by destructive actions. */
+/** Version row: compare, preview, download, rename and sharing actions, followed by destructive actions. */
 export function versionQuickActions(
   count: number,
   busy: boolean,
@@ -159,6 +159,7 @@ export function versionQuickActions(
     compareCurrent: () => void;
     preview: () => void;
     download: () => void;
+    rename: () => void;
     delete: () => void;
   },
   sharing?: {
@@ -194,6 +195,14 @@ export function versionQuickActions(
       label: "Download PDF",
       icon: Download,
       onSelect: actions.download,
+    },
+    {
+      key: "rename",
+      label: "Rename",
+      icon: Pencil,
+      disabled: busy,
+      hint: busyHint,
+      onSelect: actions.rename,
     },
     ...(sharing
       ? [

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getPrisma } from "@/lib/account/prisma";
+import { createVersionDetails } from "@/lib/account/version-details-repository";
 import {
   AccountStoreError,
   lockOwner,
@@ -9,6 +10,11 @@ import {
 } from "@/lib/account/workspace-repository";
 import { validateDocument } from "@/lib/career/model";
 import { canonicalJson, sha256Hex } from "@/lib/career/output";
+import {
+  capturedVersionDetails,
+  VERSION_SCOPE_CHANGED,
+  versionDetailsBytes,
+} from "@/lib/career/version-details";
 import {
   currentVersionScope,
   freezeResume,
@@ -38,7 +44,7 @@ export async function accountVersionOperation(
   request: VersionRequest,
   action: Uint8Array | "check" | "retire",
 ): Promise<VersionReceipt> {
-  const { operationId, collectionId, resumeId, ...identity } = request;
+  const { operationId, collectionId, resumeId, title, ...identity } = request;
   const hash = requestHash(canonicalJson(request));
   if (typeof action !== "string") {
     if (action.byteLength > VERSION_LIMITS.pdfBytes)
@@ -98,9 +104,22 @@ export async function accountVersionOperation(
     }
     const existing = await tx.resumeVersion.findMany({
       where: { userId, collectionId },
-      select: { resumeId: true, pdfBytes: true, snapshotBytes: true },
+      select: {
+        resumeId: true,
+        pdfBytes: true,
+        snapshotBytes: true,
+        details: { select: { bytes: true } },
+      },
     });
-    const limit = versionLimit(existing, { resumeId, ...digests });
+    const details =
+      title === undefined ? undefined : capturedVersionDetails(title);
+    const limit = versionLimit(
+      existing.map(({ details, ...row }) => ({
+        ...row,
+        detailsBytes: details?.bytes,
+      })),
+      { resumeId, ...digests, detailsBytes: versionDetailsBytes(details) },
+    );
     if (limit) throw new AccountStoreError("quota_exceeded", limit);
     const key = { userId, collectionId, versionId: operationId };
     await tx.resumeVersion.create({
@@ -116,6 +135,7 @@ export async function accountVersionOperation(
     await tx.versionPdf.create({
       data: { ...key, pdf: Uint8Array.from(action) },
     });
+    if (details) await createVersionDetails(tx, key, details);
     await tx.versionReceipt.create({ data });
     return { status: "committed" };
   }, TRANSACTION);
@@ -143,10 +163,7 @@ export async function deleteAccountVersion(
         row.resumeStarts as Record<string, number>,
       )
     )
-      throw new AccountStoreError(
-        "conflict",
-        "This resume changed. Review its versions again.",
-      );
+      throw new AccountStoreError("conflict", VERSION_SCOPE_CHANGED);
     await tx.resumeVersion.deleteMany({
       where: { userId, collectionId, resumeId, versionId },
     });
@@ -156,7 +173,7 @@ export async function deleteAccountVersion(
 /** Read active metadata or one private payload under a consistent owner lock.
  * @param userId Verified account.
  * @param item Optional collection-bound selection.
- * @returns Newest-first metadata, one frozen snapshot, or raw bytes. Inactive and foreign keys are missing.
+ * @returns Newest-first metadata with titles and note counts, one frozen snapshot, or raw bytes. Inactive and foreign keys are missing.
  * @example await readAccountVersions(userId)
  */
 export async function readAccountVersions(
@@ -173,12 +190,26 @@ export async function readAccountVersions(
     if (!head || (item && item.collectionId !== head.collectionId))
       throw missing;
     const { collectionId } = head;
-    if (!item)
-      return tx.resumeVersion.findMany({
+    if (!item) {
+      const rows = await tx.resumeVersion.findMany({
         where: { userId, collectionId },
         omit: { userId: true, snapshot: true },
+        include: {
+          details: {
+            select: { title: true, titleRevision: true, revision: true },
+          },
+          _count: { select: { notes: true } },
+        },
         orderBy: [{ capturedAt: "desc" }, { versionId: "desc" }],
       });
+      return rows.map(({ details, _count, ...row }) => ({
+        ...row,
+        title: details?.title ?? null,
+        titleRevision: details?.titleRevision ?? 0,
+        detailRevision: details?.revision ?? 0,
+        noteCount: _count.notes,
+      }));
+    }
     const where = {
       userId_collectionId_versionId: {
         userId,

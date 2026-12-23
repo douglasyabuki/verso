@@ -266,9 +266,21 @@ receipt, authoritative head, resume lifetime, canonical content and usage in
 one transaction before adding metadata, text and a PDF Blob. Listing metadata
 does not read the payload stores.
 
+IndexedDB version 3 adds `versionDetails`, with the same keys, for each version's
+[private title and notes](architecture.md#version-titles-and-notes). A version
+without them has no record. A change checks the active collection, the resume
+lifetime and the record's revision in one transaction that opens no payload store.
+Its outcome is always known to the tab, so guests keep no receipt for it.
+
 Both backends allow 20 versions per resume, 100 per collection and 50 MiB of
 combined original PDF and UTF-8 canonical snapshot bytes per collection. Each
 artifact has an independent 4 MiB cap. A failed write never evicts versions.
+A version allows 50 notes, and the serialized titles and notes of a collection
+512 KiB in addition to the 50 MiB. Capture, import, Undo and detail changes check
+that budget; a change that reduces it is always accepted.
+
+Titles and notes follow their version through every operation below. Deleting the
+version deletes them.
 
 | Operation                              | Active after success                                    | Previous after success                             |
 | -------------------------------------- | ------------------------------------------------------- | -------------------------------------------------- |
@@ -294,6 +306,7 @@ marked with the deletion, and no list or read returns them. The record
 `resume-deletion/<operation>` in `preferences` holds the removed resume. Undo checks
 the limits again and restores both together. Discarding the record removes the hidden
 rows and their payloads. Retained deletions are trimmed to 32 MiB, oldest first.
+That figure counts snapshots and PDFs, not titles and notes.
 Replacement and workspace deletion discard them all.
 
 Deleting one version is permanent and leaves a small tombstone, so a delayed capture
@@ -342,15 +355,19 @@ from one consistent state: a single IndexedDB transaction for guests, and for
 accounts a manifest checked again after the payloads are fetched. Each version
 keeps its version ID, resume ID, capture date, capture identity, renderer ID,
 fingerprint, digests and sizes. Its snapshot is the canonical JSON value and its
-PDF the original bytes in base64. Public links, receipts, drafts, staging and
+PDF the original bytes in base64. An optional `details` holds its title and notes
+with their dates and revisions; a file without it imports untitled versions. Builds
+that predate `details` reject a file that has it. Public links, receipts, drafts, staging and
 deletion inverses are excluded. Export rechecks every digest.
 
 The file is limited to 72 MiB. That covers a 4-MiB document and a full 50-MiB
 collection stored entirely as PDF bytes, whose base64 needs about 66.7 MiB, plus
-metadata; `tests/unit/resumes/backup-with-versions.unit.test.ts` round-trips a
-collection at every limit. **Import backup…** accepts both formats. The
+512 KiB of titles and notes and metadata;
+`tests/unit/resumes/backup-with-versions.unit.test.ts` and
+`tests/unit/resumes/version-details.unit.test.ts` round-trip collections at every
+limit. **Import backup…** accepts both formats. The
 worker validates the envelope, the document, unique version IDs, each version's
-resume, the collection limits, sizes, PDF markers, canonical snapshots and both
+resume, the collection limits, titles and notes, sizes, PDF markers, canonical snapshots and both
 digests before the review opens. Any failure imports nothing. The review states
 how many private versions will be imported, the same "none" for a workspace-only
 file and an empty `versions` list, and confirming imports all of them. Changing a

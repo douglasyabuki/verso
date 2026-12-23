@@ -3,6 +3,11 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { GET as listReleases } from "@/app/api/account/releases/route";
+import {
+  GET as readDetails,
+  POST as changeDetails,
+} from "@/app/api/account/versions/[versionId]/details/route";
+import { GET as listVersions } from "@/app/api/account/versions/route";
 import { DELETE as stopSharing } from "@/app/api/account/versions/shares/[shareId]/route";
 import { POST as share } from "@/app/api/account/versions/shares/route";
 import { POST as save } from "@/app/api/account/workspace/operations/route";
@@ -281,6 +286,69 @@ it("records database statements for version shares, lists, revocation, and publi
   expect(create.total).toBeLessThanOrEqual(16);
   expect(revoke.writes).toBe(1);
   expect(revoke.total).toBeLessThanOrEqual(10);
+});
+
+it("records database statements for version lists, notes and replayed note changes", async () => {
+  const userId = await createUser(database.prisma, randomUUID());
+  const client = await createSession(database.prisma, userId);
+  await seedWorkspace(database, userId);
+  const { operationId: versionId, ...captured } = await captureVersion(userId);
+  const { collectionId, workspaceId, generation, revision, resumeId } =
+    captured;
+  const headers = {
+    cookie: client.cookie,
+    [ACCOUNT_SESSION_HEADER]: client.sessionId,
+    origin: ORIGIN,
+  };
+  const context = { params: Promise.resolve({ versionId }) };
+  const path = `${ORIGIN}/api/account/versions/${versionId}/details`;
+  const read = () =>
+    readDetails(
+      new Request(`${path}?collectionId=${collectionId}`, { headers }),
+      context,
+    );
+  const measure = async (send: () => Promise<Response>) => {
+    database.queries.take();
+    expect((await send()).status).toBe(200);
+    return summarize(database.queries.take());
+  };
+  const body = JSON.stringify({
+    operationId: randomUUID(),
+    collectionId,
+    workspaceId,
+    generation,
+    revision,
+    resumeId,
+    change: {
+      kind: "note-add",
+      noteId: randomUUID(),
+      note: { body: "Sent" },
+    },
+  });
+  const change = () =>
+    changeDetails(
+      new Request(path, { method: "POST", headers, body }),
+      context,
+    );
+  // The session's first request refreshes it.
+  await read();
+  const report = {
+    list: await measure(() =>
+      listVersions(new Request(`${ORIGIN}/api/account/versions`, { headers })),
+    ),
+    read: await measure(read),
+    change: await measure(change),
+    replay: await measure(change),
+  };
+  console.info("Version detail database statements", JSON.stringify(report));
+  expect(report.list.writes).toBe(0);
+  expect(report.list.total).toBeLessThanOrEqual(6);
+  expect(report.read.writes).toBe(0);
+  expect(report.read.total).toBeLessThanOrEqual(7);
+  // Title row, note, receipt, and expired receipts.
+  expect(report.change.writes).toBeLessThanOrEqual(4);
+  expect(report.change.total).toBeLessThanOrEqual(13);
+  expect(report.replay.writes).toBe(0);
 });
 
 it("records database statements for workspace data deletion and its replay", async () => {

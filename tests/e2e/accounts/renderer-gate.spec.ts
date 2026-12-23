@@ -14,7 +14,7 @@ import {
   signIn,
 } from "@/tests/support/e2e/accounts";
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
-import { shareVersion } from "@/tests/support/e2e/pdf-actions";
+import { createVersion, shareVersion } from "@/tests/support/e2e/pdf-actions";
 import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 import baselineLock from "@/tools/compiler-proof/renderer/assets.lock.json";
 import { ACCOUNT_SESSION_HEADER } from "@/types-and-constants/account";
@@ -70,16 +70,13 @@ async function readUpload(request: Request) {
 }
 
 /** Create a version from Overview and return the upload it sent. */
-async function createVersion(page: Page) {
+async function captureUpload(page: Page) {
   const captured = Promise.withResolvers<Request>();
   await page.route("**/api/account/versions", (route) => {
     if (route.request().method() === "POST") captured.resolve(route.request());
     return route.continue();
   });
-  await page.getByRole("button", { name: "Create version" }).click();
-  const dialog = page.getByRole("dialog", { name: "Create version" });
-  await expect(dialog).toContainText("created", { timeout: 90_000 });
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await createVersion(page);
   await page.unroute("**/api/account/versions");
   return readUpload(await captured.promise);
 }
@@ -153,7 +150,7 @@ test(
 
     // Capture and share on the baseline build.
     await page.goto(`/app/resume-versions/${item.resumeId}`);
-    const original = await createVersion(page);
+    const original = await captureUpload(page);
     expect(original.metadata.fingerprint).toBe(fingerprints.baseline);
     const rows = page
       .getByRole("list", { name: "Versions", exact: true })
@@ -200,7 +197,7 @@ test(
 
       // A capture on the alternate build records its own renderer and bytes.
       await other.goto(`/app/resume-versions/${item.resumeId}`);
-      const updated = await createVersion(other);
+      const updated = await captureUpload(other);
       expect(updated.metadata.fingerprint).toBe(fingerprints.alternate);
       expect(sha256(updated.pdf)).not.toBe(sha256(original.pdf));
       const [before, after] = [

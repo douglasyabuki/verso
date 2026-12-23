@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getPrisma } from "@/lib/account/prisma";
+import { createVersionDetails } from "@/lib/account/version-details-repository";
 import {
   AccountStoreError,
   collectionReview,
@@ -18,10 +19,7 @@ import type {
   AccountCollections,
   AccountStagedParts,
 } from "@/types-and-constants/account";
-import type {
-  VersionArchiveEntry,
-  VersionMetadata,
-} from "@/types-and-constants/versions";
+import type { VersionArchiveEntry } from "@/types-and-constants/versions";
 
 /** Hash a staged manifest so the replacement names exactly what was reviewed.
  * @param versions Manifest in package order.
@@ -52,6 +50,7 @@ export async function readAccountCollections(
     const active = await tx.resumeVersion.findMany({
       where: { userId, collectionId: head.collectionId },
       omit: { userId: true, snapshot: true },
+      include: { details: { select: { revision: true } } },
       orderBy: [{ capturedAt: "desc" }, { versionId: "desc" }],
     });
     const review = await collectionReview(tx, userId, head, previous);
@@ -60,10 +59,11 @@ export async function readAccountCollections(
       revision: head.revision,
       generation: head.generation,
       collectionId: head.collectionId,
-      active: active.map((row) => ({
+      active: active.map(({ details, ...row }) => ({
         ...row,
         capturedAt: row.capturedAt.toISOString(),
-      })) satisfies VersionMetadata[],
+        detailRevision: details?.revision ?? 0,
+      })) satisfies AccountCollections["active"],
       previous: review.previous,
       shares: review.shares,
     };
@@ -128,7 +128,7 @@ export async function stageAccountImport(
 }
 
 /** Store one checked artifact of a staged version; repeating an upload is safe.
- * The snapshot creates the private row, so it must precede the PDF.
+ * The snapshot creates the private row with its title and notes, so it must precede the PDF.
  * @param userId Verified account.
  * @param collectionId Staged collection.
  * @param versionId Version within the manifest.
@@ -170,7 +170,7 @@ export async function uploadStagedPart(
     });
     if (part === "snapshot") {
       if (row) return;
-      const { capturedAt, ...metadata } = entry;
+      const { capturedAt, details, ...metadata } = entry;
       await tx.resumeVersion.create({
         data: {
           ...metadata,
@@ -179,6 +179,7 @@ export async function uploadStagedPart(
           snapshot: JSON.parse(new TextDecoder().decode(bytes)),
         },
       });
+      if (details) await createVersionDetails(tx, key, details);
       return;
     }
     if (!row)

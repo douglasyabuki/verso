@@ -252,15 +252,26 @@ resumes, customize each resume, and generate PDFs in the browser.
   in the signed-in account. Resolve open drafts first. It stays unavailable, with
   the reason shown, until the saved resume prints a summary or a section with
   entries and its PDF has no blocking issues. Manual preview can generate the saved PDF
-  on demand. Capture does not publish or change the editable resume. **Versions**
+  on demand. Capture does not publish or change the editable resume. The dialog
+  suggests a **Version title** from the resume name and today's date; keep it or
+  enter another. A failed attempt keeps the entered title; success closes
+  the dialog and shows a toast. **Versions**
   lists them newest first, and the resume’s Overview shows how many there are and
   when the latest was created. Each row can open **Compare**, **Compare
-  with current saved resume**, **Preview PDF**, **Download PDF** or **Delete
-  version**. Preview PDF opens the exact stored PDF in a dialog for both guests
+  with current saved resume**, **Preview PDF**, **Download PDF**, **Rename** or
+  **Delete version**. Preview PDF opens the exact stored PDF in a dialog for both guests
   and signed-in users, even while the current resume has no ready PDF. Compare
   shows the content and the stored PDFs of any two versions of the resume, or of a
   version and the resume as it is saved now, whose PDF is prepared and checked
-  like any saved PDF. Deleting a version is permanent and stops its public link.
+  like any saved PDF. Deleting a version is permanent, deletes its notes and stops
+  its public link.
+- Version titles and notes are private. **Add note** on a version row opens a
+  form for its first note. After that, the row shows the note count, which opens its
+  notes, newest first, where you can add, edit and delete them. A note
+  can hold text and, under **Application details**, an organization, a role and the
+  date the resume was used. Titles and notes never change the captured content, the
+  PDF, its file name or a public link, and are not part of workspace Undo. Versions
+  created before titles existed show their capture date until renamed.
 - Signed-in users can **Share PDF** from a version row. The review opens the exact
   stored PDF; confirming creates one public link at `/pdf/v/…` that serves those
   bytes as `resume.pdf`. Dates and history stay private. Each version has
@@ -473,7 +484,8 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   workspace into an account copies its private versions. Undo is bounded.
 - Private versions are limited to 20 per resume and 100 per workspace collection.
   A collection can hold 50 MiB of snapshots and PDFs combined, with a 4 MiB cap
-  on each snapshot and each PDF. Deleting a resume removes its private versions.
+  on each snapshot and each PDF. A version can have 50 notes of up to 4,000
+  characters, and a collection's titles and notes share 512 KiB. Deleting a resume removes its private versions.
   They can be restored only while the deletion is in the Undo history of the tab
   that made it. A resume whose versions exceed the 32 MiB history limit cannot be
   restored; the confirmation says so. Deleting workspace data permanently clears
@@ -488,8 +500,8 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   conversion, silent resets, or reseeding. A stored workspace in an older format opens
   a blocked screen that offers its stored data as JSON and **Delete workspace data**.
   Backups that use internal names, link icon choices, Languages, test results,
-  entry arrangements, link settings, or newer header and date layout options require builds
-  that support those features. Workspace backups are capped at 4 MiB and backups
+  entry arrangements, link settings, version titles or notes, or newer header and date
+  layout options require builds that support those features. Workspace backups are capped at 4 MiB and backups
   with versions at 72 MiB.
   Recovery files are capped at 32 MiB, with an 8-MiB draft limit and separate
   raw-salvage export for oversized drafts.

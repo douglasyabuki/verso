@@ -15,6 +15,7 @@ import {
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
 import {
   chooseSavedPdfAction,
+  createVersion,
   shareVersion,
 } from "@/tests/support/e2e/pdf-actions";
 import { CURRENT_ROLE_WORDING } from "@/types-and-constants/career";
@@ -73,11 +74,8 @@ test.describe("public PDFs", () => {
     return pdf;
   }
 
-  async function createVersion(page: Page) {
-    await page.getByRole("button", { name: "Create version" }).click();
-    const created = page.getByRole("dialog", { name: "Create version" });
-    await expect(created).toContainText("created", { timeout: 110_000 });
-    await created.getByRole("button", { name: "Close" }).click();
+  async function newVersion(page: Page) {
+    await createVersion(page, { timeout: 110_000 });
     return page
       .getByRole("list", { name: "Versions", exact: true })
       .getByRole("listitem")
@@ -128,7 +126,7 @@ test.describe("public PDFs", () => {
     );
     await page.keyboard.press("Escape");
 
-    const row = await createVersion(page);
+    const row = await newVersion(page);
     const downloaded = page.waitForEvent("download");
     await row.getByRole("button", { name: /^Actions for version/ }).click();
     await page.getByRole("menuitem", { name: "Download PDF" }).click();
@@ -296,7 +294,7 @@ test.describe("public PDFs", () => {
     for await (const chunk of saved) chunks.push(chunk as Buffer);
     const savedBytes = Buffer.concat(chunks);
 
-    const url = await shareVersion(page, await createVersion(page));
+    const url = await shareVersion(page, await newVersion(page));
     const published = await anonymous.get(url);
     expect(published.status()).toBe(200);
     // The server accepted the kept output's fingerprint and stores its bytes.

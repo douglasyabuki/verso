@@ -131,7 +131,8 @@ selected by collection ID, version ID and part. Responses are uncached.
 POST accepts strict review metadata and a PDF. Under the owner lock the server
 derives the snapshot from the committed document, checks the renderer fingerprint,
 PDF markers and digests, and writes `resume_version`, `version_pdf` and
-`version_receipt` atomically. Capture never shares a version.
+`version_receipt` atomically, with the title in `version_detail`. The title is part
+of the hashed request. Capture never shares a version.
 
 The account-local IndexedDB marker retains the request identity and digests.
 After a lost response, PATCH checks the receipt before any retry with retained
@@ -143,7 +144,31 @@ through the owner relations.
 
 `DELETE /api/account/versions/<id>` permanently deletes one version in the reviewed
 resume lifetime. Its receipt stays, so a delayed upload cannot recreate it, and
-repeating the request succeeds. Its share, if any, is revoked with it.
+repeating the request succeeds. Its share, if any, is revoked with it, and its title
+and notes are deleted.
+
+### Titles and notes
+
+`/api/account/versions/<id>/details` reads and changes one version's private title
+and notes for the verified owner. `version_detail` holds the title, revisions and
+serialized size; `version_note` holds one row per note. Both reference
+`resume_version` with `ON DELETE CASCADE` and `ON UPDATE CASCADE`, so they follow
+resume deletion and Undo. Older versions have no `version_detail` row until their
+first change.
+
+- `GET ?collectionId=` returns the details of a version in the active collection and
+  `not_found` otherwise. The version list returns titles and note counts only.
+- `POST` takes an operation ID, the reviewed lifetime and one change: rename, add,
+  edit or delete. Under the owner lock it rechecks the active collection, the resume
+  lifetime, the record's revision and the limits, then writes the change and a
+  `version_receipt`. Edits to different records do not conflict.
+- Repeating a request returns the current details without another change. These
+  receipts set `expiresAt` to 30 days, and later changes prune expired ones. Capture
+  and share receipts never expire.
+- Statement bounds (`tests/db/accounts/operation-counts.db.test.ts`): read 7, change
+  13 (4 writes), and no writes on replay.
+
+Public PDF responses, share lists and server logs never include titles or notes.
 
 ### Moving versions with a workspace
 
@@ -151,7 +176,8 @@ repeating the request succeeds. Its share, if any, is revoked with it.
 committed identity, the active collection's metadata and the previous
 collection's version IDs. Replacement reviews count them, and **Download backup
 with versions** uses them as its manifest: it fetches each payload, then reads
-the collections again and fails if the identity or version set changed.
+the collections again and fails if the identity, the version set or any version's
+detail revision changed.
 
 An import with versions, from a Backup with versions or the guest workspace, is
 staged privately before the replacement. `POST /api/account/workspace/imports`
@@ -161,8 +187,8 @@ removes the older one and its rows. Each `PUT
 /api/account/workspace/imports/<collection>/versions/<version>?part=snapshot|pdf`
 sends one raw artifact of at most 4 MiB. The server checks its size, digest, PDF
 markers, canonical snapshot JSON and resume ID against the manifest. The
-snapshot creates the `resume_version` row under the staged collection, which no
-reader lists; the PDF adds `version_pdf`. Repeating an upload is a no-op.
+snapshot creates the `resume_version` row, with the title and notes from the
+manifest, under the staged collection, which no reader lists; the PDF adds `version_pdf`. Repeating an upload is a no-op.
 `DELETE /api/account/workspace/imports/<collection>` discards a stage when the
 review closes.
 

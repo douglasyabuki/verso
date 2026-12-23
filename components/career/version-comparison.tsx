@@ -28,6 +28,7 @@ import {
 import {
   useVersionList,
   versionDate,
+  versionLabel,
 } from "@/components/career/resume-versions";
 import type { ComparisonPageNavigation } from "@/components/output/comparison-pdf-layer";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -54,13 +55,16 @@ import type {
   CareerResume,
   ResumeOutputTarget,
 } from "@/types-and-constants/career";
-import type { VersionMetadata } from "@/types-and-constants/versions";
+import type {
+  VersionListItem,
+  VersionMetadata,
+} from "@/types-and-constants/versions";
 
 /** Label of the comparison side that shows the resume as it is saved now. */
 const CURRENT_LABEL = "Current saved resume";
 
 /** One compared side: a stored version, or the current saved resume without one. */
-type ComparedSide = { id: string; version?: VersionMetadata };
+type ComparedSide = { id: string; version?: VersionListItem };
 
 type VersionPart<T> = { value?: T; error?: string };
 
@@ -501,7 +505,7 @@ export function VersionComparison({
     version
       ? {
           id: version.versionId,
-          label: versionDate(version.capturedAt),
+          label: versionLabel(version),
           language: parts.get(version.versionId)?.value?.input.language ?? "",
           color: resume.color,
         }

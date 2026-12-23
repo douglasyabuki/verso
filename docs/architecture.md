@@ -451,6 +451,28 @@ active resume fences deletion followed by recreation or Undo.
 Versions view releases the viewer and its object URL on close or workspace
 change and ignores reads that finish after their preview has closed.
 
+### Version titles and notes
+
+A version's private title and notes are records beside the capture, never part of
+its snapshot, fingerprint, renderer input, PDF, file name or share. They stay out of
+Save history, drafts and preview state. `lib/career/version-details.ts` owns the
+limits and `applyVersionDetailChange`, which both backends run inside their own
+transaction. The title and each note have a revision, so only edits to the same
+record conflict. The version's overall `revision` counts every change.
+
+- The version list carries the title and note count. `CareerController.versionDetails`
+  reads the notes when the notes dialog opens.
+- `CareerController.changeVersionDetails` keeps an unanswered request in this tab.
+  Saving the same change resends it. Saving a different change to the same title or
+  note first settles the earlier request, then applies on top of its result.
+- A rejected change reloads the list. After a conflict, the dialog shows the newer saved value
+  beside the open draft, and the next Save replaces it knowingly.
+- Create version stores the title in the capture transaction. The title is part of the
+  capture request, so an unanswered capture that is later confirmed keeps the title of
+  that attempt.
+- `versionTitle` names an untitled version by its capture date. `versionLabel` pairs
+  the title with the capture time in comparison selectors.
+
 The Versions view lists one resume's versions, Overview shows their count and
 latest capture date, and `version-compare/<resume>/<version>` compares two of
 them; its breadcrumb and unavailable state lead back to Versions. The route needs a saved resume; a version that is missing or

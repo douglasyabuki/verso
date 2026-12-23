@@ -27,7 +27,8 @@ it("stops capture before rendering with an unresolved draft or a tab-only Save",
   const preview = new LivePreview();
   controller.open("summary");
   controller.change({ ...document.summary, wording: { "en-US": "Unsaved" } });
-  const create = () => controller.createVersion(resume.id, preview, () => {});
+  const create = () =>
+    controller.createVersion(resume.id, preview, () => {}, "Title");
   await expect(create()).rejects.toThrow(/Finish saving/);
   expect(await controller.save(true)).toBe(true);
   await expect(create()).rejects.toThrow(/Tab-only/);
