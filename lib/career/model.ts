@@ -3,16 +3,8 @@ import { z } from "zod";
 import { careerDateIssue } from "@/lib/career/date";
 import {
   checkEntryLayouts,
-  entryKeepSchema,
   entryLayoutsDraftSchema,
   entryLayoutsSchema,
-  entryRuleError,
-  entryRuleSchema,
-  fieldColorsError,
-  fieldColorsSchema,
-  fieldWeightsError,
-  fieldWeightsSchema,
-  linkAppearanceSchema,
   normalizeEntryLayouts,
   reusableEntryRulesSchema,
 } from "@/lib/career/entry-layout";
@@ -72,14 +64,6 @@ const wordingOverrideKey = z.union([
   z.enum(CREDENTIAL_CAPTIONS),
   z.literal(CURRENT_ROLE_WORDING),
 ]);
-const starterEntryRuleSchema = z.strictObject({
-  version: z.literal(1),
-  rule: entryRuleSchema,
-  colors: fieldColorsSchema.optional(),
-  weights: fieldWeightsSchema.optional(),
-  keep: entryKeepSchema.optional(),
-  linkAppearance: linkAppearanceSchema.optional(),
-});
 const date = z
   .string()
   .refine(
@@ -272,7 +256,6 @@ const selectionSchema = z.strictObject({
   evidenceIds: z.array(id).max(9000).optional(),
   hiddenEvidenceDetails: hiddenEvidenceDetailsSchema.optional(),
   languageItemsExplicit: z.literal(true).optional(),
-  fieldDefaults: z.array(z.string().max(80)).max(30).optional(),
 });
 const resumeSchema = z.strictObject({
   id,
@@ -287,7 +270,6 @@ const resumeSchema = z.strictObject({
   layout: resumeLayoutSchema,
   /** Han glyph forms; omitted means automatic from the language tag. */
   hanForms: z.enum(HAN_FORM_SETTINGS).optional(),
-  createdSectionIds: z.array(id).max(100).optional(),
 });
 
 export const presetSchema = z.strictObject({
@@ -300,91 +282,6 @@ export const presetSchema = z.strictObject({
   template: z.literal(CAREER_TEMPLATE),
   layout: layoutSchema,
 });
-export const starterSectionSchema = sectionIdentitySchema
-  .safeExtend({
-    id,
-    label: z
-      .string()
-      .min(1)
-      .max(500)
-      .refine((value) => !!value.trim(), "Enter a name."),
-    hidden: z.boolean(),
-    visibleFields: z.array(z.string().max(80)).max(30),
-    entryRule: starterEntryRuleSchema.optional(),
-  })
-  .superRefine((section, ctx) => {
-    const placementError = entryRuleError(
-      section.kind,
-      section.entryRule?.rule ?? "standard",
-    );
-    if (placementError)
-      ctx.addIssue({
-        code: "custom",
-        path: ["entryRule"],
-        message: placementError,
-      });
-    const colorError = fieldColorsError(
-      section.kind,
-      section.entryRule?.colors,
-    );
-    if (colorError)
-      ctx.addIssue({
-        code: "custom",
-        path: ["entryRule", "colors"],
-        message: colorError,
-      });
-    const weightError = fieldWeightsError(
-      section.kind,
-      section.entryRule?.weights,
-    );
-    if (weightError)
-      ctx.addIssue({
-        code: "custom",
-        path: ["entryRule", "weights"],
-        message: weightError,
-      });
-    if (
-      new Set(section.visibleFields).size !== section.visibleFields.length ||
-      section.visibleFields.some(
-        (key) =>
-          !(BUILTIN_FIELDS[section.kind] as readonly string[]).includes(key),
-      )
-    )
-      ctx.addIssue({
-        code: "custom",
-        path: ["visibleFields"],
-        message: "Choose distinct supported fields for this section.",
-      });
-  });
-export const starterSchema = presetSchema.extend({
-  sections: z
-    .array(starterSectionSchema)
-    .max(100)
-    .refine(
-      (sections) =>
-        new Set(sections.map((section) => section.id)).size === sections.length,
-      "Starter rows require distinct identities.",
-    ),
-  summaryIncluded: z.boolean(),
-});
-
-export const starterCreationSchema = z.strictObject({
-  resume: resumeSchema,
-  sections: z.array(sectionSchema).max(100),
-  reviewedSections: z
-    .array(
-      z.strictObject({
-        id,
-        kind: z.enum(SECTION_KINDS),
-        name: z.string().max(500),
-        icon: z.enum(sectionIconIds),
-        archived: z.boolean(),
-      }),
-    )
-    .max(100)
-    .optional(),
-});
-
 export const careerDocumentSchema = z
   .strictObject({
     template: z.literal(CAREER_TEMPLATE),
@@ -403,7 +300,8 @@ export const careerDocumentSchema = z
     }),
     sections: z.array(sectionSchema).max(100),
     resumes: z.array(resumeSchema).max(120),
-    starters: z.array(starterSchema).max(100),
+    /** Retired Resume starters; earlier schema-2 backups may still carry an empty list. */
+    starters: z.tuple([]).optional(),
     presets: z.array(presetSchema).max(100),
     defaults: layoutSchema,
   })
@@ -564,8 +462,7 @@ export const careerDocumentSchema = z
             code: "custom",
             message: `Unregistered wording language: ${tag}`,
           });
-    for (const item of [...document.starters, ...document.presets])
-      addId(item.id);
+    for (const item of document.presets) addId(item.id);
     for (const resume of document.resumes) {
       addId(resume.id);
       if (!languages.has(resume.language))
@@ -653,17 +550,6 @@ function checkSelectionReferences(
     )
       issue("Duplicate or dangling contact selection.");
   }
-  if (
-    resume.createdSectionIds &&
-    (new Set(resume.createdSectionIds).size !==
-      resume.createdSectionIds.length ||
-      resume.createdSectionIds.some(
-        (id) => !resume.selection.some((section) => section.sectionId === id),
-      ))
-  )
-    issue(
-      "Created-section provenance must reference distinct configured sections.",
-    );
   const selectedSections = new Set<string>();
   for (const selected of resume.selection) {
     if (selectedSections.has(selected.sectionId))
@@ -688,15 +574,6 @@ function checkSelectionReferences(
       issue(
         "Only Languages can explicitly include language details and links.",
       );
-    if (
-      selected.fieldDefaults &&
-      (new Set(selected.fieldDefaults).size !== selected.fieldDefaults.length ||
-        selected.fieldDefaults.some(
-          (key) =>
-            !(BUILTIN_FIELDS[section.kind] as readonly string[]).includes(key),
-        ))
-    )
-      issue("Invalid field defaults for section kind.");
     const entries = section.entries.filter((item) =>
       selected.entryIds.includes(item.id),
     );
@@ -931,7 +808,7 @@ export const draftSchema = z.strictObject({
     .string()
     .max(370)
     .regex(
-      /^(profile|summary|languages|defaults|sections|(entry|section|entries|selection|new-section|resume|resume-details|resume-content|resume-wording|resume-layout|preset|starter|starter-create|language-evidence)\/[A-Za-z0-9_-]{1,120}|new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120})$/,
+      /^(profile|summary|languages|defaults|sections|(entry|section|entries|selection|new-section|resume|resume-details|resume-content|resume-wording|resume-layout|preset|language-evidence)\/[A-Za-z0-9_-]{1,120}|new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120})$/,
       "Unsupported editing scope.",
     ),
   baseline: z.unknown(),
@@ -957,16 +834,21 @@ export const recoveryEnvelopeSchema = z.strictObject({
 /** A stored workspace in a format this release does not support. Nothing was
  * written; the identity, when known, lets the owner delete it after review. */
 export class UnsupportedWorkspaceError extends Error {
-  /** Template version the stored resumes or starters name, when present. */
+  /** Template version the stored resumes or presets name, when present. */
   readonly template: string | undefined;
   /** Stored identity, attached by the storage layer that read the workspace. */
   identity?: { workspaceId: string; revision: number; generation: number };
   /** The stored document as read, for an optional raw download. */
   document?: unknown;
 
-  constructor(template: string | undefined) {
+  /**
+   * @param template Unsupported template identity, when known.
+   * @param message Specific reason, replacing the generic format message.
+   */
+  constructor(template: string | undefined, message?: string) {
     super(
-      `This workspace uses an unsupported format${template ? ` (${template})` : ""}. This release supports ${CAREER_TEMPLATE} only, with no conversion. Your stored data was not changed.`,
+      message ??
+        `This workspace uses an unsupported format${template ? ` (${template})` : ""}. This release supports ${CAREER_TEMPLATE} only, with no conversion. Your stored data was not changed.`,
     );
     this.name = "UnsupportedWorkspaceError";
     this.template = template;
@@ -981,7 +863,7 @@ export class UnsupportedWorkspaceError extends Error {
 function olderFormat(value: unknown): string | undefined {
   if (!value || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
-  for (const key of ["resumes", "starters", "presets"])
+  for (const key of ["resumes", "presets"])
     for (const item of Array.isArray(record[key]) ? record[key] : [])
       if (
         item &&
@@ -995,6 +877,39 @@ function olderFormat(value: unknown): string | undefined {
   return undefined;
 }
 
+/** Describe retired Resume starter data, which this release neither converts nor drops.
+ * @param value Untrusted document.
+ * @returns {string | undefined} Rejection reason naming saved starters and starter-specific resume settings, or undefined when none remain. An empty `starters` list is supported.
+ * @example retiredStarterData({ starters: [{ id: "s" }], resumes: [] })
+ */
+export function retiredStarterData(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const starters = Array.isArray(record.starters) ? record.starters.length : 0;
+  let settings = 0;
+  for (const resume of Array.isArray(record.resumes) ? record.resumes : []) {
+    if (!resume || typeof resume !== "object") continue;
+    const selection = (resume as Record<string, unknown>).selection;
+    if (
+      "createdSectionIds" in resume ||
+      (Array.isArray(selection) &&
+        selection.some(
+          (item) => item && typeof item === "object" && "fieldDefaults" in item,
+        ))
+    )
+      settings += 1;
+  }
+  if (!starters && !settings) return undefined;
+  const found = [
+    starters && `${starters} saved resume starter${starters === 1 ? "" : "s"}`,
+    settings &&
+      `starter settings in ${settings} resume${settings === 1 ? "" : "s"}`,
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  return `Resume starters are no longer supported, and this workspace contains ${found}. Verso doesn't convert or discard them, so nothing was written.`;
+}
+
 /** Validate a schema-2 document including its serialized byte ceiling.
  * @param value Untrusted document.
  * @returns {CareerDocument} Validated document; throws on malformed values/references or capacity overflow.
@@ -1005,6 +920,9 @@ export function validateDocument(value: unknown): CareerDocument {
     new TextEncoder().encode(JSON.stringify(value)).byteLength > WORKSPACE_BYTES
   )
     throw new Error(`Workspace exceeds ${mib(WORKSPACE_BYTES)}.`);
+  const retired = retiredStarterData(value);
+  if (retired && !olderFormat(value))
+    throw new UnsupportedWorkspaceError(undefined, retired);
   const result = careerDocumentSchema.safeParse(value);
   if (!result.success) {
     const older = olderFormat(value);
@@ -1018,7 +936,10 @@ export function validateDocument(value: unknown): CareerDocument {
       throw new UnsupportedWorkspaceError(undefined);
     throw result.error;
   }
-  return result.data;
+  // An empty retired list is accepted on import and omitted from later Saves.
+  const document = result.data;
+  delete document.starters;
+  return document;
 }
 
 /** Parse portable workspace or recovery JSON without mutating storage.
@@ -1047,6 +968,23 @@ export function parsePortable(source: string, kind: "workspace" | "recovery") {
       .parse(value);
     return { ...result, document: validateDocument(result.document) };
   }
+  const drafts =
+    value && typeof value === "object" && "drafts" in value
+      ? value.drafts
+      : undefined;
+  if (
+    Array.isArray(drafts) &&
+    drafts.some(
+      (draft) =>
+        draft &&
+        typeof draft === "object" &&
+        typeof draft.scope === "string" &&
+        /^starter(-create)?\//.test(draft.scope),
+    )
+  )
+    throw new Error(
+      "Resume starters are no longer supported, and this recovery file contains unsaved starter drafts. Nothing was imported.",
+    );
   const result = recoveryEnvelopeSchema.parse(value);
   const ids = new Set<string>();
   for (const draft of result.drafts) {
@@ -1082,11 +1020,9 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
     const layout =
       scope === "defaults" || scope === "resume-layout"
         ? item
-        : scope === "starter-create"
-          ? record(record(item?.resume)?.layout)
-          : ["resume", "preset", "starter"].includes(scope)
-            ? record(item?.layout)
-            : undefined;
+        : ["resume", "preset"].includes(scope)
+          ? record(item?.layout)
+          : undefined;
     if (layout) {
       layoutsSchema.optional().parse(layout.entryLayouts);
       reusableEntryRulesSchema.optional().parse(layout.entryRules);
@@ -1094,18 +1030,6 @@ function checkRecoveryEntryRecipes(draft: CareerDraft) {
         .optional()
         .parse(record(layout.defaults)?.entryRules);
     }
-    if (scope === "starter" && Array.isArray(item?.sections))
-      for (const section of item.sections) {
-        const entryRule = starterEntryRuleSchema
-          .optional()
-          .parse(record(section)?.entryRule);
-        const kind = z.enum(SECTION_KINDS).safeParse(record(section)?.kind);
-        const error =
-          kind.success &&
-          (fieldColorsError(kind.data, entryRule?.colors) ??
-            fieldWeightsError(kind.data, entryRule?.weights));
-        if (error) throw new Error(error);
-      }
   }
 }
 
@@ -1177,7 +1101,6 @@ export function createCareerDocument(tag = "en-US"): CareerDocument {
       entries: [],
     })),
     resumes: [],
-    starters: [],
     presets: [],
     defaults: structuredClone(appLayoutDefaults),
   });
@@ -1258,19 +1181,14 @@ export function readScope(document: CareerDocument, scope: string): unknown {
           .find((entry) => entry.id === id)?.archived;
   }
   if (
-    !/^(entry|section|entries|selection|new-section|resume|resume-details|resume-content|resume-wording|resume-layout|preset|starter|starter-create|language-evidence)\/[A-Za-z0-9_-]{1,120}$|^new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120}$/.test(
+    !/^(entry|section|entries|selection|new-section|resume|resume-details|resume-content|resume-wording|resume-layout|preset|language-evidence)\/[A-Za-z0-9_-]{1,120}$|^new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120}$/.test(
       scope,
     )
   )
     return undefined;
   const [kind, target, child] = scope.split("/");
-  if (kind === "preset" || kind === "starter")
-    return (
-      document[kind === "preset" ? "presets" : "starters"].find(
-        (item) => item.id === target,
-      ) ?? null
-    );
-  if (kind === "starter-create") return readStarterCreation(document, target);
+  if (kind === "preset")
+    return document.presets.find((item) => item.id === target) ?? null;
   if (kind === "language-evidence")
     return readLanguageEvidence(document, target);
   if (kind.startsWith("resume")) {
@@ -1400,25 +1318,20 @@ export function applyScope(
     }
     return validateDocument(next);
   }
-  if (kind === "starter-create")
-    return applyStarterCreation(document, target, values);
   if (kind === "language-evidence")
     return applyLanguageEvidence(document, target, values);
-  if (kind === "preset" || kind === "starter") {
-    const key = kind === "preset" ? "presets" : "starters";
-    const records = [...document[key]];
+  if (kind === "preset") {
+    const records = [...document.presets];
     const index = records.findIndex((item) => item.id === target);
     if (values === null) {
       if (index >= 0) records.splice(index, 1);
     } else {
-      const item = (kind === "preset" ? presetSchema : starterSchema).parse(
-        values,
-      );
+      const item = presetSchema.parse(values);
       if (item.id !== target) throw new Error("Identity must match its scope.");
       if (index < 0) records.push(item);
       else records[index] = item;
     }
-    return validateDocument({ ...document, [key]: records });
+    return validateDocument({ ...document, presets: records });
   }
   if (kind === "resume-layout") {
     const resume = next.resumes.find((item) => item.id === target)!;
@@ -1545,119 +1458,6 @@ export function applyScope(
     }
   }
   return validateDocument(next);
-}
-
-/** Read a composite creation without unrelated workspace content.
- * @param document Committed workspace.
- * @param target New resume ID.
- * @returns {unknown} Resume and its created sections, or null before creation.
- * @example readStarterCreation(document, "resume-id")
- */
-function readStarterCreation(
-  document: CareerDocument,
-  target: string,
-): unknown {
-  const resume = document.resumes.find((item) => item.id === target);
-  if (!resume) return null;
-  return {
-    resume,
-    sections: document.sections.filter((section) =>
-      resume.createdSectionIds?.includes(section.id),
-    ),
-  };
-}
-
-/** Apply or reverse one atomic starter creation while retaining shared identities.
- * @param document Current committed workspace.
- * @param target Stable resume ID.
- * @param values Prepared creation or null for undo.
- * @returns {CareerDocument} Validated workspace; throws on stale mappings or changed identities.
- * @example applyStarterCreation(document, request.resume.id, request)
- */
-function applyStarterCreation(
-  document: CareerDocument,
-  target: string,
-  values: unknown,
-): CareerDocument {
-  const prior = document.resumes.find((item) => item.id === target);
-  if (values === null)
-    return validateDocument({
-      ...document,
-      resumes: document.resumes.filter((item) => item.id !== target),
-      sections: document.sections.map((section) =>
-        prior?.createdSectionIds?.includes(section.id)
-          ? { ...section, archived: true }
-          : section,
-      ),
-    });
-  if (prior) throw new Error("Resume already exists.");
-  const input = starterCreationSchema.parse(values);
-  if (
-    input.resume.selection.some(
-      (selection) =>
-        selection.entryIds.length ||
-        selection.fieldIds.length ||
-        selection.achievementIds.length ||
-        selection.linkIds.length ||
-        selection.evidenceIds?.length ||
-        selection.hiddenEvidenceDetails,
-    ) ||
-    (input.resume.profileSelection?.length ?? 0) > 0 ||
-    Object.keys(input.resume.overrides).length
-  )
-    throw new Error(
-      "Starter creation cannot copy content selections or custom wording.",
-    );
-  if (
-    input.resume.id !== target ||
-    JSON.stringify(input.resume.createdSectionIds ?? []) !==
-      JSON.stringify(input.sections.map((section) => section.id))
-  )
-    throw new Error("Creation identities must match.");
-  for (const reviewed of input.reviewedSections ?? []) {
-    const current = document.sections.find((item) => item.id === reviewed.id);
-    if (
-      !current ||
-      Object.entries(reviewed).some(
-        ([key, value]) => current[key as keyof typeof current] !== value,
-      )
-    )
-      throw new Error(
-        "A reviewed section changed. Review mappings again; no content was created.",
-      );
-  }
-  const sections = [...document.sections];
-  for (const section of input.sections) {
-    const index = sections.findIndex((item) => item.id === section.id);
-    if (
-      section.entries.length ||
-      Object.keys(section.heading).length ||
-      section.archived
-    )
-      throw new Error("Starter creation accepts empty active structure only.");
-    if (index < 0) sections.push(section);
-    else {
-      if (
-        !sections[index].archived ||
-        JSON.stringify({ ...sections[index], archived: false }) !==
-          JSON.stringify(section)
-      )
-        throw new Error(
-          "Created section changed; reconcile before retrying history.",
-        );
-      sections[index] = { ...sections[index], archived: false };
-    }
-  }
-  for (const selection of input.resume.selection)
-    if (sections.find((item) => item.id === selection.sectionId)?.archived)
-      throw new Error(
-        "A reviewed section was archived. Review mappings again.",
-      );
-  return validateDocument({
-    ...document,
-    sections,
-    resumes: [...document.resumes, input.resume],
-  });
 }
 
 export const languageEvidenceSchema = z.strictObject({

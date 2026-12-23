@@ -66,7 +66,7 @@ async function readWorkspace(tx: Transaction, userId: string) {
 
 /** Review the versions and public URLs one resume deletion affects.
  * @param userId Verified owner.
- * @param scope `resume/<id>` or `starter-create/<id>`.
+ * @param scope `resume/<id>`.
  * @returns {Promise<ResumeReview>} Exact impact and the request that confirms it. Throws `not_found` when the resume is missing.
  * @example await reviewAccountResumeDeletion(userId, "resume/application")
  */

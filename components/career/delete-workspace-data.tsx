@@ -40,7 +40,7 @@ type Stage =
 
 /** Counts shown in the confirmation for one reviewed head.
  * @param head Reviewed workspace.
- * @returns Section, entry, resume, preset, and starter counts, or null when its contents cannot be read.
+ * @returns Section, entry, resume, and preset counts, or null when its contents cannot be read.
  * @example contents(state.head)
  */
 function contents(head: ReviewedWorkspace) {
@@ -54,7 +54,6 @@ function contents(head: ReviewedWorkspace) {
     ),
     resumes: document.resumes.length,
     presets: document.presets.length,
-    starters: document.starters.length,
   };
 }
 
@@ -314,17 +313,11 @@ export function DeleteWorkspaceData({
                         </li>
                         <li>
                           Workspace settings: resume defaults, content
-                          languages,{" "}
+                          languages, and{" "}
                           {formatCount(
                             counts.presets,
                             "layout preset",
                             "layout presets",
-                          )}
-                          , and{" "}
-                          {formatCount(
-                            counts.starters,
-                            "resume starter",
-                            "resume starters",
                           )}
                         </li>
                       </>

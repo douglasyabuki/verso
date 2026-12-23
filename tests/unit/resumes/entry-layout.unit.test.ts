@@ -47,14 +47,10 @@ import { buildResumeComparison } from "@/lib/career/resume-comparison";
 import {
   copyResume,
   createResume,
+  detailsForNewEntries,
   resumeWordingGroups,
   updateEntryChoices,
 } from "@/lib/career/resumes";
-import {
-  captureStarter,
-  detailsForNewEntries,
-  prepareStarterResume,
-} from "@/lib/career/starters";
 import rendererLock from "@/tools/compiler-proof/renderer/assets.lock.json";
 import type {
   CareerDocument,
@@ -167,7 +163,7 @@ describe("field weights", () => {
     expect(fieldOnRow()?.color).toBe("#1E3A5F");
   });
 
-  it("copies section weights through presets, resume defaults and starters", () => {
+  it("copies section weights through presets and resume defaults", () => {
     const { document, resume, section, entry } = fixture("experience");
     resume.layout.entryTitleWeight = "extra-light";
     resume.layout.entryLayouts = setFieldWeight(
@@ -191,21 +187,6 @@ describe("field weights", () => {
       layoutFromPreset(document.defaults, document.sections, resume.layout)
         .entryLayouts?.entryWeights,
     ).toEqual(resume.layout.entryLayouts?.entryWeights);
-
-    const starter = captureStarter(document, resume);
-    expect(starter.sections[0].entryRule?.weights).toEqual({ title: "light" });
-    const started = prepareStarterResume(
-      document,
-      starter,
-      ["new"],
-      resume.language,
-    );
-    expect(started.resume.layout.entryTitleWeight).toBe("extra-light");
-    expect(started.resume.layout.entryLayouts?.sections[0]).toMatchObject({
-      weights: { title: "light" },
-      defaultWeights: { title: "light" },
-    });
-    expect(started.resume.layout.entryLayouts?.entryWeights).toBeUndefined();
   });
 
   it("projects a Standard language-name override separately from Title weight", () => {
@@ -346,7 +327,7 @@ describe("link appearance", () => {
     expect(rendered().entries[0].rows).toHaveLength(2); // Links, then the unplaced title.
   });
 
-  it("carries Standard section settings through presets, workspace defaults, starters, backups and recovery", () => {
+  it("carries Standard section settings through presets, workspace defaults, backups and recovery", () => {
     const { document, resume, section } = fixture("projects");
     section.name = "Showcase";
     const older = layoutAppearance(resume.layout, document.sections);
@@ -391,21 +372,6 @@ describe("link appearance", () => {
     expect(
       createResume(document, resume.language).layout.entryLayouts?.sections,
     ).toEqual([expected]);
-    const starter = captureStarter(document, resume);
-    const prepared = prepareStarterResume(
-      document,
-      starter,
-      ["new"],
-      resume.language,
-    );
-    expect(starter.sections[0].entryRule).toEqual({
-      version: 1,
-      rule: "standard",
-      linkAppearance: optedIn,
-    });
-    expect(prepared.resume.layout.entryLayouts?.sections).toEqual([
-      { ...expected, sectionId: prepared.sections[0].id },
-    ]);
     const frozen = {
       ...standardItem(section.id),
       defaultLinkAppearance: optedIn,
@@ -536,28 +502,6 @@ describe("link appearance", () => {
           entryRules: { version: 1, rules: [rule] },
         }),
       ).not.toThrow();
-      const starter = captureStarter(document, resume);
-      expect(() =>
-        validateDocument({
-          ...document,
-          starters: [
-            {
-              ...starter,
-              sections: [
-                {
-                  ...starter.sections[0],
-                  kind,
-                  entryRule: {
-                    version: 1,
-                    rule: "standard",
-                    linkAppearance: appearance,
-                  },
-                },
-              ],
-            },
-          ],
-        }),
-      ).not.toThrow();
     },
   );
 });
@@ -685,7 +629,7 @@ describe("link gap", () => {
     }
   });
 
-  it("captures the committed gap in presets, defaults, starters and copies while Stacked, freezing it when bound", () => {
+  it("captures the committed gap in presets, defaults and copies while Stacked, freezing it when bound", () => {
     const { document, resume, section, entry } = linked();
     const stacked = { icons: "on", gapPt: 6 } as const;
     resume.layout.entryLayouts = {
@@ -724,25 +668,6 @@ describe("link gap", () => {
       createResume(document, resume.language).layout.entryLayouts?.sections,
     ).toEqual([expected]);
     resume.layout = bound;
-    const starter = captureStarter(document, resume);
-    expect(starter.sections[0].entryRule).toEqual({
-      version: 1,
-      rule: "standard",
-      linkAppearance: stacked,
-    });
-    const prepared = prepareStarterResume(
-      document,
-      starter,
-      ["new"],
-      resume.language,
-    );
-    expect(prepared.resume.layout.entryLayouts?.sections).toEqual([
-      { ...expected, sectionId: prepared.sections[0].id },
-    ]);
-    expect(
-      prepareStarterResume(document, starter, [section.id], resume.language)
-        .resume.layout.entryLayouts?.sections,
-    ).toEqual([expected]);
     resume.layout.entryLayouts!.sections[0].linkAppearance = { gapPt: 8 };
     expect(copyResume(resume).layout.entryLayouts?.sections[0]).toEqual({
       ...expected,
@@ -1134,7 +1059,7 @@ describe("entry arrangements", () => {
     );
   });
 
-  it("retains independent overrides through preset remapping, duplication and starter creation", () => {
+  it("retains independent overrides through preset remapping and duplication", () => {
     const { document, resume, section, entry, arrange } = fixture("custom");
     section.name = "Volunteering";
     const sectionRule = entryArrangements("custom").choices[1].rule;
@@ -1174,19 +1099,6 @@ describe("entry arrangements", () => {
     const copy = copyResume(resume);
     copy.layout.entryLayouts!.entries.length = 0;
     expect(resume.layout.entryLayouts?.entries).toHaveLength(1);
-    const prepared = prepareStarterResume(
-      document,
-      captureStarter(document, resume),
-      ["new"],
-      resume.language,
-    );
-    expect(
-      effectiveEntryRule(
-        prepared.resume.layout.entryLayouts,
-        prepared.sections[0].id,
-      ),
-    ).toEqual(sectionRule);
-    expect(prepared.resume.layout.entryLayouts?.entries).toHaveLength(0);
   });
 
   it("rejects foreign owners, duplicate slots and unknown imported versions", () => {
@@ -1785,7 +1697,7 @@ describe("page breaks", () => {
     );
   });
 
-  it("captures page breaks in presets and starters, binds them as defaults and returns uncovered sections to Automatic", () => {
+  it("captures page breaks in presets, binds them as defaults and returns uncovered sections to Automatic", () => {
     const { document, resume, section } = fixture("experience");
     section.name = "Work";
     resume.layout.entryLayouts = setSectionKeep(
@@ -1821,17 +1733,6 @@ describe("page breaks", () => {
       ),
     ).toBeUndefined();
     expect(unboundEntryRules(preset, [])).toEqual(["Work"]);
-    const prepared = prepareStarterResume(
-      document,
-      captureStarter(document, resume),
-      ["new"],
-      resume.language,
-    );
-    expect(
-      prepared.resume.layout.entryLayouts?.sections.map(
-        ({ keep, defaultKeep }) => ({ keep, defaultKeep }),
-      ),
-    ).toEqual([{ keep: "entries", defaultKeep: "entries" }]);
     expect(copyResume(resume).layout.entryLayouts?.sections[0].keep).toBe(
       "entries",
     );

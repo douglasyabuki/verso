@@ -386,7 +386,7 @@ export class AccountCareerBackend implements CareerBackend {
   }
 
   /** Review the versions and public URLs one resume deletion affects.
-   * @param scope `resume/<id>` or `starter-create/<id>`.
+   * @param scope `resume/<id>`.
    * @returns Server-derived impact and the request that confirms it.
    * @example await backend.reviewResumeDeletion("resume/application")
    */

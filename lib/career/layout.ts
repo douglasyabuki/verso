@@ -14,8 +14,6 @@ const scopeLayoutPaths = new Map<string, readonly string[]>([
   ["resume-layout", []],
   ["resume", ["layout"]],
   ["preset", ["layout"]],
-  ["starter", ["layout"]],
-  ["starter-create", ["resume", "layout"]],
 ]);
 
 /** Resolve active appearance into the template's schema-independent settings.
@@ -128,32 +126,7 @@ export function layoutScopeComparison(scope: string, values: unknown): unknown {
   const [kind] = scope.split("/", 1);
   const path = scopeLayoutPaths.get(kind);
   if (!path) return values;
-  const copy = copyLayoutColors(values, path);
-  if (
-    kind !== "starter" ||
-    !copy ||
-    typeof copy !== "object" ||
-    Array.isArray(copy) ||
-    !Object.hasOwn(copy, "sections")
-  )
-    return copy;
-  // Starter rows carry their own reusable arrangement and its field colors.
-  const record = copy as Record<string, unknown>;
-  return {
-    ...record,
-    sections: mapItemProperty(
-      record.sections,
-      "entryRule",
-      (entryRule) =>
-        (
-          mapItemProperty(
-            [entryRule],
-            "colors",
-            canonicalFieldColors,
-          ) as unknown[]
-        )[0],
-    ),
-  };
+  return copyLayoutColors(values, path);
 }
 
 /** Group emitted nonempty contacts using portable positional row sizes.
@@ -331,7 +304,7 @@ export function unboundEntryRules(
 }
 
 /** Copy appearance as both the current layout and its frozen reset baseline.
- * @param layout Appearance supplied by a preset, starter, or workspace.
+ * @param layout Appearance supplied by a preset or workspace.
  * @param sections Sections available when binding rules.
  * @param current Resume layout supplying independent entry overrides.
  * @param mapping Reviewed destinations in rule order, defaulting to unique matches.

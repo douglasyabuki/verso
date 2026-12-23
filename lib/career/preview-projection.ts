@@ -87,12 +87,11 @@ async function indexHead(
 ) {
   const cached = metadata.get(document);
   if (cached) return cached;
-  const { sections, resumes, starters, presets, ...header } = document;
+  const { sections, resumes, presets, ...header } = document;
   let bytes = jsonBytes({
     ...header,
     sections: [],
     resumes: [],
-    starters: [],
     presets: [],
   });
   const targets = new Map<string, WordingKind>([
@@ -129,7 +128,7 @@ async function indexHead(
     await checkpoint();
   }
   bytes += Math.max(0, sections.length - 1);
-  for (const records of [resumes, starters, presets]) {
+  for (const records of [resumes, presets]) {
     bytes += Math.max(0, records.length - 1);
     for (const record of records) {
       bytes += jsonBytes(record);

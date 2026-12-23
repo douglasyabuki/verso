@@ -1,23 +1,19 @@
 "use client";
 
-import { ArrowDown, ArrowUp, FileText, Palette, Pencil, X } from "lucide-react";
+import { Palette, Pencil, X } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { LayoutFields, StyleSample } from "@/components/career/layout-editor";
 import { libraryItemQuickActions } from "@/components/career/quick-actions";
-import { CareerSectionIcon } from "@/components/content/career-section-icon";
-import { CareerSectionIconPicker } from "@/components/content/career-section-icon-picker";
 import { Button } from "@/components/ui/button";
 import {
   Card,
   CardAction,
-  CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogCancel,
@@ -52,22 +48,11 @@ import {
   sameLayout,
   unboundEntryRules,
 } from "@/lib/career/layout";
-import {
-  presetSchema,
-  resumeLayoutSchema,
-  starterSchema,
-} from "@/lib/career/model";
+import { presetSchema, resumeLayoutSchema } from "@/lib/career/model";
 import type { CareerDocument } from "@/types-and-constants/career";
-import {
-  BUILTIN_FIELDS,
-  CAREER_FIELD_LABELS,
-  SECTION_KINDS,
-} from "@/types-and-constants/career";
-import { defaultSectionIcons } from "@/types-and-constants/section-icons";
 
 type Navigate = (scope: string, values?: unknown) => void;
-type Setup =
-  CareerDocument["presets"][number] | CareerDocument["starters"][number];
+type Setup = CareerDocument["presets"][number];
 
 /** Browse reusable configuration collections without opening an editing scope.
  * @param props Guarded destination navigation.
@@ -78,7 +63,7 @@ export function LibraryOverview({ navigate }: { navigate: Navigate }) {
   return (
     <div className="flex flex-col gap-5">
       <p className="text-sm text-muted-foreground">
-        Reuse appearance or empty structure. To copy selected content and custom
+        Reuse appearance across resumes. To copy selected content and custom
         wording, use Duplicate resume from Resumes. Editing or deleting library
         items does not update existing resumes.
       </p>
@@ -90,12 +75,6 @@ export function LibraryOverview({ navigate }: { navigate: Navigate }) {
               "Layout presets",
               "Reuse fonts, colors, spacing, and page settings.",
               Palette,
-            ],
-            [
-              "starters",
-              "Resume starters",
-              "Create a resume with empty sections, field defaults, and layout.",
-              FileText,
             ],
           ] as const
         ).map(([destination, label, description, Icon]) => (
@@ -125,7 +104,6 @@ export function LibraryOverview({ navigate }: { navigate: Navigate }) {
 
 /** Browse committed setups; deletion requires review and retains all copied resume settings. */
 export function SetupLibrary({
-  kind,
   document,
   navigate,
   commit,
@@ -133,13 +111,12 @@ export function SetupLibrary({
   createResume,
   onUsePreset,
 }: {
-  createResume: (starterId?: string) => void;
+  createResume: () => void;
   onUsePreset: (
     presetId: string,
     resumeId: string,
     complete: (error?: string) => void,
   ) => void;
-  kind: "preset" | "starter";
   document: CareerDocument;
   navigate: Navigate;
   commit: (
@@ -153,20 +130,19 @@ export function SetupLibrary({
   const [resumeId, setResumeId] = useState("");
   const [useError, setUseError] = useState("");
   const [deleting, setDeleting] = useState<Setup | null>(null);
-  const records = kind === "preset" ? document.presets : document.starters;
+  const records = document.presets;
   const using = document.presets.find((item) => item.id === usingId);
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        {kind === "preset"
-          ? "Reuse fonts, colors, spacing, page settings, and section entry arrangements. Loading opens an unsaved Layout draft."
-          : "Create a resume with empty sections, field defaults, and layout. Use Duplicate resume to copy selected content and custom wording."}{" "}
-        Editing or deleting library items does not update existing resumes.
+        Reuse fonts, colors, spacing, page settings, and section entry
+        arrangements. Loading opens an unsaved Layout draft. Editing or deleting
+        library items does not update existing resumes.
       </p>
       {!records.length && (
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>No saved {kind}s yet</EmptyTitle>
+            <EmptyTitle>No saved presets yet</EmptyTitle>
             <EmptyDescription>
               Create one here or capture it from a saved resume.
             </EmptyDescription>
@@ -174,38 +150,28 @@ export function SetupLibrary({
         </Empty>
       )}
       {records.map((item) => {
-        const name = item.name || `Untitled ${kind}`;
+        const name = item.name || "Untitled preset";
         return (
           <Card size="sm" key={item.id} data-quick-actions-row>
             <CardHeader>
               <CardTitle className="wrap-anywhere">{name}</CardTitle>
               <CardDescription>
-                {kind === "starter" &&
-                "sections" in item &&
-                Array.isArray(item.sections)
-                  ? `${item.sections.length} empty sections / `
-                  : ""}
                 {item.layout.paper.toUpperCase()} / {item.layout.font}
               </CardDescription>
               <CardAction>
                 <QuickActionsMenu
-                  actions={libraryItemQuickActions(
-                    kind,
-                    records.length,
-                    disabled,
-                    {
-                      edit: () => navigate(`${kind}/${item.id}`),
-                      duplicate: () => {
-                        const copy = {
-                          ...structuredClone(item),
-                          id: crypto.randomUUID(),
-                          name: `${name} copy`.slice(0, 500),
-                        };
-                        navigate(`${kind}/${copy.id}`, copy);
-                      },
-                      delete: () => setDeleting(structuredClone(item)),
+                  actions={libraryItemQuickActions(records.length, disabled, {
+                    edit: () => navigate(`preset/${item.id}`),
+                    duplicate: () => {
+                      const copy = {
+                        ...structuredClone(item),
+                        id: crypto.randomUUID(),
+                        name: `${name} copy`.slice(0, 500),
+                      };
+                      navigate(`preset/${copy.id}`, copy);
                     },
-                  )}
+                    delete: () => setDeleting(structuredClone(item)),
+                  })}
                   trigger={
                     <Button
                       variant="ghost"
@@ -221,15 +187,12 @@ export function SetupLibrary({
               <Button
                 disabled={disabled}
                 onClick={() => {
-                  if (kind === "starter") createResume(item.id);
-                  else {
-                    setUsingId(item.id);
-                    setResumeId("");
-                    setUseError("");
-                  }
+                  setUsingId(item.id);
+                  setResumeId("");
+                  setUseError("");
                 }}
               >
-                {kind === "preset" ? "Apply preset" : "Create resume"}
+                Apply preset
               </Button>
             </CardFooter>
           </Card>
@@ -319,9 +282,9 @@ export function SetupLibrary({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Delete {kind}?</DialogTitle>
+            <DialogTitle>Delete preset?</DialogTitle>
             <DialogDescription className="wrap-anywhere">
-              Delete {deleting?.name || `Untitled ${kind}`}? Existing resumes
+              Delete {deleting?.name || "Untitled preset"}? Existing resumes
               keep their copied settings.
             </DialogDescription>
           </DialogHeader>
@@ -338,7 +301,7 @@ export function SetupLibrary({
               disabled={disabled}
               onClick={() =>
                 deleting &&
-                void commit(`${kind}/${deleting.id}`, null, deleting).then(
+                void commit(`preset/${deleting.id}`, null, deleting).then(
                   (saved) => saved && setDeleting(null),
                 )
               }
@@ -354,11 +317,9 @@ export function SetupLibrary({
 
 /** Edit a named reusable setup as one recoverable form scope. */
 export function SetupEditor({
-  kind,
   values,
   onChange,
 }: {
-  kind: "preset" | "starter";
   values: unknown;
   onChange: (value: unknown) => void;
 }) {
@@ -370,47 +331,11 @@ export function SetupEditor({
         setup.
       </p>
     );
-  const starter =
-    kind === "starter" ? (item as CareerDocument["starters"][number]) : null;
-  if (
-    starter &&
-    (!Array.isArray(starter.sections) ||
-      starter.sections.some(
-        (section) =>
-          !section ||
-          !SECTION_KINDS.includes(section.kind) ||
-          typeof section.label !== "string" ||
-          !Array.isArray(section.visibleFields),
-      ))
-  )
-    return (
-      <Field>
-        <FieldLabel htmlFor="recovered-setup">
-          Recovered setup (JSON)
-        </FieldLabel>
-        <Input
-          id="recovered-setup"
-          defaultValue={JSON.stringify(values)}
-          onChange={(event) => {
-            try {
-              onChange(JSON.parse(event.target.value));
-            } catch {}
-          }}
-        />
-      </Field>
-    );
-  const sections = starter?.sections ?? [];
-  const updateSections = (next: typeof sections) =>
-    onChange({ ...item, sections: next });
-  const parsed = (kind === "preset" ? presetSchema : starterSchema).safeParse(
-    values,
-  );
+  const parsed = presetSchema.safeParse(values);
   return (
     <FieldGroup>
       <Field data-invalid={!item.name?.trim()}>
-        <FieldLabel htmlFor="setup-name">
-          {kind === "preset" ? "Preset name" : "Starter name"}
-        </FieldLabel>
+        <FieldLabel htmlFor="setup-name">Preset name</FieldLabel>
         <Input
           id="setup-name"
           maxLength={500}
@@ -419,192 +344,6 @@ export function SetupEditor({
           onChange={(event) => onChange({ ...item, name: event.target.value })}
         />
       </Field>
-      {starter && (
-        <>
-          <Field>
-            <FieldLabel>
-              <Checkbox
-                checked={starter.summaryIncluded}
-                onCheckedChange={(checked) =>
-                  onChange({ ...item, summaryIncluded: !!checked })
-                }
-              />
-              Include summary by default
-            </FieldLabel>
-          </Field>
-          {sections.map((section, index) => (
-            <Card size="sm" key={section.id}>
-              <CardHeader variant="bar">
-                <CardTitle className="flex items-center gap-2">
-                  <CareerSectionIcon kind={section.kind} icon={section.icon} />
-                  {section.label || "Empty section"}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor={`starter-label-${section.id}`}>
-                      Structural label
-                    </FieldLabel>
-                    <Input
-                      id={`starter-label-${section.id}`}
-                      value={section.label}
-                      onChange={(event) =>
-                        updateSections(
-                          sections.map((row, i) =>
-                            i === index
-                              ? { ...row, label: event.target.value }
-                              : row,
-                          ),
-                        )
-                      }
-                    />
-                  </Field>
-                  {section.kind === "custom" && (
-                    <CareerSectionIconPicker
-                      description="This icon is copied to new empty sections. Save the starter to keep this choice."
-                      value={section.icon}
-                      onChange={(icon) =>
-                        updateSections(
-                          sections.map((row, i) =>
-                            i === index ? { ...row, icon } : row,
-                          ),
-                        )
-                      }
-                    />
-                  )}
-                  <Field>
-                    <FieldLabel>
-                      <Checkbox
-                        checked={!section.hidden}
-                        onCheckedChange={(checked) =>
-                          updateSections(
-                            sections.map((row, i) =>
-                              i === index ? { ...row, hidden: !checked } : row,
-                            ),
-                          )
-                        }
-                      />
-                      Show section by default
-                    </FieldLabel>
-                  </Field>
-                  <fieldset>
-                    <legend className="mb-2 text-sm font-medium">
-                      Fields selected with new entries
-                    </legend>
-                    <FieldGroup>
-                      {BUILTIN_FIELDS[section.kind].map((key) => (
-                        <Field key={key}>
-                          <FieldLabel>
-                            <Checkbox
-                              checked={section.visibleFields.includes(key)}
-                              onCheckedChange={(checked) =>
-                                updateSections(
-                                  sections.map((row, i) =>
-                                    i === index
-                                      ? {
-                                          ...row,
-                                          visibleFields: checked
-                                            ? [...row.visibleFields, key]
-                                            : row.visibleFields.filter(
-                                                (value) => value !== key,
-                                              ),
-                                        }
-                                      : row,
-                                  ),
-                                )
-                              }
-                            />
-                            {CAREER_FIELD_LABELS[key] ?? key}
-                          </FieldLabel>
-                        </Field>
-                      ))}
-                    </FieldGroup>
-                  </fieldset>
-                </FieldGroup>
-              </CardContent>
-              <CardFooter>
-                <Button
-                  variant="ghost"
-                  aria-label={`Move ${section.label} up`}
-                  disabled={index === 0}
-                  onClick={() => {
-                    const next = [...sections];
-                    [next[index - 1], next[index]] = [
-                      next[index],
-                      next[index - 1],
-                    ];
-                    updateSections(next);
-                  }}
-                >
-                  <ArrowUp />
-                </Button>
-                <Button
-                  variant="ghost"
-                  aria-label={`Move ${section.label} down`}
-                  disabled={index === sections.length - 1}
-                  onClick={() => {
-                    const next = [...sections];
-                    [next[index + 1], next[index]] = [
-                      next[index],
-                      next[index + 1],
-                    ];
-                    updateSections(next);
-                  }}
-                >
-                  <ArrowDown />
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    updateSections(sections.filter((_, i) => i !== index))
-                  }
-                >
-                  Remove section
-                </Button>
-              </CardFooter>
-            </Card>
-          ))}
-          <Field>
-            <FieldLabel htmlFor="add-starter-section">
-              Add empty section
-            </FieldLabel>
-            <Select
-              value={null}
-              onValueChange={(kind) => {
-                if (!kind) return;
-                const key = kind as (typeof SECTION_KINDS)[number];
-                updateSections([
-                  ...sections,
-                  {
-                    id: crypto.randomUUID(),
-                    kind: key,
-                    icon: defaultSectionIcons[key],
-                    label: key[0].toUpperCase() + key.slice(1),
-                    hidden: false,
-                    visibleFields: [...BUILTIN_FIELDS[key]],
-                  },
-                ]);
-              }}
-              disabled={sections.length >= 100}
-            >
-              <SelectTrigger id="add-starter-section">
-                <SelectValue placeholder="Choose section kind" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {SECTION_KINDS.map((kind) => (
-                    <SelectItem key={kind} value={kind}>
-                      <CareerSectionIcon kind={kind} />
-                      {kind[0].toUpperCase() + kind.slice(1)}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </Field>
-        </>
-      )}
       <LayoutFields
         values={item.layout}
         onChange={(layout) => onChange({ ...item, layout })}

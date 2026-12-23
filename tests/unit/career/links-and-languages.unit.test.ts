@@ -15,11 +15,11 @@ import { assessResumeOutput } from "@/lib/career/readiness";
 import { buildResumeComparison } from "@/lib/career/resume-comparison";
 import {
   copyResume,
+  detailsForNewEntries,
   removeEntryChoices,
   resumeWordingFields,
   resumeWordingGroups,
 } from "@/lib/career/resumes";
-import { detailsForNewEntries } from "@/lib/career/starters";
 import { detailRowLabel, linkRowLabel } from "@/lib/career/terminology";
 import { renderedInput, renderedText } from "@/tests/support/output";
 import type {

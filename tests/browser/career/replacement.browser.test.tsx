@@ -18,7 +18,7 @@ import {
   storage,
   summaryDraft,
 } from "@/tests/support/browser/career";
-import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
+import type { CareerDraft } from "@/types-and-constants/career";
 
 setupCareerTests();
 afterEach(() => vi.restoreAllMocks());
@@ -92,7 +92,8 @@ async function downloadByKeyboard(
   await expect.element(trigger).toHaveFocus();
 }
 
-async function importWorkspace(incoming: CareerDocument) {
+/** Choose a workspace backup in Settings › Data without expecting a review. */
+async function uploadWorkspace(incoming: object) {
   const contents = JSON.stringify({
     format: "verso.workspace",
     template: "yabuki-reference@2.0.0",
@@ -109,6 +110,10 @@ async function importWorkspace(incoming: CareerDocument) {
     .upload(
       new File([contents], "workspace.json", { type: "application/json" }),
     );
+}
+
+async function importWorkspace(incoming: object) {
+  await uploadWorkspace(incoming);
   const review = page.getByRole("dialog", {
     name: "Review workspace replacement",
   });
@@ -230,6 +235,72 @@ it("replaces without an export step, closes Settings, and undoes from the toast"
   await expect.element(replaced).not.toBeInTheDocument();
   expect((await writer.load()).document).toEqual(current);
   expect((await writer.previous())?.document).toEqual(incoming);
+});
+
+it("rejects a backup with saved resume starters without writing, then imports one with an empty starter list", async () => {
+  const writer = await storage();
+  const current = await writer.replace(
+    await writer.load(createCareerDocument()),
+    workspaceWithResume("Current resume"),
+  );
+  const controller = await controllerOwner();
+  const settings = await openData(controller);
+  const incoming = workspaceWithResume("Incoming resume");
+  const entry = createEntry("experience");
+  entry.name = "Platform role";
+  incoming.sections[0].entries.push(entry);
+  incoming.sections.reverse();
+  const [resume] = incoming.resumes;
+  resume.selection = [
+    {
+      sectionId: incoming.sections.at(-1)!.id,
+      entryIds: [entry.id],
+      fieldIds: entry.fields.map((field) => field.id),
+      achievementIds: [],
+      linkIds: [],
+    },
+  ];
+  resume.layout = { ...resume.layout, paper: "letter", marginLeft: 18 };
+
+  await uploadWorkspace({
+    ...incoming,
+    starters: [
+      {
+        id: "starter",
+        name: "Structure",
+        template: "yabuki-reference@2.0.0",
+        layout: incoming.defaults,
+        summaryIncluded: false,
+        sections: [],
+      },
+    ],
+  });
+  await expect
+    .element(
+      settings.getByText(/Resume starters are no longer supported/, {
+        exact: false,
+      }),
+    )
+    .toHaveTextContent(/1 saved resume starter.*nothing was written/);
+  await expect
+    .element(page.getByRole("dialog", { name: "Review workspace replacement" }))
+    .not.toBeInTheDocument();
+  expect(await writer.load()).toEqual(current);
+
+  const review = await importWorkspace({ ...incoming, starters: [] });
+  await review
+    .getByRole("button", { name: "Replace workspace", exact: true })
+    .click();
+  await expect.element(review).not.toBeInTheDocument();
+  const imported = (await writer.load()).document;
+  expect(imported).toEqual(incoming);
+  expect(imported).not.toHaveProperty("starters");
+  expect(imported.sections.map(({ kind }) => kind)).toEqual(
+    incoming.sections.map(({ kind }) => kind),
+  );
+  expect(imported.resumes[0].selection).toEqual(resume.selection);
+  expect(imported.resumes[0].layout).toEqual(resume.layout);
+  expect((await writer.previous())?.document).toEqual(current.document);
 });
 
 it("refuses a toast Undo once the retained copy is gone, without writing", async () => {

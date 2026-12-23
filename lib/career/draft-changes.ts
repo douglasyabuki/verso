@@ -64,7 +64,6 @@ const fieldNames: Record<string, string> = {
   entryRules: "Reusable entry arrangements",
   evidence: "Tests and certificates",
   evidenceIds: "Tests and certificates",
-  fieldDefaults: "Default fields",
   fieldKey: "Field",
   fieldIds: "Fields",
   heading: "Section heading",
@@ -87,7 +86,6 @@ const fieldNames: Record<string, string> = {
   sectionId: "Section",
   selection: "Sections",
   summaryIncluded: "Include summary",
-  visibleFields: "Visible fields",
   weights: "Field weights",
 };
 
@@ -97,7 +95,6 @@ const metadata = new Set([
   "key",
   "template",
   "defaults",
-  "createdSectionIds",
   "draftId",
   "draftVersion",
   "workspaceId",
@@ -117,8 +114,6 @@ const references = new Set([
   "evidenceIds",
   "hiddenEntryIds",
   "profileSelection",
-  "fieldDefaults",
-  "visibleFields",
 ]);
 
 const ordered = new Set([
@@ -244,8 +239,6 @@ export function draftChanges(
   ): string => {
     const record = asRecord(item);
     if (typeof record?.key === "string") return fieldLabel(record.key);
-    if (key === "visibleFields" || key === "fieldDefaults")
-      return fieldLabel(id);
     if (typeof record?.tag === "string") return record.tag;
     if (key === "evidence" && typeof record?.entryId === "string")
       return labels.reference?.(record.entryId) ?? "Test or certificate";
@@ -324,11 +317,9 @@ export function draftChanges(
               : property === "name"
                 ? scope === "section" || scope === "new-section"
                   ? "Section internal name"
-                  : ["resume", "resume-details", "starter-create"].includes(
-                        scope,
-                      )
+                  : ["resume", "resume-details"].includes(scope)
                     ? "Resume name"
-                    : ["preset", "starter"].includes(scope)
+                    : scope === "preset"
                       ? "Name"
                       : "Internal name"
                 : (fieldNames[property] ?? careerFieldLabel(property));

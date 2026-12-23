@@ -3,6 +3,7 @@ import { resolveEvidenceDetails } from "@/lib/career/evidence-details";
 import { careerFieldLabel } from "@/lib/career/labels";
 import { layoutFromPreset } from "@/lib/career/layout";
 import { destinationKey } from "@/lib/career/link-icons";
+import { certificationArchived } from "@/lib/career/model";
 import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import type { RichText } from "@/lib/career/wording";
 import { wordingText } from "@/lib/career/wording";
@@ -94,6 +95,76 @@ export function createResume(
   };
 }
 
+/** Include details for entries that become selected for the first time, retaining prior explicit choices.
+ * @param section Shared section supplying entries and their detail identities.
+ * @param selection Current resume configuration; entries already in `entryIds` are not new.
+ * @param ids Next visible entry IDs.
+ * @param sections All career sections, used to skip attachments whose certification is archived.
+ * @returns Existing detail IDs plus, for genuinely new entries in career order, every field and every non-archived achievement, link, and attached test or certificate.
+ * @example detailsForNewEntries(section, selection, [entry.id], document.sections)
+ */
+export function detailsForNewEntries(
+  section: CareerSection,
+  selection: CareerResume["selection"][number],
+  ids: string[],
+  sections: CareerSection[] = [],
+): Pick<
+  CareerResume["selection"][number],
+  "fieldIds" | "achievementIds" | "linkIds" | "evidenceIds"
+> {
+  const added = section.entries.filter(
+    (entry) => ids.includes(entry.id) && !selection.entryIds.includes(entry.id),
+  );
+  const append = (existing: string[], next: string[]) => [
+    ...existing,
+    ...next.filter(
+      (id, index) => !existing.includes(id) && next.indexOf(id) === index,
+    ),
+  ];
+  return {
+    fieldIds: append(
+      selection.fieldIds,
+      added.flatMap((entry) => entry.fields.map((field) => field.id)),
+    ),
+    achievementIds:
+      section.kind === "languages"
+        ? selection.achievementIds
+        : append(
+            selection.achievementIds,
+            added.flatMap((entry) =>
+              entry.achievements
+                .filter((item) => !item.archived)
+                .map((item) => item.id),
+            ),
+          ),
+    linkIds:
+      section.kind === "languages"
+        ? selection.linkIds
+        : append(
+            selection.linkIds,
+            added.flatMap((entry) =>
+              entry.links
+                .filter((item) => !item.archived)
+                .map((item) => item.id),
+            ),
+          ),
+    ...((section.kind === "languages" || selection.evidenceIds) && {
+      evidenceIds: append(
+        selection.evidenceIds ?? [],
+        added.flatMap((entry) =>
+          (entry.evidence ?? [])
+            .filter(
+              (item) =>
+                !item.archived &&
+                !certificationArchived({ sections }, item.entryId),
+            )
+            .map((item) => item.id),
+        ),
+      ),
+    }),
+  };
+}
+
 /** Copy committed configuration while retaining shared career identities.
  * @param source Committed source resume.
  * @param language Destination language; omission duplicates in the source language.
@@ -106,7 +177,6 @@ export function copyResume(
 ): CareerResume {
   return {
     ...structuredClone(source),
-    createdSectionIds: undefined,
     id: crypto.randomUUID(),
     language,
     name: `${source.name || "Untitled resume"} ${language === source.language ? "copy" : `(${language})`}`.slice(

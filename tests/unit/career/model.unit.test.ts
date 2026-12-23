@@ -253,7 +253,7 @@ function fixture() {
 }
 
 describe("shared custom-section icons", () => {
-  it("requires catalog icons and fixed built-in icons in sections and starter structure", () => {
+  it("requires catalog icons and fixed built-in icons in sections", () => {
     expect(
       createCareerDocument().sections.map((section) => section.icon),
     ).toEqual([
@@ -291,37 +291,5 @@ describe("shared custom-section icons", () => {
         icon: "rocket",
       }),
     ).toThrow(/default icon/);
-    document.starters = [
-      {
-        id: "starter",
-        name: "Research",
-        template: "yabuki-reference@2.0.0",
-        summaryIncluded: false,
-        sections: [
-          {
-            id: "custom-slot",
-            label: "Custom",
-            hidden: false,
-            kind: "custom",
-            icon: "flask-conical",
-            visibleFields: ["title"],
-          },
-          {
-            id: "experience-slot",
-            label: "Experience",
-            hidden: false,
-            kind: "experience",
-            icon: "briefcase-business",
-            visibleFields: ["title"],
-          },
-        ],
-        layout: { ...document.defaults },
-      },
-    ];
-    expect(validateDocument(document).starters[0].sections[0].icon).toBe(
-      "flask-conical",
-    );
-    document.starters[0].sections[1].icon = "rocket";
-    expect(() => validateDocument(document)).toThrow(/default icon/);
   });
 });

@@ -393,8 +393,7 @@ function CareerSidebar({
           className={cn(actions && "pe-9")}
           isActive={
             destination === value ||
-            (value === "presets" && destination.startsWith("preset/")) ||
-            (value === "starters" && destination.startsWith("starter/"))
+            (value === "presets" && destination.startsWith("preset/"))
           }
           aria-current={destination === value ? "page" : undefined}
           onClick={() => go(value)}
@@ -426,9 +425,9 @@ function CareerSidebar({
   const sidebarCareerActions = {
     ...careerActions,
     addSection: addSectionAndClose,
-    createLibraryItem: (kind: "preset" | "starter") => {
+    createLibraryItem: () => {
       setOpenMobile(false);
-      careerActions.createLibraryItem(kind);
+      careerActions.createLibraryItem();
     },
   };
   return (
@@ -528,20 +527,6 @@ function CareerSidebar({
                   {
                     actions: libraryQuickActions(
                       document,
-                      "preset",
-                      sidebarCareerActions,
-                      go,
-                    ),
-                  },
-                )}
-                {item(
-                  "starters",
-                  "Resume starters",
-                  <FileText aria-hidden="true" />,
-                  {
-                    actions: libraryQuickActions(
-                      document,
-                      "starter",
                       sidebarCareerActions,
                       go,
                     ),
@@ -633,13 +618,8 @@ export function CareerWorkspaceShell({
   const libraryDestination = libraryDestinationKind(destination);
   const libraryKind =
     libraryDestination === "overview" ? null : libraryDestination;
-  const libraryCollection = libraryKind === "preset" ? "presets" : "starters";
-  const libraryLabel =
-    libraryKind === "preset" ? "Layout presets" : "Resume starters";
   const libraryItem = libraryKind
-    ? document[libraryCollection].find(
-        (item) => item.id === destination.split("/")[1],
-      )
+    ? document.presets.find((item) => item.id === destination.split("/")[1])
     : undefined;
   const comparingResumes = isResumeComparison(destination);
   const comparingVersions = versionComparison(destination) !== null;
@@ -755,9 +735,9 @@ export function CareerWorkspaceShell({
                       ? [
                           { label: "Library", onClick: () => open("library") },
                           {
-                            label: libraryLabel,
+                            label: "Layout presets",
                             onClick: destination.includes("/")
-                              ? () => open(libraryCollection)
+                              ? () => open("presets")
                               : undefined,
                           },
                           ...(destination.includes("/")

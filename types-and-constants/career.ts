@@ -6,10 +6,13 @@ import type {
   entrySchema,
   fieldSchema,
   sectionSchema,
-  starterCreationSchema,
 } from "@/lib/career/model";
 
-export type CareerDocument = z.infer<typeof careerDocumentSchema>;
+/** Validated workspace; the retired `starters` list is accepted only on input. */
+export type CareerDocument = Omit<
+  z.infer<typeof careerDocumentSchema>,
+  "starters"
+>;
 export type CareerEntry = z.infer<typeof entrySchema>;
 export type CareerField = z.infer<typeof fieldSchema>;
 export type CareerLink = CareerEntry["links"][number];
@@ -18,7 +21,6 @@ export type CareerEvidence = NonNullable<CareerEntry["evidence"]>[number];
 export type CareerSection = z.infer<typeof sectionSchema>;
 export type CareerDraft = z.infer<typeof draftSchema>;
 export type CareerResume = CareerDocument["resumes"][number];
-export type StarterCreationRequest = z.infer<typeof starterCreationSchema>;
 
 /** The one supported template and workspace content format. */
 export const CAREER_TEMPLATE = "yabuki-reference@2.0.0";

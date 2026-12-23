@@ -1631,7 +1631,7 @@ export class CareerStorage implements CareerBackend {
   }
 
   /** Review the private versions one resume deletion affects.
-   * @param scope `resume/<id>` or `starter-create/<id>`.
+   * @param scope `resume/<id>`.
    * @returns Exact impact and the request that confirms it. Throws `conflict` when the resume is missing.
    * @example await storage.reviewResumeDeletion("resume/application")
    */

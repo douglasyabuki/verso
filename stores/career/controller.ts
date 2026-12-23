@@ -1609,8 +1609,7 @@ export class CareerController {
         if (scope.startsWith("resume-layout/"))
           before = { ...(before as object), defaults: layoutDefaults(before) };
         let after = structuredClone(
-          draft.scope.startsWith("starter-create/") ||
-            draft.scope.startsWith("language-evidence/") ||
+          draft.scope.startsWith("language-evidence/") ||
             draft.scope.startsWith("resume-layout/")
             ? readScope(next.document, draft.scope)
             : draft.values,
@@ -2746,7 +2745,7 @@ export class CareerController {
     if (
       !this.session &&
       !this.pendingHistory &&
-      /^(resume|starter-create)\//.test(step.scope)
+      step.scope.startsWith("resume/")
     ) {
       const target = direction === "undo" ? step.before : step.after;
       if (target === null && this.storage?.reviewResumeDeletion)

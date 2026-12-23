@@ -7,7 +7,5 @@ export function libraryDestinationKind(destination: string) {
   if (destination === "library") return "overview";
   if (destination === "presets" || destination.startsWith("preset/"))
     return "preset";
-  if (destination === "starters" || destination.startsWith("starter/"))
-    return "starter";
   return null;
 }

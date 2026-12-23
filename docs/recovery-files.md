@@ -384,8 +384,7 @@ receipt before attempting the mutation again.
 ## Section icon data
 
 Current workspace schema-2 sections require a catalog `icon` ID. Custom sections
-may use any supported ID; built-in sections require their fixed default. Starter
-section definitions also include an icon. Earlier development files without
+may use any supported ID; built-in sections require their fixed default. Earlier development files without
 these fields are unsupported and are not converted or silently reseeded.
 
 Section-properties recovery retains the icon in both baseline and draft values.
@@ -398,19 +397,19 @@ remain IDs only. Workspace backups, the one previous workspace, and rollback
 preserve committed icon choices. Recovery uses format 1 and workspace backups use
 schema 2; no compatibility format or migration is added.
 
-## Layout, presets, starters, and atomic creation
+## Layout, presets, and retired starters
 
 Workspace envelopes remain `verso.workspace`, schemaVersion 2, with `exportedAt`,
 `workspaceId`, and `document`. Documents include full resume layout, independent
-appearance presets, empty starters, and workspace defaults. Every resume, preset,
-and starter pins `yabuki-reference@2.0.0`. Earlier layouts/templates, including
+appearance presets, and workspace defaults. Every resume and preset pins
+`yabuki-reference@2.0.0`. Earlier layouts/templates, including
 `yabuki-reference@1.0.3`, are rejected, never converted or silently reset. The current complete layout is
 required even when library collections are empty.
 
 Resume layout additionally allows `defaults`: a complete flat appearance snapshot
 with no nested `defaults` member. Blank creation copies workspace appearance into
-both values and defaults; starters and loaded presets copy their appearance into
-both. Presets and starters never contain resume baseline metadata, and capture
+both values and defaults; loaded presets copy their appearance into
+both. Presets never contain resume baseline metadata, and capture
 copies appearance only. Library edits/deletion have no live effect on resumes.
 Duplicating a resume preserves an independent baseline copy.
 
@@ -435,7 +434,7 @@ corrected. Workspace/recovery envelope versions and template identity are unchan
 Optional `dateFormat` accepts `year-first`, `day-first`, or `month-first`.
 Optional `showDateDay` accepts `on` or `off`. Omission resolves to
 `year-first` and `on`. These settings travel with appearance and frozen defaults,
-including presets, starters, and workspace resume defaults. The Entries reset
+including presets and workspace resume defaults. The Entries reset
 uses the frozen values. Saving either setting updates the resume's appearance
 scope while preserving its shared dates.
 
@@ -460,7 +459,7 @@ Optional top-level `entryColors` stores per-entry maps by owning section and
 entry ID, independently of separately arranged `entries`. A map holds at most
 30 keys. Validation rejects `url` (links use Link color), keys the section kind
 cannot show, malformed values, foreign owners, and a second map for one entry;
-it applies to resume layouts, reusable rules, starter rows, and recovery drafts
+it applies to resume layouts, reusable rules, and recovery drafts
 alike. Comparisons treat hex case-insensitively without rewriting draft bytes.
 
 Page breaks also share the extension's version. A section item may hold `keep`
@@ -494,10 +493,7 @@ named before loading. Loading freezes the bound rules, colors, page breaks, and
 link settings as `defaults`, `defaultColors`, `defaultKeep`, and
 `defaultLinkAppearance`. Uncovered sections use Automatic page breaks and Off / Stacked
 links. Older rules without link settings also apply Off / Stacked. Separately
-arranged entries and entry colors stay intact. A captured starter stores its
-versioned rule and section settings on its own
-structural section row, so the reviewed starter mapping applies the rule even
-when creation allocates a new career section. Duplication independently copies
+arranged entries and entry colors stay intact. Duplication independently copies
 both bound defaults and overrides.
 
 Layout contains paper/font identities, bounded typography/margins/spacing/colors,
@@ -513,7 +509,7 @@ section, body, secondary, and link text uses a 4.5:1 threshold against the white
 PDF page and leaves Save available. [W3C contrast guidance](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html).
 
 The picker writes uppercase hex to the draft after confirmation. Blank-resume
-defaults, presets, starters, and frozen reset values carry these color fields
+defaults, presets, and frozen reset values carry these color fields
 through their usual copy paths. Dirty checks, reset comparisons, recovery diffs,
 and scope-baseline comparisons treat hex case as equivalent, including in frozen
 defaults. PDF fingerprints use uppercase hex for settings on the same renderer
@@ -532,19 +528,25 @@ the name alignment and template spacing. These values travel with appearance and
 frozen defaults under the same template identity.
 The optional `phoneWhatsApp` value accepts `on` or `off`. Omission means `off`,
 so existing layouts load with ordinary phone output under the same template.
-The option is copied with appearance defaults, presets, and starters.
-Presets contain only ID, name, template, and layout. Starter sections have fresh
-structural row IDs, labels, built-in kind/custom icon, visibility, and supported
-field-key defaults. Starters also contain summary visibility and layout. They
-carry no entry identities, language wording, achievements, or personal values.
-Copied field defaults are stored with a resume's empty section selections and
-apply only to newly selected entries. Created-section provenance on a resume
-supports atomic creation history; duplicates clear it.
+The option is copied with appearance defaults and presets.
+Presets contain only ID, name, template, and layout.
+
+Resume starters are retired. A schema-2 document may still carry an empty
+`starters` array; validation accepts it and returns the document without the
+member, so the next Save and later exports omit it. Before any write, workspace
+imports, Backups with versions, stored and previous workspaces, and cached
+account heads are rejected with `UnsupportedWorkspaceError` and an explanation
+when they hold saved starters or starter-specific resume settings: a resume's
+`createdSectionIds` or a selection's `fieldDefaults`. Nothing is converted or
+discarded; a stored workspace opens the blocked screen. Recovery imports that
+contain `starter/<id>` or `starter-create/<id>` drafts are rejected the same
+way; such drafts already in local recovery remain until discarded, and their
+scopes can no longer be saved.
 
 Recovery envelopes remain `verso.recovery`, schemaVersion 1, with `exportedAt`,
 `sourceWorkspaceId`, and `drafts`. Each draft's `updatedAt` is optional so files
 written before it existed still import; such drafts display "time unknown". Exact editing scopes include
-`resume-layout/<id>`, `preset/<id>`, and `starter/<id>`. Values and baselines remain
+`resume-layout/<id>` and `preset/<id>`. Values and baselines remain
 separate; malformed field values are preserved for editing. Layout/library drafts
 use the existing scheduling, immutable operation IDs, resolved-version cleanup,
 comparison/reconciliation, and non-expiring unresolved retention contracts.
@@ -592,15 +594,6 @@ to it from the checkbox if validation needs attention. Reopening the draft or
 the saved entry restores that choice. Toggling it off reveals the retained date.
 The resume label is saved and recovered independently in its Wording scope.
 
-`starter-create/<resumeId>` holds one prepared composite request: the new resume,
-missing empty sections with preallocated IDs, and reviewed metadata for reused
-Career sections. The transaction rechecks reviewed metadata and all capacity and
-reference constraints before committing any content. Retries retain the same
-IDs and request identity. A lost response does not prove failure. Confirm the
-receipt or reconcile before creating another operation. Undo archives created
-sections and removes the resume; reused sections remain untouched. Recovery
-exports retain this prepared request separately from saved workspace backups.
-Importing recovery never commits it or treats imported receipts as proof of a
-local commit. Library/resume layout and structural defaults survive the one
+Library and resume layout survive the one
 previous workspace and rollback; device preferences and compiler/PDF bytes do not
 enter either portable format.

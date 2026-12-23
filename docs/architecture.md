@@ -34,7 +34,7 @@ New workspaces contain empty Experience, Projects, Education, Skills, and
 Certifications sections. Never reseed existing content. Career details owns shared
 facts and reusable wording; resumes independently select/order content and override
 display wording. Selecting an entry that is not yet in a resume's `entryIds` adds
-its fields (or only the fields matching copied starter defaults) and its
+its fields and its
 non-archived achievements and links to the draft, after existing choices and in
 career order. An entry that was excluded and is selected again keeps its earlier
 detail choices. Shared edits do not overwrite overrides; Use career wording
@@ -244,14 +244,15 @@ workspaces, cached account heads, and portable workspace and recovery files must
 name it; anything else is rejected without writes (see
 [unsupported formats](recovery-files.md#unsupported-formats)). No older layout/template conversion, automatic reset, or
 storage clearing is supported. Appearance is independent of retired editor state.
-The [portable-data reference](recovery-files.md#layout-presets-starters-and-atomic-creation)
-owns frozen defaults, exact layout/library scopes, and atomic starter creation.
+The [portable-data reference](recovery-files.md#layout-presets-and-retired-starters)
+owns frozen defaults, exact layout/library scopes, and the retired Resume starter
+import rules.
 
-Resume resets use frozen layout defaults; preset/starter resets use app defaults.
+Resume resets use frozen layout defaults; preset resets use app defaults.
 Keep automatic/relative dimensions as sentinels until explicitly edited. Hidden
 dependent values remain stored and invalid values remain actionable. Resets and
 color picks stay drafts. The fictional style sample (presets dialog, Library
-editors, starter cards, Resume defaults) does not compile or predict pagination;
+editors, Resume defaults) does not compile or predict pagination;
 a resume's Layout relies on the draft PDF preview instead. Page warnings describe the PDF being viewed, including retained PDFs.
 
 The Layout **Arrangement & page breaks** group owns the position and style of selected entry
@@ -274,7 +275,7 @@ order order, followed by unplaced details, evidence, and links.
 A field weight uses the same semantic key as a field color. An entry override
 takes precedence over its section override, then the printed Title, Subtitle,
 or Plain style supplies the weight. Standard language names use Bold unless
-overridden. Only section weights travel through presets, starters, and Resume
+overridden. Only section weights travel through presets and Resume
 defaults. Applying a preset freezes the bound section weights for Reset group
 and keeps the resume's individual weights. Reset group restores those section
 defaults and clears the individual weights. The optional weight maps use the
@@ -358,13 +359,13 @@ editor width without unrelated PDF or career-language controls. Keep resume rows
 mounted through library navigation so expansion, scroll, and entrance state are
 preserved; visiting Library must not expand or select a resume. Keep Library
 accessible beside independently scrolling collections. Collection creation aligns
-with the title-row end; omit preset/starter search in collections and pickers.
-New presets and starters created from scratch use the built-in appearance.
-Saved Library cards show Apply preset or Create resume beside a quick-actions
+with the title-row end; omit preset search in collections and pickers.
+New presets created from scratch use the built-in appearance.
+Saved Library cards show Apply preset beside a quick-actions
 menu for Edit, Duplicate, and Delete. Delete appears last after a divider.
 
-Sidebar rows with actions (Profile, Summary, sections, Layout presets, Resume
-starters, and resumes) open the same quick-action list from their "…" button and on
+Sidebar rows with actions (Profile, Summary, sections, Layout presets, and
+resumes) open the same quick-action list from their "…" button and on
 right-click. Both section menus can open a new entry draft. Collection headings
 and resume sub-pages offer right-click actions only. Create resume and Compare
 resumes appear beside the Resumes title and in the sidebar heading's context
@@ -411,11 +412,10 @@ preset is a pending edit like any other. When the saved appearance already
 matches the defaults, Settings opens without a draft and a toast says so. The
 `defaults` scope never changes existing resumes.
 
-The Create resume dialog shows only the blank form until a saved starter exists.
-With starters available, it offers From starter and a mapping review. Library
-starter cards open the same review with the starter selected. If the selected
-starter becomes unavailable, the user must choose another starter or explicitly
-switch to blank before creating the resume.
+The Create resume dialog creates a blank resume from workspace Resume defaults;
+Duplicate copies an existing resume. Resume starters are retired: Library,
+the sidebar, resume menus, and Create resume offer no starter actions, and the
+`starter/<id>` and `starter-create/<id>` scopes are unsupported.
 
 ## Private resume capture
 
@@ -656,7 +656,7 @@ and 30 seconds for rendering.
 Canonical model limits include 120 resumes, 100 sections, 2,000 total entries,
 300 entries per section, 100 achievements, 30 links, and 30 attached tests or
 certificates per entry, 30 profile links,
-100 starters, and 100 presets. Languages are byte-bounded rather than count-bounded.
+and 100 presets. Languages are byte-bounded rather than count-bounded.
 Preserve field/rich-text validation. Byte limits and export rules are owned by the
 [recovery reference](recovery-files.md). History retains at most 100 steps or 32 MiB
 of serialized patches; disclose dropped history or unavailable oversized-save Undo.

@@ -144,7 +144,7 @@ function optionName(option: string) {
 
 /** Render draft appearance grouped by resume part, with group and setting resets; only the caller can commit or compile it.
  * @param props Draft values, immutable reset defaults, and optional guarded content navigation.
- * @returns Shared controls for resume, preset, and starter appearance editors.
+ * @returns Shared controls for resume, preset, and Resume defaults appearance editors.
  * @example <LayoutFields values={draft} defaults={savedDefaults} onChange={change} resumeLayout />
  */
 export function LayoutFields({
@@ -164,7 +164,7 @@ export function LayoutFields({
   defaults?: CareerResume["layout"];
   resumeLayout?: boolean;
   focusField?: string;
-  /** Resume context for entry arrangements; omitted for presets and starters. */
+  /** Resume context for entry arrangements; omitted for presets and Resume defaults. */
   entries?: {
     document: CareerDocument;
     resume: CareerResume;
