@@ -97,6 +97,7 @@ html[data-theme-switching] *::after {
   --color-attention-foreground: var(--attention-foreground);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-status-active: var(--status-active);
   --color-primary-hover: var(--primary-hover);
   --color-preview-surface: var(--preview-surface);
 }
@@ -141,6 +142,7 @@ html[data-theme-switching] *::after {
   --attention-foreground: oklch(0.43 0.095 65);
   --success: oklch(0.96 0.035 160);
   --success-foreground: oklch(0.39 0.085 160);
+  --status-active: oklch(0.6 0.15 150);
   color-scheme: light;
   --app-scrollbar-size: 6px;
   --app-scrollbar-thumb: color-mix(
@@ -211,6 +213,7 @@ html[data-theme-switching] *::after {
   --attention-foreground: oklch(0.84 0.115 80);
   --success: oklch(0.25 0.035 160);
   --success-foreground: oklch(0.8 0.105 160);
+  --status-active: oklch(0.75 0.16 150);
   --resume-indigo: oklch(0.76 0.13 278);
   --resume-emerald: oklch(0.76 0.12 166);
   --resume-amber: oklch(0.8 0.13 75);

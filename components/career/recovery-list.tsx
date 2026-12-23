@@ -1,5 +1,6 @@
 "use client";
 
+import { CircleAlert } from "lucide-react";
 import { useState } from "react";
 
 import { DraftChanges } from "@/components/career/scope-comparison";
@@ -81,7 +82,13 @@ export function RecoveryList({
                     <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                       <span className="wrap-anywhere">{name}</span>
                       {outdated(draft) && (
-                        <Badge variant="attention">Outdated</Badge>
+                        <Badge variant="attention">
+                          <CircleAlert
+                            aria-hidden="true"
+                            data-icon="inline-start"
+                          />
+                          Outdated
+                        </Badge>
                       )}
                     </p>
                     <p className="text-xs text-muted-foreground">

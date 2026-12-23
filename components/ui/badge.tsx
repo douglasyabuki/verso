@@ -3,8 +3,11 @@ import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 
+const labelPadding =
+  "px-2 py-px has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5";
+
 const badgeVariants = cva(
-  "group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-4xl border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3!",
+  "group/badge inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-4xl border border-transparent text-xs/4 font-medium tracking-normal transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3! [&>svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -21,16 +24,29 @@ const badgeVariants = cva(
           "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
         link: "text-primary underline-offset-4 hover:underline",
       },
+      layout: {
+        default: `${labelPadding} h-5 whitespace-nowrap`,
+        wrap: `${labelPadding} min-h-5 max-w-full whitespace-normal`,
+        icon: "size-5",
+        compact: `${labelPadding} h-5 whitespace-nowrap max-sm:size-5 max-sm:p-0!`,
+      },
     },
     defaultVariants: {
       variant: "default",
+      layout: "default",
     },
   },
 );
 
+/** Compact status or metadata label with one shared size, type style, icon size, and gap.
+ * @param props Color variant and layout: `wrap` for long labels, `icon` for an icon alone, `compact` for an icon alone on narrow screens.
+ * @returns A badge; mark a leading icon with `data-icon="inline-start"`.
+ * @example <Badge variant="outline"><Lock data-icon="inline-start" />Private</Badge>
+ */
 function Badge({
   className,
   variant = "default",
+  layout = "default",
   render,
   ...props
 }: useRender.ComponentProps<"span"> & VariantProps<typeof badgeVariants>) {
@@ -38,7 +54,7 @@ function Badge({
     defaultTagName: "span",
     props: mergeProps<"span">(
       {
-        className: cn(badgeVariants({ variant }), className),
+        className: cn(badgeVariants({ variant, layout }), className),
       },
       props,
     ),
@@ -50,4 +66,26 @@ function Badge({
   });
 }
 
-export { Badge, badgeVariants };
+/** Decorative on/off dot that leads a badge label; the label must state the status.
+ * @param props Whether the described item is active.
+ * @returns A green dot when active, otherwise a muted one.
+ * @example <Badge variant="outline"><BadgeDot active={false} />Inactive</Badge>
+ */
+function BadgeDot({ active }: { active: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-icon="inline-start"
+      className="flex size-3 shrink-0 items-center justify-center"
+    >
+      <span
+        className={cn(
+          "size-2 rounded-full",
+          active ? "bg-status-active" : "bg-muted-foreground/60",
+        )}
+      />
+    </span>
+  );
+}
+
+export { Badge, BadgeDot, badgeVariants };

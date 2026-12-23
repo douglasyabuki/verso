@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlert, ListChecks } from "lucide-react";
+import { Check, CircleAlert, Clock, ListChecks } from "lucide-react";
 import { useId, useMemo } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -72,6 +72,11 @@ export function ResumeReadiness({
           <span>
             {assessment.ready ? (
               <Badge variant="outline">
+                {pending ? (
+                  <Clock aria-hidden="true" data-icon="inline-start" />
+                ) : (
+                  <Check aria-hidden="true" data-icon="inline-start" />
+                )}
                 {pending ? "Checking PDF" : "Ready for PDF"}
               </Badge>
             ) : (

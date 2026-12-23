@@ -97,7 +97,7 @@ import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { CareerSectionIconPicker } from "@/components/content/career-section-icon-picker";
 import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { Badge, BadgeDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -777,6 +777,7 @@ function LanguagesEditor({
                 <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                   {item.tag}
                   <Badge variant={item.active ? "secondary" : "outline"}>
+                    <BadgeDot active={item.active} />
                     {item.active ? "Active" : "Inactive"}
                   </Badge>
                 </p>

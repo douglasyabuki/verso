@@ -4,6 +4,7 @@ import { cn } from "cn";
 import {
   ArrowLeft,
   ArrowRight,
+  CircleAlert,
   FileText,
   History,
   Languages,
@@ -1566,12 +1567,15 @@ function WordingRow({
           {row.archived && <ContentStatusBadge state="archived" />}
           {required &&
             !wordingText(custom ? values[row.id] : row.shared).trim() && (
-              <Badge variant="destructive">Required for PDF</Badge>
+              <Badge variant="destructive">
+                <CircleAlert aria-hidden="true" data-icon="inline-start" />
+                Required for PDF
+              </Badge>
             )}
           {(custom || required) && (
             <WordingSourceBadge
               source={custom ? "custom" : "inherited"}
-              className="h-auto min-h-5 max-w-full whitespace-normal"
+              layout="wrap"
             />
           )}
           {!row.included && (

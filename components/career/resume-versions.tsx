@@ -1,6 +1,5 @@
 "use client";
 
-import { cn } from "cn";
 import { Globe, Lock } from "lucide-react";
 import {
   type ReactNode,
@@ -61,9 +60,6 @@ import type { LivePreview } from "@/stores/output/live-preview";
 import type { CareerResume } from "@/types-and-constants/career";
 import { RELEASE_ROUTES } from "@/types-and-constants/releases";
 import type { VersionMetadata } from "@/types-and-constants/versions";
-
-/** Narrow screens show a status badge as its icon alone, like the sidebar's Archived badge; the label stays available to assistive technology and on hover. */
-const compactBadge = "max-sm:size-5 max-sm:p-0!";
 
 /** Name a version by when it was captured, including seconds to tell close captures apart.
  * @param capturedAt ISO capture time.
@@ -300,10 +296,8 @@ export function ResumeVersions({
                   <Badge
                     variant="outline"
                     title="Shared"
-                    className={cn(
-                      compactBadge,
-                      "cursor-pointer outline-none hover:bg-muted",
-                    )}
+                    layout="compact"
+                    className="cursor-pointer outline-none hover:bg-muted"
                     render={
                       <button
                         type="button"
@@ -316,11 +310,7 @@ export function ResumeVersions({
                     <span className="max-sm:sr-only">Shared</span>
                   </Badge>
                 ) : (
-                  <Badge
-                    variant="outline"
-                    title="Private"
-                    className={compactBadge}
-                  >
+                  <Badge variant="outline" title="Private" layout="compact">
                     <Lock aria-hidden="true" data-icon="inline-start" />
                     <span className="max-sm:sr-only">Private</span>
                   </Badge>

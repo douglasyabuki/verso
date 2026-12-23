@@ -1172,7 +1172,10 @@ function CareerEvidenceEditor({
                     </span>
                   )}
                   {attachment.archived && (
-                    <Badge variant="secondary">Detached</Badge>
+                    <Badge variant="secondary">
+                      <Unlink aria-hidden="true" data-icon="inline-start" />
+                      Detached
+                    </Badge>
                   )}
                   {certification?.archived && (
                     <ContentStatusBadge state="archived" />

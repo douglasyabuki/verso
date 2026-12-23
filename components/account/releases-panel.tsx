@@ -1,5 +1,6 @@
 "use client";
 
+import { Ban } from "lucide-react";
 import { useState } from "react";
 
 import { CopyLinkButton, publicUrl } from "@/components/career/copy-link";
@@ -387,7 +388,10 @@ function LegacyLinks({
                       </span>
                       {latest && <Badge>Latest</Badge>}
                       {release.revokedAt && (
-                        <Badge variant="outline">Revoked</Badge>
+                        <Badge variant="outline">
+                          <Ban aria-hidden="true" data-icon="inline-start" />
+                          Revoked
+                        </Badge>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground">

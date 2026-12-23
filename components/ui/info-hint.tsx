@@ -23,7 +23,7 @@ const infoHintVariants = cva(
       variant: {
         default: "text-muted-foreground hover:bg-muted hover:text-foreground",
         badge:
-          "size-3.5 rounded-full text-inherit hover:bg-foreground/10 focus-visible:-outline-offset-2 [&_svg]:size-2.5",
+          "-me-0.5 size-4 rounded-full text-inherit hover:bg-foreground/10 focus-visible:-outline-offset-2 [&_svg]:size-3",
       },
     },
     defaultVariants: { size: "default", variant: "default" },
