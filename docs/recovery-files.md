@@ -37,9 +37,16 @@ move an entry. An entry form and entry order may each have pending edits.
 **Show changes** in the dialog and **Preview** in Settings compare the stored
 values with the draft's recorded starting values. They omit unchanged fields,
 edits reverted to their starting values, and newer saved changes from elsewhere.
-Lists match items by identity and summarize meaningful moves. The latest
-reverted values supersede any older stored edit. An empty comparison shows
-**No changes to restore**.
+Lists match items by identity and summarize meaningful moves. An empty comparison
+shows **No changes to restore**.
+
+A draft without changes is not stored. When edits return to their starting
+values, the next recovery write removes that draft's stored version, and older
+versions of it, in one transaction; a newer stored version stays. Color letter
+case, resolved layout defaults, and blank wording do not count as changes.
+Unchanged drafts stored by earlier releases are removed when recovery is read,
+and recovery imports skip them. Drafts carrying a prepared Save are always kept
+until its outcome is resolved.
 
 Open **Draft recovery** in Settings › Data to manage stored drafts and import or
 export draft files. Export is also available from an editor when Verso could

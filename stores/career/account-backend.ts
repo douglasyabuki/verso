@@ -1049,6 +1049,10 @@ export class AccountCareerBackend implements CareerBackend {
     return this.local.writeDraft(draft, workspaceId);
   }
 
+  removeUnchangedDraft(id: string, version: number, workspaceId?: string) {
+    return this.local.removeUnchangedDraft(id, version, workspaceId);
+  }
+
   discardDraft(id: string, version: number, operationId?: string) {
     return this.local.discardDraft(id, version, operationId);
   }

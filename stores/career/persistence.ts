@@ -708,6 +708,28 @@ export class CareerStorage implements CareerBackend {
     });
   }
 
+  /** Remove a stored draft whose edits were reverted, preserving newer typing.
+   * @param id Draft identity.
+   * @param version Version without changes; a stored version above it is retained.
+   * @param workspaceId Workspace the writer observed; rejects after its data was deleted.
+   * @returns {Promise<void>} Completed atomic removal; nothing happens when no such version is stored.
+   * @example await storage.removeUnchangedDraft(draft.draftId, draft.draftVersion)
+   */
+  async removeUnchangedDraft(
+    id: string,
+    version: number,
+    workspaceId?: string,
+  ): Promise<void> {
+    await this.transaction(["drafts", "heads"], "readwrite", async (tx) => {
+      await this.assertWorkspace(tx, workspaceId);
+      const store = tx.objectStore("drafts");
+      const stored = await requestResult<CareerDraft | undefined>(
+        store.get(id),
+      );
+      if (stored && stored.draftVersion <= version) store.delete(id);
+    });
+  }
+
   /** Return unresolved drafts without age/count expiry or destructive cleanup.
    * @returns {Promise<CareerDraft[]>} All durable uncommitted recovery records.
    * @example await storage.drafts()

@@ -31,6 +31,7 @@ import {
   type RecordHistoryRequest,
   recordUndoBytes,
 } from "@/lib/career/record-deletion";
+import { hasDraftChanges } from "@/lib/career/recovery";
 import {
   RESUME_BUNDLE_EXPIRED,
   type ResumeDeleteRequest,
@@ -445,12 +446,21 @@ export class CareerController {
   }
 
   /** Merge durable drafts with interrupted receipt requests without hiding newer edits.
+   * Stored drafts without changes are removed instead of offered.
    * @returns Unresolved versions for recovery discovery; no automatic restoration or commit.
    * @example const recovery = await this.readRecovery()
    */
   private async readRecovery(): Promise<CareerDraft[]> {
     if (!this.storage) return [];
-    const drafts = await this.storage.drafts();
+    const drafts: CareerDraft[] = [];
+    for (const draft of await this.storage.drafts()) {
+      if (hasDraftChanges(draft)) drafts.push(draft);
+      // Earlier releases stored reverted edits; a failed removal retries on the next read.
+      else
+        await this.storage
+          .removeUnchangedDraft(draft.draftId, draft.draftVersion)
+          .catch(() => {});
+    }
     for (const draft of await this.storage.uncertainDrafts()) {
       if (!drafts.some((item) => item.draftId === draft.draftId))
         drafts.push(draft);
@@ -1358,7 +1368,7 @@ export class CareerController {
     );
   }
 
-  /** Flush the captured draft version serially; announce recovery failures without false save status.
+  /** Flush the captured draft version serially, removing its stored version when edits were reverted; announce recovery failures without false save status.
    * @returns {Promise<void>} Recovery attempt completion; failures remain visible with values in memory.
    * @example await controller.flushRecovery()
    */
@@ -1394,10 +1404,27 @@ export class CareerController {
             throw new Error(
               "Browser storage unavailable. Newer edits have no durable recovery; export recovery and keep this tab open.",
             );
-          await this.storage.writeDraft(
-            { ...draft, updatedAt: new Date().toISOString() },
-            workspaceId,
-          );
+          const changed = hasDraftChanges(draft);
+          if (changed)
+            await this.storage.writeDraft(
+              { ...draft, updatedAt: new Date().toISOString() },
+              workspaceId,
+            );
+          else {
+            await this.storage.removeUnchangedDraft(
+              draft.draftId,
+              draft.draftVersion,
+              workspaceId,
+            );
+            this.recoveryRead++;
+            this.publish({
+              recovery: this.state.recovery.filter(
+                (item) =>
+                  item.draftId !== draft.draftId ||
+                  item.draftVersion > draft.draftVersion,
+              ),
+            });
+          }
           if (this.pendingRecovery[target] === pending)
             delete this.pendingRecovery[target];
           this.announce("recovery");
@@ -1407,7 +1434,9 @@ export class CareerController {
             current.draftId === draft.draftId
           )
             this.publishFor(target, {
-              recoveryStatus: `Recovery stored \u00b7 draft ${draft.draftVersion} \u00b7 workspace not saved`,
+              recoveryStatus: changed
+                ? `Recovery stored \u00b7 draft ${draft.draftVersion} \u00b7 workspace not saved`
+                : "No changes to recover",
             });
         } catch (error) {
           // Another tab deleted this workspace's data: adopt the fresh workspace.
@@ -3525,7 +3554,7 @@ export class CareerController {
   }
 
   /** Import validated recovery as unresolved work, never as commit receipts or committed content.
-   * @param drafts Imported structurally validated records.
+   * @param drafts Imported structurally validated records; those without changes are skipped, and a file with none is rejected.
    * @returns {Promise<void>} Completed separate recovery writes; source remains usable after failures.
    * @example await controller.importRecovery(envelope.drafts)
    */
@@ -3535,13 +3564,15 @@ export class CareerController {
       throw new Error(
         "Recovery storage unavailable. Keep the source file available.",
       );
-    const imported = drafts.map((draft) => ({
+    const imported = drafts.filter(hasDraftChanges).map((draft) => ({
       ...draft,
       draftId: crypto.randomUUID(),
       operationId: undefined,
       fingerprint: undefined,
       automaticResumeId: undefined,
     }));
+    if (!imported.length)
+      throw new Error("This recovery file has no changes to restore.");
     let completed = 0;
     try {
       for (const draft of imported) {

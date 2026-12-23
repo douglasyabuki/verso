@@ -110,6 +110,12 @@ export interface CareerBackend {
   uncertainDrafts(): Promise<CareerDraft[]>;
   /** Store recovery; `workspaceId` is the workspace the writer observed and fences stale tabs. */
   writeDraft(draft: CareerDraft, workspaceId: string): Promise<void>;
+  /** Remove a stored draft at or below `version` once its edits were reverted. */
+  removeUnchangedDraft(
+    id: string,
+    version: number,
+    workspaceId?: string,
+  ): Promise<void>;
   discardDraft(
     id: string,
     version: number,
