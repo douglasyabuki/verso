@@ -304,6 +304,37 @@ describe("independent appearance and reusable structure", () => {
     );
   });
 
+  it("treats omitted contact color as Automatic and carries an explicit one into reusable layouts", () => {
+    const { document, resume } = fixture();
+    const automatic = { ...resume.layout, contactColor: "template-default" };
+    expect(resume.layout).not.toHaveProperty("contactColor");
+    expect(sameAppearance(resume.layout, automatic)).toBe(true);
+    expect(sameLayout(resume.layout, automatic)).toBe(true);
+    const colored = layoutFromPreset({
+      ...document.defaults,
+      contactColor: "#225ea8",
+    });
+    expect(sameLayout(resume.layout, colored)).toBe(false);
+    expect(
+      sameLayout(colored, {
+        ...colored,
+        contactColor: "#225EA8",
+        defaults: { ...colored.defaults, contactColor: "#225EA8" },
+      }),
+    ).toBe(true);
+    resume.layout = colored;
+    expect(layoutAppearance(resume.layout).contactColor).toBe("#225ea8");
+    expect(copyResume(resume).layout.defaults?.contactColor).toBe("#225ea8");
+    expect(validateDocument(document).resumes[0].layout.contactColor).toBe(
+      "#225ea8",
+    );
+    for (const contactColor of ["#123", "red", null])
+      expect(
+        resumeLayoutSchema.safeParse({ ...resume.layout, contactColor })
+          .success,
+      ).toBe(false);
+  });
+
   it("validates boundaries without truncating or coercing drafts", () => {
     const { resume } = fixture();
     expect(

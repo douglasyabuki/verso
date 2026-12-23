@@ -10,7 +10,7 @@ import {
 } from "@/lib/career/entry-layout";
 import { LANGUAGE_TAG_MAX, parseLanguageTag } from "@/lib/career/language-tag";
 import { richTextSchema } from "@/lib/career/wording";
-import { settingsSchema } from "@/lib/output/schema";
+import { colorSchema, settingsSchema } from "@/lib/output/schema";
 import type {
   CareerDocument,
   CareerDraft,
@@ -208,6 +208,7 @@ export const layoutSchema = settingsSchema
       .union([z.literal("template-default"), z.number().min(0).max(24)])
       .optional(),
     contactSeparator: z.enum(["space", "dot", "bar"]),
+    contactColor: colorSchema.optional(),
     contactLocation: z.enum(["separate", "combined"]).optional(),
     phoneWhatsApp: z.enum(["on", "off"]).optional(),
     credentialDateCaptions: z.enum(["on", "off"]).optional(),

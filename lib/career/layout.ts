@@ -3,7 +3,7 @@ import {
   canonicalFieldColors,
 } from "@/lib/career/entry-layout";
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
-import { canonicalPdfColors } from "@/lib/output/colors";
+import { canonicalPdfColor, canonicalPdfColors } from "@/lib/output/colors";
 import { settingsSchema } from "@/lib/output/schema";
 import type { CareerResume, CareerSection } from "@/types-and-constants/career";
 import { dateAppearanceDefaults } from "@/types-and-constants/layout";
@@ -207,6 +207,7 @@ export function layoutAppearance(
  */
 function withResolvedOptions({
   contactAlignment,
+  contactColor,
   contactItemGap,
   contactLocation,
   phoneWhatsApp,
@@ -225,6 +226,7 @@ function withResolvedOptions({
       ),
     }),
     contactAlignment: contactAlignment ?? "match-name",
+    contactColor: canonicalPdfColor(contactColor ?? "template-default"),
     contactItemGap: contactItemGap ?? "template-default",
     contactLocation: contactLocation ?? "separate",
     phoneWhatsApp: phoneWhatsApp ?? "off",

@@ -536,6 +536,9 @@ frozen defaults under the same template identity.
 The optional `phoneWhatsApp` value accepts `on` or `off`. Omission means `off`,
 so existing layouts load with ordinary phone output under the same template.
 The option is copied with appearance defaults and presets.
+The optional `contactColor` value accepts the same colors as the six fields above.
+Omission means `template-default`, which follows the effective body color. It is
+compared, copied, and validated like those fields.
 Presets contain only ID, name, template, and layout.
 
 Resume starters are retired. A schema-2 document may still carry an empty

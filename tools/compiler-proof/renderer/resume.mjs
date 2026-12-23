@@ -362,12 +362,11 @@ export function buildResume(resume, facesFor, iconFace) {
     });
     return text(plain, { spans, paragraph });
   };
-  const link = ({ url, label }, contact = false, options) =>
+  const link = ({ url, label }, options) =>
     text(label?.trim() || url, {
       url: validLink(url),
       breakUrl: !label?.trim() || label === url,
       direction: !label?.trim() || label === url ? "ltr" : "auto",
-      contact,
       ...options,
     });
   // The application cases headings with pinned Unicode data before rendering.
@@ -399,9 +398,12 @@ export function buildResume(resume, facesFor, iconFace) {
       : weighted(
           value.weight,
           value.url
-            ? link({ url: value.url, label: value.text }, false, {
-                weight: value.weight,
-              })
+            ? link(
+                { url: value.url, label: value.text },
+                {
+                  weight: value.weight,
+                },
+              )
             : coloredField(value.color, literalField(value)),
         );
   const dot = ` ${text("·")} `;
@@ -498,7 +500,7 @@ export function buildResume(resume, facesFor, iconFace) {
     const links = items.map((item) => {
       const linkId = job.link(validLink(item.url));
       const segments = [];
-      const label = link(item, false, { url: undefined, linkId, segments });
+      const label = link(item, { url: undefined, linkId, segments });
       const icon = item.glyph
         ? command`{\color{icnclr}${job.icon(...item.glyph, linkId)}}\VN{}`
         : "";
@@ -642,6 +644,13 @@ export function buildResume(resume, facesFor, iconFace) {
   const itemGap = layout.contactItemGap;
   const measured =
     layout.contactAlignment !== undefined || itemGap !== undefined;
+  // Validate before the color reaches the PDF.
+  if (layout.contactColor !== undefined) fieldColorCommand(layout.contactColor);
+  const contactText = {
+    contact: measured,
+    color: layout.contactColor,
+    ownColor: true,
+  };
   const contacts = resume.contacts.map((item) => {
     const phoneUrl =
       item.kind === "phone" && item.url ? validLink(item.url) : undefined;
@@ -650,20 +659,20 @@ export function buildResume(resume, facesFor, iconFace) {
         ? command`{\color{icnclr}${job.icon(...(item.icon ?? icons[item.kind]), phoneUrl ? job.link(phoneUrl) : undefined)}}\enspace `
         : "";
     const value = phoneUrl
-      ? text(item.text, { url: phoneUrl, direction: "ltr", contact: measured })
+      ? text(item.text, { url: phoneUrl, direction: "ltr", ...contactText })
       : item.url
-        ? link({ url: item.url, label: item.text }, measured)
+        ? link({ url: item.url, label: item.text }, contactText)
         : text(item.text, {
             direction: item.kind === "place" ? "auto" : "ltr",
-            contact: measured,
+            ...contactText,
           });
     return icon + value;
   });
   const mark =
     layout.contactSeparator === "dot"
-      ? text("·", { contact: measured })
+      ? text("·", contactText)
       : layout.contactSeparator === "bar"
-        ? text("|", { contact: measured })
+        ? text("|", contactText)
         : "";
   const spread = layout.contactAlignment === "space-between";
   const stretch = spread ? command`\hskip0pt plus1fil\relax` : "";

@@ -14,7 +14,7 @@ const templateDimension = (min: number, max: number) =>
   z.union([z.literal("template-default"), z.number().min(min).max(max)]);
 export const weightSchema = z.enum(fontWeights);
 const switchSchema = z.enum(["on", "off"]);
-const colorSchema = z.union(
+export const colorSchema = z.union(
   [z.enum(textColors), z.custom<HexColor>(isHexColor)],
   {
     error: "Choose a preset or enter # followed by six hex digits.",

@@ -15,6 +15,7 @@ import {
 } from "@/types-and-constants/career";
 import {
   CONTACT_ALIGNMENT_LABEL,
+  CONTACT_COLOR_LABEL,
   CONTACT_ITEM_GAP_LABEL,
   CREDENTIAL_CAPTIONS_LABEL,
   DATE_FORMAT_LABEL,
@@ -47,6 +48,7 @@ const fieldNames: Record<string, string> = {
   ...templateSettingLabels,
   achievementIds: "Achievements",
   contactAlignment: CONTACT_ALIGNMENT_LABEL,
+  contactColor: CONTACT_COLOR_LABEL,
   contactItemGap: CONTACT_ITEM_GAP_LABEL,
   contactLocation: "City & country",
   contactRowGap: "Contact row spacing",

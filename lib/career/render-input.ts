@@ -761,6 +761,9 @@ export function resolveResumeOutput(
   const rows = contactRows(contacts, resume.layout).map((row) => row.length);
   const contactAlignment = resolvedContactAlignment(resume.layout);
   const contactItemGap = resume.layout.contactItemGap;
+  const contactColor = pdfColorHex(
+    resume.layout.contactColor ?? "template-default",
+  );
   const hasMultipleOnRow = rows.some((size) => size > 1);
   const resolved: RendererResume = {
     language: tag,
@@ -771,6 +774,7 @@ export function resolveResumeOutput(
       contactSeparator: resume.layout.contactSeparator,
       contactRows: rows,
       contactRowGap: resume.layout.contactRowGap,
+      ...(contacts.length && contactColor ? { contactColor } : {}),
       ...(contacts.length &&
       contactAlignment !== resume.layout.headerAlignment &&
       (contactAlignment !== "space-between" || hasMultipleOnRow)

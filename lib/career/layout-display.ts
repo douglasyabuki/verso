@@ -2,13 +2,14 @@ import type { EntryStyle } from "@/lib/career/entry-layout";
 import {
   type HexColor,
   isHexColor,
+  type LayoutColorRole,
   pdfColorHex,
   type PdfColorRole,
 } from "@/lib/output/colors";
 import type { CareerResume } from "@/types-and-constants/career";
 import { pdfColorPresets } from "@/types-and-constants/output";
 
-type ColorSettings = Pick<CareerResume["layout"], PdfColorRole>;
+type ColorSettings = Pick<CareerResume["layout"], LayoutColorRole>;
 
 export const printSwatchColors = {
   linkBlue: "#225EA8",
@@ -138,14 +139,14 @@ export function entryStyleColor(
 /** Resolve a PDF color role using the pinned template's aliases and explicit colors.
  * @param layout Appearance supplying role and dependent colors.
  * @param key Color role to display.
- * @param value Override to display as a choice, defaulting to the role's selected value.
+ * @param value Override to display as a choice, defaulting to the role's selected value or Automatic when it is omitted.
  * @returns {{label: string, hex?: HexColor}} A readable label and effective swatch; invalid selections have no swatch.
  * @example resolvedLayoutColor(resume.layout, "linkColor")
  */
 export function resolvedLayoutColor(
   layout: ColorSettings,
-  key: PdfColorRole,
-  value = layout[key],
+  key: LayoutColorRole,
+  value = layout[key] ?? "template-default",
 ): { label: string; hex?: HexColor } {
   const hex = pdfColorHex(value);
   if (hex !== null) return explicitColorDisplay(value);
@@ -153,6 +154,7 @@ export function resolvedLayoutColor(
     // Pinned dvipsnam.def: Sepia CMYK 0, .83, 1, .70; xcolor RGB conversion.
     return { label: "Sepia", hex: "#4D0000" };
   if (key === "bodyColor") return pdfColorPresets.black;
+  if (key === "contactColor") return resolvedLayoutColor(layout, "bodyColor");
   if (key === "linkColor") return resolvedLayoutColor(layout, "headingColor");
   if (
     (key === "secondaryColor" || key === "iconColor") &&

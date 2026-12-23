@@ -162,7 +162,10 @@ it("previews the exact stored guest PDF with desktop and narrow keyboard control
   await userEvent.keyboard("{Tab}");
   await expect.element(close).toHaveFocus();
   await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-  expect(dialog.element().contains(document.activeElement)).toBe(true);
+  // The focus guard returns focus to the dialog on the next animation frame.
+  await expect
+    .poll(() => dialog.element().contains(document.activeElement))
+    .toBe(true);
   await expect.element(number).toBeEnabled();
   await number.fill("2");
   await userEvent.keyboard("{Enter}");

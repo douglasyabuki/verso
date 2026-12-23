@@ -296,6 +296,7 @@ it("offers the recommended colors in role order and keeps current and reset colo
     ["Body text color", "Black", "Dark gray"],
     ["Secondary text color", "Dark gray", "Black"],
     ["Link color", "Link blue", "Dark navy", "#31546D", "Dark teal"],
+    ["Contact color", "Black", "Dark gray", "Dark navy", "Link blue"],
     ["Icon color", "Dark gray", "Black"],
     ["Divider color", "Medium gray", "Dark gray"],
   ];
@@ -310,7 +311,11 @@ it("offers the recommended colors in role order and keeps current and reset colo
         .elements()
         .map(({ textContent }) => textContent),
     ).toEqual([
-      name === "Link color" ? "Automatic · Follow section color" : "Automatic",
+      name === "Link color"
+        ? "Automatic · Follow section color"
+        : name === "Contact color"
+          ? "Automatic · Match body text"
+          : "Automatic",
       ...colors,
       "Custom color",
     ]);
@@ -332,6 +337,45 @@ it("offers the recommended colors in role order and keeps current and reset colo
     await expect.element(trigger).toHaveFocus();
     await expect.element(panel).not.toBeInTheDocument();
   }
+});
+
+it("stores one contact color and removes it again with Automatic", async () => {
+  const { document, resume } = fixture();
+  resume.layout.bodyColor = "dark-gray";
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  await page
+    .getByRole("button", { name: "Header & contacts", exact: true })
+    .click();
+  const trigger = page.getByRole("button", { name: /^Contact color:/ });
+  await expect
+    .element(trigger)
+    .toHaveAccessibleName("Contact color: Dark gray");
+  const panel = page.getByRole("dialog", {
+    name: "Contact color",
+    exact: true,
+  });
+  await trigger.click();
+  await panel.getByRole("button", { name: "Link blue", exact: true }).click();
+  await expect
+    .element(trigger)
+    .toHaveAccessibleName("Contact color: Link blue");
+  expect(controller.getSnapshot().draft?.values).toMatchObject({
+    contactColor: "#225EA8",
+  });
+  await expect.element(panel).not.toBeInTheDocument();
+  await trigger.click();
+  await panel
+    .getByRole("button", { name: "Automatic · Match body text", exact: true })
+    .click();
+  await expect
+    .element(trigger)
+    .toHaveAccessibleName("Contact color: Dark gray");
+  expect(controller.getSnapshot().draft?.values ?? {}).not.toHaveProperty(
+    "contactColor",
+  );
 });
 
 it("applies custom hex from the submenu and updates inherited contrast on a narrow editor", async () => {
@@ -358,6 +402,12 @@ it("applies custom hex from the submenu and updates inherited contrast on a narr
   await link.click();
   const menu = page.getByRole("dialog", { name: "Link color", exact: true });
   const custom = menu.getByRole("button", { name: "Custom color" });
+  // A Tab pressed before the menu takes initial focus would not advance a row.
+  await expect
+    .element(
+      menu.getByRole("button", { name: "Automatic · Follow section color" }),
+    )
+    .toHaveFocus();
   for (let i = 0; i < 3; i++) await userEvent.tab();
   await expect.element(custom).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");

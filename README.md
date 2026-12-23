@@ -45,7 +45,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   labeled link prints once. In a resume's **Layout → Header & contacts**, enable
   **Link phone to WhatsApp** to make the displayed phone number and its WhatsApp
   icon open a chat. Include the country code in the Profile phone number.
-  Turning off **Contact icons** keeps the number clickable.
+  Turning off **Contact icons** keeps the number clickable. All contacts print in
+  one **Contact color**, clickable or not; **Automatic** matches the body text.
   Set **Name alignment** to Left, Center, or Right. **Contact alignment** can
   follow the name, align independently, or use **Space between** to spread a row
   across the printable width. **Between contact items** sets the horizontal gap
@@ -76,12 +77,12 @@ resumes, customize each resume, and generate PDFs in the browser.
   text uses Regular for ExtraLight and Light. Other scripts in the same field
   use the selected weight.
 - Color settings sit with the text they color (body, secondary, and link color
-  in **Text**; icon color in **Header & contacts**; section and divider color in
+  in **Text**; contact and icon color in **Header & contacts**; section and divider color in
   **Section headings**). Each offers print-friendly swatches and **Custom
   color**. Open the **Custom color** submenu to enter a six-digit hex color or use the
   native picker. Choose **Apply color** or press Enter in the hex field to
   update the draft PDF. **Save** commits the layout. **Automatic** links follow
-  the section color. With black body text, the editor recommends **Link blue**
+  the section color; header contacts use **Contact color** instead. With black body text, the editor recommends **Link blue**
   for color-only inline links. Text colors below 4.5:1 against the white PDF
   page show an advisory and can still be saved. Resume defaults and presets
   offer the same controls.

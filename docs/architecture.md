@@ -352,6 +352,10 @@ position. Empty values produce no empty rows. **Link phone to WhatsApp** uses
 the selected Profile number as both visible text and the source for a digits-only
 chat URL. The renderer adds an annotation for the WhatsApp glyph when contact
 icons are enabled and for the number whenever the chat URL is available.
+Optional `contactColor` colors every contact and separator, linked or not. The
+resolver sends it as uppercase hex only when it is explicit and contacts print;
+otherwise contacts take the body color. Contacts never use Link color, and icons
+keep Icon color.
 
 Library is a permanent sidebar group between Career details and Resumes. Its
 `/app/library` overview and collections have guarded parent links. Views use full

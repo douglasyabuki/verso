@@ -11,6 +11,7 @@ import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
 import { CURRENT_ROLE_LABEL } from "@/types-and-constants/career";
 import {
   CONTACT_ALIGNMENT_LABEL,
+  CONTACT_COLOR_LABEL,
   CONTACT_ITEM_GAP_LABEL,
   CREDENTIAL_CAPTIONS_LABEL,
   DATE_FORMAT_LABEL,
@@ -30,6 +31,7 @@ const names: Record<string, string> = {
   font: "Font",
   headerAlignment: NAME_ALIGNMENT_LABEL,
   contactAlignment: CONTACT_ALIGNMENT_LABEL,
+  contactColor: CONTACT_COLOR_LABEL,
   contactItemGap: CONTACT_ITEM_GAP_LABEL,
   contactRows: "Contacts per row",
   contactRowSizes: "Custom row sizes",

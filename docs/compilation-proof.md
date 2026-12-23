@@ -192,6 +192,7 @@ node tools/compiler-proof/multiscript/contract.mjs all chromium
 node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
 node tools/compiler-proof/multiscript/contract.mjs entryLinks chromium
 node tools/compiler-proof/multiscript/contract.mjs linkGaps chromium
+node tools/compiler-proof/multiscript/contract.mjs contactColors chromium
 node tools/compiler-proof/multiscript/contract.mjs fieldColors chromium
 node tools/compiler-proof/multiscript/contract.mjs fieldWeights chromium
 node tools/compiler-proof/multiscript/contract.mjs pagination chromium
@@ -243,6 +244,10 @@ start-group text before end-group text at each pair's actual coordinates.
 The `entryRows` contract runs through the shipped renderer and PDF.js reader, with
 independent PyMuPDF extraction and page rasterization. Its cases exercise
 natural fit, wrapping, stacking, RTL, CJK, oversized text, and link annotations.
+The `contactColors` contract renders LTR and RTL headers with Automatic and
+explicit contact colors, with a plain and a WhatsApp phone, and with a wrapped
+URL. Every contact and separator must share one fill, body links must keep Link
+color, and the color must not move any line.
 The `fieldColors` contract renders a Standard entry and a custom-row entry with
 and without per-field colors. With `extract.py --glyphs`, it requires that only the
 colored fields' glyphs change fill, each to its own color, including a field that

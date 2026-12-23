@@ -80,7 +80,7 @@ import {
   templateDimensionValue,
 } from "@/lib/career/layout-display";
 import { layoutSchema, resumeLayoutSchema } from "@/lib/career/model";
-import { canonicalPdfColors, type PdfColorRole } from "@/lib/output/colors";
+import { canonicalPdfColors, type LayoutColorRole } from "@/lib/output/colors";
 import type {
   CareerDocument,
   CareerResume,
@@ -206,7 +206,7 @@ export function LayoutFields({
   const changeLayout = (updates: Record<string, unknown>) => {
     // Display fallbacks are independent of the values the user edits.
     const next = { ...raw, ...updates };
-    for (const key of ["contactAlignment", "contactItemGap"]) {
+    for (const key of ["contactAlignment", "contactColor", "contactItemGap"]) {
       if (
         Object.hasOwn(updates, key) &&
         (next[key] === optionalDefaults[key] || next[key] === undefined)
@@ -395,7 +395,7 @@ export function LayoutFields({
           key={key}
           id={fieldId}
           label={fullLabel}
-          setting={key as PdfColorRole}
+          setting={key as LayoutColorRole}
           layout={data as CareerResume["layout"]}
           defaults={baseline as CareerResume["layout"]}
           disabled={inactive}
@@ -871,7 +871,7 @@ export function StyleSample({ values }: { values: unknown }) {
       </p>
     );
   const value = parsed.data;
-  const color = (key: PdfColorRole) => resolvedLayoutColor(value, key).hex;
+  const color = (key: LayoutColorRole) => resolvedLayoutColor(value, key).hex;
   const phone = "+1 (202) 555-0147";
   const whatsApp = value.phoneWhatsApp === "on";
   const alignment = resolvedContactAlignment(value);
@@ -922,6 +922,7 @@ export function StyleSample({ values }: { values: unknown }) {
             style={{
               display: "flex",
               flexDirection: "column",
+              color: color("contactColor"),
               gap: value.contactRowGap,
               marginTop:
                 value.nameContactGap === "template-default"
@@ -980,13 +981,7 @@ export function StyleSample({ values }: { values: unknown }) {
                             style={{ color: color("iconColor") }}
                           />
                         ))}
-                      <span
-                        style={
-                          linked ? { color: color("linkColor") } : undefined
-                        }
-                      >
-                        {contact}
-                      </span>
+                      <span>{contact}</span>
                     </span>
                   );
                 })}

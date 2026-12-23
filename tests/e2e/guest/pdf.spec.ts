@@ -506,8 +506,10 @@ test("previews color changes and keeps saved PDF colors and link destinations th
   ) => {
     expect(textColor(pdf, "Black prose")).toEqual(["#000000"]);
     expect(textColor(pdf, "EXPERIENCE")).toEqual(["#1E3A5F"]);
-    for (const label of ["Inline reference", "Portfolio", "Project site"])
+    for (const label of ["Inline reference", "Project site"])
       expect(textColor(pdf, label)).toEqual([link]);
+    // Header contacts follow Contact color, which matches body text by default.
+    expect(textColor(pdf, "Portfolio")).toEqual(["#000000"]);
     // A long inline link can yield multiple annotations for the same destination.
     expect([...new Set(pdf.pages.flatMap(({ urls }) => urls))].sort()).toEqual(
       [contact, project, inline].sort(),
@@ -1498,6 +1500,12 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   await expect(whatsapp).not.toBeChecked();
   await whatsapp.press("Space");
   await expect(whatsapp).toBeChecked();
+  const contactColor = form.getByRole("button", { name: /^Contact color:/ });
+  await contactColor.click();
+  await page
+    .getByRole("dialog", { name: "Contact color", exact: true })
+    .getByRole("button", { name: "Link blue", exact: true })
+    .click();
   await output.getByRole("button", { name: "Update preview" }).click();
   await expect(
     output.getByText("Draft PDF \u00b7 Unsaved", { exact: true }),
@@ -1511,12 +1519,14 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   await page.reload();
   await openContacts();
   await expect(whatsapp).toBeChecked();
+  await expect(contactColor).toHaveAccessibleName("Contact color: Link blue");
   const linked = await downloadSaved(
     page,
     testInfo.outputPath("whatsapp-en.pdf"),
   );
   expect(linked.pages[0].text).toContain(phone.fact);
   expect(linked.pages[0].urls).toEqual([destination, destination]);
+  expect(textColor(linked, phone.fact)).toEqual(["#225EA8"]);
 
   await page.goto(`/app/resume-layout/${portuguese.id}`);
   await openContacts();
@@ -1534,6 +1544,7 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   expect(iconsOff.pages[0].text).toContain(phone.fact);
   expect(iconsOff.pages[0].text).toContain("Resumo reutilizável");
   expect(iconsOff.pages[0].urls).toEqual([destination]);
+  expect(textColor(iconsOff, phone.fact)).toEqual(["#000000"]);
 });
 
 // Portuguese exercises a non-default resume language; English output is covered above.

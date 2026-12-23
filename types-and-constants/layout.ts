@@ -10,6 +10,7 @@ export const DATE_FORMAT_LABEL = "Date format";
 export const SHOW_DATE_DAY_LABEL = "Show day when available";
 export const NAME_ALIGNMENT_LABEL = "Name alignment";
 export const CONTACT_ALIGNMENT_LABEL = "Contact alignment";
+export const CONTACT_COLOR_LABEL = "Contact color";
 export const CONTACT_ITEM_GAP_LABEL = "Between contact items (pt)";
 export const LINK_GAP_LABEL = "Between links (pt)";
 /** Side-by-side link gap. The minimum is the lowest gap whose labels stay
