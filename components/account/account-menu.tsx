@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CircleUserRound,
   LogIn,
   LogOut,
   Settings,
@@ -88,8 +89,13 @@ export function AccountMenu({
               </AvatarFallback>
             </Avatar>
           ) : (
-            // Guests get the plain rail icon so the trigger matches its siblings.
-            <UserRound aria-hidden="true" />
+            // Sized close to the signed-in avatar, with the thinner
+            // stroke keeping the line weight of the smaller rail icons.
+            <CircleUserRound
+              aria-hidden="true"
+              className="size-6"
+              strokeWidth={1.33}
+            />
           )}
           {expired && (
             <span
