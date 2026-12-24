@@ -23,6 +23,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -321,6 +322,9 @@ function ViewerChrome({
 }) {
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const viewerId = useId();
+  const searchId = `${viewerId}-search`;
+  const navigationId = `${viewerId}-navigation`;
   const focusFrame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
   const [navigation, setNavigation] = useState(false);
@@ -368,7 +372,7 @@ function ViewerChrome({
             size="icon-sm"
             aria-label="PDF navigation"
             aria-expanded={navigation}
-            aria-controls="pdf-navigation"
+            aria-controls={navigationId}
             disabled={!count}
             onClick={() => {
               if (!navigation) setNavigationTab("thumbnails");
@@ -415,60 +419,62 @@ function ViewerChrome({
               / {count || "..."}
             </span>
           </div>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Zoom out PDF"
-              disabled={!count || pdf.scale.percent <= 25}
-              onClick={() =>
-                setScale(String(Math.max(25, pdf.scale.percent - 10) / 100))
-              }
-            >
-              <Minus />
-            </Button>
-            <Input
-              key={`${pdf.scale.value}:${pdf.scale.percent}`}
-              appearance="utility"
-              type="text"
-              inputMode="decimal"
-              aria-label="PDF zoom"
-              className="h-7 w-18 px-1.5 py-0.5 text-center"
-              defaultValue={`${pdf.scale.percent}%`}
-              disabled={!count}
-              onBlur={(event) => {
-                const text = event.target.value.trim();
-                const value = Number(text.replace(/%$/, ""));
-                if (
-                  !/^\d+(?:\.\d+)?%?$/.test(text) ||
-                  !Number.isFinite(value) ||
-                  value <= 0
-                ) {
-                  event.target.value = `${pdf.scale.percent}%`;
-                  return;
+          <div className="flex flex-wrap items-center justify-center gap-1">
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Zoom out PDF"
+                disabled={!count || pdf.scale.percent <= 25}
+                onClick={() =>
+                  setScale(String(Math.max(25, pdf.scale.percent - 10) / 100))
                 }
-                const percent = Math.max(25, Math.min(400, value));
-                event.target.value = `${Math.round(percent)}%`;
-                setScale(String(percent / 100));
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") event.currentTarget.blur();
-              }}
-            />
-            <span className="sr-only" role="status">
-              PDF zoom {pdf.scale.percent}%
-            </span>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Zoom in PDF"
-              disabled={!count || pdf.scale.percent >= 400}
-              onClick={() =>
-                setScale(String(Math.min(400, pdf.scale.percent + 10) / 100))
-              }
-            >
-              <Plus />
-            </Button>
+              >
+                <Minus />
+              </Button>
+              <Input
+                key={`${pdf.scale.value}:${pdf.scale.percent}`}
+                appearance="utility"
+                type="text"
+                inputMode="decimal"
+                aria-label="PDF zoom"
+                className="h-7 w-18 px-1.5 py-0.5 text-center"
+                defaultValue={`${pdf.scale.percent}%`}
+                disabled={!count}
+                onBlur={(event) => {
+                  const text = event.target.value.trim();
+                  const value = Number(text.replace(/%$/, ""));
+                  if (
+                    !/^\d+(?:\.\d+)?%?$/.test(text) ||
+                    !Number.isFinite(value) ||
+                    value <= 0
+                  ) {
+                    event.target.value = `${pdf.scale.percent}%`;
+                    return;
+                  }
+                  const percent = Math.max(25, Math.min(400, value));
+                  event.target.value = `${Math.round(percent)}%`;
+                  setScale(String(percent / 100));
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
+                }}
+              />
+              <span className="sr-only" role="status">
+                PDF zoom {pdf.scale.percent}%
+              </span>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Zoom in PDF"
+                disabled={!count || pdf.scale.percent >= 400}
+                onClick={() =>
+                  setScale(String(Math.min(400, pdf.scale.percent + 10) / 100))
+                }
+              >
+                <Plus />
+              </Button>
+            </div>
             {[
               { value: "page-width", label: "Fit width", Icon: MoveHorizontal },
               { value: "page-fit", label: "Fit page", Icon: Scan },
@@ -500,7 +506,7 @@ function ViewerChrome({
             size="icon-sm"
             aria-label="Search PDF"
             aria-expanded={search}
-            aria-controls="pdf-search"
+            aria-controls={searchId}
             disabled={!count}
             onClick={() => {
               if (search) closeSearch();
@@ -551,7 +557,7 @@ function ViewerChrome({
       </div>
       {search && (
         <div
-          id="pdf-search"
+          id={searchId}
           className="flex shrink-0 flex-wrap items-center gap-1 border-b p-2"
         >
           <InputGroup className="min-w-32 flex-1">
@@ -629,7 +635,7 @@ function ViewerChrome({
       <div className="@container/pdf relative isolate flex min-h-0 min-w-0 flex-1 overflow-hidden bg-preview-surface">
         {navigation && pdf.pdf && (
           <aside
-            id="pdf-navigation"
+            id={navigationId}
             aria-label="PDF document navigation"
             className="absolute inset-y-0 start-0 z-10 flex w-60 shrink-0 border-e bg-background shadow-md @min-[36rem]/pdf:static @min-[36rem]/pdf:shadow-none"
           >
@@ -796,9 +802,8 @@ function PdfLayer({
   }, [source.url, pdf, report]);
   useEffect(() => () => report(source.url, null), [source.url, report]);
   useLayoutEffect(() => {
-    if (!staged) return;
     if (pdf.error) onFailure?.(pdf.error);
-    else if (pdf.rendered) onRendered?.(layerPosition.current);
+    else if (staged && pdf.rendered) onRendered?.(layerPosition.current);
   }, [staged, pdf.error, pdf.rendered, onRendered, onFailure]);
   return (
     <div
@@ -842,6 +847,7 @@ export default function PdfPreview({
   preservePosition = false,
   staging,
   savedAction,
+  onDocumentError,
 }: {
   document?: PdfSource;
   pageWarningThreshold?: number;
@@ -853,6 +859,7 @@ export default function PdfPreview({
     position: RefObject<PdfViewPosition>;
   };
   savedAction?: () => void;
+  onDocumentError?: (message: string) => void;
 }) {
   const positionRef = useRef<PdfViewPosition>({ page: 1, scale: "page-width" });
   const [views, setViews] = useState<Record<string, ViewerState>>({});
@@ -902,7 +909,7 @@ export default function PdfPreview({
           restorePosition={Boolean(staging) || preservePosition}
           report={report}
           onRendered={layer.candidate?.onRendered}
-          onFailure={layer.candidate?.onFailure}
+          onFailure={staging ? layer.candidate?.onFailure : onDocumentError}
         />
       ))}
     </ViewerChrome>

@@ -59,7 +59,10 @@ export async function prepareVersion(
   pages?: 1 | 3,
 ) {
   const { workspaceId, generation, revision, collectionId, document } = head;
-  const { input, packs, snapshot } = freezeResume(document, resumeId);
+  const { input, packs, snapshot, pdfBaseFilename } = freezeResume(
+    document,
+    resumeId,
+  );
   const bytes = previewPdf(title, pages);
   return {
     snapshot,
@@ -74,6 +77,7 @@ export async function prepareVersion(
       pdfSha256: await sha256Hex(bytes),
       snapshotSha256: await sha256Hex(snapshot),
       fingerprint: await outputFingerprint(input, packs, rendererLock),
+      pdfBaseFilename: pdfBaseFilename as string | undefined,
     },
   };
 }

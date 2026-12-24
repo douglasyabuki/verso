@@ -14,7 +14,11 @@ import type { CareerDocument } from "@/types-and-constants/career";
 export async function archivedVersion(
   document: CareerDocument,
   resumeId: string,
-  options: { pdf?: Uint8Array; padding?: number } = {},
+  options: {
+    pdf?: Uint8Array;
+    padding?: number;
+    pdfBaseFilename?: string;
+  } = {},
 ): Promise<ArchivedVersion> {
   const snapshot =
     options.padding === undefined
@@ -37,6 +41,9 @@ export async function archivedVersion(
       pdfSha256: await sha256Hex(pdf),
       snapshotBytes: new TextEncoder().encode(snapshot).byteLength,
       pdfBytes: pdf.byteLength,
+      ...(options.pdfBaseFilename && {
+        pdfBaseFilename: options.pdfBaseFilename,
+      }),
     },
   };
 }

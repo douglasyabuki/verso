@@ -17,17 +17,13 @@ import {
   parsePortable,
   readScope,
   resumeLayoutSchema,
-  starterSectionSchema,
   validateDocument,
 } from "@/lib/career/model";
-import { copyResume, createResume } from "@/lib/career/resumes";
 import {
-  captureStarter,
+  copyResume,
+  createResume,
   detailsForNewEntries,
-  fieldsForNewEntries,
-  prepareStarterResume,
-  starterMappings,
-} from "@/lib/career/starters";
+} from "@/lib/career/resumes";
 
 function fixture() {
   const document = createCareerDocument();
@@ -77,7 +73,6 @@ describe("frozen layout defaults", () => {
         layout: layoutAppearance(resume.layout),
       },
     ];
-    document.starters = [captureStarter(document, resume)];
     const backup = () =>
       parsePortable(
         JSON.stringify({
@@ -94,7 +89,7 @@ describe("frozen layout defaults", () => {
     expect(createResume(document, "en-US").layout.defaults?.linkColor).toBe(
       "#225ea8",
     );
-    expect(document.starters[0].layout.bodyColor).toBe("#252525");
+    expect(document.presets[0].layout.bodyColor).toBe("#252525");
     Object.assign(resume.layout.defaults!, { linkColor: "#225ea8ff" });
     expect(backup).toThrow();
   });
@@ -174,9 +169,6 @@ describe("frozen layout defaults", () => {
     expect(loaded.defaults?.marginLeft).toBe(18);
     expect(loaded.defaults?.fontSize).toBe(9);
     expect(layoutAppearance(loaded)).not.toHaveProperty("defaults");
-    expect(captureStarter(document, resume).layout).not.toHaveProperty(
-      "defaults",
-    );
     const copy = copyResume(resume);
     copy.layout.defaults!.marginLeft = 22;
     expect(resume.layout.defaults!.marginLeft).toBe(18);
@@ -240,18 +232,6 @@ describe("independent appearance and reusable structure", () => {
       ...settings,
       defaults: settings,
     });
-    const starter = captureStarter(document, resume);
-    expect(starter.layout).toMatchObject(settings);
-    const started = prepareStarterResume(
-      document,
-      starter,
-      starterMappings(document, starter),
-      "en-US",
-    );
-    expect(started.resume.layout).toMatchObject({
-      ...settings,
-      defaults: settings,
-    });
     document.defaults = appearance;
     const next = createResume(document, "en-US");
     document.defaults = {
@@ -294,7 +274,7 @@ describe("independent appearance and reusable structure", () => {
       contactItemGap: 3.5,
     } as const;
     resume.layout = layoutFromPreset(preset);
-    expect(captureStarter(document, resume).layout).toMatchObject(preset);
+    expect(layoutAppearance(resume.layout)).toMatchObject(preset);
     expect(backup()).toMatchObject({
       document: { resumes: [{ layout: { ...preset, defaults: preset } }] },
     });
@@ -317,11 +297,42 @@ describe("independent appearance and reusable structure", () => {
     });
     expect(sameLayout(resume.layout, enabled)).toBe(false);
     resume.layout = enabled;
-    expect(captureStarter(document, resume).layout.phoneWhatsApp).toBe("on");
+    expect(layoutAppearance(resume.layout).phoneWhatsApp).toBe("on");
     expect(copyResume(resume).layout.defaults?.phoneWhatsApp).toBe("on");
     expect(validateDocument(document).resumes[0].layout.phoneWhatsApp).toBe(
       "on",
     );
+  });
+
+  it("treats omitted contact color as Automatic and carries an explicit one into reusable layouts", () => {
+    const { document, resume } = fixture();
+    const automatic = { ...resume.layout, contactColor: "template-default" };
+    expect(resume.layout).not.toHaveProperty("contactColor");
+    expect(sameAppearance(resume.layout, automatic)).toBe(true);
+    expect(sameLayout(resume.layout, automatic)).toBe(true);
+    const colored = layoutFromPreset({
+      ...document.defaults,
+      contactColor: "#225ea8",
+    });
+    expect(sameLayout(resume.layout, colored)).toBe(false);
+    expect(
+      sameLayout(colored, {
+        ...colored,
+        contactColor: "#225EA8",
+        defaults: { ...colored.defaults, contactColor: "#225EA8" },
+      }),
+    ).toBe(true);
+    resume.layout = colored;
+    expect(layoutAppearance(resume.layout).contactColor).toBe("#225ea8");
+    expect(copyResume(resume).layout.defaults?.contactColor).toBe("#225ea8");
+    expect(validateDocument(document).resumes[0].layout.contactColor).toBe(
+      "#225ea8",
+    );
+    for (const contactColor of ["#123", "red", null])
+      expect(
+        resumeLayoutSchema.safeParse({ ...resume.layout, contactColor })
+          .success,
+      ).toBe(false);
   });
 
   it("validates boundaries without truncating or coercing drafts", () => {
@@ -390,117 +401,6 @@ describe("independent appearance and reusable structure", () => {
       }),
     ).toThrow();
   });
-  it("captures structural keys without personal wording, entries, facts, or record references", () => {
-    const { document, resume, entry } = fixture();
-    const starter = captureStarter(document, resume);
-    expect(starter.sections).toEqual([
-      {
-        id: expect.any(String),
-        kind: "experience",
-        icon: "briefcase-business",
-        label: "Experience",
-        hidden: false,
-        visibleFields: ["title", "organization", "location", "start", "end"],
-      },
-    ]);
-    expect(JSON.stringify(starter)).not.toContain(entry.id);
-    expect(JSON.stringify(starter)).not.toContain("Engineer");
-    expect(JSON.stringify(starter)).not.toContain("alex@example.com");
-    expect(starter.layout).not.toBe(resume.layout);
-  });
-  it("requires ambiguous mapping review and rejects duplicate or archived matches", () => {
-    const { document, resume } = fixture();
-    const starter = captureStarter(document, resume);
-    expect(starterMappings(document, starter)).toEqual([
-      document.sections[0].id,
-    ]);
-    document.sections.push({
-      ...document.sections[0],
-      id: "another",
-      entries: [],
-    });
-    expect(starterMappings(document, starter)).toEqual([""]);
-    expect(() =>
-      prepareStarterResume(document, starter, [""], "en-US"),
-    ).toThrow();
-    document.sections[0].archived = true;
-    expect(() =>
-      prepareStarterResume(
-        document,
-        starter,
-        [document.sections[0].id],
-        "en-US",
-      ),
-    ).toThrow();
-  });
-  it("atomically creates empty sections and a resume, and archives only created identities on undo", () => {
-    const { document, resume } = fixture();
-    const starter = captureStarter(document, resume);
-    const request = prepareStarterResume(document, starter, ["new"], "en-US");
-    const scope = `starter-create/${request.resume.id}`;
-    const next = applyScope(document, scope, request);
-    expect(next.sections).toHaveLength(document.sections.length + 1);
-    expect(next.resumes.at(-1)?.selection[0].entryIds).toEqual([]);
-    expect(next.sections.at(-1)?.heading).toEqual({});
-    const other = copyResume(next.resumes.at(-1)!);
-    next.resumes.push(other);
-    const undone = applyScope(next, scope, null);
-    expect(undone.sections.at(-1)?.archived).toBe(true);
-    expect(undone.resumes.some((item) => item.id === other.id)).toBe(true);
-    const redone = applyScope(undone, scope, readScope(next, scope));
-    expect(redone.sections.at(-1)?.id).toBe(request.sections[0].id);
-    expect(redone.sections.at(-1)?.archived).toBe(false);
-    expect(redone.sections[0].archived).toBe(false);
-  });
-  it("rejects stale reviewed mapping and capacity failures without partial changes", () => {
-    const { document, resume } = fixture();
-    const starter = captureStarter(document, resume);
-    const request = prepareStarterResume(
-      document,
-      starter,
-      [document.sections[0].id],
-      "en-US",
-    );
-    document.sections[0].name = "Renamed";
-    const before = structuredClone(document);
-    expect(() =>
-      applyScope(document, `starter-create/${request.resume.id}`, request),
-    ).toThrow(/reviewed section changed/);
-    expect(document).toEqual(before);
-    const fresh = prepareStarterResume(document, starter, ["new"], "en-US");
-    while (document.sections.length < 100)
-      document.sections.push({
-        ...document.sections[1],
-        id: `capacity-${document.sections.length}`,
-        entries: [],
-      });
-    expect(() =>
-      applyScope(document, `starter-create/${fresh.resume.id}`, fresh),
-    ).toThrow();
-    expect(document.sections).toHaveLength(100);
-    expect(document.resumes).toHaveLength(1);
-  });
-  it("uses starter field defaults only for new entries and preserves explicit deselection on reselection", () => {
-    const { document, entry } = fixture();
-    const selection = {
-      sectionId: document.sections[0].id,
-      entryIds: [],
-      fieldIds: [],
-      achievementIds: [],
-      linkIds: [],
-      fieldDefaults: ["organization"],
-    };
-    expect(
-      fieldsForNewEntries(document.sections[0], selection, [entry.id]),
-    ).toEqual([entry.fields[1].id]);
-    expect(
-      fieldsForNewEntries(
-        document.sections[0],
-        { ...selection, entryIds: [entry.id] },
-        [entry.id],
-      ),
-    ).toEqual([]);
-  });
   describe("details for newly selected entries", () => {
     function detailed() {
       const { document, entry } = fixture();
@@ -527,21 +427,6 @@ describe("independent appearance and reusable structure", () => {
       const { section, entry, selection } = detailed();
       expect(detailsForNewEntries(section, selection, [entry.id])).toEqual({
         fieldIds: entry.fields.map((field) => field.id),
-        achievementIds: ["a1", "a3"],
-        linkIds: ["l2"],
-      });
-    });
-
-    it("follows starter field defaults while still including achievements and links", () => {
-      const { section, entry, selection } = detailed();
-      expect(
-        detailsForNewEntries(
-          section,
-          { ...selection, fieldDefaults: ["organization"] },
-          [entry.id],
-        ),
-      ).toEqual({
-        fieldIds: [entry.fields[1].id],
         achievementIds: ["a1", "a3"],
         linkIds: ["l2"],
       });
@@ -589,7 +474,6 @@ describe("independent appearance and reusable structure", () => {
   });
   it("round-trips current setups while rejecting earlier template/layout data", () => {
     const { document, resume } = fixture();
-    document.starters = [captureStarter(document, resume)];
     document.presets = [
       {
         id: "preset",
@@ -614,35 +498,6 @@ describe("independent appearance and reusable structure", () => {
       "yabuki-reference@1.0.2";
     expect(() => validateDocument(old)).toThrow();
   });
-});
-
-it("rejects content-bearing composite requests without changing committed records", () => {
-  const document = createCareerDocument();
-  const resume = createResume(document, "en-US");
-  const starter = {
-    id: "starter",
-    name: "Structure",
-    template: resume.template,
-    layout: layoutAppearance(resume.layout),
-    summaryIncluded: false,
-    sections: [
-      {
-        id: "work-row",
-        label: "Work",
-        kind: "experience" as const,
-        icon: "briefcase-business" as const,
-        hidden: false,
-        visibleFields: [],
-      },
-    ],
-  };
-  const request = prepareStarterResume(document, starter, ["new"], "en-US");
-  request.resume.profileSelection = [document.profile.fields[1].id];
-  expect(() =>
-    applyScope(document, `starter-create/${request.resume.id}`, request),
-  ).toThrow(/cannot copy content/);
-  expect(document.resumes).toEqual([]);
-  expect(document.sections).toHaveLength(5);
 });
 
 describe("field colors in reusable layouts", () => {
@@ -686,7 +541,7 @@ describe("field colors in reusable layouts", () => {
       "recovery",
     );
 
-  it("carries Standard section colors through presets, defaults and starters with frozen default colors", () => {
+  it("carries Standard section colors through presets and defaults with frozen default colors", () => {
     const { document, resume, entry } = fixture();
     const section = document.sections[0];
     resume.layout.entryLayouts = {
@@ -748,27 +603,6 @@ describe("field colors in reusable layouts", () => {
     );
     copy.layout.entryLayouts!.entryColors![0].colors.title = "dark-teal";
     expect(loaded.entryLayouts?.entryColors?.[0].colors.title).toBe("black");
-    const starter = captureStarter(document, resume);
-    expect(starter.sections[0].entryRule).toEqual({
-      version: 1,
-      rule: "standard",
-      colors: { organization: "dark-navy" },
-    });
-    const prepared = prepareStarterResume(
-      document,
-      starter,
-      [section.id],
-      "en-US",
-    );
-    expect(prepared.resume.layout.entryLayouts?.sections).toEqual([
-      {
-        sectionId: section.id,
-        rule: "standard",
-        defaults: "standard",
-        colors: { organization: "dark-navy" },
-        defaultColors: { organization: "dark-navy" },
-      },
-    ]);
     document.presets = [
       {
         id: "colors",
@@ -777,7 +611,6 @@ describe("field colors in reusable layouts", () => {
         layout: preset,
       },
     ];
-    document.starters = [starter];
     resume.layout = loaded;
     expect(backup(document)).toMatchObject({ document });
   });
@@ -833,78 +666,43 @@ describe("field colors in reusable layouts", () => {
     expect(layoutScopeComparison("preset/office", rules("#1e3a5f"))).toEqual(
       layoutScopeComparison("preset/office", rules("#1E3A5F")),
     );
-    const starter = (hex: string) => ({
-      layout: document.defaults,
-      sections: [
-        {
-          kind: "experience",
-          entryRule: { version: 1, rule: "standard", colors: { title: hex } },
-        },
-      ],
-    });
-    expect(layoutScopeComparison("starter/office", starter("#1e3a5f"))).toEqual(
-      layoutScopeComparison("starter/office", starter("#1E3A5F")),
-    );
-    // Draft bytes stay as entered.
-    expect(starter("#1e3a5f").sections[0].entryRule.colors.title).toBe(
-      "#1e3a5f",
-    );
   });
 
   it.each([
     ["a link", { url: "black" as const }],
     ["an unknown field", { details: "black" as const }],
-  ])(
-    "rejects reusable and starter colors for %s on Save and import",
-    (_name, colors) => {
-      const { document, resume } = fixture();
-      const reusable = {
-        ...document.defaults,
-        entryRules: {
-          version: 1,
-          rules: [
-            {
-              kind: "experience",
-              label: "Experience",
-              rule: "standard",
-              colors,
-            },
-          ],
-        },
-      };
-      const saved = layoutSchema.safeParse(reusable);
-      expect(saved.success).toBe(false);
-      expect(saved.error?.issues[0].path).toEqual([
-        "entryRules",
-        "rules",
-        0,
-        "colors",
-      ]);
-      expect(() =>
-        recovery(document, "preset/office", {
-          name: "Office",
-          template: resume.template,
-          layout: reusable,
-        }),
-      ).toThrow();
-      const starter = captureStarter(document, resume);
-      const section = {
-        ...starter.sections[0],
-        entryRule: { version: 1 as const, rule: "standard" as const, colors },
-      };
-      const parsed = starterSectionSchema.safeParse(section);
-      expect(parsed.success).toBe(false);
-      expect(parsed.error?.issues[0].path).toEqual(["entryRule", "colors"]);
-      document.starters = [{ ...starter, sections: [section] }];
-      expect(() => backup(document)).toThrow();
-      expect(() =>
-        recovery(document, `starter/${starter.id}`, {
-          ...starter,
-          sections: [section],
-        }),
-      ).toThrow();
-    },
-  );
+  ])("rejects reusable colors for %s on Save and import", (_name, colors) => {
+    const { document, resume } = fixture();
+    const reusable = {
+      ...document.defaults,
+      entryRules: {
+        version: 1,
+        rules: [
+          {
+            kind: "experience",
+            label: "Experience",
+            rule: "standard",
+            colors,
+          },
+        ],
+      },
+    };
+    const saved = layoutSchema.safeParse(reusable);
+    expect(saved.success).toBe(false);
+    expect(saved.error?.issues[0].path).toEqual([
+      "entryRules",
+      "rules",
+      0,
+      "colors",
+    ]);
+    expect(() =>
+      recovery(document, "preset/office", {
+        name: "Office",
+        template: resume.template,
+        layout: reusable,
+      }),
+    ).toThrow();
+  });
 
   it("accepts a supported reusable color map on Save and recovery import", () => {
     const { document, resume } = fixture();
@@ -929,20 +727,6 @@ describe("field colors in reusable layouts", () => {
         template: resume.template,
         layout,
       }),
-    ).not.toThrow();
-    const starter = captureStarter(document, resume);
-    const sections = [
-      {
-        ...starter.sections[0],
-        entryRule: {
-          version: 1,
-          rule: "standard",
-          colors: { organization: "black" },
-        },
-      },
-    ];
-    expect(() =>
-      recovery(document, `starter/${starter.id}`, { ...starter, sections }),
     ).not.toThrow();
   });
 });

@@ -4,7 +4,10 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 import { installHarness } from "@/tests/support/e2e/career-harness";
-import { chooseSavedPdfAction } from "@/tests/support/e2e/pdf-actions";
+import {
+  chooseSavedPdfAction,
+  createVersion,
+} from "@/tests/support/e2e/pdf-actions";
 import { integrationCase } from "@/tools/compiler-proof/multiscript/app-entry";
 
 // Exercise the production saved worker independently of public release limits.
@@ -35,19 +38,13 @@ for (const language of ["en-US", "ar-SA", "zh-Hans-CN"]) {
       }
     }, document);
     await page.goto(`/app/resume-versions/${resumeId}`);
-    await page.getByRole("button", { name: "Create version" }).click();
-    await expect(page.getByRole("dialog")).toContainText(
-      "Private version created.",
-      { timeout: 90000 },
-    );
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Close" })
-      .click();
+    await createVersion(page, { title: `Sent ${language}` });
     const downloaded = page.waitForEvent("download");
     await chooseSavedPdfAction(page, "Download saved PDF");
-    const bytes = await readFile(await (await downloaded).path());
+    const saved = await downloaded;
+    const bytes = await readFile(await saved.path());
     await page.reload();
+    await expect(page.getByText(`Sent ${language}`)).toBeVisible();
     await installHarness(page);
     const stored = await page.evaluate(async () => {
       const storage = await window.careerHarness.openCareerStorage();
@@ -74,7 +71,8 @@ for (const language of ["en-US", "ar-SA", "zh-Hans-CN"]) {
     await page.getByRole("menuitem", { name: "Download PDF" }).click();
     const copy = await exported;
     expect(await readFile(await copy.path())).toEqual(bytes);
-    expect(copy.suggestedFilename()).toMatch(/^[a-z0-9-]+\.pdf$/);
+    expect(copy.suggestedFilename()).toMatch(/^[\p{L}\p{M}\p{N}-]+\.pdf$/u);
+    expect(copy.suggestedFilename()).toBe(saved.suggestedFilename());
     expect(stored.digest).toEqual(
       createHash("sha256").update(bytes).digest("hex"),
     );

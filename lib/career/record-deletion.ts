@@ -375,9 +375,6 @@ export function cascadeRecordDeletion(
               }),
             };
           }),
-        ...(resume.createdSectionIds && {
-          createdSectionIds: keep(resume.createdSectionIds),
-        }),
         overrides: withoutKeys(resume.overrides, removed),
         layout: layouts
           ? {
@@ -429,8 +426,7 @@ export function cascadeRecordDeletion(
             ),
           };
         const settings = [
-          ...(!sameScope(resume.selection, result.selection) ||
-          !sameScope(resume.createdSectionIds, result.createdSectionIds)
+          ...(!sameScope(resume.selection, result.selection)
             ? ["Content & order"]
             : []),
           ...(!sameScope(resume.overrides, result.overrides)

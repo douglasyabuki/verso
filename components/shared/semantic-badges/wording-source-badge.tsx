@@ -33,10 +33,15 @@ type WordingSourceProps = { source: keyof typeof wordingSources };
 
 export function WordingSourceBadge({
   source,
+  layout,
   className,
-}: WordingSourceProps & { className?: string }) {
+}: WordingSourceProps & { className?: string; layout?: "wrap" }) {
   return (
-    <SemanticBadge appearance={wordingSources[source]} className={className} />
+    <SemanticBadge
+      appearance={wordingSources[source]}
+      layout={layout}
+      className={className}
+    />
   );
 }
 

@@ -285,6 +285,36 @@ it("defaults to regular phone output and links only selected, nonempty phones", 
   expect(renderedInput(document, resume.id).contacts).toEqual([]);
 });
 
+it("sends one contact color only when it is explicit and contacts print", async () => {
+  const document = outputFixture();
+  const field = document.profile.fields.find((field) => field.key === "phone")!;
+  field.fact = "+1 (202) 555-0147";
+  const [resume] = document.resumes;
+  resume.profileSelection = [field.id];
+  const original = await fingerprint(document, 1);
+  resume.layout.contactColor = "template-default";
+  expect(await fingerprint(document, 1)).toBe(original);
+  expect(renderedInput(document, resume.id).layout).not.toHaveProperty(
+    "contactColor",
+  );
+  resume.layout.contactColor = "#225ea8";
+  const colored = await fingerprint(document, 1);
+  expect(colored).not.toBe(original);
+  expect(renderedInput(document, resume.id).layout.contactColor).toBe(
+    "#225EA8",
+  );
+  resume.layout.contactColor = "#225EA8";
+  expect(await fingerprint(document, 1)).toBe(colored);
+  resume.layout.contactColor = "dark-navy";
+  expect(renderedInput(document, resume.id).layout.contactColor).toBe(
+    "#1E3A5F",
+  );
+  resume.profileSelection = [];
+  expect(renderedInput(document, resume.id).layout).not.toHaveProperty(
+    "contactColor",
+  );
+});
+
 it("selected archived content and inactive language retain exactly the same output", () => {
   const document = outputFixture();
   const source = renderedText(document, "resume");

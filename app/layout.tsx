@@ -21,9 +21,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Verso · Bilingual resume workspace",
+  title: "Verso · Resume workspace",
   description:
-    "Shape your career story in English and Portuguese, with browser-based LaTeX PDFs.",
+    "Keep one career record and tailor every resume from it, with PDFs generated in your browser.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

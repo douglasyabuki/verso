@@ -212,12 +212,17 @@ async function run(request: PreviewRequest) {
       send({ kind: "blocked", id, issues });
       return;
     }
-    if (request.inspect) {
-      send({ kind: "inspected", id });
-      return;
-    }
+    const inspected = () => send({ kind: "inspected", id });
+    if (request.inspect && !reuse.saved) return inspected();
     // The fingerprint names the assets this worker actually loaded.
-    const engine = await warmRenderer();
+    let engine: Renderer;
+    try {
+      engine = await warmRenderer();
+    } catch (error) {
+      // Readiness is known; only the check of the retained PDF failed.
+      if (request.inspect) return inspected();
+      throw error;
+    }
     const identity = engine.manifest as RendererIdentity;
     const fingerprint = await outputFingerprint(
       resolved.input,
@@ -240,6 +245,7 @@ async function run(request: PreviewRequest) {
       send({ kind: "ready", result: { ...result, reuse: matching } });
       return;
     }
+    if (request.inspect) return inspected();
     // Let supersession messages through before starting initialization/TeX.
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     if (!fresh()) {

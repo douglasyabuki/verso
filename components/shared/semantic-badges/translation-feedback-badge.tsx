@@ -1,4 +1,3 @@
-import { cn } from "cn";
 import { Check, CircleAlert } from "lucide-react";
 
 import { SemanticBadge } from "@/components/shared/semantic-badges/semantic-badge";
@@ -24,7 +23,8 @@ export function TranslationFeedbackBadge({
               variant: "destructive",
             }
       }
-      className={cn("h-auto max-w-full whitespace-normal", className)}
+      layout="wrap"
+      className={className}
     />
   );
 }

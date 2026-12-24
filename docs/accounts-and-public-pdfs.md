@@ -39,7 +39,7 @@ Live hosted OAuth and the hosted rollout remain unverified.
 
 ## Account deletion
 
-- `components/account/delete-account.tsx` in Settings › Account refuses deletion while account drafts or Saves are unconfirmed, offers a workspace backup, lists what is deleted and kept, and enables the action only after the user types `DELETE`.
+- `components/account/delete-account.tsx` in Settings › Account refuses deletion while account drafts or Saves are unconfirmed, offers a workspace backup, and lists what is deleted and kept. To confirm, press and hold **Hold to delete** for two seconds.
 - `app/api/account/route.ts` with `lib/account/deletion.ts`, through `accountRequest` (origin, session, and session-binding checks; `no-store`). `POST {intent:"prepare"}` requires a session created within `ACCOUNT_DELETION.freshMs` (otherwise `reauthenticate`: the user signs in again, and a tab-scoped marker reopens deletion only for the same user), cancels earlier attempts, stores one intent, and returns an HMAC-signed capability bound to owner and session. `DELETE {confirmation:"DELETE"}` with the capability header locks the owner row (serializing with Saves, replacements, and releases), rechecks the session and intent, removes the owner's OAuth link states and intents, and deletes the user. Cascades remove sessions, provider links, the workspace, the previous workspace, receipts, private versions and their shares, public links, and releases. The response expires Better Auth cookies.
 - Unknown outcomes are settled, never replayed: `PATCH` with the capability (no session required, same origin) reports `deleted: true` when the user is gone, or cancels the intent so a delayed request cannot delete later.
 - After success the client publishes the guest owner (unmounting and closing the account workspace), deletes only `verso-account-<userId>` from IndexedDB, and loads `/`. The guest workspace and other accounts are untouched. Version shares and public PDF links stop working immediately; downloaded copies cannot be recalled.
@@ -131,7 +131,12 @@ selected by collection ID, version ID and part. Responses are uncached.
 POST accepts strict review metadata and a PDF. Under the owner lock the server
 derives the snapshot from the committed document, checks the renderer fingerprint,
 PDF markers and digests, and writes `resume_version`, `version_pdf` and
-`version_receipt` atomically. Capture never shares a version.
+`version_receipt` atomically, with the title in `version_detail`. The title is part
+of the hashed request, as is the reviewed `pdfBaseFilename` when present. The server
+recomputes that base from the committed document under the lock, returns
+`conflict` when it differs, and stores its own value. The nullable column is empty
+for older versions, whose [filename](architecture.md#pdf-filenames) the client
+resolves from the snapshot. Capture never shares a version.
 
 The account-local IndexedDB marker retains the request identity and digests.
 After a lost response, PATCH checks the receipt before any retry with retained
@@ -143,7 +148,31 @@ through the owner relations.
 
 `DELETE /api/account/versions/<id>` permanently deletes one version in the reviewed
 resume lifetime. Its receipt stays, so a delayed upload cannot recreate it, and
-repeating the request succeeds. Its share, if any, is revoked with it.
+repeating the request succeeds. Its share, if any, is revoked with it, and its title
+and notes are deleted.
+
+### Titles and notes
+
+`/api/account/versions/<id>/details` reads and changes one version's private title
+and notes for the verified owner. `version_detail` holds the title, revisions and
+serialized size; `version_note` holds one row per note. Both reference
+`resume_version` with `ON DELETE CASCADE` and `ON UPDATE CASCADE`, so they follow
+resume deletion and Undo. Older versions have no `version_detail` row until their
+first change.
+
+- `GET ?collectionId=` returns the details of a version in the active collection and
+  `not_found` otherwise. The version list returns titles and note counts only.
+- `POST` takes an operation ID, the reviewed lifetime and one change: rename, add,
+  edit or delete. Under the owner lock it rechecks the active collection, the resume
+  lifetime, the record's revision and the limits, then writes the change and a
+  `version_receipt`. Edits to different records do not conflict.
+- Repeating a request returns the current details without another change. These
+  receipts set `expiresAt` to 30 days, and later changes prune expired ones. Capture
+  and share receipts never expire.
+- Statement bounds (`tests/db/accounts/operation-counts.db.test.ts`): read 7, change
+  13 (4 writes), and no writes on replay.
+
+Public PDF responses, share lists and server logs never include titles or notes.
 
 ### Moving versions with a workspace
 
@@ -151,7 +180,8 @@ repeating the request succeeds. Its share, if any, is revoked with it.
 committed identity, the active collection's metadata and the previous
 collection's version IDs. Replacement reviews count them, and **Download backup
 with versions** uses them as its manifest: it fetches each payload, then reads
-the collections again and fails if the identity or version set changed.
+the collections again and fails if the identity, the version set or any version's
+detail revision changed.
 
 An import with versions, from a Backup with versions or the guest workspace, is
 staged privately before the replacement. `POST /api/account/workspace/imports`
@@ -161,8 +191,8 @@ removes the older one and its rows. Each `PUT
 /api/account/workspace/imports/<collection>/versions/<version>?part=snapshot|pdf`
 sends one raw artifact of at most 4 MiB. The server checks its size, digest, PDF
 markers, canonical snapshot JSON and resume ID against the manifest. The
-snapshot creates the `resume_version` row under the staged collection, which no
-reader lists; the PDF adds `version_pdf`. Repeating an upload is a no-op.
+snapshot creates the `resume_version` row, with the title and notes from the
+manifest, under the staged collection, which no reader lists; the PDF adds `version_pdf`. Repeating an upload is a no-op.
 `DELETE /api/account/workspace/imports/<collection>` discards a stage when the
 review closes.
 
@@ -216,7 +246,7 @@ unshared. Sharing again creates a new URL.
 ### Version shares
 
 - Storage: `version_share` (`id`, 256-bit base64url `token`, `collectionId`,
-  `versionId`, the creating `operationId`) references `resume_version` with
+  `versionId`, the creating `operationId`, `viewCount`) references `resume_version` with
   `ON DELETE CASCADE` and `ON UPDATE RESTRICT`. Each version has at most one
   share (`(userId, collectionId, versionId)` is unique). Deleting a version, or
   discarding its collection, revokes its share in the same statement; a shared
@@ -233,11 +263,16 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   independent of the legacy quotas. The share and its receipt commit together.
   `DELETE /api/account/versions/shares/<id>` removes an owned share and is
   idempotent. Both return the full list.
-- Public `/pdf/v/<token>` calls `connection()`, needs no session and reads the
-  share, version and PDF with one SQL statement. It serves the stored bytes
+- Public `/pdf/v/<token>` calls `connection()` and needs no session. A GET
+  increments the link's counter and returns the stored PDF in one SQL statement.
+  Repeat visits, owners, and automated requests that retrieve the PDF each
+  count. HEAD requests and requests that find no PDF do not count. The route serves the stored bytes
   unchanged as inline `resume.pdf` with `no-store`, nosniff, noindex and
   no-referrer, and shares the common 404. Capture dates, history and
-  resume names never leave the account.
+  resume names never leave the account, and filename settings never change the
+  served name. The count is available only in the
+  owner's release list. Existing links start at zero on rollout. Revoking a
+  share deletes its counter along with its URL.
 - Replacement keeps shares with their collection: the outgoing pair becomes the
   previous workspace and its shares stay live; a replacement that discards the
   previous collection revokes its shares. Rollback swaps both slots, so sharing
@@ -250,8 +285,10 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   version and retains it only after an unanswered request, so **Retry share**
   replays the same request. `components/career/share-version.tsx` reviews the
   exact stored PDF before **Share PDF**, then offers Copy link and Stop sharing.
-  Version rows (`components/career/resume-versions.tsx`) show **Shared** or
-  **Private**; a shared row's menu also offers Copy link. The workspace reloads the list when the account generation changes.
+  Version rows (`components/career/resume-versions.tsx`) show **Shared** with its
+  view count or **Private**. A shared row's menu also offers Copy link. The
+  workspace reloads the list when the account generation changes, when the owner
+  opens Versions, and when they return to the editor tab with Versions open.
 
 ### Legacy links
 
@@ -273,9 +310,10 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   all previous, all from a discarded copy (`gone`), `mixed`, `unverified`, or
   `none` when nothing is served.
 - Database statement regression bounds (`tests/db/accounts/operation-counts.db.test.ts`, including the 2-read
-  session lookup for owner routes): every public download 1 read; list 9 reads;
-  share 16 (2 writes); stop sharing 10 (1 write). Treat these as regression
-  bounds and justify new public-download cost before adding queries.
+  session lookup for owner routes): public version GET 1 update returning the PDF,
+  legacy public download 1 read, list 9 reads, share 16 (2 writes), and stop
+  sharing 10 (1 write). Treat these as regression bounds and justify new
+  public-download cost before adding queries.
 
 ## Release limits and verification boundaries
 

@@ -4,6 +4,11 @@ import { sha256Hex } from "@/lib/career/output";
 import { importPortable } from "@/lib/career/portable-import";
 import { createResume } from "@/lib/career/resumes";
 import { BACKUP_FILENAME } from "@/lib/career/version-backup";
+import {
+  applyVersionDetailChange,
+  capturedVersionDetails,
+  versionDetailsBytes,
+} from "@/lib/career/version-details";
 import { openAccountBackend } from "@/stores/career/account-backend";
 import { deleteAccountStorage } from "@/stores/career/persistence";
 import { previewPdf } from "@/tests/fixtures/pdf";
@@ -17,6 +22,7 @@ import {
 } from "@/tests/support/browser/career";
 import {
   type IncomingVersion,
+  VERSION_DETAIL_LIMITS,
   VERSION_LIMITS,
 } from "@/types-and-constants/versions";
 
@@ -42,6 +48,11 @@ it("moves a guest workspace and its exact versions through a backup, Undo and a 
     throw new Error("Expected a backup with versions");
   expect(imported.document).toEqual(document);
   expect(imported.versions).toHaveLength(1);
+  expect(original[0].pdfBaseFilename).toBeTruthy();
+  expect(imported.versions![0].metadata).toMatchObject({
+    capturedAt: original[0].capturedAt,
+    pdfBaseFilename: original[0].pdfBaseFilename,
+  });
 
   // A capture after the review changes the outgoing collection, so the
   // reviewed replacement must not commit.
@@ -208,13 +219,34 @@ it("round-trips a guest collection at every supported limit through a backup and
   const perVersion = Math.floor(
     VERSION_LIMITS.collectionBytes / VERSION_LIMITS.perCollection,
   );
+  // Every version also carries an equal share of the private details budget.
+  const detailShare = Math.floor(
+    VERSION_DETAIL_LIMITS.collectionBytes / VERSION_LIMITS.perCollection,
+  );
+  const annotated = (length: number) =>
+    (["x".repeat(4_000), "y".repeat(length)] as const).reduce(
+      (details, body) =>
+        applyVersionDetailChange(
+          details,
+          { kind: "note-add", noteId: crypto.randomUUID(), note: { body } },
+          new Date(0).toISOString(),
+        ),
+      capturedVersionDetails("Title"),
+    );
+  const filler = detailShare - versionDetailsBytes(annotated(0));
   const versions: IncomingVersion[] = [];
   for (let index = 0; index < VERSION_LIMITS.perCollection; index++) {
     const resumeId = resumes[index % resumes.length];
     // Distinct bytes per version, so a swapped payload cannot pass.
     const pdf = sizedPdf(perVersion - snapshotBytes.get(resumeId)!, index);
     const version = await archivedVersion(head.document, resumeId, { pdf });
-    versions.push({ ...version, pdf: new Blob([Uint8Array.from(pdf)]) });
+    const details = annotated(filler);
+    expect(versionDetailsBytes(details)).toBe(detailShare);
+    versions.push({
+      ...version,
+      metadata: { ...version.metadata, details },
+      pdf: new Blob([Uint8Array.from(pdf)]),
+    });
   }
   const total = versions.reduce(
     (sum, { metadata }) => sum + metadata.pdfBytes + metadata.snapshotBytes,
@@ -231,6 +263,7 @@ it("round-trips a guest collection at every supported limit through a backup and
   });
   const stored = await owner.listVersions();
   expect(stored).toHaveLength(VERSION_LIMITS.perCollection);
+  expect(stored.every(({ noteCount }) => noteCount === 2)).toBe(true);
 
   const controller = await controllerOwner();
   const file = new File([await controller.exportBackup()], BACKUP_FILENAME);

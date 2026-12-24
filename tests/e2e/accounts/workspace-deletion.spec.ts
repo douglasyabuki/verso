@@ -114,11 +114,8 @@ async function confirmDeletion(page: Page) {
     name: "Delete workspace data permanently?",
   });
   await dialog
-    .getByRole("textbox", { name: "Type DELETE to confirm" })
-    .fill("DELETE");
-  await dialog
-    .getByRole("button", { name: "Delete workspace data", exact: true })
-    .click();
+    .getByRole("button", { name: "Hold to delete", exact: true })
+    .click({ delay: 2200 });
 }
 
 test("deletes the account workspace and public PDFs, keeps the session, and clears another device", async ({

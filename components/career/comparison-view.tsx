@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "cn";
-import { FileText } from "lucide-react";
+import { Check, FileText, Library, Minus, Pencil } from "lucide-react";
 import {
   type ReactNode,
   type RefObject,
@@ -227,11 +227,21 @@ function ComparisonCard({
                   <Badge
                     variant={row.cells[side].included ? "secondary" : "outline"}
                   >
+                    {row.cells[side].included ? (
+                      <Check aria-hidden="true" data-icon="inline-start" />
+                    ) : (
+                      <Minus aria-hidden="true" data-icon="inline-start" />
+                    )}
                     {row.cells[side].included ? "Included" : "Excluded"}
                   </Badge>
                 )}
                 {row.kind === "wording" && row.changes.includes("source") && (
                   <Badge variant="outline">
+                    {row.cells[side].source === "custom" ? (
+                      <Pencil aria-hidden="true" data-icon="inline-start" />
+                    ) : (
+                      <Library aria-hidden="true" data-icon="inline-start" />
+                    )}
                     {row.cells[side].source === "custom"
                       ? "Custom wording"
                       : "Career wording"}

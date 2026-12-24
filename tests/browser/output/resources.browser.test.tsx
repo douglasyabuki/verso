@@ -389,14 +389,19 @@ it("retains the rendered page when a staged PDF fails, then clamps a valid short
     await userEvent.keyboard("{Enter}");
     const scroller =
       document.querySelector<HTMLElement>(".pdfViewer")!.parentElement!;
-    const positions = new Set<number>();
-    scroller.addEventListener("scroll", () =>
-      positions.add(scroller.scrollTop),
-    );
+    const start = scroller.scrollTop;
+    const scrollTo = vi.spyOn(scroller, "scrollTo");
     await number.fill("3");
     await userEvent.keyboard("{Enter}");
     await expect.element(number).toHaveValue("3");
-    await expect.poll(() => positions.size).toBeGreaterThan(3);
+    // Check the requested motion and arrival: a busy machine can drop the frames between.
+    const smooth = scrollTo.mock.calls
+      .map(([options]) => options as unknown as ScrollToOptions)
+      .find(({ behavior }) => behavior === "smooth");
+    expect(smooth?.top).toBeGreaterThan(start);
+    await expect
+      .poll(() => Math.abs(scroller.scrollTop - smooth!.top!))
+      .toBeLessThan(2);
     await expect.element(number).toHaveValue("3");
     await screen.rerender(<Staging next={corrupt} />);
     await expect.poll(() => failure.mock.calls.length).toBe(1);

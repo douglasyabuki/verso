@@ -10,11 +10,9 @@ import { layoutAppearance } from "@/lib/career/layout";
 import {
   createCareerDocument,
   createEntry,
-  readScope,
   resumeLayoutSchema,
 } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
-import { captureStarter, prepareStarterResume } from "@/lib/career/starters";
 import { CareerController } from "@/stores/career/controller";
 import { CareerStorage, openCareerStorage } from "@/stores/career/persistence";
 import { deleteLocalDatabase } from "@/tests/support/browser/career";
@@ -265,11 +263,7 @@ function libraryFixture() {
       layout: { ...layoutAppearance(resume.layout), marginLeft: 18 },
     },
   ];
-  const starter = captureStarter(document, resume);
-  starter.name = "Project focused";
-  starter.layout.paper = "letter";
-  document.starters = [starter];
-  return { document, resume, starter };
+  return { document, resume };
 }
 
 /** Open a durable destination with a desktop sidebar and an isolated real controller. */
@@ -302,6 +296,7 @@ it("offers the recommended colors in role order and keeps current and reset colo
     ["Body text color", "Black", "Dark gray"],
     ["Secondary text color", "Dark gray", "Black"],
     ["Link color", "Link blue", "Dark navy", "#31546D", "Dark teal"],
+    ["Contact color", "Black", "Dark gray", "Dark navy", "Link blue"],
     ["Icon color", "Dark gray", "Black"],
     ["Divider color", "Medium gray", "Dark gray"],
   ];
@@ -316,7 +311,11 @@ it("offers the recommended colors in role order and keeps current and reset colo
         .elements()
         .map(({ textContent }) => textContent),
     ).toEqual([
-      name === "Link color" ? "Automatic · Follow section color" : "Automatic",
+      name === "Link color"
+        ? "Automatic · Follow section color"
+        : name === "Contact color"
+          ? "Automatic · Match body text"
+          : "Automatic",
       ...colors,
       "Custom color",
     ]);
@@ -338,6 +337,45 @@ it("offers the recommended colors in role order and keeps current and reset colo
     await expect.element(trigger).toHaveFocus();
     await expect.element(panel).not.toBeInTheDocument();
   }
+});
+
+it("stores one contact color and removes it again with Automatic", async () => {
+  const { document, resume } = fixture();
+  resume.layout.bodyColor = "dark-gray";
+  const controller = await libraryWorkspace(
+    document,
+    `resume-layout/${resume.id}`,
+  );
+  await page
+    .getByRole("button", { name: "Header & contacts", exact: true })
+    .click();
+  const trigger = page.getByRole("button", { name: /^Contact color:/ });
+  await expect
+    .element(trigger)
+    .toHaveAccessibleName("Contact color: Dark gray");
+  const panel = page.getByRole("dialog", {
+    name: "Contact color",
+    exact: true,
+  });
+  await trigger.click();
+  await panel.getByRole("button", { name: "Link blue", exact: true }).click();
+  await expect
+    .element(trigger)
+    .toHaveAccessibleName("Contact color: Link blue");
+  expect(controller.getSnapshot().draft?.values).toMatchObject({
+    contactColor: "#225EA8",
+  });
+  await expect.element(panel).not.toBeInTheDocument();
+  await trigger.click();
+  await panel
+    .getByRole("button", { name: "Automatic · Match body text", exact: true })
+    .click();
+  await expect
+    .element(trigger)
+    .toHaveAccessibleName("Contact color: Dark gray");
+  expect(controller.getSnapshot().draft?.values ?? {}).not.toHaveProperty(
+    "contactColor",
+  );
 });
 
 it("applies custom hex from the submenu and updates inherited contrast on a narrow editor", async () => {
@@ -364,6 +402,12 @@ it("applies custom hex from the submenu and updates inherited contrast on a narr
   await link.click();
   const menu = page.getByRole("dialog", { name: "Link color", exact: true });
   const custom = menu.getByRole("button", { name: "Custom color" });
+  // A Tab pressed before the menu takes initial focus would not advance a row.
+  await expect
+    .element(
+      menu.getByRole("button", { name: "Automatic · Follow section color" }),
+    )
+    .toHaveFocus();
   for (let i = 0; i < 3; i++) await userEvent.tab();
   await expect.element(custom).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");
@@ -421,8 +465,9 @@ it("applies custom hex from the submenu and updates inherited contrast on a narr
   await expect.element(save).toBeEnabled();
 });
 
-it("offers saved starters while opening the regular creation dialog in blank mode", async () => {
+it("creates a blank resume from Resume defaults with no starter choice", async () => {
   const { document } = libraryFixture();
+  document.defaults.paper = "letter";
   const controller = await libraryWorkspace(document, "resumes");
   await page
     .getByRole("main")
@@ -432,45 +477,35 @@ it("offers saved starters while opening the regular creation dialog in blank mod
     name: "Create resume",
     exact: true,
   });
-  const selectStarter = dialog.getByRole("combobox", {
-    name: "Starter",
-    exact: true,
-  });
   await expect
-    .element(dialog.getByText("Blank resume", { exact: true }))
+    .element(dialog.getByRole("textbox", { name: "Resume name" }))
     .toBeVisible();
-  await expect.element(selectStarter).not.toBeInTheDocument();
-  await dialog.getByText("From starter", { exact: true }).click();
   await expect
-    .element(dialog.getByRole("button", { name: "Create resume", exact: true }))
-    .toBeDisabled();
-  await selectStarter.click();
-  await page.getByRole("option", { name: "Project focused" }).click();
+    .element(dialog.getByText("From starter", { exact: true }))
+    .not.toBeInTheDocument();
   await expect
-    .element(
-      dialog.getByText("Review the Career sections to reuse or create.", {
-        exact: false,
-      }),
-    )
-    .toBeVisible();
+    .element(dialog.getByRole("combobox", { name: "Starter", exact: true }))
+    .not.toBeInTheDocument();
   await dialog
     .getByRole("textbox", { name: "Resume name" })
-    .fill("From saved starter");
+    .fill("Blank application");
   await dialog
     .getByRole("button", { name: "Create resume", exact: true })
     .click();
   await expect
     .poll(() => controller.getSnapshot().head?.document.resumes.at(-1))
     .toMatchObject({
-      name: "From saved starter",
+      name: "Blank application",
+      selection: [],
       layout: { paper: "letter", defaults: { paper: "letter" } },
     });
+  expect(controller.getSnapshot().head?.document.resumes).toHaveLength(2);
+  expect(controller.getSnapshot().head?.document.sections).toEqual(
+    document.sections,
+  );
 });
 
-it.each([
-  ["presets", "Create preset", "Preset name"],
-  ["starters", "Create starter", "Starter name"],
-] as const)(
+it.each([["presets", "Create preset", "Preset name"]] as const)(
   "starts new %s with built-in appearance",
   async (collection, createLabel, nameLabel) => {
     const { document } = fixture();
@@ -503,13 +538,6 @@ it.each([
     "Preset name",
     "Delete preset?",
   ],
-  [
-    "starters",
-    "Resume starters",
-    "Create resume",
-    "Starter name",
-    "Delete starter?",
-  ],
 ] as const)(
   "keeps a primary action and a keyboard-accessible menu in %s",
   async (collection, collectionLabel, primaryLabel, nameLabel, deleteLabel) => {
@@ -529,20 +557,25 @@ it.each([
     await expect.element(trigger).toBeVisible();
     const card = primary.element().closest('[data-slot="card"]')!;
     expect([...card.querySelectorAll("button")]).toEqual([
-      primary.element(),
       trigger.element(),
+      primary.element(),
     ]);
+    // The menu sits beside the title; the primary action is in the footer.
+    expect(
+      trigger.element().closest('[data-slot="card-header"]'),
+    ).not.toBeNull();
+    expect(
+      primary.element().closest('[data-slot="card-footer"]'),
+    ).not.toBeNull();
     const cardBounds = card.getBoundingClientRect();
     const primaryBounds = primary.element().getBoundingClientRect();
     const triggerBounds = trigger.element().getBoundingClientRect();
     expect(primaryBounds.left).toBeGreaterThanOrEqual(cardBounds.left);
     expect(triggerBounds.right).toBeLessThanOrEqual(cardBounds.right);
-    expect(triggerBounds.top).toBeLessThan(primaryBounds.bottom);
+    expect(triggerBounds.bottom).toBeLessThanOrEqual(primaryBounds.top);
     expect(cardBounds.right).toBeLessThanOrEqual(360);
 
-    (primary.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Tab}");
-    await expect.element(trigger).toHaveFocus();
+    (trigger.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();
@@ -1271,188 +1304,4 @@ it("keeps the close button and Apply to draft reachable on short phones with a p
   await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(margin).toHaveValue("18");
   expect(controller.isDirty()).toBe(true);
-});
-
-it("blocks starter creation when the chosen starter is deleted while reviewing", async () => {
-  const { document, starter } = libraryFixture();
-  const controller = await libraryWorkspace(document, "starters");
-  await page
-    .getByRole("main")
-    .getByRole("button", { name: "Create resume", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", {
-    name: "Create resume",
-    exact: true,
-  });
-  const create = dialog.getByRole("button", {
-    name: "Create resume",
-    exact: true,
-  });
-  await expect
-    .element(dialog.getByRole("combobox", { name: "Starter", exact: true }))
-    .toHaveTextContent("Project focused");
-  expect(await controller.command(`starter/${starter.id}`, null, starter)).toBe(
-    true,
-  );
-  await expect.element(create).toBeDisabled();
-  await expect
-    .element(
-      page.getByRole("alert").filter({ hasText: "starter is unavailable" }),
-    )
-    .toBeVisible();
-  expect(controller.getSnapshot().head?.document.resumes).toHaveLength(1);
-  await expect
-    .element(dialog.getByRole("combobox", { name: "Starter", exact: true }))
-    .not.toBeInTheDocument();
-  await dialog
-    .getByRole("button", { name: "Start blank", exact: true })
-    .click();
-  await expect.element(create).toBeEnabled();
-  await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
-});
-it("rechecks reviewed mappings inside real IndexedDB without partially creating sections", async () => {
-  const { document, resume } = fixture();
-  const first = await owner(document);
-  const other = await owner();
-  const starter = {
-    id: "starter",
-    name: "Structure",
-    template: resume.template,
-    layout: layoutAppearance(resume.layout),
-    summaryIncluded: false,
-    sections: [
-      {
-        id: "work-slot",
-        label: "Work",
-        kind: "experience" as const,
-        icon: "briefcase-business" as const,
-        hidden: false,
-        visibleFields: ["title"],
-      },
-      {
-        id: "extra-slot",
-        label: "Extra",
-        kind: "custom" as const,
-        icon: "file-text" as const,
-        hidden: false,
-        visibleFields: ["title"],
-      },
-    ],
-  };
-  const prepared = prepareStarterResume(
-    document,
-    starter,
-    [document.sections[0].id, "new"],
-    "en-US",
-  );
-  const section = document.sections[0];
-  expect(
-    await other.command(`section/${section.id}`, {
-      ...(readScope(document, `section/${section.id}`) as object),
-      name: "Changed in another tab",
-    }),
-  ).toBe(true);
-  first.open(`starter-create/${prepared.resume.id}`);
-  first.change(prepared);
-  expect(await first.save()).toBe(false);
-  const storage = await openCareerStorage();
-  connections.push(storage);
-  const head = await storage.load();
-  expect(head.document.resumes).toHaveLength(1);
-  expect(head.document.sections).toHaveLength(document.sections.length);
-  expect(first.getSnapshot().draft?.values).toEqual(prepared);
-});
-it("retries an interrupted composite acknowledgment once and survives restart after undo and redo", async () => {
-  const { document, resume } = fixture();
-  const controller = await owner(document);
-  const starter = {
-    id: "starter",
-    name: "Structure",
-    template: resume.template,
-    layout: layoutAppearance(resume.layout),
-    summaryIncluded: false,
-    sections: [
-      {
-        id: "extra-slot",
-        label: "Extra",
-        kind: "custom" as const,
-        icon: "file-text" as const,
-        hidden: false,
-        visibleFields: ["title"],
-      },
-    ],
-  };
-  const prepared = prepareStarterResume(document, starter, ["new"], "en-US");
-  controller.open(`starter-create/${prepared.resume.id}`);
-  controller.change(prepared);
-  const original = CareerStorage.prototype.commit;
-  const fault = vi
-    .spyOn(CareerStorage.prototype, "commit")
-    .mockImplementationOnce(async function (this: CareerStorage, id) {
-      await original.call(this, id);
-      throw new Error("Acknowledgment lost");
-    });
-  expect(await controller.save()).toBe(false);
-  const operation = controller.getSnapshot().draft?.operationId;
-  fault.mockRestore();
-  expect(await controller.save()).toBe(true);
-  expect(controller.getSnapshot().head?.revision).toBe(1);
-  expect(controller.getSnapshot().undoCount).toBe(1);
-  expect(operation).toBeTruthy();
-  await controller.cancel();
-  expect(await controller.history("undo")).toBe(true);
-  expect(
-    controller.getSnapshot().head?.document.sections.at(-1)?.archived,
-  ).toBe(true);
-  expect(await controller.history("redo")).toBe(true);
-  const restarted = await owner();
-  expect(restarted.getSnapshot().head?.document.resumes.at(-1)?.id).toBe(
-    prepared.resume.id,
-  );
-  expect(
-    restarted.getSnapshot().head?.document.sections.at(-1)?.entries,
-  ).toEqual([]);
-});
-it("rejects a real transaction write failure with neither resume nor section committed", async () => {
-  const { document, resume } = fixture();
-  const controller = await owner(document);
-  const starter = {
-    id: "starter",
-    name: "Structure",
-    template: resume.template,
-    layout: layoutAppearance(resume.layout),
-    summaryIncluded: false,
-    sections: [
-      {
-        id: "extra-slot",
-        label: "Extra",
-        kind: "custom" as const,
-        icon: "file-text" as const,
-        hidden: false,
-        visibleFields: [],
-      },
-    ],
-  };
-  const prepared = prepareStarterResume(document, starter, ["new"], "en-US");
-  const original = IDBObjectStore.prototype.put;
-  const fault = vi
-    .spyOn(IDBObjectStore.prototype, "put")
-    .mockImplementation(function (
-      this: IDBObjectStore,
-      ...args: Parameters<IDBObjectStore["put"]>
-    ) {
-      if (this.name === "heads") {
-        this.transaction.abort();
-        throw new DOMException("Injected quota failure", "QuotaExceededError");
-      }
-      return original.apply(this, args);
-    });
-  controller.open(`starter-create/${prepared.resume.id}`);
-  controller.change(prepared);
-  expect(await controller.save()).toBe(false);
-  fault.mockRestore();
-  const storage = await openCareerStorage();
-  connections.push(storage);
-  expect((await storage.load()).document).toEqual(document);
-  expect(controller.getSnapshot().draft?.values).toEqual(prepared);
 });

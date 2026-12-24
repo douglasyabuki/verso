@@ -45,7 +45,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   labeled link prints once. In a resume's **Layout → Header & contacts**, enable
   **Link phone to WhatsApp** to make the displayed phone number and its WhatsApp
   icon open a chat. Include the country code in the Profile phone number.
-  Turning off **Contact icons** keeps the number clickable.
+  Turning off **Contact icons** keeps the number clickable. All contacts print in
+  one **Contact color**, clickable or not; **Automatic** matches the body text.
   Set **Name alignment** to Left, Center, or Right. **Contact alignment** can
   follow the name, align independently, or use **Space between** to spread a row
   across the printable width. **Between contact items** sets the horizontal gap
@@ -57,8 +58,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   result beneath its language, under Certifications, or both. Settings › Content
   languages remains the separate list of languages you write resumes in.
 - Independent resumes with their own content selection, order, wording overrides,
-  and layout. Selecting an entry includes its fields (or a starter's default
-  fields) and its non-archived achievements and links. Each one can then be
+  and layout. Selecting an entry includes its fields and its non-archived
+  achievements and links. Each one can then be
   excluded, and re-selecting an entry keeps those choices. In **Languages**,
   choose details and links explicitly. Attached test and certificate selections
   are independent.
@@ -76,21 +77,21 @@ resumes, customize each resume, and generate PDFs in the browser.
   text uses Regular for ExtraLight and Light. Other scripts in the same field
   use the selected weight.
 - Color settings sit with the text they color (body, secondary, and link color
-  in **Text**; icon color in **Header & contacts**; section and divider color in
+  in **Text**; contact and icon color in **Header & contacts**; section and divider color in
   **Section headings**). Each offers print-friendly swatches and **Custom
   color**. Open the **Custom color** submenu to enter a six-digit hex color or use the
   native picker. Choose **Apply color** or press Enter in the hex field to
   update the draft PDF. **Save** commits the layout. **Automatic** links follow
-  the section color. With black body text, the editor recommends **Link blue**
+  the section color; header contacts use **Contact color** instead. With black body text, the editor recommends **Link blue**
   for color-only inline links. Text colors below 4.5:1 against the white PDF
-  page show an advisory and can still be saved. Resume defaults, presets, and
-  starters offer the same controls.
+  page show an advisory and can still be saved. Resume defaults and presets
+  offer the same controls.
 - In **Layout › Entries**, **Date format** sets how each resume prints shared
   dates, including the issue date beneath Languages. Choose Year first
   (`2024-04-09`), Day first (`09/04/2024`), or Month first (`04/09/2024`).
   Turn off **Show day when available** to print only the month and year of a
   full date while keeping the saved day. Year-only dates print as years in
-  every format. Presets, starters, and Resume defaults carry both settings.
+  every format. Presets and Resume defaults carry both settings.
 - In a resume's **Layout › Arrangement & page breaks**, choose how each
   section's entries print:
   **Standard**, a suggested arrangement such as **Company first**, or your own,
@@ -113,7 +114,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   colors, weights, and link settings from creation or the last applied preset
   and clears individual entry arrangements, colors, and weights.
   **Entries › Reset group** restores the date settings separately.
-  Presets, starters, and blank-resume defaults carry section arrangements,
+  Presets and blank-resume defaults carry section arrangements,
   field colors, and field weights. Applying binds each one to the section with the same name, or to
   the only section of its kind, and names any that no section receives.
 - For any section whose entries have links, set **Link icons** and **Link
@@ -133,7 +134,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   frozen gap and leaves Stacked selected. These settings apply to the selected
   section's Links blocks in Standard and separately arranged entries.
   **Entries › Spacing** applies across the resume. The standalone **Website**
-  field keeps its usual placement. Presets, starters, and blank-resume defaults
+  field keeps its usual placement. Presets and blank-resume defaults
   carry all three settings, including a gap kept while Stacked.
 - **Page breaks** in a resume's **Layout › Arrangement & page breaks** sets how
   each section may
@@ -146,8 +147,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   (a too-tall section breaks only between entries), and the PDF preview, saved
   PDF, and PDF comparison name it above the pages; the warning does not block
   Save, download, or sharing. The setting applies to the whole section, also
-  while an entry is arranged separately. **Reset group**, presets, starters,
-  and blank-resume defaults carry it like section arrangements; a section a
+  while an entry is arranged separately. **Reset group**, presets, and
+  blank-resume defaults carry it like section arrangements; a section a
   applied preset does not cover returns to Automatic.
 - Career details supports optional localized **Field of study** (Education) and
   **Technologies** (Projects). Choose the fields to print in **Content & order**
@@ -170,8 +171,8 @@ resumes, customize each resume, and generate PDFs in the browser.
   view. The **PDFs** tab lets you scroll and jump to pages independently at a
   shared zoom. View the pair side by side on wide screens or switch between
   resumes on narrow screens. Each PDF keeps its reading position while you check
-  **Content**. Appearance presets, empty-structure
-  starters, duplication, and a fictional sample workspace help reuse existing setups.
+  **Content**. Appearance presets, duplication, and a fictional sample
+  workspace help reuse existing setups.
 - A resume's **Layout** opens on its settings, starting with **Page & margins**;
   the PDF preview (the **PDF preview** tab on phones) shows the result.
   **Layout presets** in the Layout header opens a dialog: choose a preset to
@@ -181,12 +182,13 @@ resumes, customize each resume, and generate PDFs in the browser.
   it and **Cancel** discards it. **Save layout as preset** captures the saved
   layout, and **Manage presets** opens Library › Layout presets; both first ask
   about unsaved edits.
-- **Create resume** shows a blank form until you save a starter in Library ›
-  Resume starters. In a resume’s **…** menu (page header, sidebar, or Resumes
-  collection), **Use saved layout for new blank resumes** asks about unsaved
-  edits, then opens Settings › Resume defaults with that resume's saved layout
-  for review and Save. Existing resumes keep their layouts. New Library presets
-  and starters created from scratch use the built-in appearance.
+- **Create resume** starts a blank resume that uses Settings › Resume defaults;
+  use **Duplicate** to copy a resume's content, wording, and layout. In a
+  resume’s **…** menu (page header, sidebar, or Resumes collection), **Use saved
+  layout for new blank resumes** asks about unsaved edits, then opens Settings ›
+  Resume defaults with that resume's saved layout for review and Save. Existing
+  resumes keep their layouts. New Library presets created from scratch use the
+  built-in appearance.
 - In Settings › **Content languages**, search the offline catalog by English
   language name or exact tag, select an option, then choose **Add language**.
   The catalog bundles all 766 CLDR 48.0.0 locales and nine additional regional
@@ -209,18 +211,22 @@ resumes, customize each resume, and generate PDFs in the browser.
   **Continue editing**, **Discard changes**, and **Decide later**. Draft files and
   the list of stored edits are under Settings › Data › **Draft recovery**.
   **Import unsaved drafts** shows the filename in the result and puts the drafts
-  in recovery. Settings › Data › Workspace offers **Download workspace backup**
-  for saved content and **Download backup with versions**, which also contains
-  private versions and their PDFs. **Import workspace backup** accepts either file
-  and shows its filename and how many private versions are incoming, kept with
-  the previous copy, or removed with an older copy before you confirm replacement.
+  in recovery. In Settings › Data › Workspace › **Backups**, **Download backup**
+  offers **Workspace only** (saved career details, resumes, and workspace
+  settings) and **Workspace + private versions**, which also contains private
+  versions and their PDFs. The second option is unavailable while Saves stay in
+  the tab, and the reason is shown below the buttons. **Import backup…** accepts
+  either file and shows its filename and how many private versions will be
+  imported (including none), kept with the previous copy, or removed with an
+  older copy before you confirm replacement. Every version in the file is imported.
   Replacing closes Settings and shows a **Workspace replaced** notification whose
   **Undo** restores the previous saved workspace immediately. **Undo replacement**
   in Settings › Data › Workspace opens a review of that copy and stays available
   after a reload while Verso has it. Verso keeps only one previous workspace, so
-  a second replacement discards the copy kept by the first. **Delete workspace data** starts fresh after
-  you type `DELETE` and removes unsaved drafts, recovery, history, and the previous
-  workspace. Use **Import workspace backup** to recover saved content from a file
+  a second replacement discards the copy kept by the first. **Delete workspace data**
+  starts fresh after you press and hold the confirmation button for two seconds.
+  It removes unsaved drafts, recovery, history, and the previous workspace.
+  Use **Import backup…** to recover saved content from a file
   after deletion. Guests clear only the workspace in this browser. Signed-in users
   stay signed in, and their version share links and legacy public PDF links,
   including pinned versions, stop working.
@@ -232,13 +238,21 @@ resumes, customize each resume, and generate PDFs in the browser.
   is labelled **Live** or **Manual**; turn **Live preview** off in the preview's
   **PDF preview options** (…) menu to update only with **Update preview**. The
   choice applies to this browser.
+- Each resume has a **PDF filename** in **Edit properties**. **Automatic** joins the
+  saved full name in the resume's language and the resume name, such as
+  `Douglas-Yabuki-Resume.pdf`. **Custom** keeps the name you enter; `.pdf` is added
+  for you. The Overview shows the saved filename, which every download of the
+  current resume uses. Copies of a resume keep its filename settings. In Manual
+  preview, saving only a new filename briefly disables **Download saved PDF
+  directly** while Verso checks whether the PDF can be reused.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
   a navbar Appearance control.
   An interactive fictional example shows which parts of one career record two
-  independently tailored resumes use. The content languages section shows static
-  images of six real example PDFs (English, Arabic, Japanese, Traditional Chinese,
-  Korean, and Russian); they need no JavaScript or motion and scroll sideways on
-  narrow screens. The welcome page respects reduced-motion preferences. The workspace lives at
+  independently tailored resumes use. Static fictional examples illustrate the
+  workflow, including private versions and Compare, and two entry arrangements.
+  The content languages section shows images of six real example PDFs (English,
+  Arabic, Japanese, Traditional Chinese, Korean, and Russian) in an interactive
+  folder, which is hidden without JavaScript. The welcome page respects reduced-motion preferences. The workspace lives at
   `/app` for guests and account owners.
   Deep links such as `/app/settings/account` survive reload and sign-in.
 - **Create version** in a resume’s **Versions** view stores its saved
@@ -246,20 +260,40 @@ resumes, customize each resume, and generate PDFs in the browser.
   in the signed-in account. Resolve open drafts first. It stays unavailable, with
   the reason shown, until the saved resume prints a summary or a section with
   entries and its PDF has no blocking issues. Manual preview can generate the saved PDF
-  on demand. Capture does not publish or change the editable resume. **Versions**
+  on demand. Capture does not publish or change the editable resume. The dialog
+  suggests a **Version title** from the resume name and today's date; keep it or
+  enter another. A failed attempt keeps the entered title; success closes
+  the dialog and shows a toast. **Versions**
   lists them newest first, and the resume’s Overview shows how many there are and
   when the latest was created. Each row can open **Compare**, **Compare
-  with current saved resume**, **Download PDF** or **Delete version**. Compare
+  with current saved resume**, **Preview PDF**, **Download PDF**, **Rename** or
+  **Delete version**. Preview PDF opens the exact stored PDF in a dialog for both guests
+  and signed-in users, even while the current resume has no ready PDF. Compare
   shows the content and the stored PDFs of any two versions of the resume, or of a
   version and the resume as it is saved now, whose PDF is prepared and checked
-  like any saved PDF. Deleting a version is permanent and stops its public link.
+  like any saved PDF. Deleting a version is permanent, deletes its notes and stops
+  its public link.
+- Version titles and notes are private. **Add note** on a version row opens a
+  form for its first note. After that, the row shows the note count, which opens its
+  notes, newest first, where you can add, edit and delete them. A note
+  can hold text and, under **Application details**, an organization, a role and the
+  date the resume was used. Titles and notes never change the captured content, the
+  PDF, its file name or a public link, and are not part of workspace Undo. Versions
+  created before titles existed show their capture date until renamed.
+- A version keeps the PDF filename its resume had at capture; later renames never
+  change it. **Add capture date to version downloads** in the resume's **Edit
+  properties** adds the capture's UTC date, such as
+  `Douglas-Yabuki-Resume-2026-12-24.pdf`, to all of its private version downloads.
+  Public links always serve `resume.pdf`.
 - Signed-in users can **Share PDF** from a version row. The review opens the exact
   stored PDF; confirming creates one public link at `/pdf/v/…` that serves those
   bytes as `resume.pdf`. Dates and history stay private. Each version has
   at most one link, and an account has at most 10 shared versions across the
   current and previous workspace. **Copy link** on a shared version's row copies
-  its URL. **Stop sharing** on the row or in Settings ›
-  Public PDFs ends the link; sharing again creates a new URL.
+  its URL. The row shows how many requests served that link's PDF, including
+  repeat visits. The count refreshes when you open Versions or return to the
+  editor tab. **Stop sharing** on the row or in Settings › Public PDFs ends
+  the link. Sharing again creates a new URL with zero views.
 - **Delete resume** shows how many private versions, version share URLs and
   legacy public PDF URLs it removes before you confirm. Undo restores the resume
   and its private versions unshared; revoked URLs stay revoked. Undoing or redoing
@@ -458,12 +492,13 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   including unsent account edits. Download backups; recovery exports preserve
   unsaved drafts separately. Workspace replacement retains **one previous workspace**
   with its private versions. Replacing again discards the superseded collection.
-  Only a backup with versions carries private versions; importing a workspace
-  backup starts with none. Importing a guest workspace into an account copies its
-  private versions. Undo is bounded.
+  Only a **Workspace + private versions** backup carries private versions;
+  importing a **Workspace only** backup starts with none. Importing a guest
+  workspace into an account copies its private versions. Undo is bounded.
 - Private versions are limited to 20 per resume and 100 per workspace collection.
   A collection can hold 50 MiB of snapshots and PDFs combined, with a 4 MiB cap
-  on each snapshot and each PDF. Deleting a resume removes its private versions.
+  on each snapshot and each PDF. A version can have 50 notes of up to 4,000
+  characters, and a collection's titles and notes share 512 KiB. Deleting a resume removes its private versions.
   They can be restored only while the deletion is in the Undo history of the tab
   that made it. A resume whose versions exceed the 32 MiB history limit cannot be
   restored; the confirmation says so. Deleting workspace data permanently clears
@@ -478,13 +513,19 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   conversion, silent resets, or reseeding. A stored workspace in an older format opens
   a blocked screen that offers its stored data as JSON and **Delete workspace data**.
   Backups that use internal names, link icon choices, Languages, test results,
-  entry arrangements, link settings, or newer header and date layout options require builds
-  that support those features. Workspace backups are capped at 4 MiB and backups
+  entry arrangements, link settings, version titles or notes, or newer header and date
+  layout options require builds that support those features. Workspace backups are capped at 4 MiB and backups
   with versions at 72 MiB.
   Recovery files are capped at 32 MiB, with an 8-MiB draft limit and separate
   raw-salvage export for oversized drafts.
+- Resume starters have been retired. Backups whose `starters` list is empty
+  import normally, and new backups omit the list. A backup or stored workspace
+  that still contains saved starters, or resumes with starter settings (copied
+  field defaults or created-section records), is rejected with an explanation
+  and nothing is written; a stored one opens the blocked screen. Recovery files
+  with unsaved starter drafts are rejected the same way.
 - Layout uses the supported single-column template and bundled fonts. A fictional
-  style sample in presets, starters, and Resume defaults approximates
+  style sample in presets and Resume defaults approximates
   appearance; the PDF preview shows a resume's own wrapping and pagination. Characters
   outside the verified repertoire (emoji, vertical forms, rare Han extensions, and
   others listed in the compiler reference) block PDF generation until they are
@@ -500,7 +541,8 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   local recovery for it when it next reconnects. Offline devices keep it until then.
 - Deleting an account is permanent: its workspace, previous workspace, connected
   sign-in methods, sessions, version shares and public PDF links are removed.
-  Download a backup first.
+  Download a backup first. In Settings › Account, press and hold the deletion
+  confirmation button for two seconds.
 - Public PDF links allow anyone holding the URL to download the shared PDF.
   Stopping a share or revoking a legacy link cannot retrieve copies already
   downloaded. Legacy links cannot receive new PDFs; share a version instead.

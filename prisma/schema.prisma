@@ -200,24 +200,28 @@ model PublicRelease {
 }
 
 model ResumeVersion {
-  userId         String
-  collectionId   String
-  versionId      String
-  workspaceId    String
-  generation     Int
-  revision       Int
-  resumeId       String
-  capturedAt     DateTime    @default(now())
-  rendererId     String
-  fingerprint    String
-  snapshotSha256 String
-  pdfSha256      String
-  snapshotBytes  Int
-  pdfBytes       Int
-  snapshot       Json
-  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pdf            VersionPdf?
-  share          VersionShare?
+  userId          String
+  collectionId    String
+  versionId       String
+  workspaceId     String
+  generation      Int
+  revision        Int
+  resumeId        String
+  capturedAt      DateTime       @default(now())
+  rendererId      String
+  fingerprint     String
+  snapshotSha256  String
+  pdfSha256       String
+  snapshotBytes   Int
+  pdfBytes        Int
+  // Download name captured with the version; null when it predates filenames.
+  pdfBaseFilename String?
+  snapshot        Json
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pdf             VersionPdf?
+  share           VersionShare?
+  details         VersionDetail?
+  notes           VersionNote[]
 
   @@id([userId, collectionId, versionId])
   @@map("resume_version")
@@ -252,13 +256,51 @@ model VersionPdf {
   @@map("version_pdf")
 }
 
+// Private title of one version and the revision and size of all its details.
+// Versions captured before titles existed have no row until their first change.
+model VersionDetail {
+  userId        String
+  collectionId  String
+  versionId     String
+  revision      Int
+  title         String?
+  titleRevision Int
+  // UTF-8 JSON size of the title and notes, summed for the collection budget.
+  bytes         Int
+  version       ResumeVersion @relation(fields: [userId, collectionId, versionId], references: [userId, collectionId, versionId], onDelete: Cascade)
+
+  @@id([userId, collectionId, versionId])
+  @@map("version_detail")
+}
+
+model VersionNote {
+  userId       String
+  collectionId String
+  versionId    String
+  noteId       String
+  body         String
+  organization String?
+  role         String?
+  // Calendar date (YYYY-MM-DD) without a time zone.
+  usedOn       String?
+  createdAt    DateTime
+  updatedAt    DateTime
+  revision     Int
+  version      ResumeVersion @relation(fields: [userId, collectionId, versionId], references: [userId, collectionId, versionId], onDelete: Cascade)
+
+  @@id([userId, collectionId, versionId, noteId])
+  @@map("version_note")
+}
+
 model VersionReceipt {
   userId       String
   operationId  String
   requestHash  String
   collectionId String
-  retired      Boolean @default(false)
-  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  retired      Boolean   @default(false)
+  // Set only for title and note changes; other receipts last as long as their collection.
+  expiresAt    DateTime?
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, operationId])
   @@map("version_receipt")
@@ -276,6 +318,7 @@ model VersionShare {
   collectionId String
   versionId    String
   operationId  String
+  viewCount    Int           @default(0)
   createdAt    DateTime      @default(now())
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   version      ResumeVersion @relation(fields: [userId, collectionId, versionId], references: [userId, collectionId, versionId], onDelete: Cascade, onUpdate: Restrict)

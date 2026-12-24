@@ -32,15 +32,20 @@ import {
   canonicalPdfColor,
   type HexColor,
   isHexColor,
+  type LayoutColorRole,
   pdfColorHex,
-  type PdfColorRole,
 } from "@/lib/output/colors";
 import type { CareerResume } from "@/types-and-constants/career";
 import { pdfColorPresets } from "@/types-and-constants/output";
 
-type Color = CareerResume["layout"][PdfColorRole];
+type Color = NonNullable<CareerResume["layout"][LayoutColorRole]>;
 
-const recommended: Record<PdfColorRole, readonly Color[]> = {
+const inheritLabels: Partial<Record<LayoutColorRole, string>> = {
+  contactColor: "Automatic · Match body text",
+  linkColor: "Automatic · Follow section color",
+};
+
+const recommended: Record<LayoutColorRole, readonly Color[]> = {
   headingColor: [
     "black",
     "dark-gray",
@@ -51,6 +56,7 @@ const recommended: Record<PdfColorRole, readonly Color[]> = {
   bodyColor: ["black", "dark-gray"],
   secondaryColor: ["dark-gray", "black"],
   linkColor: [printSwatchColors.linkBlue, "dark-navy"],
+  contactColor: ["black", "dark-gray", "dark-navy", printSwatchColors.linkBlue],
   iconColor: ["dark-gray", "black"],
   dividerColor: [printSwatchColors.mediumGray, "dark-gray"],
 };
@@ -311,7 +317,7 @@ export function LayoutColorPicker({
 }: {
   id: string;
   label: string;
-  setting: PdfColorRole;
+  setting: LayoutColorRole;
   layout: CareerResume["layout"];
   defaults: CareerResume["layout"];
   disabled: boolean;
@@ -321,8 +327,8 @@ export function LayoutColorPicker({
   const selected = resolvedLayoutColor(layout, setting);
   const baseline = resolvedLayoutColor(defaults, setting);
   const automatic = resolvedLayoutColor(layout, setting, "template-default");
-  const current = canonicalPdfColor(layout[setting]);
-  const reset = canonicalPdfColor(defaults[setting]);
+  const current = canonicalPdfColor(layout[setting] ?? "template-default");
+  const reset = canonicalPdfColor(defaults[setting] ?? "template-default");
   const swatches = [
     ...new Set([...recommended[setting], current, reset]),
   ].filter((value) => !!pdfColorHex(value));
@@ -352,11 +358,7 @@ export function LayoutColorPicker({
           id={id}
           label={label}
           display={selected}
-          inheritLabel={
-            setting === "linkColor"
-              ? "Automatic · Follow section color"
-              : "Automatic"
-          }
+          inheritLabel={inheritLabels[setting] ?? "Automatic"}
           inheritHex={automatic.hex}
           current={current === "template-default" ? undefined : current}
           swatches={swatches}
@@ -369,9 +371,14 @@ export function LayoutColorPicker({
           describedBy={description}
           onSelect={(value) => {
             const next = value ?? "template-default";
-            if (layout[setting] !== next) change(next);
+            if ((layout[setting] ?? "template-default") !== next) change(next);
           }}
         >
+          {setting === "linkColor" && (
+            <PopoverDescription className="px-1.5 py-1">
+              Header contacts use Contact color.
+            </PopoverDescription>
+          )}
           {suggestLinkBlue && (
             <PopoverDescription className="px-1.5 py-1">
               Use Link blue for inline links over black text.

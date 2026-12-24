@@ -92,12 +92,20 @@ async function openFilePicker(page: Page, activate: () => Promise<void>) {
   return chooser;
 }
 
-async function downloadWorkspaceBackup(page: Page) {
+/** Download saved content from Settings › Data, or from the delete dialog's own button. */
+async function downloadWorkspaceBackup(page: Page, from: "menu" | "dialog") {
   const downloadEvent = page.waitForEvent("download");
-  await page
-    .getByRole("button", { name: "Download workspace backup", exact: true })
-    .click();
+  if (from === "menu") {
+    await page
+      .getByRole("button", { name: "Download backup", exact: true })
+      .click();
+    await page.getByRole("menuitem", { name: "Workspace only" }).click();
+  } else
+    await page
+      .getByRole("button", { name: "Download workspace backup", exact: true })
+      .click();
   const download = await downloadEvent;
+  expect(download.suggestedFilename()).toBe("verso-workspace.json");
   const stream = await download.createReadStream();
   const chunks: Buffer[] = [];
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
@@ -190,9 +198,9 @@ test("undoes backup and sample replacements, including after reload", async ({
     .getByRole("dialog", { name: "Previous workspace restored" })
     .last();
   await expect(undo).toHaveCount(0);
-  const original = await downloadWorkspaceBackup(page);
+  const original = await downloadWorkspaceBackup(page, "menu");
   const importBackup = workspace.getByRole("button", {
-    name: "Import workspace backup",
+    name: "Import backup…",
   });
   const unsupported = await openFilePicker(page, () => importBackup.click());
   await unsupported.setFiles({
@@ -235,7 +243,7 @@ test("undoes backup and sample replacements, including after reload", async ({
   await expect(replaced.getByRole("button", { name: "Undo" })).toBeVisible();
   await openDataSettings(page);
   await expect(undo).toHaveCount(1);
-  const backup = await downloadWorkspaceBackup(page);
+  const backup = await downloadWorkspaceBackup(page, "menu");
   expect(backup.document).toEqual(document);
   expect(backup.schemaVersion).toBe(2);
 
@@ -246,7 +254,9 @@ test("undoes backup and sample replacements, including after reload", async ({
   await expect(restore.getByText("Application", { exact: true })).toBeVisible();
   await restore.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(restore).toBeHidden();
-  expect((await downloadWorkspaceBackup(page)).document).toEqual(document);
+  expect((await downloadWorkspaceBackup(page, "menu")).document).toEqual(
+    document,
+  );
 
   await page.reload();
   await expect(
@@ -261,7 +271,7 @@ test("undoes backup and sample replacements, including after reload", async ({
   await expect(settings).toBeHidden();
   await expect(restored).toBeVisible();
   await openDataSettings(page);
-  expect((await downloadWorkspaceBackup(page)).document).toEqual(
+  expect((await downloadWorkspaceBackup(page, "menu")).document).toEqual(
     original.document,
   );
   // Restoration rotates the single copy, making the imported workspace available again.
@@ -272,7 +282,9 @@ test("undoes backup and sample replacements, including after reload", async ({
     .click();
   await expect(restored).toBeVisible();
   await openDataSettings(page);
-  expect((await downloadWorkspaceBackup(page)).document).toEqual(document);
+  expect((await downloadWorkspaceBackup(page, "menu")).document).toEqual(
+    document,
+  );
 
   // Discarding the older retained copy needs no export decision.
   await page.getByRole("button", { name: "Load sample workspace" }).click();
@@ -288,7 +300,9 @@ test("undoes backup and sample replacements, including after reload", async ({
   await expect(restored).toBeVisible();
   await expect(restore).toBeHidden();
   await openDataSettings(page);
-  expect((await downloadWorkspaceBackup(page)).document).toEqual(document);
+  expect((await downloadWorkspaceBackup(page, "menu")).document).toEqual(
+    document,
+  );
   await closeSettings(page);
   await page
     .getByRole("button", { name: "Application (en-US)", exact: true })
@@ -387,7 +401,7 @@ test("reviews newer entry recovery across tabs and keeps independent entry order
   const second = { ...createEntry("experience"), name: "Beta" };
   section.entries.push(second);
   await page.goto("/app/settings/data");
-  const input = page.getByRole("button", { name: "Import workspace backup" });
+  const input = page.getByRole("button", { name: "Import backup…" });
   await (
     await openFilePicker(page, () => input.click())
   ).setFiles({
@@ -456,7 +470,7 @@ test("deletes guest workspace data across tabs and keeps backup import working",
   await writeFile(backupPath, JSON.stringify(envelope(document)));
   await page.goto("/app/settings/data");
   const importBackup = page.getByRole("button", {
-    name: "Import workspace backup",
+    name: "Import backup…",
   });
   const undo = page
     .getByRole("region", { name: "Workspace", exact: true })
@@ -495,19 +509,15 @@ test("deletes guest workspace data across tabs and keeps backup import working",
   await expect(dialog).toContainText("The previous workspace");
   await expect(dialog).toContainText("1 unsaved draft");
   await expect(dialog).toContainText("Saved content only");
-  const backup = await downloadWorkspaceBackup(page);
+  const backup = await downloadWorkspaceBackup(page, "dialog");
   expect(backup.document.resumes.map((resume) => resume.name)).toEqual([
     "Application",
   ]);
   const confirm = dialog.getByRole("button", {
-    name: "Delete workspace data",
+    name: "Hold to delete",
     exact: true,
   });
-  await expect(confirm).toBeDisabled();
-  await dialog
-    .getByRole("textbox", { name: "Type DELETE to confirm" })
-    .fill("DELETE");
-  await confirm.click();
+  await confirm.click({ delay: 2200 });
 
   await expect(page.getByText("Workspace data deleted")).toBeVisible();
   await expect(
@@ -552,7 +562,7 @@ test("deletes guest workspace data across tabs and keeps backup import working",
   ).toBeHidden();
   await openDataSettings(page);
   await expect(undo).toBeVisible();
-  expect((await downloadWorkspaceBackup(page)).document).toEqual(
+  expect((await downloadWorkspaceBackup(page, "menu")).document).toEqual(
     backup.document,
   );
   await closeSettings(page);

@@ -14,6 +14,8 @@ export type ReleasesOptions = {
   session?: AccountSession;
   /** Called when the server reports an invalid or mismatched session. */
   onSessionInvalid?: () => void;
+  /** Versions destination while the owner is viewing a resume's version rows. */
+  versionsDestination?: string;
 };
 
 /** Mounted release store with its current state. */
@@ -37,6 +39,7 @@ const noop = () => () => {};
 export function useReleases({
   session,
   onSessionInvalid,
+  versionsDestination,
 }: ReleasesOptions): Releases | null {
   const identity =
     session?.kind === "authenticated"
@@ -57,5 +60,19 @@ export function useReleases({
     store.load().catch(() => {});
     return () => store.dispose();
   }, [store]);
+  useEffect(() => {
+    if (!store || !versionsDestination) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible")
+        void store.load().catch(() => {});
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [store, versionsDestination]);
   return store ? { store, state } : null;
 }

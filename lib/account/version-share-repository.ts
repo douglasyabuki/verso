@@ -151,3 +151,26 @@ export async function readSharedVersionPdf(
     ? { pdf: new Uint8Array(row.pdf), pdfSha256: row.pdfSha256 }
     : null;
 }
+
+/** Count one public GET and retrieve its PDF in the same statement.
+ * @param token Share token from the URL.
+ * @returns {Promise<{ pdf: Uint8Array; pdfSha256: string } | null>} The PDF and digest, or null when the share or PDF is absent.
+ * @example await recordSharedVersionView(token)
+ */
+export async function recordSharedVersionView(
+  token: string,
+): Promise<{ pdf: Uint8Array; pdfSha256: string } | null> {
+  const [row] = await getPrisma().$queryRaw<
+    { pdf: Uint8Array; pdfSha256: string }[]
+  >`
+    UPDATE "version_share" s
+      SET "viewCount" = s."viewCount" + 1
+    FROM "resume_version" v
+    JOIN "version_pdf" p USING ("userId", "collectionId", "versionId")
+    WHERE s."token" = ${token}
+      AND v."userId" = s."userId"
+      AND v."collectionId" = s."collectionId"
+      AND v."versionId" = s."versionId"
+    RETURNING p."pdf", v."pdfSha256"`;
+  return row ?? null;
+}

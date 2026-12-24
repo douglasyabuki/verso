@@ -1,6 +1,7 @@
 import type { CommittedHead, ScopeRequest } from "@/lib/career/commit";
 import type {
   CollectionReview,
+  VersionListItem,
   VersionMetadata,
 } from "@/types-and-constants/versions";
 
@@ -65,7 +66,7 @@ export type AccountCollections = Pick<
   "workspaceId" | "revision" | "generation"
 > & {
   collectionId: string;
-  active: VersionMetadata[];
+  active: (VersionMetadata & Pick<VersionListItem, "detailRevision">)[];
   previous: string[] | null;
   /** Sorted version share IDs in each slot. */
   shares: { active: string[]; previous: string[] };

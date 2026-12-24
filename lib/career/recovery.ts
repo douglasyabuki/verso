@@ -1,4 +1,5 @@
-import { sameScope } from "@/lib/career/commit";
+import { sameScope, sameScopedValues } from "@/lib/career/commit";
+import { sameLayout } from "@/lib/career/layout";
 import type { CareerDraft } from "@/types-and-constants/career";
 
 const units: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -66,6 +67,53 @@ export function recoveryForScope(
           draft.draftId !== openDraftId,
       ),
     )[0] ?? null
+  );
+}
+
+/** Drop blank language entries, which read the same as text never written.
+ * @param value Scope values, or one node of them.
+ * @returns {unknown} A copy without empty text under `wording`, `heading`, and `label` language maps; other values, including blank resume overrides, are kept.
+ * @example withoutBlankWording({ wording: { "en-US": "" } }) // { wording: {} }
+ */
+function withoutBlankWording(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutBlankWording);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      ["wording", "heading", "label"].includes(key) &&
+      item &&
+      typeof item === "object" &&
+      !Array.isArray(item)
+        ? Object.fromEntries(
+            Object.entries(item).filter(
+              ([, text]) =>
+                text !== "" && !(Array.isArray(text) && text.length === 0),
+            ),
+          )
+        : withoutBlankWording(item),
+    ]),
+  );
+}
+
+/** Decide whether a draft holds anything worth storing for recovery.
+ * @param draft Draft scope, recorded starting values, current values, and prepared request.
+ * @returns {boolean} False when the values match the starting values, ignoring color case, resolved layout defaults, and blank wording. Always true for a prepared Save, whose outcome can be unknown.
+ * @example hasDraftChanges({ scope: "summary", baseline, values: baseline }) // false
+ */
+export function hasDraftChanges(
+  draft: Pick<CareerDraft, "scope" | "baseline" | "values" | "operationId">,
+): boolean {
+  if (draft.operationId) return true;
+  if (
+    draft.scope.startsWith("resume-layout/") &&
+    sameLayout(draft.values, draft.baseline)
+  )
+    return false;
+  return !sameScopedValues(
+    draft.scope,
+    withoutBlankWording(draft.values),
+    withoutBlankWording(draft.baseline),
   );
 }
 

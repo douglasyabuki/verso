@@ -364,7 +364,9 @@ export async function exportPdf(dvi, job, diagnostics = false) {
           extent,
           color:
             atom.color ??
-            (atom.link === undefined ? undefined : linkColor) ??
+            (atom.link === undefined || atom.ownColor
+              ? undefined
+              : linkColor) ??
             colors.at(-1),
         };
         const line = lines.at(-1);
@@ -413,14 +415,17 @@ export async function exportPdf(dvi, job, diagnostics = false) {
         rules,
         icons,
         lines: lines.map((line) => ({
-          atoms: line.map(({ x, extent, field, color, font, link }) => ({
-            link,
-            left: x,
-            right: x + extent,
-            field,
-            color,
-            face: font.face.name,
-          })),
+          atoms: line.map(
+            ({ x, extent, field, color, font, link, ownColor }) => ({
+              link,
+              ownColor,
+              left: x,
+              right: x + extent,
+              field,
+              color,
+              face: font.face.name,
+            }),
+          ),
           y: line[0].y,
           left: Math.min(...line.map(({ x }) => x)),
           right: Math.max(...line.map(({ x, extent }) => x + extent)),

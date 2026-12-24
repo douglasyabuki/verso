@@ -3,6 +3,7 @@ import { diffArrays } from "diff";
 import { sameScope } from "@/lib/career/commit";
 import { careerFieldLabel } from "@/lib/career/labels";
 import { layoutScopeComparison } from "@/lib/career/layout";
+import { pdfFilenameText } from "@/lib/career/pdf-filename";
 import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import { richTextSchema, wordingSpans } from "@/lib/career/wording";
 import type { CareerDraft, CareerSection } from "@/types-and-constants/career";
@@ -15,6 +16,7 @@ import {
 } from "@/types-and-constants/career";
 import {
   CONTACT_ALIGNMENT_LABEL,
+  CONTACT_COLOR_LABEL,
   CONTACT_ITEM_GAP_LABEL,
   CREDENTIAL_CAPTIONS_LABEL,
   DATE_FORMAT_LABEL,
@@ -46,7 +48,9 @@ type Labels = {
 const fieldNames: Record<string, string> = {
   ...templateSettingLabels,
   achievementIds: "Achievements",
+  appendVersionCaptureDate: "Add capture date to version downloads",
   contactAlignment: CONTACT_ALIGNMENT_LABEL,
+  contactColor: CONTACT_COLOR_LABEL,
   contactItemGap: CONTACT_ITEM_GAP_LABEL,
   contactLocation: "City & country",
   contactRowGap: "Contact row spacing",
@@ -64,7 +68,6 @@ const fieldNames: Record<string, string> = {
   entryRules: "Reusable entry arrangements",
   evidence: "Tests and certificates",
   evidenceIds: "Tests and certificates",
-  fieldDefaults: "Default fields",
   fieldKey: "Field",
   fieldIds: "Fields",
   heading: "Section heading",
@@ -76,6 +79,7 @@ const fieldNames: Record<string, string> = {
   languageItemsExplicit: "Explicit language details and links",
   linkIds: "Links",
   ongoing: CURRENTLY_WORKING_LABEL,
+  pdfFilename: "PDF filename",
   phoneWhatsApp: PHONE_WHATSAPP_LABEL,
   credentialDateCaptions: CREDENTIAL_CAPTIONS_LABEL,
   dateFormat: DATE_FORMAT_LABEL,
@@ -87,7 +91,6 @@ const fieldNames: Record<string, string> = {
   sectionId: "Section",
   selection: "Sections",
   summaryIncluded: "Include summary",
-  visibleFields: "Visible fields",
   weights: "Field weights",
 };
 
@@ -97,7 +100,6 @@ const metadata = new Set([
   "key",
   "template",
   "defaults",
-  "createdSectionIds",
   "draftId",
   "draftVersion",
   "workspaceId",
@@ -117,8 +119,6 @@ const references = new Set([
   "evidenceIds",
   "hiddenEntryIds",
   "profileSelection",
-  "fieldDefaults",
-  "visibleFields",
 ]);
 
 const ordered = new Set([
@@ -244,8 +244,6 @@ export function draftChanges(
   ): string => {
     const record = asRecord(item);
     if (typeof record?.key === "string") return fieldLabel(record.key);
-    if (key === "visibleFields" || key === "fieldDefaults")
-      return fieldLabel(id);
     if (typeof record?.tag === "string") return record.tag;
     if (key === "evidence" && typeof record?.entryId === "string")
       return labels.reference?.(record.entryId) ?? "Test or certificate";
@@ -272,6 +270,12 @@ export function draftChanges(
     if (sameScope(before, after)) return;
     const a = asRecord(before);
     const b = asRecord(after);
+    if (key === "pdfFilename") {
+      const from = pdfFilenameText(before);
+      const to = pdfFilenameText(after);
+      if (from !== to) add(label, "Changed", from, to);
+      return;
+    }
     if (key === "linkAppearance" || key === "defaultLinkAppearance") {
       const prefix = key === "defaultLinkAppearance" ? "Default " : "";
       if (a?.icons !== b?.icons)
@@ -324,11 +328,9 @@ export function draftChanges(
               : property === "name"
                 ? scope === "section" || scope === "new-section"
                   ? "Section internal name"
-                  : ["resume", "resume-details", "starter-create"].includes(
-                        scope,
-                      )
+                  : ["resume", "resume-details"].includes(scope)
                     ? "Resume name"
-                    : ["preset", "starter"].includes(scope)
+                    : scope === "preset"
                       ? "Name"
                       : "Internal name"
                 : (fieldNames[property] ?? careerFieldLabel(property));
@@ -430,7 +432,9 @@ export function draftChanges(
         return;
       }
     }
-    if (key === "ongoing") {
+    if (key === "ongoing" || key === "appendVersionCaptureDate") {
+      // Absence means No, so an explicit default is not a change.
+      if ((before === true) === (after === true)) return;
       add(
         label,
         "Changed",

@@ -66,7 +66,7 @@ async function readWorkspace(tx: Transaction, userId: string) {
 
 /** Review the versions and public URLs one resume deletion affects.
  * @param userId Verified owner.
- * @param scope `resume/<id>` or `starter-create/<id>`.
+ * @param scope `resume/<id>`.
  * @returns {Promise<ResumeReview>} Exact impact and the request that confirms it. Throws `not_found` when the resume is missing.
  * @example await reviewAccountResumeDeletion(userId, "resume/application")
  */
@@ -224,17 +224,22 @@ async function restoreResume(
     resumeId: true,
     snapshotBytes: true,
     pdfBytes: true,
+    details: { select: { bytes: true } },
   } as const;
+  const read = async (collectionId: string) =>
+    (
+      await tx.resumeVersion.findMany({
+        where: { userId, collectionId },
+        select,
+      })
+    ).map(({ details, ...row }) => ({ ...row, detailsBytes: details?.bytes }));
   const parked = { userId, collectionId: deletedCollection(deletionId) };
   const next = decideResumeRestore(
     head,
     request,
     bundle.value,
-    await tx.resumeVersion.findMany({ where: parked, select }),
-    await tx.resumeVersion.findMany({
-      where: { userId, collectionId },
-      select,
-    }),
+    await read(parked.collectionId),
+    await read(collectionId),
   );
   if (typeof next === "string") throw new AccountStoreError("conflict", next);
   await tx.resumeVersion.updateMany({ where: parked, data: { collectionId } });

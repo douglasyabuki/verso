@@ -4,6 +4,7 @@ import { cn } from "cn";
 import {
   ArrowLeft,
   ArrowRight,
+  CircleAlert,
   FileText,
   History,
   Languages,
@@ -28,7 +29,6 @@ import {
   CareerTextField,
   contentLanguageName,
 } from "@/components/career/career-fields";
-import { StyleSample } from "@/components/career/layout-editor";
 import { resumeQuickActions } from "@/components/career/quick-actions";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { EntrySearch } from "@/components/content/entry-search";
@@ -85,6 +85,11 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
@@ -98,13 +103,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ResumeColorPicker } from "@/components/variants/resume-color-picker";
 import { useListEntrance } from "@/hooks/use-list-entrance";
 import { setEvidenceDetail } from "@/lib/career/evidence-details";
 import { resolveLinkIcon } from "@/lib/career/link-icons";
 import { certificationArchived } from "@/lib/career/model";
 import { HAN_FORM_LABELS } from "@/lib/career/output-text";
+import {
+  customPdfBase,
+  pdfBaseProblem,
+  resumePdfBase,
+} from "@/lib/career/pdf-filename";
 import {
   automaticHanForms,
   resumeUsesHanForms,
@@ -113,6 +122,7 @@ import {
   copyResume,
   createResume,
   currentRoleLabel,
+  detailsForNewEntries,
   effectiveResume,
   resolveResumeWording,
   type ResumeContent,
@@ -121,11 +131,6 @@ import {
   type ResumeWordingRow,
   updateEntryChoices,
 } from "@/lib/career/resumes";
-import {
-  detailsForNewEntries,
-  prepareStarterResume,
-  starterMappings,
-} from "@/lib/career/starters";
 import {
   CAREER_TERMS,
   detailRowLabel,
@@ -148,18 +153,123 @@ import {
   type EvidenceDetailKey,
 } from "@/types-and-constants/career";
 import {
-  CAREER_FIELD_LABELS,
   CURRENT_ROLE_LABEL,
   CURRENT_ROLE_WORDING,
   HAN_FORM_SETTINGS,
 } from "@/types-and-constants/career";
 import type { SectionIconId } from "@/types-and-constants/section-icons";
 
-type ResumeIdentity = {
-  name: string;
-  color?: CareerResume["color"];
-  hanForms?: CareerResume["hanForms"];
-};
+/** Form values of a resume's properties; a custom filename may be unfinished. */
+export type ResumeIdentity = Pick<
+  CareerResume,
+  "name" | "color" | "hanForms" | "pdfFilename" | "appendVersionCaptureDate"
+>;
+
+/** Choose the download name of a saved resume and show the result.
+ * @param props Form values, their change handler, and the saved workspace and resume.
+ * @returns The filename mode, the custom name with its error, and the capture-date setting.
+ * @example <PdfFilenameFields values={values} onChange={change} document={document} resume={resume} />
+ */
+function PdfFilenameFields({
+  values,
+  onChange,
+  document,
+  resume,
+}: {
+  values: ResumeIdentity;
+  onChange: (values: ResumeIdentity) => void;
+  document: CareerDocument;
+  resume: CareerResume;
+}) {
+  const id = useId();
+  const { pdfFilename, appendVersionCaptureDate, ...identity } = values;
+  const entered = pdfFilename?.mode === "custom" ? pdfFilename.base : undefined;
+  const automatic = resumePdfBase(document, {
+    language: resume.language,
+    name: values.name,
+  });
+  const base = entered === undefined ? automatic : customPdfBase(entered);
+  const error = entered === undefined ? undefined : pdfBaseProblem(base);
+  // Defaults are omitted, so returning to them matches a resume without settings.
+  const change = (
+    filename: ResumeIdentity["pdfFilename"],
+    appendDate: boolean | undefined,
+  ) =>
+    onChange({
+      ...identity,
+      ...(filename?.mode === "custom" && { pdfFilename: filename }),
+      ...(appendDate && { appendVersionCaptureDate: true }),
+    });
+  const result = (
+    <>
+      Downloads as <bdi className="wrap-anywhere">{base}.pdf</bdi>
+    </>
+  );
+  return (
+    <>
+      <Field>
+        <FieldLabel htmlFor={`${id}-mode`}>PDF filename</FieldLabel>
+        <NativeSelect
+          id={`${id}-mode`}
+          value={entered === undefined ? "automatic" : "custom"}
+          aria-describedby={entered === undefined ? `${id}-result` : undefined}
+          onChange={(event) =>
+            change(
+              event.target.value === "custom"
+                ? { mode: "custom", base: automatic }
+                : undefined,
+              appendVersionCaptureDate,
+            )
+          }
+        >
+          <NativeSelectOption value="automatic">Automatic</NativeSelectOption>
+          <NativeSelectOption value="custom">Custom</NativeSelectOption>
+        </NativeSelect>
+        {entered === undefined && (
+          <FieldDescription id={`${id}-result`}>{result}</FieldDescription>
+        )}
+      </Field>
+      {entered !== undefined && (
+        <Field data-invalid={Boolean(error)}>
+          <FieldLabel htmlFor={`${id}-base`}>Custom filename</FieldLabel>
+          <InputGroup>
+            <InputGroupInput
+              id={`${id}-base`}
+              data-issue-field="pdfFilename"
+              value={entered}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={Boolean(error)}
+              aria-describedby={`${id}-result`}
+              onChange={(event) =>
+                change(
+                  { mode: "custom", base: event.target.value },
+                  appendVersionCaptureDate,
+                )
+              }
+            />
+            <InputGroupAddon align="inline-end">.pdf</InputGroupAddon>
+          </InputGroup>
+          {error ? (
+            <FieldError id={`${id}-result`}>{error}</FieldError>
+          ) : (
+            <FieldDescription id={`${id}-result`}>{result}</FieldDescription>
+          )}
+        </Field>
+      )}
+      <Field orientation="horizontal">
+        <Checkbox
+          id={`${id}-date`}
+          checked={appendVersionCaptureDate ?? false}
+          onCheckedChange={(checked) => change(pdfFilename, checked === true)}
+        />
+        <FieldLabel htmlFor={`${id}-date`}>
+          Add capture date to version downloads
+        </FieldLabel>
+      </Field>
+    </>
+  );
+}
 
 export function ResumeIdentityFields({
   values,
@@ -222,6 +332,14 @@ export function ResumeIdentityFields({
           </FieldDescription>
         </Field>
       )}
+      {document && resume && (
+        <PdfFilenameFields
+          values={values}
+          onChange={onChange}
+          document={document}
+          resume={resume}
+        />
+      )}
     </FieldGroup>
   );
 }
@@ -237,14 +355,12 @@ export function ResumeManager({
   guard,
   getResume,
   getDocument,
-  saveStarter,
   useLayoutForBlankResumes,
   deleteResume,
 }: {
   /** Review a deletion with the versions and public URLs it affects. */
   deleteResume: (id: string) => void;
   getDocument: () => CareerDocument;
-  saveStarter: (resume: CareerResume) => void;
   /** Review a resume's saved layout as the workspace default for new blank resumes. */
   useLayoutForBlankResumes?: (resume: CareerResume) => void;
   getResume: (id: string) => CareerResume | undefined;
@@ -262,15 +378,6 @@ export function ResumeManager({
   const [name, setName] = useState("");
   const [color, setColor] = useState<CareerResume["color"]>("indigo");
   const [language, setLanguage] = useState("");
-  const [starterId, setStarterId] = useState("");
-  const [creationMode, setCreationMode] = useState<"blank" | "starter">(
-    "blank",
-  );
-  const [mapping, setMapping] = useState<string[]>([]);
-  const hasStarters = document.starters.length > 0;
-  const fromStarter =
-    !source && creationMode === "starter" && (hasStarters || starterId !== "");
-  const starter = document.starters.find((item) => item.id === starterId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const open = creating || createRequested || Boolean(source);
@@ -278,14 +385,8 @@ export function ResumeManager({
     (item) => item.active && item.tag !== source?.language,
   );
   const selectedLanguage = language || languages[0]?.tag || "";
-  const startBlank = () => {
-    setStarterId("");
-    setCreationMode("blank");
-    setMapping([]);
-    setError("");
-  };
   const close = () => {
-    startBlank();
+    setError("");
     setCreating(false);
     onCreateHandled();
     setSource(null);
@@ -297,9 +398,6 @@ export function ResumeManager({
     setBusy(true);
     try {
       const currentDocument = getDocument();
-      const currentStarter = currentDocument.starters.find(
-        (item) => item.id === starterId,
-      );
       if (
         !currentDocument.languages.some(
           (item) => item.active && item.tag === selectedLanguage,
@@ -307,27 +405,12 @@ export function ResumeManager({
         !languages.some((item) => item.tag === selectedLanguage)
       )
         throw new Error("Choose an active destination language.");
-      if (fromStarter && !currentStarter)
-        throw new Error(
-          "Choose an available starter before creating this resume.",
-        );
-      const prepared =
-        fromStarter && currentStarter
-          ? prepareStarterResume(
-              currentDocument,
-              currentStarter,
-              mapping,
-              selectedLanguage,
-            )
-          : null;
-      const resume = prepared
-        ? { ...prepared.resume, name, color }
-        : source
-          ? copyResume(source, selectedLanguage)
-          : { ...createResume(currentDocument, selectedLanguage), name, color };
+      const resume = source
+        ? copyResume(source, selectedLanguage)
+        : { ...createResume(currentDocument, selectedLanguage), name, color };
       await commit(
-        prepared ? `starter-create/${resume.id}` : `resume/${resume.id}`,
-        prepared ? { ...prepared, resume } : resume,
+        `resume/${resume.id}`,
+        resume,
         `resume-content/${resume.id}`,
       );
       close();
@@ -339,22 +422,14 @@ export function ResumeManager({
   };
   const actions: ResumeActions = {
     saving,
-    saveStarter,
     useLayoutForBlankResumes,
     edit: (resume) => navigate(`resume-details/${resume.id}`),
     compare: (resume) => {
       if (getDocument().resumes.length < 2 || !getResume(resume.id)) return;
       navigate(`resume-compare/${resume.id}`);
     },
-    create: (requestedStarterId?: string) =>
+    create: () =>
       guard(() => {
-        const latest = getDocument();
-        const chosen = latest.starters.find(
-          (item) => item.id === requestedStarterId,
-        );
-        setCreationMode(requestedStarterId ? "starter" : "blank");
-        setStarterId(requestedStarterId ?? "");
-        setMapping(chosen ? starterMappings(latest, chosen) : []);
         setCreating(true);
         setError("");
       }),
@@ -395,9 +470,7 @@ export function ResumeManager({
             <DialogDescription>
               {source
                 ? "The copy uses destination career wording. Missing wording remains missing; source customizations are not copied."
-                : hasStarters
-                  ? "Start blank or copy a starter’s empty structure and layout. Select optional content after creation."
-                  : "Select optional content after creation."}
+                : "Select optional content after creation."}
             </DialogDescription>
           </DialogHeader>
           <fieldset disabled={busy} className="flex flex-col gap-4">
@@ -439,173 +512,6 @@ export function ResumeManager({
                 </SelectContent>
               </Select>
             </Field>
-            {!source && hasStarters && (
-              <FieldGroup>
-                <Field>
-                  <FieldLabel>Start with</FieldLabel>
-                  <ToggleGroup
-                    multiple={false}
-                    value={[creationMode]}
-                    onValueChange={(values) => {
-                      const mode = values[0];
-                      if (mode === "blank") startBlank();
-                      if (mode === "starter") setCreationMode(mode);
-                    }}
-                    aria-label="Resume starting point"
-                  >
-                    <ToggleGroupItem value="blank">
-                      Blank resume
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="starter">
-                      From starter
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                </Field>
-                {fromStarter && (
-                  <>
-                    <Field>
-                      <FieldLabel htmlFor="new-resume-starter">
-                        Starter
-                      </FieldLabel>
-                      <Select
-                        items={document.starters.map((item) => ({
-                          value: item.id,
-                          label: item.name || "Untitled starter",
-                        }))}
-                        value={starterId || null}
-                        onValueChange={(value) => {
-                          const chosen = document.starters.find(
-                            (item) => item.id === value,
-                          );
-                          setStarterId(chosen?.id ?? "");
-                          setMapping(
-                            chosen ? starterMappings(document, chosen) : [],
-                          );
-                        }}
-                      >
-                        <SelectTrigger id="new-resume-starter">
-                          <SelectValue placeholder="Choose a starter" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            {document.starters.map((item) => (
-                              <SelectItem key={item.id} value={item.id}>
-                                {item.name || "Untitled starter"}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    {starter && (
-                      <>
-                        <StyleSample values={starter.layout} />
-                        <p className="text-xs text-muted-foreground">
-                          Summary:{" "}
-                          {starter.summaryIncluded ? "included" : "hidden"}.
-                          Section order and field defaults:
-                        </p>
-                        <ol className="flex list-decimal flex-col gap-1 ps-5 text-sm">
-                          {starter.sections.map((section) => (
-                            <li key={section.id}>
-                              {section.label} /{" "}
-                              {section.hidden ? "Hidden" : "Visible"} /{" "}
-                              {section.visibleFields
-                                .map((key) => CAREER_FIELD_LABELS[key])
-                                .join(", ") || "No optional fields"}
-                            </li>
-                          ))}
-                        </ol>
-                        <p className="text-xs text-muted-foreground">
-                          Review the Career sections to reuse or create. No
-                          entries or wording are copied. Custom headings need
-                          career wording before PDF output.
-                        </p>
-                        {starter.sections.map((definition, index) => (
-                          <Field key={definition.id}>
-                            <FieldLabel htmlFor={`starter-mapping-${index}`}>
-                              {definition.label}
-                            </FieldLabel>
-                            <Select
-                              items={[
-                                { value: "new", label: "Create empty section" },
-                                ...document.sections
-                                  .filter(
-                                    (section) =>
-                                      !section.archived &&
-                                      section.kind === definition.kind,
-                                  )
-                                  .map((section) => ({
-                                    value: section.id,
-                                    label: section.name || section.kind,
-                                  })),
-                              ]}
-                              value={mapping[index] || null}
-                              onValueChange={(value) =>
-                                setMapping(
-                                  mapping.map((prior, i) =>
-                                    i === index ? (value ?? "") : prior,
-                                  ),
-                                )
-                              }
-                            >
-                              <SelectTrigger id={`starter-mapping-${index}`}>
-                                <SelectValue placeholder="Choose a section" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectGroup>
-                                  <SelectItem value="new">
-                                    Create empty section
-                                  </SelectItem>
-                                  {document.sections
-                                    .filter(
-                                      (section) =>
-                                        !section.archived &&
-                                        section.kind === definition.kind,
-                                    )
-                                    .map((section) => (
-                                      <SelectItem
-                                        key={section.id}
-                                        value={section.id}
-                                      >
-                                        {section.name || section.kind}
-                                      </SelectItem>
-                                    ))}
-                                </SelectGroup>
-                              </SelectContent>
-                            </Select>
-                          </Field>
-                        ))}
-                      </>
-                    )}
-                    <Button
-                      variant="ghost"
-                      className="self-start"
-                      onClick={() => {
-                        close();
-                        navigate("starters");
-                      }}
-                    >
-                      Manage starters
-                    </Button>
-                  </>
-                )}
-              </FieldGroup>
-            )}
-            {fromStarter && starterId && !starter && (
-              <div className="flex flex-col items-start gap-2">
-                <p role="alert">
-                  {hasStarters
-                    ? "This starter is unavailable. Choose another starter or start blank."
-                    : "This starter is unavailable. You can start blank."}
-                </p>
-                {!hasStarters && (
-                  <Button variant="outline" onClick={startBlank}>
-                    Start blank
-                  </Button>
-                )}
-              </div>
-            )}
             {source && (
               <p className="text-xs text-muted-foreground">
                 Compatible layout is copied. Font metrics and line wrapping can
@@ -622,10 +528,7 @@ export function ResumeManager({
             </Button>
             <Button
               disabled={
-                busy ||
-                !selectedLanguage ||
-                document.resumes.length >= 120 ||
-                (fromStarter && (!starter || mapping.some((value) => !value)))
+                busy || !selectedLanguage || document.resumes.length >= 120
               }
               onClick={() => void save()}
             >
@@ -706,6 +609,21 @@ export function CareerResumeCollection({
                 )}{" "}
                 selected entries
               </CardDescription>
+              <CardAction>
+                <ResumeActionsMenu
+                  document={document}
+                  resume={resume}
+                  actions={actions}
+                  trigger={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      data-resume-actions=""
+                      aria-label={`Actions for ${resume.name || "Untitled resume"}`}
+                    />
+                  }
+                />
+              </CardAction>
             </CardHeader>
             <CardContent>
               <p className="text-xs text-muted-foreground">
@@ -713,7 +631,7 @@ export function CareerResumeCollection({
                 appearance
               </p>
             </CardContent>
-            <CardFooter className="flex flex-wrap justify-end gap-2">
+            <CardFooter className="mt-auto justify-end">
               <Button
                 variant="outline"
                 onClick={() => navigate(`resume-overview/${resume.id}`)}
@@ -721,11 +639,6 @@ export function CareerResumeCollection({
                 <FileText data-icon="inline-start" />
                 Open resume
               </Button>
-              <ResumeActionsMenu
-                document={document}
-                resume={resume}
-                actions={actions}
-              />
             </CardFooter>
           </Card>
         ))}
@@ -736,13 +649,12 @@ export function CareerResumeCollection({
 
 export type ResumeActions = {
   saving: boolean;
-  create: (starterId?: string) => void;
+  create: () => void;
   edit: (resume: CareerResume) => void;
   compare: (resume: CareerResume) => void;
   duplicate: (resume: CareerResume) => void;
   copy: (resume: CareerResume) => void;
   delete: (resume: CareerResume) => void;
-  saveStarter?: (resume: CareerResume) => void;
   useLayoutForBlankResumes?: (resume: CareerResume) => void;
 };
 
@@ -903,6 +815,10 @@ export function ResumeOverview({
             </dd>
             <dt>Language</dt>
             <dd>{contentLanguageName(resume.language)}</dd>
+            <dt>PDF filename</dt>
+            <dd className="wrap-anywhere">
+              <bdi>{resumePdfBase(document, resume)}.pdf</bdi>
+            </dd>
             <dt>Selected sections</dt>
             <dd>{sections.length}</dd>
             <dt>Selected entries</dt>
@@ -1255,12 +1171,6 @@ export function ResumeContentEditor({
   ];
   return (
     <div className="flex flex-col gap-5">
-      {values.selection.some((section) => section.fieldDefaults) && (
-        <p className="text-xs text-muted-foreground">
-          Starter structure is ready. Select entries below; copied field
-          defaults apply to new selections. All choices remain independent.
-        </p>
-      )}
       <Card>
         <CardHeader variant="bar">
           <CardTitle size="section">Profile</CardTitle>
@@ -1785,12 +1695,15 @@ function WordingRow({
           {row.archived && <ContentStatusBadge state="archived" />}
           {required &&
             !wordingText(custom ? values[row.id] : row.shared).trim() && (
-              <Badge variant="destructive">Required for PDF</Badge>
+              <Badge variant="destructive">
+                <CircleAlert aria-hidden="true" data-icon="inline-start" />
+                Required for PDF
+              </Badge>
             )}
           {(custom || required) && (
             <WordingSourceBadge
               source={custom ? "custom" : "inherited"}
-              className="h-auto min-h-5 max-w-full whitespace-normal"
+              layout="wrap"
             />
           )}
           {!row.included && (

@@ -393,8 +393,7 @@ function CareerSidebar({
           className={cn(actions && "pe-9")}
           isActive={
             destination === value ||
-            (value === "presets" && destination.startsWith("preset/")) ||
-            (value === "starters" && destination.startsWith("starter/"))
+            (value === "presets" && destination.startsWith("preset/"))
           }
           aria-current={destination === value ? "page" : undefined}
           onClick={() => go(value)}
@@ -426,9 +425,9 @@ function CareerSidebar({
   const sidebarCareerActions = {
     ...careerActions,
     addSection: addSectionAndClose,
-    createLibraryItem: (kind: "preset" | "starter") => {
+    createLibraryItem: () => {
       setOpenMobile(false);
-      careerActions.createLibraryItem(kind);
+      careerActions.createLibraryItem();
     },
   };
   return (
@@ -528,20 +527,6 @@ function CareerSidebar({
                   {
                     actions: libraryQuickActions(
                       document,
-                      "preset",
-                      sidebarCareerActions,
-                      go,
-                    ),
-                  },
-                )}
-                {item(
-                  "starters",
-                  "Resume starters",
-                  <FileText aria-hidden="true" />,
-                  {
-                    actions: libraryQuickActions(
-                      document,
-                      "starter",
                       sidebarCareerActions,
                       go,
                     ),
@@ -633,13 +618,8 @@ export function CareerWorkspaceShell({
   const libraryDestination = libraryDestinationKind(destination);
   const libraryKind =
     libraryDestination === "overview" ? null : libraryDestination;
-  const libraryCollection = libraryKind === "preset" ? "presets" : "starters";
-  const libraryLabel =
-    libraryKind === "preset" ? "Layout presets" : "Resume starters";
   const libraryItem = libraryKind
-    ? document[libraryCollection].find(
-        (item) => item.id === destination.split("/")[1],
-      )
+    ? document.presets.find((item) => item.id === destination.split("/")[1])
     : undefined;
   const comparingResumes = isResumeComparison(destination);
   const comparingVersions = versionComparison(destination) !== null;
@@ -653,6 +633,8 @@ export function CareerWorkspaceShell({
       ? document.resumes.find((item) => item.id === destination.split("/")[1])
       : undefined;
   const previewAvailable = document.resumes.length > 0 && !fullWidth;
+  const tabbed = !desktop && previewAvailable;
+  const split = desktop && previewAvailable && layout.preview;
   const languageItems = document.languages.map((item) => ({
     value: item.tag,
     label: `${contentLanguageName(item.tag)}${item.active ? "" : " (inactive; existing wording retained)"}`,
@@ -694,7 +676,7 @@ export function CareerWorkspaceShell({
   return (
     <TooltipProvider>
       <Tabs
-        value={previewAvailable ? mobilePanel : "editor"}
+        value={tabbed ? mobilePanel : "editor"}
         onValueChange={(value) => {
           if (
             (value === "editor" || value === "preview") &&
@@ -755,9 +737,9 @@ export function CareerWorkspaceShell({
                       ? [
                           { label: "Library", onClick: () => open("library") },
                           {
-                            label: libraryLabel,
+                            label: "Layout presets",
                             onClick: destination.includes("/")
-                              ? () => open(libraryCollection)
+                              ? () => open("presets")
                               : undefined,
                           },
                           ...(destination.includes("/")
@@ -903,7 +885,18 @@ export function CareerWorkspaceShell({
           overlays={null}
         >
           <div className="min-h-0 flex-1">
-            {desktop && previewAvailable && layout.preview ? (
+            {/* The editor keeps one place in every layout, so resizing the window or
+                toggling the preview never discards open dialogs or their text. */}
+            <TabsContent
+              value="editor"
+              keepMounted
+              className="h-full min-h-0 data-hidden:hidden"
+              {...(!tabbed && {
+                role: undefined,
+                tabIndex: undefined,
+                "aria-labelledby": undefined,
+              })}
+            >
               <ResizablePanelGroup
                 orientation="horizontal"
                 defaultLayout={{
@@ -911,37 +904,33 @@ export function CareerWorkspaceShell({
                   preview: 100 - layout.split,
                 }}
                 resizeTargetMinimumSize={{ fine: 5, coarse: 16 }}
-                onLayoutChanged={(sizes) =>
-                  changeLayout({ split: sizes.editor })
-                }
+                onLayoutChanged={(sizes) => {
+                  // Without the preview, the editor fills the group.
+                  if (sizes.preview !== undefined)
+                    changeLayout({ split: sizes.editor });
+                }}
               >
                 <ResizablePanel id="editor" minSize="30%">
                   {editor}
                 </ResizablePanel>
-                <ResizableHandle withHandle />
-                <ResizablePanel id="preview" minSize="30%">
-                  {preview(true)}
-                </ResizablePanel>
+                {split && (
+                  <>
+                    <ResizableHandle withHandle />
+                    <ResizablePanel id="preview" minSize="30%">
+                      {preview(true)}
+                    </ResizablePanel>
+                  </>
+                )}
               </ResizablePanelGroup>
-            ) : desktop || !previewAvailable ? (
-              editor
-            ) : (
-              <>
-                <TabsContent
-                  value="editor"
-                  keepMounted
-                  className="h-full min-h-0 data-hidden:hidden"
-                >
-                  {editor}
-                </TabsContent>
-                <TabsContent
-                  value="preview"
-                  keepMounted
-                  className="h-full min-h-0 data-hidden:hidden"
-                >
-                  {preview(mobilePanel === "preview")}
-                </TabsContent>
-              </>
+            </TabsContent>
+            {tabbed && (
+              <TabsContent
+                value="preview"
+                keepMounted
+                className="h-full min-h-0 data-hidden:hidden"
+              >
+                {preview(mobilePanel === "preview")}
+              </TabsContent>
             )}
           </div>
         </WorkspaceShell>

@@ -11,6 +11,7 @@ import {
 
 import {
   CONTACT_ALIGNMENT_LABEL,
+  CONTACT_COLOR_LABEL,
   CONTACT_ITEM_GAP_LABEL,
   CREDENTIAL_CAPTIONS_LABEL,
   DATE_FORMAT_LABEL,
@@ -82,6 +83,7 @@ export const layoutGroups: readonly LayoutGroup[] = [
       {
         title: "Contacts",
         rows: [
+          "contactColor",
           "contactIcons",
           "phoneWhatsApp",
           "contactSeparator",
@@ -208,6 +210,7 @@ export const extraLabels: Record<string, string> = {
   font: "Font family",
   headerAlignment: NAME_ALIGNMENT_LABEL,
   contactAlignment: CONTACT_ALIGNMENT_LABEL,
+  contactColor: CONTACT_COLOR_LABEL,
   contactItemGap: CONTACT_ITEM_GAP_LABEL,
   contactRows: "Contacts per row",
   contactRowSizes: "Custom row sizes",
@@ -250,6 +253,7 @@ export const friendly: Record<string, string> = {
 /** Values an absent optional setting is compared and displayed as. */
 export const optionalDefaults: Record<string, string> = {
   contactAlignment: "match-name",
+  contactColor: "template-default",
   contactItemGap: "template-default",
   phoneWhatsApp: "off",
   credentialDateCaptions: "off",

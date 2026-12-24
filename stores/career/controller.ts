@@ -17,11 +17,13 @@ import {
   careerDocumentSchema,
   createCareerDocument,
   readScope,
+  resumeDetailsSchema,
   resumeLayoutSchema,
   UnsupportedWorkspaceError,
   validateDocument,
 } from "@/lib/career/model";
 import { destinationScope, settingsPanel } from "@/lib/career/navigation";
+import { canonicalJson } from "@/lib/career/output";
 import {
   CAREER_HISTORY_BYTES,
   type CareerRecordTarget,
@@ -31,6 +33,7 @@ import {
   type RecordHistoryRequest,
   recordUndoBytes,
 } from "@/lib/career/record-deletion";
+import { hasDraftChanges } from "@/lib/career/recovery";
 import {
   RESUME_BUNDLE_EXPIRED,
   type ResumeDeleteRequest,
@@ -43,7 +46,15 @@ import {
 import { createResume } from "@/lib/career/resumes";
 import { type ArchivedVersion, backupParts } from "@/lib/career/version-backup";
 import {
+  followDetailChange,
+  singleLine,
+  VERSION_UNAVAILABLE,
+  versionTitleSchema,
+} from "@/lib/career/version-details";
+import {
   freezeResume,
+  sameReview,
+  snapshotPdfBase,
   VERSION_CHANGED,
   versionDigests,
   type VersionSnapshot,
@@ -79,9 +90,14 @@ import {
   devicePreferenceDefaults,
   type DevicePreferences,
 } from "@/types-and-constants/settings";
-import type {
-  CollectionReview,
-  VersionMetadata,
+import {
+  type CollectionReview,
+  VERSION_DETAIL_LIMITS,
+  type VersionDetailChange,
+  type VersionDetailRequest,
+  type VersionDetails,
+  type VersionListItem,
+  type VersionMetadata,
 } from "@/types-and-constants/versions";
 
 export type CareerDraftTarget = "form" | "order";
@@ -247,7 +263,7 @@ export type CareerState = {
     "request" | "sectionId"
   > | null;
   /** Newest-first private versions of the active collection; null until loaded. */
-  versions: VersionMetadata[] | null;
+  versions: VersionListItem[] | null;
   versionsError: string;
   resumeReview: ResumeReviewState | null;
   /** Latest deletion confirmed through a review, for feedback and focus. */
@@ -445,12 +461,21 @@ export class CareerController {
   }
 
   /** Merge durable drafts with interrupted receipt requests without hiding newer edits.
+   * Stored drafts without changes are removed instead of offered.
    * @returns Unresolved versions for recovery discovery; no automatic restoration or commit.
    * @example const recovery = await this.readRecovery()
    */
   private async readRecovery(): Promise<CareerDraft[]> {
     if (!this.storage) return [];
-    const drafts = await this.storage.drafts();
+    const drafts: CareerDraft[] = [];
+    for (const draft of await this.storage.drafts()) {
+      if (hasDraftChanges(draft)) drafts.push(draft);
+      // Earlier releases stored reverted edits; a failed removal retries on the next read.
+      else
+        await this.storage
+          .removeUnchangedDraft(draft.draftId, draft.draftVersion)
+          .catch(() => {});
+    }
     for (const draft of await this.storage.uncertainDrafts()) {
       if (!drafts.some((item) => item.draftId === draft.draftId))
         drafts.push(draft);
@@ -518,6 +543,7 @@ export class CareerController {
     this.pendingRestore = null;
     this.resumeAttempt = null;
     this.committedIds.clear();
+    this.detailAttempts.clear();
     this.versionRead++;
     this.state = {
       ...this.state,
@@ -562,19 +588,28 @@ export class CareerController {
   }
 
   private capturing = false;
+  /** Unanswered title or note changes by version and record, retried before newer ones. */
+  private detailAttempts = new Map<string, VersionDetailRequest>();
 
   /** Capture one private version after the form and order guard has resolved.
    * @param resumeId Reviewed resume.
    * @param preview This workspace's worker coordinator.
    * @param progress Dialog progress listener.
-   * @returns A confirmed creation or prior commitment. Throws on unavailable storage, stale output or uncertain dispatch.
-   * @example await controller.createVersion(id,preview,setProgress)
+   * @param entered Private title; stored with the capture.
+   * @returns Confirmation text for the creation or a prior commitment. Throws on unavailable storage, stale output or uncertain dispatch.
+   * @example await controller.createVersion(id,preview,setProgress,"Designer · Dec 23")
    */
   async createVersion(
     resumeId: string,
     preview: LivePreview,
     progress: (message: string) => void,
-  ) {
+    entered: string,
+  ): Promise<{ title: string; description?: string }> {
+    const title = singleLine(entered);
+    if (!versionTitleSchema.safeParse(title).success)
+      throw new Error(
+        `Enter a version title of up to ${VERSION_DETAIL_LIMITS.title} characters.`,
+      );
     const { head } = this.state;
     const storage = this.storage;
     const eligible = () =>
@@ -610,7 +645,10 @@ export class CareerController {
         const status = await storage.reconcileVersion(collectionId, resumeId);
         if (status === "committed") {
           this.versionsChanged();
-          return "The previous version was created.";
+          return {
+            title: "Previous version created",
+            description: "It keeps the title from that attempt.",
+          };
         }
         if (status === "retired")
           throw new Error(
@@ -637,7 +675,7 @@ export class CareerController {
         current.generation !== generation ||
         current.workspaceId !== workspaceId ||
         (current !== head &&
-          freezeResume(current.document, resumeId).snapshot !== frozen.snapshot)
+          !sameReview(freezeResume(current.document, resumeId), frozen))
       )
         throw new Error(VERSION_CHANGED);
       const request = Object.freeze({
@@ -650,6 +688,8 @@ export class CareerController {
         snapshotSha256,
         pdfSha256,
         fingerprint,
+        title,
+        pdfBaseFilename: frozen.pdfBaseFilename,
       });
       progress("Storing the private version…");
       await storage.captureVersion(
@@ -660,7 +700,7 @@ export class CareerController {
         }),
       );
       this.versionsChanged();
-      return "Private version created.";
+      return { title: "Private version created" };
     } finally {
       this.capturing = false;
     }
@@ -728,6 +768,114 @@ export class CareerController {
     return typeof value === "string"
       ? (JSON.parse(value) as VersionSnapshot)
       : value;
+  }
+
+  /** Resolve a version's download name, without the optional capture date.
+   * @param version Listed version.
+   * @returns {Promise<string>} Captured base, or one from the frozen names for a version that predates filenames. Throws when that snapshot cannot be read.
+   * @example await controller.versionPdfBase(version) // "Ana-Souza-Application"
+   */
+  async versionPdfBase(version: VersionMetadata): Promise<string> {
+    return (
+      version.pdfBaseFilename ??
+      snapshotPdfBase(await this.versionPart(version, "snapshot"))
+    );
+  }
+
+  /** Read one version's private title and notes.
+   * @param version Listed version.
+   * @returns {Promise<VersionDetails>} Details with notes newest first. Throws when the version is no longer available.
+   * @example const { notes } = await controller.versionDetails(version)
+   */
+  async versionDetails(version: VersionMetadata): Promise<VersionDetails> {
+    let details;
+    try {
+      details = await this.storage?.versionDetails?.(version);
+    } catch (error) {
+      if (saveFailureReason(error) === "offline")
+        throw new Error(
+          "Notes could not be loaded. Check your connection and try again.",
+        );
+      throw error;
+    }
+    if (!details) throw new Error(VERSION_UNAVAILABLE);
+    return details;
+  }
+
+  /** Commit one title or note change. It never touches the capture, Save history or drafts.
+   * An unanswered change is resent with its original request before a different change to
+   * the same title or note, so a lost response cannot apply twice or add a second note.
+   * @param version Listed version.
+   * @param change Normalized change with the revision the user saw.
+   * @returns {Promise<VersionDetails>} Details after storage confirms the change; rejects with a message to show. Any rejection by storage reloads the list first.
+   * @example await controller.changeVersionDetails(version, { kind: "rename", title, revision: version.titleRevision })
+   */
+  async changeVersionDetails(
+    version: VersionMetadata,
+    change: VersionDetailChange,
+  ): Promise<VersionDetails> {
+    const { head, durable } = this.state;
+    const { storage } = this;
+    if (!storage?.changeVersionDetails || !head || !durable)
+      throw new Error("Version storage is unavailable.");
+    const { workspaceId, generation, revision } = head;
+    const { versionId, collectionId, resumeId } = version;
+    const record = JSON.stringify([
+      collectionId,
+      versionId,
+      "noteId" in change ? change.noteId : "title",
+    ]);
+    const send = async (request: VersionDetailRequest) => {
+      this.detailAttempts.set(record, request);
+      try {
+        const details = await storage.changeVersionDetails!(request);
+        this.detailAttempts.delete(record);
+        return details;
+      } catch (error) {
+        // Any other rejection proves that this request never commits.
+        if (!["offline", "session"].includes(saveFailureReason(error)))
+          this.detailAttempts.delete(record);
+        throw error;
+      }
+    };
+    const pending = this.detailAttempts.get(record);
+    let next = change;
+    let details: VersionDetails | undefined;
+    try {
+      // The same text with a newer revision is a new decision: the user has
+      // seen a later saved value and is replacing it.
+      if (pending && canonicalJson(pending.change) === canonicalJson(change))
+        details = await send(pending);
+      else if (pending)
+        try {
+          await send(pending);
+          next = followDetailChange(pending.change, change);
+        } catch (error) {
+          if (this.detailAttempts.has(record)) throw error;
+        }
+      details ??= await send({
+        operationId: crypto.randomUUID(),
+        versionId,
+        collectionId,
+        resumeId,
+        workspaceId,
+        generation,
+        revision,
+        change: next,
+      });
+    } catch (error) {
+      const reason = saveFailureReason(error);
+      if (reason === "offline")
+        throw new Error(
+          "Your account has not confirmed this change. Check your connection and try again.",
+        );
+      // A rejected change means that the list may be out of date.
+      if (reason !== "session") await this.loadVersions();
+      throw error;
+    }
+    this.announce("versions");
+    await this.loadVersions();
+    return details;
   }
 
   /** Permanently delete one private version. Repeating an unconfirmed deletion is safe.
@@ -1358,7 +1506,7 @@ export class CareerController {
     );
   }
 
-  /** Flush the captured draft version serially; announce recovery failures without false save status.
+  /** Flush the captured draft version serially, removing its stored version when edits were reverted; announce recovery failures without false save status.
    * @returns {Promise<void>} Recovery attempt completion; failures remain visible with values in memory.
    * @example await controller.flushRecovery()
    */
@@ -1394,10 +1542,27 @@ export class CareerController {
             throw new Error(
               "Browser storage unavailable. Newer edits have no durable recovery; export recovery and keep this tab open.",
             );
-          await this.storage.writeDraft(
-            { ...draft, updatedAt: new Date().toISOString() },
-            workspaceId,
-          );
+          const changed = hasDraftChanges(draft);
+          if (changed)
+            await this.storage.writeDraft(
+              { ...draft, updatedAt: new Date().toISOString() },
+              workspaceId,
+            );
+          else {
+            await this.storage.removeUnchangedDraft(
+              draft.draftId,
+              draft.draftVersion,
+              workspaceId,
+            );
+            this.recoveryRead++;
+            this.publish({
+              recovery: this.state.recovery.filter(
+                (item) =>
+                  item.draftId !== draft.draftId ||
+                  item.draftVersion > draft.draftVersion,
+              ),
+            });
+          }
           if (this.pendingRecovery[target] === pending)
             delete this.pendingRecovery[target];
           this.announce("recovery");
@@ -1407,7 +1572,9 @@ export class CareerController {
             current.draftId === draft.draftId
           )
             this.publishFor(target, {
-              recoveryStatus: `Recovery stored \u00b7 draft ${draft.draftVersion} \u00b7 workspace not saved`,
+              recoveryStatus: changed
+                ? `Recovery stored \u00b7 draft ${draft.draftVersion} \u00b7 workspace not saved`
+                : "No changes to recover",
             });
         } catch (error) {
           // Another tab deleted this workspace's data: adopt the fresh workspace.
@@ -1609,8 +1776,7 @@ export class CareerController {
         if (scope.startsWith("resume-layout/"))
           before = { ...(before as object), defaults: layoutDefaults(before) };
         let after = structuredClone(
-          draft.scope.startsWith("starter-create/") ||
-            draft.scope.startsWith("language-evidence/") ||
+          draft.scope.startsWith("language-evidence/") ||
             draft.scope.startsWith("resume-layout/")
             ? readScope(next.document, draft.scope)
             : draft.values,
@@ -2746,7 +2912,7 @@ export class CareerController {
     if (
       !this.session &&
       !this.pendingHistory &&
-      /^(resume|starter-create)\//.test(step.scope)
+      step.scope.startsWith("resume/")
     ) {
       const target = direction === "undo" ? step.before : step.after;
       if (target === null && this.storage?.reviewResumeDeletion)
@@ -3068,9 +3234,7 @@ export class CareerController {
                   }
                 : {
                     ...created,
-                    ...schema
-                      .pick({ name: true, color: true, hanForms: true })
-                      .parse(draft.values),
+                    ...resumeDetailsSchema.parse(draft.values),
                   };
       applyScope(head.document, `resume/${created.id}`, resume);
       await this.flushRecovery();
@@ -3462,15 +3626,20 @@ export class CareerController {
   }
 
   /** Package the saved workspace with its active private versions as one Backup with versions.
-   * @returns {Promise<Blob>} The file, at most 72 MiB. Throws when saved content changed meanwhile (state is refreshed), a payload no longer matches, or the file would be too large.
+   * @returns {Promise<Blob>} The file, at most 72 MiB. Throws in tab-only mode, when saved content changed meanwhile (state is refreshed), a payload no longer matches, or the file would be too large.
    * @example download(await controller.exportBackup(), BACKUP_FILENAME)
    */
   async exportBackup(): Promise<Blob> {
     const storage = this.storage;
     const known = this.state.head;
+    // Tab-only commits hold a head that durable storage never saw.
+    if (this.session)
+      throw new Error(
+        "Private versions can't be included while Saves stay in this tab. Return to durable saving to include them.",
+      );
     if (!storage?.exportCollection || !known || !this.state.durable)
       throw new Error(
-        "Durable saving must be available to download a backup with versions.",
+        "Durable saving must be available to download a backup with private versions.",
       );
     let exported;
     try {
@@ -3521,7 +3690,7 @@ export class CareerController {
   }
 
   /** Import validated recovery as unresolved work, never as commit receipts or committed content.
-   * @param drafts Imported structurally validated records.
+   * @param drafts Imported structurally validated records; those without changes are skipped, and a file with none is rejected.
    * @returns {Promise<void>} Completed separate recovery writes; source remains usable after failures.
    * @example await controller.importRecovery(envelope.drafts)
    */
@@ -3531,13 +3700,15 @@ export class CareerController {
       throw new Error(
         "Recovery storage unavailable. Keep the source file available.",
       );
-    const imported = drafts.map((draft) => ({
+    const imported = drafts.filter(hasDraftChanges).map((draft) => ({
       ...draft,
       draftId: crypto.randomUUID(),
       operationId: undefined,
       fingerprint: undefined,
       automaticResumeId: undefined,
     }));
+    if (!imported.length)
+      throw new Error("This recovery file has no changes to restore.");
     let completed = 0;
     try {
       for (const draft of imported) {

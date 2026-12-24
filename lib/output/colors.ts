@@ -10,6 +10,8 @@ const pdfColorRoles = [
 ] as const;
 
 export type PdfColorRole = (typeof pdfColorRoles)[number];
+/** Every color a layout stores: the template roles and the header contacts. */
+export type LayoutColorRole = PdfColorRole | "contactColor";
 export type HexColor = `#${string}`;
 
 /** Validate an opaque, six-digit sRGB literal.
@@ -30,17 +32,17 @@ export function canonicalPdfColor<T>(value: T): T | HexColor {
   return isHexColor(value) ? (value.toUpperCase() as HexColor) : value;
 }
 
-/** Copy appearance or renderer settings with canonical hex in the six PDF roles.
+/** Copy appearance or renderer settings with canonical hex in every layout color role.
  * @param settings Flat settings, including partially entered appearance fields.
  * @returns {T} A shallow copy with valid hex colors uppercased and other fields preserved.
  * @example canonicalPdfColors({ linkColor: "#225ea8" }).linkColor // "#225EA8"
  */
 export function canonicalPdfColors<
-  T extends Partial<Record<PdfColorRole, unknown>>,
+  T extends Partial<Record<LayoutColorRole, unknown>>,
 >(settings: T): T {
   const copy = { ...settings };
-  const colors: Partial<Record<PdfColorRole, unknown>> = copy;
-  for (const role of pdfColorRoles)
+  const colors: Partial<Record<LayoutColorRole, unknown>> = copy;
+  for (const role of [...pdfColorRoles, "contactColor"] as const)
     if (Object.hasOwn(copy, role))
       colors[role] = canonicalPdfColor(colors[role]);
   return copy;

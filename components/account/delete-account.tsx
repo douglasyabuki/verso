@@ -15,8 +15,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { HoldButton } from "@/components/ui/hold-button";
 import { workspaceBasePath } from "@/lib/career/navigation";
 import type {
   AccountProviders,
@@ -56,7 +55,7 @@ function takeReauthMarker(): string | null {
 }
 
 /** Settings › Account › Delete account: permanent, server-confirmed deletion.
- * Requires a recent sign-in, no unconfirmed account work, and typing DELETE. The signed
+ * Requires a recent sign-in, no unconfirmed account work, and holding to confirm. The signed
  * deletion capability settles unknown outcomes instead of replaying the request.
  * @param props Session store, signed-in user, configured providers, unconfirmed count, and backup export.
  * @returns The delete-account row and its staged dialog.
@@ -76,12 +75,10 @@ export function DeleteAccount({
   exportWorkspace: () => void;
 }) {
   const [stage, setStage] = useState<Stage>({ kind: "closed" });
-  const [typed, setTyped] = useState("");
   const [notice, setNotice] = useState("");
   const [backupError, setBackupError] = useState("");
 
   const begin = async () => {
-    setTyped("");
     setBackupError("");
     if (unconfirmed > 0) {
       setStage({ kind: "blocked" });
@@ -122,7 +119,9 @@ export function DeleteAccount({
     if (failure) setStage({ kind: "error", message: failure });
   };
 
-  const confirmDeletion = async (capability: string) => {
+  const confirmDeletion = async () => {
+    if (stage.kind !== "confirm") return;
+    const { capability } = stage;
     setStage({ kind: "deleting", capability });
     const result = await store.deleteAccount(capability);
     if (!result.ok) {
@@ -295,34 +294,18 @@ export function DeleteAccount({
                     {backupError}
                   </p>
                 )}
-                <Field>
-                  <FieldLabel htmlFor="delete-account-confirmation">
-                    Type {ACCOUNT_DELETION.confirmation} to confirm
-                  </FieldLabel>
-                  <Input
-                    id="delete-account-confirmation"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={typed}
-                    disabled={stage.kind === "deleting"}
-                    onChange={(event) => setTyped(event.target.value)}
-                  />
-                  <FieldDescription>
-                    Close other Verso tabs signed in to this account first.
-                  </FieldDescription>
-                </Field>
+                <p className="text-muted-foreground">
+                  Close other Verso tabs signed in to this account first.
+                </p>
               </div>
               <AlertDialogFooter>
                 <AlertDialogCancel disabled={stage.kind === "deleting"}>
                   Cancel
                 </AlertDialogCancel>
-                <Button
+                <HoldButton
                   variant="destructive"
-                  disabled={
-                    typed !== ACCOUNT_DELETION.confirmation ||
-                    stage.kind === "deleting"
-                  }
-                  onClick={() => void confirmDeletion(stage.capability)}
+                  disabled={stage.kind === "deleting"}
+                  onHold={() => void confirmDeletion()}
                 >
                   {stage.kind === "deleting" ? (
                     <LoaderCircle
@@ -333,10 +316,8 @@ export function DeleteAccount({
                   ) : (
                     <UserRoundX data-icon="inline-start" aria-hidden="true" />
                   )}
-                  {stage.kind === "deleting"
-                    ? "Deleting…"
-                    : "Permanently delete account"}
-                </Button>
+                  {stage.kind === "deleting" ? "Deleting…" : "Hold to delete"}
+                </HoldButton>
               </AlertDialogFooter>
             </>
           )}

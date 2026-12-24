@@ -10,7 +10,7 @@ import {
   signIn,
 } from "@/tests/support/e2e/accounts";
 import { installHarness } from "@/tests/support/e2e/career-harness";
-import { shareVersion } from "@/tests/support/e2e/pdf-actions";
+import { createVersion, shareVersion } from "@/tests/support/e2e/pdf-actions";
 
 setupAccountTests();
 
@@ -37,22 +37,55 @@ test("checks the private capture receipt after losing the upload response and re
     } else await route.continue();
   });
   await page.goto("/app/resume-versions/" + resume.id);
-  const create = page.getByRole("button", { name: "Create version" });
-  await create.click({ timeout: 20000 });
+  const create = async (title: string) => {
+    await page
+      .getByRole("button", { name: "Create version" })
+      .click({ timeout: 20000 });
+    const dialog = page.getByRole("dialog", { name: "Create version" });
+    await dialog.getByRole("textbox", { name: "Version title" }).fill(title);
+    await dialog.getByRole("button", { name: "Create version" }).click();
+  };
+  await create("Original attempt");
   await expect(page.getByRole("dialog")).toContainText("unconfirmed", {
     timeout: 60000,
   });
   await page.reload();
-  await create.click();
-  await expect(page.getByRole("dialog")).toContainText(
-    "The previous version was created.",
-  );
+  await create("Another title");
+  await expect(page.getByText("Previous version created")).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Create version" }),
+  ).toBeHidden();
   expect(methods).toEqual(["POST", "PATCH"]);
   const rows = await database.query(
     'SELECT "versionId" FROM resume_version WHERE "userId"=$1',
     [userId],
   );
   expect(rows.rowCount).toBe(1);
+  await expect(page.getByText("Original attempt")).toBeVisible();
+
+  // A note whose response is lost is stored once, and a retry confirms it.
+  let lost = true;
+  await page.route("**/api/account/versions/*/details", async (route) => {
+    if (!lost) return route.continue();
+    lost = false;
+    expect((await route.fetch()).status()).toBe(200);
+    await route.abort();
+  });
+  await page.getByRole("button", { name: /^Add note to version/ }).click();
+  const form = page.getByRole("dialog", { name: "Add note" });
+  await form
+    .getByRole("textbox", { name: "Note", exact: true })
+    .fill("Sent by email");
+  const save = form.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await expect(form.getByRole("alert")).toContainText("has not confirmed");
+  await save.click();
+  await expect(form).toBeHidden();
+  await page.reload();
+  await page.getByRole("button", { name: /^1 note for version/ }).click();
+  const notes = page.getByRole("dialog", { name: "Notes" });
+  await expect(notes.getByRole("listitem")).toHaveCount(1);
+  await expect(notes.getByRole("listitem")).toContainText("Sent by email");
 });
 
 test("reviews a resume deletion, revokes its version share and legacy URLs, and restores only its private versions unshared", async ({
@@ -70,24 +103,41 @@ test("reviews a resume deletion, revokes its version share and legacy URLs, and 
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto("/app/resume-versions/" + resume.id);
   const dialog = (name: string) => page.getByRole("dialog", { name });
-  const create = page.getByRole("button", { name: "Create version" });
-  for (let i = 0; i < 2; i++) {
-    await create.click({ timeout: 20000 });
-    await expect(dialog("Create version")).toContainText("created", {
-      timeout: 60000,
-    });
-    await dialog("Create version")
-      .getByRole("button", { name: "Close" })
-      .click();
-  }
+  for (let i = 0; i < 2; i++) await createVersion(page, { timeout: 60_000 });
   const rows = page
     .getByRole("list", { name: "Versions", exact: true })
     .getByRole("listitem");
   await expect(rows).toHaveCount(2);
+  const preview = async () => {
+    const trigger = rows
+      .first()
+      .getByRole("button", { name: /^Actions for version/ });
+    const artifact = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/account/versions" &&
+        url.searchParams.get("part") === "pdf" &&
+        response.request().method() === "GET"
+      );
+    });
+    await trigger.click();
+    await page
+      .getByRole("menuitem", { name: "Preview PDF", exact: true })
+      .click();
+    expect((await artifact).ok()).toBe(true);
+    await expect(
+      dialog("Preview PDF").getByRole("textbox", { name: "PDF page number" }),
+    ).toBeEnabled({ timeout: 30_000 });
+    await page.keyboard.press("Escape");
+    await expect(dialog("Preview PDF")).toBeHidden();
+    await expect(trigger).toBeFocused();
+  };
+  await preview();
   const shared = await shareVersion(page, rows.first());
   await expect(
     rows.first().getByRole("button", { name: /^Shared/ }),
   ).toBeVisible();
+  await preview();
   const legacy = await seedLegacyLink(
     userId,
     resume.id,
@@ -133,6 +183,7 @@ test("reviews a resume deletion, revokes its version share and legacy URLs, and 
 
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await main.getByRole("button", { name: "Open resume" }).click();
+  await page.getByRole("tab", { name: "Versions", exact: true }).click();
   await expect(rows).toHaveCount(2);
   // Undo restores the versions unshared; revoked URLs stay revoked.
   await expect(rows.getByText("Private", { exact: true })).toHaveCount(2);

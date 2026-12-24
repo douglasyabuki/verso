@@ -18,7 +18,7 @@ const transactionSchema = z.strictObject({
   collectionId: z.uuid(),
   generation: z.number().int().nonnegative(),
   revision: z.number().int().nonnegative(),
-  scope: z.string().regex(/^(resume|starter-create)\/[A-Za-z0-9_-]{1,120}$/),
+  scope: z.string().regex(/^resume\/[A-Za-z0-9_-]{1,120}$/),
 });
 
 export const resumeDeleteSchema = transactionSchema.extend({
@@ -88,7 +88,7 @@ export type LegacyLink = {
 type StoredVersion = Pick<
   VersionMetadata,
   "versionId" | "resumeId" | "snapshotBytes" | "pdfBytes"
-> & { share?: { id: string } | null };
+> & { share?: { id: string } | null; detailsBytes?: number };
 
 /** A retained workspace that vouches for releases published while it was committed. */
 export type ProvenanceHead = Pick<
@@ -108,7 +108,7 @@ export const RESUME_BUNDLE_EXPIRED =
   "The deleted private versions are no longer available, so this resume cannot be restored.";
 
 /** Read the resume ID from a deletion scope.
- * @param scope Validated `resume/<id>` or `starter-create/<id>` scope.
+ * @param scope Validated `resume/<id>` scope.
  * @returns {string} Resume ID.
  * @example scopeResumeId("resume/application") // "application"
  */
@@ -217,7 +217,7 @@ export function legacyLinkImpact(
 
 /** Describe the exact records a resume deletion would remove, and bind them to a digest.
  * @param head Current committed workspace.
- * @param scope `resume/<id>`, or `starter-create/<id>` when undoing a starter creation.
+ * @param scope `resume/<id>`.
  * @param versions Private versions in the active collection.
  * @param links Owner's public links.
  * @returns Review with the removed value, or null when the resume is missing.
@@ -295,7 +295,7 @@ export async function decideResumeDeletion<H extends CommittedHead>(
 /** Restore a deleted resume only into its original workspace and version limits.
  * @param head Head read under the write boundary.
  * @param request Restore request.
- * @param value Retained resume, or starter creation.
+ * @param value Retained resume.
  * @param versions Private versions being restored.
  * @param existing Private versions in the active collection.
  * @returns {H | string} Next head, or the reason the bundle stays deleted.

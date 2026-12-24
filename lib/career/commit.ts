@@ -1,5 +1,6 @@
 import { layoutScopeComparison } from "@/lib/career/layout";
 import { applyScope, readScope } from "@/lib/career/model";
+import { comparableDetails } from "@/lib/career/pdf-filename";
 import type {
   CareerDocument,
   CareerEntry,
@@ -105,11 +106,12 @@ export function sameScope(left: unknown, right: unknown): boolean {
   );
 }
 
-/** Compare scope values while ignoring hex case in appearance fields only.
+/** Compare scope values while ignoring hex case in appearance fields and the
+ * spelling of equivalent PDF filename settings only.
  * @param scope Exact editing scope.
  * @param left First scope baseline or set of values.
  * @param right Second scope baseline or set of values.
- * @returns {boolean} True when the two scope values match, treating both hex spellings as equal in PDF colors.
+ * @returns {boolean} True when the two scope values match, treating both hex spellings as equal in PDF colors and absent filename settings as their defaults.
  * @example sameScopedValues("defaults", savedDefaults, draft.values)
  */
 export function sameScopedValues(
@@ -117,6 +119,8 @@ export function sameScopedValues(
   left: unknown,
   right: unknown,
 ): boolean {
+  if (scope.startsWith("resume-details/"))
+    return sameScope(comparableDetails(left), comparableDetails(right));
   return sameScope(
     layoutScopeComparison(scope, left),
     layoutScopeComparison(scope, right),

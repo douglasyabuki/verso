@@ -569,6 +569,8 @@ async function adoptStage(
       resumeId: true,
       snapshotSha256: true,
       pdfSha256: true,
+      pdfBaseFilename: true,
+      capturedAt: true,
       pdf: { select: { versionId: true } },
     },
   });
@@ -581,7 +583,9 @@ async function adoptStage(
         !row?.pdf ||
         row.resumeId !== entry.resumeId ||
         row.snapshotSha256 !== entry.snapshotSha256 ||
-        row.pdfSha256 !== entry.pdfSha256
+        row.pdfSha256 !== entry.pdfSha256 ||
+        row.pdfBaseFilename !== (entry.pdfBaseFilename ?? null) ||
+        row.capturedAt.getTime() !== new Date(entry.capturedAt).getTime()
       );
     })
   )

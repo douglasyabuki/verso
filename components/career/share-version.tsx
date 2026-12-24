@@ -3,8 +3,8 @@
 import { Globe, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { CopyLinkButton, publicUrl } from "@/components/career/copy-link";
-import { versionDate } from "@/components/career/resume-versions";
+import { PublicLink } from "@/components/career/copy-link";
+import { versionDate, versionTitle } from "@/components/career/resume-versions";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,11 +24,11 @@ import {
   RELEASE_ROUTES,
   VERSION_SHARE_LIMIT,
 } from "@/types-and-constants/releases";
-import type { VersionMetadata } from "@/types-and-constants/versions";
+import type { VersionListItem } from "@/types-and-constants/versions";
 
 /** What the share dialog shows for one version. */
 export type ShareIntent = {
-  version: VersionMetadata;
+  version: VersionListItem;
   /** Open on the Stop sharing confirmation. */
   stop: boolean;
 };
@@ -118,7 +118,6 @@ export function ShareVersion({
     }
   };
   const date = versionDate(version.capturedAt);
-  const url = share && publicUrl(RELEASE_ROUTES.shared(share.token));
   let title = "Share this version";
   let description =
     "Review the PDF before sharing it. Anyone with the link will be able to open it.";
@@ -151,24 +150,16 @@ export function ShareVersion({
             <dt className="text-muted-foreground">Resume</dt>
             <dd className="wrap-anywhere">{resumeName || "Untitled resume"}</dd>
             <dt className="text-muted-foreground">Version</dt>
+            <dd className="wrap-anywhere">{versionTitle(version)}</dd>
+            <dt className="text-muted-foreground">Captured</dt>
             <dd>
               <time dateTime={version.capturedAt}>{date}</time>
             </dd>
             <dt className="text-muted-foreground">PDF</dt>
             <dd>{fileSize(version.pdfBytes)}</dd>
           </dl>
-          {share && url && !confirmStop && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border p-2 ps-3">
-              <a
-                className="min-w-0 flex-1 break-all underline"
-                href={RELEASE_ROUTES.shared(share.token)}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {url}
-              </a>
-              <CopyLinkButton url={url} label="Copy link" />
-            </div>
+          {share && !confirmStop && (
+            <PublicLink path={RELEASE_ROUTES.shared(share.token)} />
           )}
           {!share && (
             <>
@@ -187,9 +178,9 @@ export function ShareVersion({
                 <AlertDescription>
                   The link serves this version’s original PDF as resume.pdf. The
                   PDF includes your name and this resume’s name in its metadata.
-                  The version’s date and your other versions stay private. You
-                  can stop sharing from the version’s menu or in Settings ›
-                  Public PDFs.
+                  The version’s title, notes and date and your other versions
+                  stay private. You can stop sharing from the version’s menu or
+                  in Settings › Public PDFs.
                 </AlertDescription>
               </Alert>
               <p className="text-muted-foreground">
@@ -229,7 +220,7 @@ export function ShareVersion({
                 {pending === "stop" ? "Stopping…" : "Stop sharing"}
               </Button>
             </>
-          ) : share && url ? (
+          ) : share ? (
             <>
               <Button
                 variant="destructive"

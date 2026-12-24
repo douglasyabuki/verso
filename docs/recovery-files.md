@@ -37,9 +37,16 @@ move an entry. An entry form and entry order may each have pending edits.
 **Show changes** in the dialog and **Preview** in Settings compare the stored
 values with the draft's recorded starting values. They omit unchanged fields,
 edits reverted to their starting values, and newer saved changes from elsewhere.
-Lists match items by identity and summarize meaningful moves. The latest
-reverted values supersede any older stored edit. An empty comparison shows
-**No changes to restore**.
+Lists match items by identity and summarize meaningful moves. An empty comparison
+shows **No changes to restore**.
+
+A draft without changes is not stored. When edits return to their starting
+values, the next recovery write removes that draft's stored version, and older
+versions of it, in one transaction; a newer stored version stays. Color letter
+case, resolved layout defaults, and blank wording do not count as changes.
+Unchanged drafts stored by earlier releases are removed when recovery is read,
+and recovery imports skip them. Drafts carrying a prepared Save are always kept
+until its outcome is resolved.
 
 Open **Draft recovery** in Settings › Data to manage stored drafts and import or
 export draft files. Export is also available from an editor when Verso could
@@ -166,15 +173,16 @@ explicit restore-as-new/reconciliation rather than silent dropping.
 ### Workspace data deletion
 
 Settings › Data › **Delete workspace data** is a dedicated operation, never a
-replacement: it keeps no previous workspace. After confirmation (typing `DELETE`),
-it permanently removes the active workspace's committed content, archived records,
-workspace settings, the one previous workspace, Undo/Redo history, open and stored
-drafts, recovery, prepared requests, receipts, and cleanup intents, and adopts a
+replacement: it keeps no previous workspace. After you press and hold the
+confirmation button for two seconds, it permanently removes the active workspace's
+committed content, archived records, workspace settings, the one previous
+workspace, Undo/Redo history, open and stored drafts, recovery, prepared requests,
+receipts, and cleanup intents, and adopts a
 fresh `createCareerDocument()` workspace. Open drafts need no separate Save or
 Discard. Deleting unsaved work this way is the only exception to the
 unresolved-draft and protected-receipt retention rules. Device preferences, other
-owners' data, and files already downloaded remain. Use **Import workspace backup**
-in Settings › Data › Workspace to recover saved content from a file. Unsaved
+owners' data, and files already downloaded remain. Use **Import backup…**
+in Settings › Data › Workspace › Backups to recover saved content from a file. Unsaved
 draft files can still be imported through **Draft recovery**.
 
 The fresh workspace gets a **new workspace ID** with revision and generation one
@@ -182,8 +190,7 @@ higher than the deleted head. Only deletion changes a workspace ID: replacement 
 rollback keep it. A changed ID therefore proves the reviewed workspace is gone, and
 generation-ordered readers adopt the fresh head. The transaction rechecks the
 reviewed ID, revision, and generation; any change rejects it as `conflict` without
-writes. The confirmation then shows the updated workspace and requires `DELETE`
-again.
+writes. The dialog then shows the updated workspace and requires a fresh hold.
 
 Guests delete in one IndexedDB transaction over every `verso-local` store. It
 clears `previous`, `drafts`, `operations`, and `resolved-draft/*` keys, keeps
@@ -226,8 +233,8 @@ recovery separately.
 
 Instead of the workspace, guest and account owners then see **This workspace can't
 be opened** (`components/career/blocked-workspace.tsx`). It offers the stored data
-as a JSON download and **Delete workspace data** with the same typed `DELETE`
-confirmation and, for accounts, the disclosure that version shares and latest and
+as a JSON download and **Delete workspace data** with the same hold confirmation
+and, for accounts, the disclosure that version shares and latest and
 pinned public links stop working. The confirmation names the stored workspace ID, revision, and
 generation; `controller.deleteBlockedWorkspace` passes them to the same authoritative
 reset as Settings › Data (the guest IndexedDB transaction or the account
@@ -257,11 +264,25 @@ the immutable request hash and doubles as the receipt. The version ID is the
 operation ID. Prepare hashes outside the write transaction, then check the
 receipt, authoritative head, resume lifetime, canonical content and usage in
 one transaction before adding metadata, text and a PDF Blob. Listing metadata
-does not read the payload stores.
+does not read the payload stores. The transaction also recomputes the version's
+[`pdfBaseFilename`](architecture.md#pdf-filenames) and rejects a request that pinned
+another one. Metadata stored without it stays as it is.
+
+IndexedDB version 3 adds `versionDetails`, with the same keys, for each version's
+[private title and notes](architecture.md#version-titles-and-notes). A version
+without them has no record. A change checks the active collection, the resume
+lifetime and the record's revision in one transaction that opens no payload store.
+Its outcome is always known to the tab, so guests keep no receipt for it.
 
 Both backends allow 20 versions per resume, 100 per collection and 50 MiB of
 combined original PDF and UTF-8 canonical snapshot bytes per collection. Each
 artifact has an independent 4 MiB cap. A failed write never evicts versions.
+A version allows 50 notes, and the serialized titles and notes of a collection
+512 KiB in addition to the 50 MiB. Capture, import, Undo and detail changes check
+that budget; a change that reduces it is always accepted.
+
+Titles and notes follow their version through every operation below. Deleting the
+version deletes them.
 
 | Operation                              | Active after success                                    | Previous after success                             |
 | -------------------------------------- | ------------------------------------------------------- | -------------------------------------------------- |
@@ -287,6 +308,7 @@ marked with the deletion, and no list or read returns them. The record
 `resume-deletion/<operation>` in `preferences` holds the removed resume. Undo checks
 the limits again and restores both together. Discarding the record removes the hidden
 rows and their payloads. Retained deletions are trimmed to 32 MiB, oldest first.
+That figure counts snapshots and PDFs, not titles and notes.
 Replacement and workspace deletion discard them all.
 
 Deleting one version is permanent and leaves a small tombstone, so a delayed capture
@@ -295,8 +317,10 @@ in this browser, written before it is sent.
 
 ## Recovery exports
 
-**Download workspace backup** contains saved content only; **Download backup
-with versions** adds the active private versions. **Export unsaved
+**Download backup** › **Workspace only** contains saved content only;
+**Workspace + private versions** adds the active private versions. It is
+unavailable while Saves stay in the tab, because that head was never committed
+to durable storage; the controller refuses it too. **Export unsaved
 drafts** appears when there are stored drafts or active unsaved form or entry-order
 edits and preserves their latest versions with baseline context. Export never
 discards a draft. Keep the downloaded files until restoration and an explicit
@@ -327,22 +351,30 @@ resolution within normal recovery limits.
 
 ### Backup with versions
 
-**Download backup with versions** writes `verso.backup`, schemaVersion 1, with
+**Workspace + private versions** writes `verso.backup`, schemaVersion 1, with
 `template`, `exportedAt`, `workspaceId`, `document` and `versions`. It is read
 from one consistent state: a single IndexedDB transaction for guests, and for
 accounts a manifest checked again after the payloads are fetched. Each version
 keeps its version ID, resume ID, capture date, capture identity, renderer ID,
 fingerprint, digests and sizes. Its snapshot is the canonical JSON value and its
-PDF the original bytes in base64. Public links, receipts, drafts, staging and
+PDF the original bytes in base64. An optional `details` holds its title and notes
+with their dates and revisions; a file without it imports untitled versions. An
+optional `pdfBaseFilename` holds the captured filename. Import validates it and keeps
+it with the original capture date, even when it differs from the resume's current
+filename. Builds that predate either field reject a file that has it. Public links, receipts, drafts, staging and
 deletion inverses are excluded. Export rechecks every digest.
 
 The file is limited to 72 MiB. That covers a 4-MiB document and a full 50-MiB
 collection stored entirely as PDF bytes, whose base64 needs about 66.7 MiB, plus
-metadata; `tests/unit/resumes/backup-with-versions.unit.test.ts` round-trips a
-collection at every limit. **Import workspace backup** accepts both formats. The
+512 KiB of titles and notes and metadata;
+`tests/unit/resumes/backup-with-versions.unit.test.ts` and
+`tests/unit/resumes/version-details.unit.test.ts` round-trip collections at every
+limit. **Import backup…** accepts both formats. The
 worker validates the envelope, the document, unique version IDs, each version's
-resume, the collection limits, sizes, PDF markers, canonical snapshots and both
-digests before the review opens. Any failure imports nothing. Changing a
+resume, the collection limits, titles and notes, sizes, PDF markers, canonical snapshots and both
+digests before the review opens. Any failure imports nothing. The review states
+how many private versions will be imported, the same "none" for a workspace-only
+file and an empty `versions` list, and confirming imports all of them. Changing a
 provisional limit requires changing the others together so that a supported
 collection still round-trips.
 
@@ -360,7 +392,8 @@ existing resumes or their frozen layout defaults. Workspace schema 2 and recover
 format 1 remain unchanged. Device theme and automatic preview refresh are
 excluded from both exports.
 
-Resume drafts use `resume-details/<id>` for name/icon color,
+Resume drafts use `resume-details/<id>` for name/icon color and the optional
+[PDF filename settings](architecture.md#pdf-filenames),
 `resume-content/<id>` for visibility/order/contact/summary configuration, and
 `resume-wording/<id>` for display overrides. Nullable `resume/<id>` requests
 represent one creation or deletion. Earlier schema-2 `selection/<id>` drafts and
@@ -380,8 +413,7 @@ receipt before attempting the mutation again.
 ## Section icon data
 
 Current workspace schema-2 sections require a catalog `icon` ID. Custom sections
-may use any supported ID; built-in sections require their fixed default. Starter
-section definitions also include an icon. Earlier development files without
+may use any supported ID; built-in sections require their fixed default. Earlier development files without
 these fields are unsupported and are not converted or silently reseeded.
 
 Section-properties recovery retains the icon in both baseline and draft values.
@@ -394,19 +426,19 @@ remain IDs only. Workspace backups, the one previous workspace, and rollback
 preserve committed icon choices. Recovery uses format 1 and workspace backups use
 schema 2; no compatibility format or migration is added.
 
-## Layout, presets, starters, and atomic creation
+## Layout, presets, and retired starters
 
 Workspace envelopes remain `verso.workspace`, schemaVersion 2, with `exportedAt`,
 `workspaceId`, and `document`. Documents include full resume layout, independent
-appearance presets, empty starters, and workspace defaults. Every resume, preset,
-and starter pins `yabuki-reference@2.0.0`. Earlier layouts/templates, including
+appearance presets, and workspace defaults. Every resume and preset pins
+`yabuki-reference@2.0.0`. Earlier layouts/templates, including
 `yabuki-reference@1.0.3`, are rejected, never converted or silently reset. The current complete layout is
 required even when library collections are empty.
 
 Resume layout additionally allows `defaults`: a complete flat appearance snapshot
 with no nested `defaults` member. Blank creation copies workspace appearance into
-both values and defaults; starters and loaded presets copy their appearance into
-both. Presets and starters never contain resume baseline metadata, and capture
+both values and defaults; loaded presets copy their appearance into
+both. Presets never contain resume baseline metadata, and capture
 copies appearance only. Library edits/deletion have no live effect on resumes.
 Duplicating a resume preserves an independent baseline copy.
 
@@ -431,7 +463,7 @@ corrected. Workspace/recovery envelope versions and template identity are unchan
 Optional `dateFormat` accepts `year-first`, `day-first`, or `month-first`.
 Optional `showDateDay` accepts `on` or `off`. Omission resolves to
 `year-first` and `on`. These settings travel with appearance and frozen defaults,
-including presets, starters, and workspace resume defaults. The Entries reset
+including presets and workspace resume defaults. The Entries reset
 uses the frozen values. Saving either setting updates the resume's appearance
 scope while preserving its shared dates.
 
@@ -456,7 +488,7 @@ Optional top-level `entryColors` stores per-entry maps by owning section and
 entry ID, independently of separately arranged `entries`. A map holds at most
 30 keys. Validation rejects `url` (links use Link color), keys the section kind
 cannot show, malformed values, foreign owners, and a second map for one entry;
-it applies to resume layouts, reusable rules, starter rows, and recovery drafts
+it applies to resume layouts, reusable rules, and recovery drafts
 alike. Comparisons treat hex case-insensitively without rewriting draft bytes.
 
 Page breaks also share the extension's version. A section item may hold `keep`
@@ -490,10 +522,7 @@ named before loading. Loading freezes the bound rules, colors, page breaks, and
 link settings as `defaults`, `defaultColors`, `defaultKeep`, and
 `defaultLinkAppearance`. Uncovered sections use Automatic page breaks and Off / Stacked
 links. Older rules without link settings also apply Off / Stacked. Separately
-arranged entries and entry colors stay intact. A captured starter stores its
-versioned rule and section settings on its own
-structural section row, so the reviewed starter mapping applies the rule even
-when creation allocates a new career section. Duplication independently copies
+arranged entries and entry colors stay intact. Duplication independently copies
 both bound defaults and overrides.
 
 Layout contains paper/font identities, bounded typography/margins/spacing/colors,
@@ -509,7 +538,7 @@ section, body, secondary, and link text uses a 4.5:1 threshold against the white
 PDF page and leaves Save available. [W3C contrast guidance](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html).
 
 The picker writes uppercase hex to the draft after confirmation. Blank-resume
-defaults, presets, starters, and frozen reset values carry these color fields
+defaults, presets, and frozen reset values carry these color fields
 through their usual copy paths. Dirty checks, reset comparisons, recovery diffs,
 and scope-baseline comparisons treat hex case as equivalent, including in frozen
 defaults. PDF fingerprints use uppercase hex for settings on the same renderer
@@ -528,19 +557,28 @@ the name alignment and template spacing. These values travel with appearance and
 frozen defaults under the same template identity.
 The optional `phoneWhatsApp` value accepts `on` or `off`. Omission means `off`,
 so existing layouts load with ordinary phone output under the same template.
-The option is copied with appearance defaults, presets, and starters.
-Presets contain only ID, name, template, and layout. Starter sections have fresh
-structural row IDs, labels, built-in kind/custom icon, visibility, and supported
-field-key defaults. Starters also contain summary visibility and layout. They
-carry no entry identities, language wording, achievements, or personal values.
-Copied field defaults are stored with a resume's empty section selections and
-apply only to newly selected entries. Created-section provenance on a resume
-supports atomic creation history; duplicates clear it.
+The option is copied with appearance defaults and presets.
+The optional `contactColor` value accepts the same colors as the six fields above.
+Omission means `template-default`, which follows the effective body color. It is
+compared, copied, and validated like those fields.
+Presets contain only ID, name, template, and layout.
+
+Resume starters are retired. A schema-2 document may still carry an empty
+`starters` array; validation accepts it and returns the document without the
+member, so the next Save and later exports omit it. Before any write, workspace
+imports, Backups with versions, stored and previous workspaces, and cached
+account heads are rejected with `UnsupportedWorkspaceError` and an explanation
+when they hold saved starters or starter-specific resume settings: a resume's
+`createdSectionIds` or a selection's `fieldDefaults`. Nothing is converted or
+discarded; a stored workspace opens the blocked screen. Recovery imports that
+contain `starter/<id>` or `starter-create/<id>` drafts are rejected the same
+way; such drafts already in local recovery remain until discarded, and their
+scopes can no longer be saved.
 
 Recovery envelopes remain `verso.recovery`, schemaVersion 1, with `exportedAt`,
 `sourceWorkspaceId`, and `drafts`. Each draft's `updatedAt` is optional so files
 written before it existed still import; such drafts display "time unknown". Exact editing scopes include
-`resume-layout/<id>`, `preset/<id>`, and `starter/<id>`. Values and baselines remain
+`resume-layout/<id>` and `preset/<id>`. Values and baselines remain
 separate; malformed field values are preserved for editing. Layout/library drafts
 use the existing scheduling, immutable operation IDs, resolved-version cleanup,
 comparison/reconciliation, and non-expiring unresolved retention contracts.
@@ -588,15 +626,6 @@ to it from the checkbox if validation needs attention. Reopening the draft or
 the saved entry restores that choice. Toggling it off reveals the retained date.
 The resume label is saved and recovered independently in its Wording scope.
 
-`starter-create/<resumeId>` holds one prepared composite request: the new resume,
-missing empty sections with preallocated IDs, and reviewed metadata for reused
-Career sections. The transaction rechecks reviewed metadata and all capacity and
-reference constraints before committing any content. Retries retain the same
-IDs and request identity. A lost response does not prove failure. Confirm the
-receipt or reconcile before creating another operation. Undo archives created
-sections and removes the resume; reused sections remain untouched. Recovery
-exports retain this prepared request separately from saved workspace backups.
-Importing recovery never commits it or treats imported receipts as proof of a
-local commit. Library/resume layout and structural defaults survive the one
+Library and resume layout survive the one
 previous workspace and rollback; device preferences and compiler/PDF bytes do not
 enter either portable format.

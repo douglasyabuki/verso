@@ -6,6 +6,7 @@ export type PreviewRequest = {
   id: number;
   resumeId: string;
   revision: number;
+  /** Report readiness, and reuse `reuse.saved` if it still matches, without compiling. */
   inspect: boolean;
   draft: { scope: PreviewResumeScope; id: string; version: number } | null;
   reuse: { saved?: string; draft?: string };

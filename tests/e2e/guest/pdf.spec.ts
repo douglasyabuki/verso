@@ -506,8 +506,10 @@ test("previews color changes and keeps saved PDF colors and link destinations th
   ) => {
     expect(textColor(pdf, "Black prose")).toEqual(["#000000"]);
     expect(textColor(pdf, "EXPERIENCE")).toEqual(["#1E3A5F"]);
-    for (const label of ["Inline reference", "Portfolio", "Project site"])
+    for (const label of ["Inline reference", "Project site"])
       expect(textColor(pdf, label)).toEqual([link]);
+    // Header contacts follow Contact color, which matches body text by default.
+    expect(textColor(pdf, "Portfolio")).toEqual(["#000000"]);
     // A long inline link can yield multiple annotations for the same destination.
     expect([...new Set(pdf.pages.flatMap(({ urls }) => urls))].sort()).toEqual(
       [contact, project, inline].sort(),
@@ -1498,6 +1500,12 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   await expect(whatsapp).not.toBeChecked();
   await whatsapp.press("Space");
   await expect(whatsapp).toBeChecked();
+  const contactColor = form.getByRole("button", { name: /^Contact color:/ });
+  await contactColor.click();
+  await page
+    .getByRole("dialog", { name: "Contact color", exact: true })
+    .getByRole("button", { name: "Link blue", exact: true })
+    .click();
   await output.getByRole("button", { name: "Update preview" }).click();
   await expect(
     output.getByText("Draft PDF \u00b7 Unsaved", { exact: true }),
@@ -1511,12 +1519,14 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   await page.reload();
   await openContacts();
   await expect(whatsapp).toBeChecked();
+  await expect(contactColor).toHaveAccessibleName("Contact color: Link blue");
   const linked = await downloadSaved(
     page,
     testInfo.outputPath("whatsapp-en.pdf"),
   );
   expect(linked.pages[0].text).toContain(phone.fact);
   expect(linked.pages[0].urls).toEqual([destination, destination]);
+  expect(textColor(linked, phone.fact)).toEqual(["#225EA8"]);
 
   await page.goto(`/app/resume-layout/${portuguese.id}`);
   await openContacts();
@@ -1534,6 +1544,7 @@ test("links the PDF phone to WhatsApp per resume and respects contact icons", as
   expect(iconsOff.pages[0].text).toContain(phone.fact);
   expect(iconsOff.pages[0].text).toContain("Resumo reutilizável");
   expect(iconsOff.pages[0].urls).toEqual([destination]);
+  expect(textColor(iconsOff, phone.fact)).toEqual(["#000000"]);
 });
 
 // Portuguese exercises a non-default resume language; English output is covered above.
@@ -1966,4 +1977,74 @@ test("keeps a Portuguese section together, with custom rows, and breaks an overs
       { exact: true },
     ),
   ).toBeVisible();
+});
+
+test("names every current-resume download from the saved filename and reuses its PDF", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document } = fixture();
+  const resume = createResume(document, "en-US");
+  resume.name = "Application";
+  resume.summaryIncluded = true;
+  document.resumes = [resume];
+  await seed(page, document, `resume-details/${resume.id}`);
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  const direct = output.getByRole("link", {
+    name: "Download saved PDF directly",
+  });
+  const receive = async (start: () => Promise<unknown>) => {
+    const downloaded = page.waitForEvent("download", { timeout: 60_000 });
+    await start();
+    const file = await downloaded;
+    return {
+      name: file.suggestedFilename(),
+      bytes: await readFile((await file.path())!),
+    };
+  };
+  const fromMenu = () =>
+    receive(() => chooseSavedPdfAction(page, "Download saved PDF"));
+  const rename = async (base: string) => {
+    await page.getByRole("textbox", { name: "Custom filename" }).fill(base);
+    await save.click();
+    await expect(save).toBeDisabled();
+  };
+
+  const automatic = await fromMenu();
+  expect(automatic.name).toBe("Ana-Silva-Application.pdf");
+  await expect(direct).toHaveAttribute("download", automatic.name);
+  const url = await direct.getAttribute("href");
+  expect(url).toMatch(/^blob:/);
+
+  // Live: a filename-only Save keeps the same blob under the new name.
+  await page
+    .getByRole("combobox", { name: "PDF filename" })
+    .selectOption("custom");
+  await rename("Ana for Acme.pdf");
+  await expect(direct).toHaveAttribute("download", "Ana for Acme.pdf");
+  await expect(direct).toHaveAttribute("href", url!);
+
+  // Manual: the reuse check restores the link without an update.
+  await output.getByRole("button", { name: "PDF preview options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Live preview" }).click();
+  await page.keyboard.press("Escape");
+  await rename("Ana 履歴書");
+  await expect(direct).toHaveAttribute("download", "Ana 履歴書.pdf");
+  await expect(direct).toHaveAttribute("href", url!);
+  // An unsaved name never reaches a saved download.
+  await page.getByRole("textbox", { name: "Custom filename" }).fill("Draft");
+  const viaLink = await receive(() => direct.click());
+  await output.getByRole("button", { name: "PDF actions" }).click();
+  const viaViewer = await receive(() =>
+    page
+      .getByRole("menuitem", { name: "Download saved PDF", exact: true })
+      .click(),
+  );
+  for (const file of [viaLink, viaViewer, await fromMenu()]) {
+    expect(file.name).toBe("Ana 履歴書.pdf");
+    expect(file.bytes.equals(automatic.bytes)).toBe(true);
+  }
 });

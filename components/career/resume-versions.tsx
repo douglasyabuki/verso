@@ -1,7 +1,6 @@
 "use client";
 
-import { cn } from "cn";
-import { Globe, Lock } from "lucide-react";
+import { Globe, Lock, StickyNote } from "lucide-react";
 import {
   type ReactNode,
   useEffect,
@@ -17,10 +16,16 @@ import {
   createVersionAction,
   versionQuickActions,
 } from "@/components/career/quick-actions";
+import { RenameVersion } from "@/components/career/rename-version";
 import {
   type ShareIntent,
   ShareVersion,
 } from "@/components/career/share-version";
+import { VersionDetails } from "@/components/career/version-details";
+import {
+  VersionPdfPreview,
+  versionPreviewLifetime,
+} from "@/components/career/version-pdf-preview";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -49,17 +54,18 @@ import {
 import { QuickActionsMenu } from "@/components/ui/quick-actions";
 import { toast } from "@/components/ui/toast";
 import type { Releases } from "@/hooks/releases/use-releases";
+import { versionPdfFilename } from "@/lib/career/pdf-filename";
 import { versionBlocker } from "@/lib/career/versions";
 import { errorMessage } from "@/lib/error-message";
-import { downloadFile, fileSlug } from "@/lib/output/files";
+import { downloadFile } from "@/lib/output/files";
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { LivePreview } from "@/stores/output/live-preview";
 import type { CareerResume } from "@/types-and-constants/career";
 import { RELEASE_ROUTES } from "@/types-and-constants/releases";
-import type { VersionMetadata } from "@/types-and-constants/versions";
-
-/** Narrow screens show a status badge as its icon alone, like the sidebar's Archived badge; the label stays available to assistive technology and on hover. */
-const compactBadge = "max-sm:size-5 max-sm:p-0!";
+import type {
+  VersionListItem,
+  VersionMetadata,
+} from "@/types-and-constants/versions";
 
 /** Name a version by when it was captured, including seconds to tell close captures apart.
  * @param capturedAt ISO capture time.
@@ -73,6 +79,34 @@ export function versionDate(capturedAt: string): string {
   });
 }
 
+/** Name a version by its private title.
+ * @param version Listed version.
+ * @returns {string} Stored title, or a date-based fallback for a version captured before titles existed.
+ * @example versionTitle({ title: null, capturedAt }) // "Version from Dec 20, 2026"
+ */
+export function versionTitle({
+  title,
+  capturedAt,
+}: Pick<VersionListItem, "title" | "capturedAt">): string {
+  return (
+    title ??
+    `Version from ${new Date(capturedAt).toLocaleDateString(undefined, { dateStyle: "medium" })}`
+  );
+}
+
+/** Tell versions with the same title apart in a selector.
+ * @param version Listed version.
+ * @returns {string} Title with the capture time, or the capture time alone when untitled.
+ * @example versionLabel(version) // "Designer · Dec 20, 2026, 3:04:05 PM"
+ */
+export function versionLabel({
+  title,
+  capturedAt,
+}: Pick<VersionListItem, "title" | "capturedAt">): string {
+  const date = versionDate(capturedAt);
+  return title === null ? date : `${title} · ${date}`;
+}
+
 /** Load the collection's versions while a view shows them, and again after replacement.
  * @param controller Version owner.
  * @param state Current controller state.
@@ -84,7 +118,7 @@ export function useVersionList(
   controller: CareerController,
   { head, durable, versions, versionsError }: CareerState,
   resumeId: string,
-): { versions: VersionMetadata[] | null; error: string } {
+): { versions: VersionListItem[] | null; error: string } {
   const lifetime = `${head?.workspaceId}/${head?.generation}/${durable}`;
   useEffect(() => {
     void controller.loadVersions();
@@ -136,7 +170,10 @@ export function VersionSummary({
   );
 }
 
-/** List one resume's versions with their sharing status and row actions.
+const noteCount = ({ noteCount: count }: VersionListItem) =>
+  `${count} ${count === 1 ? "note" : "notes"}`;
+
+/** List one resume's versions with their titles, notes, sharing status and row actions.
  * @param props Controller with its current state, the saved resume, the preview coordinator and unsaved-changes guard for Create version, comparison navigation (with the older version, or with the current saved resume), and the account's release store (null for guests).
  * @returns The Versions view's list card.
  * @example <ResumeVersions controller={controller} state={state} resume={resume} preview={preview} guard={guard} compare={openComparison} releases={null} />
@@ -168,12 +205,33 @@ export function ResumeVersions({
   const heading = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [returnTo, setReturnTo] = useState<string>();
-  const [deleting, setDeleting] = useState<VersionMetadata | null>(null);
+  const [deleting, setDeleting] = useState<VersionListItem | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [downloadError, setDownloadError] = useState("");
   const [sharing, setSharing] = useState<ShareIntent | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<{
+    controller: CareerController;
+    lifetime: string;
+    version: VersionMetadata;
+    open: boolean;
+  } | null>(null);
+  /** Rename or notes dialog; `session` gives each opening fresh fields. */
+  const [editing, setEditing] = useState<{
+    kind: "rename" | "notes";
+    lifetime: string;
+    version: VersionListItem;
+    session: number;
+    open: boolean;
+  } | null>(null);
+  const lifetime = versionPreviewLifetime(state);
+  if (editing?.open && editing.lifetime !== lifetime)
+    setEditing({ ...editing, open: false });
+  const sameWorkspace =
+    pdfPreview?.controller === controller && pdfPreview.lifetime === lifetime;
+  if (pdfPreview?.open && !sameWorkspace)
+    setPdfPreview({ ...pdfPreview, open: false });
   const shares = releases?.state.list?.shares;
   const shareOf = (version: VersionMetadata) =>
     shares?.find(
@@ -181,13 +239,31 @@ export function ResumeVersions({
         share.collectionId === version.collectionId &&
         share.versionId === version.versionId,
     );
-  const rowAction = (versionId: string) =>
+  const rowControl = (
+    versionId: string,
+    control: "versionActions" | "versionNotes" = "versionActions",
+  ) =>
     Array.from(
-      list.current?.querySelectorAll<HTMLElement>("[data-version-actions]") ??
-        [],
-    ).find((element) => element.dataset.versionActions === versionId) ??
+      list.current?.querySelectorAll<HTMLElement>(
+        "[data-version-actions], [data-version-notes]",
+      ) ?? [],
+    ).find((element) => element.dataset[control] === versionId) ??
     heading.current;
-  const openShare = (version: VersionMetadata, stop: boolean) => {
+  const openEditor = (kind: "rename" | "notes", version: VersionListItem) =>
+    setEditing((last) => ({
+      kind,
+      lifetime,
+      version,
+      session: (last?.session ?? 0) + 1,
+      open: true,
+    }));
+  const listed = (version: VersionMetadata) =>
+    versions?.find(
+      ({ collectionId, versionId }) =>
+        collectionId === version.collectionId &&
+        versionId === version.versionId,
+    );
+  const openShare = (version: VersionListItem, stop: boolean) => {
     setReturnTo(version.versionId);
     setSharing({ version, stop });
   };
@@ -211,10 +287,17 @@ export function ResumeVersions({
   const download = async (version: VersionMetadata) => {
     setDownloadError("");
     try {
-      const pdf = await controller.versionPart(version, "pdf");
+      const [pdf, base] = await Promise.all([
+        controller.versionPart(version, "pdf"),
+        controller.versionPdfBase(version),
+      ]);
       downloadFile(
         new Uint8Array(await pdf.arrayBuffer()),
-        `${fileSlug(resume.name)}-${version.capturedAt.slice(0, 19).replace(/[T:]/g, "-")}.pdf`,
+        versionPdfFilename(
+          base,
+          version.capturedAt,
+          resume.appendVersionCaptureDate,
+        ),
         "application/pdf",
       );
     } catch (failure) {
@@ -264,28 +347,27 @@ export function ResumeVersions({
       <ul ref={list} aria-label="Versions" className="flex flex-col divide-y">
         {versions.map((version) => {
           const date = versionDate(version.capturedAt);
-          const shared = Boolean(shareOf(version));
+          const share = shareOf(version);
+          const shared = Boolean(share);
           return (
             <li
               key={version.versionId}
               data-quick-actions-row
-              className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0"
             >
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-                <time
-                  dateTime={version.capturedAt}
-                  className="text-sm font-medium tabular-nums"
-                >
-                  {date}
-                </time>
+              <p dir="auto" className="py-1 text-sm font-medium wrap-anywhere">
+                {versionTitle(version)}
+              </p>
+              <div className="col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center">
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  Captured <time dateTime={version.capturedAt}>{date}</time>
+                </span>
                 {shared ? (
                   <Badge
                     variant="outline"
                     title="Shared"
-                    className={cn(
-                      compactBadge,
-                      "cursor-pointer outline-none hover:bg-muted",
-                    )}
+                    layout="compact"
+                    className="cursor-pointer outline-none hover:bg-muted"
                     render={
                       <button
                         type="button"
@@ -298,16 +380,33 @@ export function ResumeVersions({
                     <span className="max-sm:sr-only">Shared</span>
                   </Badge>
                 ) : (
-                  <Badge
-                    variant="outline"
-                    title="Private"
-                    className={compactBadge}
-                  >
+                  <Badge variant="outline" title="Private" layout="compact">
                     <Lock aria-hidden="true" data-icon="inline-start" />
                     <span className="max-sm:sr-only">Private</span>
                   </Badge>
                 )}
+                {typeof share?.viewCount === "number" && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {share.viewCount.toLocaleString()}{" "}
+                    {share.viewCount === 1 ? "view" : "views"}
+                  </span>
+                )}
               </div>
+              <Button
+                variant="ghost"
+                size="xs"
+                className="col-start-2 row-start-2 justify-self-end"
+                data-version-notes={version.versionId}
+                aria-label={
+                  version.noteCount
+                    ? `${noteCount(version)} for version from ${date}`
+                    : `Add note to version from ${date}`
+                }
+                onClick={() => openEditor("notes", version)}
+              >
+                <StickyNote aria-hidden="true" data-icon="inline-start" />
+                {version.noteCount ? noteCount(version) : "Add note"}
+              </Button>
               <QuickActionsMenu
                 actions={versionQuickActions(
                   versions.length,
@@ -315,7 +414,15 @@ export function ResumeVersions({
                   {
                     compare: () => compare(version),
                     compareCurrent: () => compare(version, true),
+                    preview: () =>
+                      setPdfPreview({
+                        controller,
+                        lifetime,
+                        version,
+                        open: true,
+                      }),
                     download: () => void download(version),
+                    rename: () => openEditor("rename", version),
                     delete: () => {
                       setReturnTo(version.versionId);
                       setDeleteError("");
@@ -336,7 +443,7 @@ export function ResumeVersions({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="shrink-0"
+                    className="col-start-2 row-start-1 justify-self-end"
                     data-version-actions={version.versionId}
                     aria-label={`Actions for version from ${date}`}
                   />
@@ -373,7 +480,7 @@ export function ResumeVersions({
             key={`${state.head?.workspaceId}/${state.head?.generation}`}
             controller={controller}
             preview={preview}
-            resumeId={resume.id}
+            resume={resume}
             guard={guard}
             action={createVersionAction(state.saving, blocker)}
             reasonId={reasonId}
@@ -412,14 +519,22 @@ export function ResumeVersions({
       >
         <AlertDialogContent
           className="max-h-[90dvh] max-w-[calc(100%-2rem)] overflow-y-auto sm:max-w-lg"
-          finalFocus={() => (returnTo ? rowAction(returnTo) : heading.current)}
+          finalFocus={() => (returnTo ? rowControl(returnTo) : heading.current)}
         >
           <AlertDialogHeader>
             <AlertDialogTitle>Delete version?</AlertDialogTitle>
             <AlertDialogDescription>
-              The version of {resume.name || "Untitled resume"} from{" "}
-              {deleting && versionDate(deleting.capturedAt)} and its PDF will be
-              permanently deleted.
+              {deleting && (
+                <>
+                  “{versionTitle(deleting)}” of{" "}
+                  {resume.name || "Untitled resume"}, captured{" "}
+                  {versionDate(deleting.capturedAt)}, and its PDF
+                  {(listed(deleting) ?? deleting).noteCount
+                    ? ` and ${noteCount(listed(deleting) ?? deleting)}`
+                    : ""}{" "}
+                  will be permanently deleted.
+                </>
+              )}
               {deleting &&
                 shareOf(deleting) &&
                 " Its public link stops working."}{" "}
@@ -449,6 +564,47 @@ export function ResumeVersions({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {editing?.kind === "rename" && (
+        <RenameVersion
+          key={editing.session}
+          controller={controller}
+          version={listed(editing.version) ?? editing.version}
+          open={editing.open}
+          onClose={() => setEditing({ ...editing, open: false })}
+          finalFocus={() => rowControl(editing.version.versionId)}
+        />
+      )}
+      {editing?.kind === "notes" && (
+        <VersionDetails
+          key={editing.session}
+          controller={controller}
+          version={listed(editing.version) ?? editing.version}
+          missing={versions !== null && !listed(editing.version)}
+          open={editing.open}
+          onClose={() => setEditing({ ...editing, open: false })}
+          finalFocus={() =>
+            rowControl(editing.version.versionId, "versionNotes")
+          }
+        />
+      )}
+      {pdfPreview && (
+        <VersionPdfPreview
+          controller={controller}
+          lifetime={lifetime}
+          version={pdfPreview.version}
+          date={versionDate(pdfPreview.version.capturedAt)}
+          resumeName={resume.name}
+          appendDate={resume.appendVersionCaptureDate ?? false}
+          open={pdfPreview.open && sameWorkspace}
+          missing={versions !== null && !listed(pdfPreview.version)}
+          onClose={() => setPdfPreview({ ...pdfPreview, open: false })}
+          finalFocus={() =>
+            sameWorkspace
+              ? rowControl(pdfPreview.version.versionId)
+              : heading.current
+          }
+        />
+      )}
       {releases && (
         <ShareVersion
           releases={releases}
@@ -456,7 +612,7 @@ export function ResumeVersions({
           intent={sharing}
           resumeName={resume.name}
           onClose={() => setSharing(null)}
-          finalFocus={() => (returnTo ? rowAction(returnTo) : heading.current)}
+          finalFocus={() => (returnTo ? rowControl(returnTo) : heading.current)}
         />
       )}
     </Card>

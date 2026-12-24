@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { type Locator, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
@@ -18,7 +18,7 @@ import {
   storage,
   summaryDraft,
 } from "@/tests/support/browser/career";
-import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
+import type { CareerDraft } from "@/types-and-constants/career";
 
 setupCareerTests();
 afterEach(() => vi.restoreAllMocks());
@@ -47,7 +47,53 @@ async function openData(controller: CareerController) {
   return settings;
 }
 
-async function importWorkspace(incoming: CareerDocument) {
+/** Record each file the page downloads, without leaving the test page. */
+function captureDownloads() {
+  const blobs = new Map<string, Blob>();
+  const files: { name: string; blob: Blob }[] = [];
+  vi.spyOn(URL, "createObjectURL").mockImplementation((value) => {
+    const url = `blob:test-download-${blobs.size}`;
+    if (value instanceof Blob) blobs.set(url, value);
+    return url;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    files.push({
+      name: this.download,
+      blob: blobs.get(this.getAttribute("href") ?? "")!,
+    });
+  });
+  return files;
+}
+
+/** Choose a Download backup option with the keyboard and expect focus back on the trigger. */
+async function downloadByKeyboard(
+  settings: Locator,
+  option: "Workspace only" | "Workspace + private versions",
+) {
+  const trigger = settings.getByRole("button", {
+    name: "Download backup",
+    exact: true,
+  });
+  (trigger.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  const first = page.getByRole("menuitem", { name: "Workspace only" });
+  await expect.element(first).toHaveFocus();
+  if (option !== "Workspace only") {
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .element(page.getByRole("menuitem", { name: option }))
+      .toHaveFocus();
+  }
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+}
+
+/** Choose a workspace backup in Settings › Data without expecting a review. */
+async function uploadWorkspace(incoming: object) {
   const contents = JSON.stringify({
     format: "verso.workspace",
     template: "yabuki-reference@2.0.0",
@@ -64,6 +110,10 @@ async function importWorkspace(incoming: CareerDocument) {
     .upload(
       new File([contents], "workspace.json", { type: "application/json" }),
     );
+}
+
+async function importWorkspace(incoming: object) {
+  await uploadWorkspace(incoming);
   const review = page.getByRole("dialog", {
     name: "Review workspace replacement",
   });
@@ -93,7 +143,7 @@ it("keeps both imports available on fresh Data and offers a retry if the previou
     .element(settings.getByRole("button", { name: "Export unsaved drafts" }))
     .not.toBeInTheDocument();
   await expect
-    .element(settings.getByRole("button", { name: "Import workspace backup" }))
+    .element(settings.getByRole("button", { name: "Import backup…" }))
     .toBeVisible();
   await settings.getByRole("button", { name: "Draft recovery" }).click();
   await expect
@@ -129,7 +179,7 @@ it("reviews what each collection holds and adopts a backup's versions while the 
     .toHaveTextContent(/1 resume · 1 private version/);
   await expect
     .element(review)
-    .toHaveTextContent(/1 resume · 2 private versions/);
+    .toHaveTextContent(/2 private versions will be imported\./);
   await expect
     .element(review)
     .toHaveTextContent(/permanently removes its 1 private version\./);
@@ -185,6 +235,72 @@ it("replaces without an export step, closes Settings, and undoes from the toast"
   await expect.element(replaced).not.toBeInTheDocument();
   expect((await writer.load()).document).toEqual(current);
   expect((await writer.previous())?.document).toEqual(incoming);
+});
+
+it("rejects a backup with saved resume starters without writing, then imports one with an empty starter list", async () => {
+  const writer = await storage();
+  const current = await writer.replace(
+    await writer.load(createCareerDocument()),
+    workspaceWithResume("Current resume"),
+  );
+  const controller = await controllerOwner();
+  const settings = await openData(controller);
+  const incoming = workspaceWithResume("Incoming resume");
+  const entry = createEntry("experience");
+  entry.name = "Platform role";
+  incoming.sections[0].entries.push(entry);
+  incoming.sections.reverse();
+  const [resume] = incoming.resumes;
+  resume.selection = [
+    {
+      sectionId: incoming.sections.at(-1)!.id,
+      entryIds: [entry.id],
+      fieldIds: entry.fields.map((field) => field.id),
+      achievementIds: [],
+      linkIds: [],
+    },
+  ];
+  resume.layout = { ...resume.layout, paper: "letter", marginLeft: 18 };
+
+  await uploadWorkspace({
+    ...incoming,
+    starters: [
+      {
+        id: "starter",
+        name: "Structure",
+        template: "yabuki-reference@2.0.0",
+        layout: incoming.defaults,
+        summaryIncluded: false,
+        sections: [],
+      },
+    ],
+  });
+  await expect
+    .element(
+      settings.getByText(/Resume starters are no longer supported/, {
+        exact: false,
+      }),
+    )
+    .toHaveTextContent(/1 saved resume starter.*nothing was written/);
+  await expect
+    .element(page.getByRole("dialog", { name: "Review workspace replacement" }))
+    .not.toBeInTheDocument();
+  expect(await writer.load()).toEqual(current);
+
+  const review = await importWorkspace({ ...incoming, starters: [] });
+  await review
+    .getByRole("button", { name: "Replace workspace", exact: true })
+    .click();
+  await expect.element(review).not.toBeInTheDocument();
+  const imported = (await writer.load()).document;
+  expect(imported).toEqual(incoming);
+  expect(imported).not.toHaveProperty("starters");
+  expect(imported.sections.map(({ kind }) => kind)).toEqual(
+    incoming.sections.map(({ kind }) => kind),
+  );
+  expect(imported.resumes[0].selection).toEqual(resume.selection);
+  expect(imported.resumes[0].layout).toEqual(resume.layout);
+  expect((await writer.previous())?.document).toEqual(current.document);
 });
 
 it("refuses a toast Undo once the retained copy is gone, without writing", async () => {
@@ -384,7 +500,7 @@ it("reports a removed copy during restore and refreshes the available actions", 
   await expect.element(settings).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect
-    .element(settings.getByRole("button", { name: "Import workspace backup" }))
+    .element(settings.getByRole("button", { name: "Import backup…" }))
     .toBeVisible();
   await expect.element(undo).not.toBeInTheDocument();
   expect(await writer.load()).toEqual(fresh);
@@ -451,4 +567,92 @@ it("exports stored drafts and the latest active form and order exactly once", as
     ]),
   );
   expect(await writer.load()).toEqual(head);
+});
+
+it("starts each backup download from the menu by keyboard and returns focus to the trigger", async () => {
+  const writer = await storage();
+  const head = await writer.load(showcaseWorkspace().document);
+  await writer.captureVersion(await prepareVersion(head));
+  const controller = await controllerOwner();
+  const settings = await openData(controller);
+  const files = captureDownloads();
+
+  await downloadByKeyboard(settings, "Workspace only");
+  await expect.poll(() => files.length).toBe(1);
+  expect(files[0].name).toBe("verso-workspace.json");
+  expect(JSON.parse(await files[0].blob.text())).toMatchObject({
+    format: "verso.workspace",
+    workspaceId: head.workspaceId,
+    document: head.document,
+  });
+
+  await downloadByKeyboard(settings, "Workspace + private versions");
+  await expect.poll(() => files.length).toBe(2);
+  expect(files[1].name).toBe("verso-backup-with-versions.json");
+  const backup = JSON.parse(await files[1].blob.text());
+  expect(backup).toMatchObject({
+    format: "verso.backup",
+    workspaceId: head.workspaceId,
+    document: head.document,
+  });
+  expect(backup.versions).toHaveLength(1);
+});
+
+it("explains once, with the menu closed, why tab-only Saves cannot include private versions", async () => {
+  const { document } = showcaseWorkspace();
+  await (await storage()).load(document);
+  const controller = await controllerOwner();
+  controller.open("summary");
+  controller.change({ ...document.summary, wording: { "en-US": "Tab only" } });
+  expect(await controller.save(true)).toBe(true);
+  const settings = await openData(controller);
+  const reason =
+    /Private versions can.t be included while Saves stay in this tab\. Return to durable saving to include them\./;
+  await expect.element(settings.getByText(reason)).toBeVisible();
+  expect(page.getByText(reason).elements()).toHaveLength(1);
+
+  const files = captureDownloads();
+  await settings
+    .getByRole("button", { name: "Download backup", exact: true })
+    .click();
+  const withVersions = page.getByRole("menuitem", {
+    name: "Workspace + private versions",
+  });
+  await expect.element(withVersions).toHaveAttribute("aria-disabled", "true");
+  await expect.element(withVersions).toHaveAccessibleDescription(reason);
+  expect(page.getByText(reason).elements()).toHaveLength(1);
+  await page.getByRole("menuitem", { name: "Workspace only" }).click();
+  await expect.poll(() => files.length).toBe(1);
+  expect(files[0].name).toBe("verso-workspace.json");
+  const exported = JSON.parse(await files[0].blob.text());
+  expect(exported.document.summary.wording).toEqual({ "en-US": "Tab only" });
+  await expect(controller.exportBackup()).rejects.toThrow(reason);
+});
+
+it("states the same zero count for a workspace-only file and a backup without versions", async () => {
+  const controller = await controllerOwner();
+  await openData(controller);
+  const incoming = workspaceWithResume("Incoming resume");
+  const workspaceOnly = await importWorkspace(incoming);
+  await expect
+    .element(workspaceOnly)
+    .toHaveTextContent(/No private versions will be imported\./);
+  await workspaceOnly
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect.element(workspaceOnly).not.toBeInTheDocument();
+
+  const { parts } = await backupParts("source", incoming, []);
+  await page
+    .elementLocator(
+      document.querySelector<HTMLInputElement>("#workspace-import-file")!,
+    )
+    .upload(new File(parts, "empty-backup.json", { type: "application/json" }));
+  const review = page.getByRole("dialog", {
+    name: "Review workspace replacement",
+  });
+  await expect.element(review).toHaveTextContent(/empty-backup\.json/);
+  await expect
+    .element(review)
+    .toHaveTextContent(/No private versions will be imported\./);
 });

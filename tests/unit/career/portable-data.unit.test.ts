@@ -10,9 +10,11 @@ import {
   createCareerDocument,
   createEntry,
   parsePortable,
+  UnsupportedWorkspaceError,
   validateDocument,
 } from "@/lib/career/model";
 import { oversizedRecovery, recoveryFiles } from "@/lib/career/recovery-export";
+import { createResume } from "@/lib/career/resumes";
 import {
   renderWording,
   richTextSchema,
@@ -477,4 +479,144 @@ it("imports the downloadable schema-2 sample and renders both complete language 
       }
     }
   }
+});
+
+describe("retired Resume starters", () => {
+  /** A workspace whose resume has selected content, reordered sections, and its own layout. */
+  function workspace() {
+    const document = createCareerDocument();
+    const entry = createEntry("experience");
+    entry.name = "Platform role";
+    entry.fields[0].wording["en-US"] = "Staff engineer";
+    document.sections[0].entries.push(entry);
+    document.sections.reverse();
+    const resume = createResume(document, "en-US");
+    resume.name = "Application";
+    resume.summaryIncluded = true;
+    resume.selection = [
+      {
+        sectionId: document.sections.at(-1)!.id,
+        entryIds: [entry.id],
+        fieldIds: entry.fields.map((field) => field.id),
+        achievementIds: [],
+        linkIds: [],
+      },
+      {
+        sectionId: document.sections[0].id,
+        hidden: true,
+        entryIds: [],
+        fieldIds: [],
+        achievementIds: [],
+        linkIds: [],
+      },
+    ];
+    resume.layout = {
+      ...resume.layout,
+      paper: "letter",
+      fontSize: 12,
+      marginLeft: 18,
+    };
+    document.resumes = [resume];
+    return document;
+  }
+  const envelope = (document: unknown) =>
+    JSON.stringify({
+      format: "verso.workspace",
+      template: "yabuki-reference@2.0.0",
+      schemaVersion: 2,
+      workspaceId: "workspace",
+      exportedAt: "2026-12-01T12:00:00.000Z",
+      document,
+    });
+  const rejection = (document: unknown) => {
+    try {
+      parsePortable(envelope(document), "workspace");
+    } catch (error) {
+      return error;
+    }
+    throw new Error("Expected the import to be rejected.");
+  };
+
+  it("imports a backup with an empty starter list, preserving resume content, section order, and layout", () => {
+    const document = workspace();
+    const imported = parsePortable(
+      envelope({ ...document, starters: [] }),
+      "workspace",
+    );
+    if (imported.format !== "verso.workspace")
+      throw new Error("Expected workspace");
+    expect(imported.document).toEqual(document);
+    expect(imported.document).not.toHaveProperty("starters");
+    expect(imported.document.sections.map(({ id }) => id)).toEqual(
+      document.sections.map(({ id }) => id),
+    );
+    expect(imported.document.resumes[0].selection).toEqual(
+      document.resumes[0].selection,
+    );
+    expect(imported.document.resumes[0].layout).toEqual(
+      document.resumes[0].layout,
+    );
+    expect(parsePortable(envelope(document), "workspace")).toMatchObject({
+      document,
+    });
+  });
+
+  it("omits starters from new workspaces and their exports", () => {
+    const document = createCareerDocument();
+    expect(document).not.toHaveProperty("starters");
+    expect(envelope(document)).not.toContain("starters");
+  });
+
+  it("rejects saved starters and starter-specific resume settings with an explanation", () => {
+    const document = workspace();
+    const starter = {
+      id: "starter",
+      name: "Structure",
+      template: "yabuki-reference@2.0.0",
+      layout: document.defaults,
+      summaryIncluded: true,
+      sections: [],
+    };
+    const saved = rejection({ ...document, starters: [starter, starter] });
+    expect(saved).toBeInstanceOf(UnsupportedWorkspaceError);
+    expect((saved as Error).message).toMatch(
+      /Resume starters are no longer supported.*2 saved resume starters.*nothing was written/,
+    );
+
+    const defaults = structuredClone(document);
+    Object.assign(defaults.resumes[0].selection[0], {
+      fieldDefaults: ["title"],
+    });
+    expect((rejection(defaults) as Error).message).toMatch(
+      /starter settings in 1 resume\./,
+    );
+
+    const provenance = structuredClone(document);
+    Object.assign(provenance.resumes[0], {
+      createdSectionIds: [document.sections[0].id],
+    });
+    expect((rejection(provenance) as Error).message).toMatch(
+      /starter settings in 1 resume\./,
+    );
+    expect(() =>
+      validateDocument({ ...provenance, starters: [starter] }),
+    ).toThrow(/1 saved resume starter and starter settings in 1 resume/);
+  });
+
+  it("rejects recovery files holding unsaved starter drafts", () => {
+    for (const scope of ["starter/structure", "starter-create/resume"])
+      expect(() =>
+        parsePortable(
+          JSON.stringify({
+            format: "verso.recovery",
+            schemaVersion: 1,
+            template: "yabuki-reference@2.0.0",
+            exportedAt: "2026-12-01T12:00:00.000Z",
+            sourceWorkspaceId: "workspace",
+            drafts: [{ ...draft(1), scope }],
+          }),
+          "recovery",
+        ),
+      ).toThrow(/unsaved starter drafts. Nothing was imported/);
+  });
 });

@@ -89,6 +89,8 @@ export type RendererResume = {
   settings: TemplateSettings;
   layout: {
     contactAlignment?: "left" | "center" | "right" | "space-between";
+    /** Uppercase color for every contact and separator; omitted follows body text. */
+    contactColor?: HexColor;
     contactItemGap?: number;
     contactSeparator: "dot" | "bar" | "space";
     /** Contacts per row in order; the last row takes any remainder. */

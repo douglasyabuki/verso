@@ -113,6 +113,7 @@ export async function readReleaseList(
       token: share.token,
       collectionId: share.collectionId,
       versionId: share.versionId,
+      viewCount: share.viewCount,
       resumeId: share.version.resumeId,
       capturedAt: share.version.capturedAt.toISOString(),
       slot: share.collectionId === active?.collectionId ? "active" : "previous",

@@ -5,8 +5,10 @@ import {
   Check,
   FileText,
   GripVertical,
+  History,
+  ListOrdered,
   Monitor,
-  RefreshCw,
+  Radio,
   SunMoon,
 } from "lucide-react";
 import Image from "next/image";
@@ -14,25 +16,28 @@ import Link from "next/link";
 
 import { BrandLockup, BrandMark } from "@/components/brand/brand";
 import { ThemeMenu } from "@/components/theme-selector";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { workspaceBasePath } from "@/lib/career/navigation";
 
 import { LanguageFolder } from "./language-folder";
+import { LayoutSection } from "./layout-section";
 import { CareerRecord } from "./resume-example";
+import { Reveal } from "./reveal";
+import {
+  note,
+  sectionIntro,
+  sectionText,
+  sectionTitle,
+  twoColumnSection,
+} from "./section-styles";
 import { TailoringIllustration } from "./tailoring-illustration";
+import { VersionsStep } from "./versions-step";
 
 const actionSize =
   "min-h-11 px-4 motion-reduce:transition-none motion-reduce:active:translate-y-0";
-const sectionIntro = "grid content-start gap-3";
-const sectionTitle =
-  "max-w-[19ch] text-[length:clamp(2.15rem,4.15vw,4rem)]/[1.04] font-medium tracking-[-0.06em] text-balance";
-const sectionText =
-  "max-w-[42ch] text-[length:clamp(1rem,1.6vw,1.1875rem)]/[1.55] text-pretty text-muted-foreground";
-const note = "mt-2.5 text-[0.8125rem]/[1.5] text-pretty text-muted-foreground";
-const twoColumnSection =
-  "welcome-frame grid gap-[clamp(24px,7vw,100px)] min-[761px]:grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)]";
 const closingPaper =
-  "absolute aspect-[210/297] w-[64%] border border-input bg-(--welcome-editorial) shadow-(--welcome-shadow)";
+  "absolute aspect-[210/297] w-[64%] border border-input bg-(--welcome-editorial) shadow-(--welcome-shadow) motion-safe:transition-[translate] motion-safe:duration-300 motion-safe:ease-out";
 
 function WelcomeAppearance() {
   return (
@@ -110,7 +115,7 @@ function Workflow() {
         <div className={sectionIntro}>
           <p className="welcome-kicker text-primary">The workflow</p>
           <h2 className={sectionTitle} id="workflow-title">
-            From career details to PDF.
+            From career details to the resume you sent.
           </h2>
         </div>
         <ol className="mt-[clamp(25px,3vw,44px)] border-t">
@@ -149,28 +154,31 @@ function Workflow() {
                 </p>
               </div>
             </div>
-            <div className={`${windowStyle} bg-background`} aria-hidden="true">
+            <Reveal className={`${windowStyle} bg-background`}>
               <div className={windowHeader}>
-                <span>Design systems</span>
-                <span className="font-normal text-muted-foreground">
-                  Content selection
+                <span className="flex items-center gap-1.5">
+                  <ListOrdered className="size-3.5" /> Content selection
                 </span>
               </div>
               <ul className="grid gap-1 p-[9px]">
-                <li className={`${composeRow} bg-accent`}>
+                <li
+                  className={`${composeRow} welcome-reveal-row bg-accent [--reveal-delay:250ms]`}
+                >
                   <GripVertical className={grip} />
-                  <span className={checkbox}>
-                    <Check className="size-2.5" />
+                  <span className={`${checkbox} welcome-reveal-box`}>
+                    <Check className="size-2.5 welcome-reveal-tick" />
                   </span>
                   <span>Selected project</span>
                 </li>
-                <li className={`${composeRow} bg-accent`}>
+                <li
+                  className={`${composeRow} welcome-reveal-row bg-accent [--reveal-delay:700ms]`}
+                >
                   <GripVertical className={grip} />
-                  <span className={checkbox}>
-                    <Check className="size-2.5" />
+                  <span className={`${checkbox} welcome-reveal-box`}>
+                    <Check className="size-2.5 welcome-reveal-tick" />
                   </span>
                   <span>Experience</span>
-                  <span className="text-[0.6875rem] text-primary">
+                  <span className="welcome-reveal-tick text-[0.6875rem] text-primary">
                     Custom wording
                   </span>
                 </li>
@@ -180,7 +188,7 @@ function Workflow() {
                   <span>Education</span>
                 </li>
               </ul>
-            </div>
+            </Reveal>
           </li>
           <li className={step}>
             <div className={copy}>
@@ -190,34 +198,69 @@ function Workflow() {
               <div>
                 <h3 className={title}>Produce a document.</h3>
                 <p className={description}>
-                  Save your edits, then refresh the preview when you’re ready.
-                  Verso uses LaTeX to build a downloadable PDF from saved
-                  content in your browser.
+                  Watch the PDF preview update as you edit. Save when it’s
+                  right, then download the PDF. Verso typesets it with a LaTeX
+                  engine in your browser.
                 </p>
               </div>
             </div>
-            <div
-              className={`${windowStyle} max-h-48 bg-preview-surface`}
-              aria-hidden="true"
-            >
+            <Reveal className={`${windowStyle} max-h-48 bg-preview-surface`}>
               <div className={windowHeader}>
                 <span className="flex items-center gap-1.5">
                   <FileText className="size-3.5" /> PDF preview
                 </span>
-                <span className="flex items-center gap-1.5 font-normal text-muted-foreground">
-                  <RefreshCw className="size-3.5" /> Refresh
-                </span>
+                <Badge variant="success">
+                  <Radio data-icon="inline-start" />
+                  Live
+                </Badge>
               </div>
               {/* The verified English PDF from the Content languages examples. */}
-              <Image
-                src="/welcome/resume-en-US.png"
-                alt=""
-                width={640}
-                height={397}
-                sizes="244px"
-                className="mx-auto mt-4 h-auto w-[min(76%,244px)] border border-(--paper-rule) bg-(--paper) shadow-(--welcome-shadow)"
-              />
-            </div>
+              <div className="relative mx-auto mt-4 w-[min(76%,244px)] border border-(--paper-rule) bg-(--paper) shadow-(--welcome-shadow)">
+                <Image
+                  src="/welcome/resume-en-US.png"
+                  alt=""
+                  width={640}
+                  height={397}
+                  sizes="244px"
+                  className="h-auto w-full"
+                />
+                {/* Covers the achievement line until the preview "updates". */}
+                <span className="absolute inset-x-[10%] top-[54%] h-[7%] welcome-reveal-line bg-(--paper) [--reveal-delay:500ms]" />
+              </div>
+            </Reveal>
+          </li>
+          <li className={step}>
+            <VersionsStep
+              copyClassName={copy}
+              windowClassName={`${windowStyle} bg-background`}
+              number={
+                <span className={number} aria-hidden="true">
+                  04
+                </span>
+              }
+              intro={
+                <>
+                  <h3 className={title}>Keep what you sent.</h3>
+                  <p className={description}>
+                    Create a version when you apply. It keeps that resume’s
+                    saved content and exact PDF, even as you keep editing.
+                  </p>
+                </>
+              }
+              footer={
+                <p className={note}>
+                  Versions work without an account and stay private unless you
+                  share them.
+                </p>
+              }
+              header={
+                <div className={windowHeader}>
+                  <span className="flex items-center gap-1.5">
+                    <History className="size-3.5" /> Versions
+                  </span>
+                </div>
+              }
+            />
           </li>
         </ol>
       </div>
@@ -285,24 +328,24 @@ function Control() {
             <Monitor className={icon} aria-hidden="true" />
             <dt className={title}>Work locally as a guest</dt>
             <dd className={description}>
-              Your workspace lives in this browser. Download JSON backups so you
-              can restore it if browser data is cleared or evicted.
+              Your workspace lives in this browser. Download a backup, with your
+              private versions if you like, so you can restore it if browser
+              data is cleared or evicted.
             </dd>
           </div>
           <div className={row}>
             <FileText className={icon} aria-hidden="true" />
             <dt className={title}>Sync and share with an account</dt>
             <dd className={description}>
-              Where accounts are enabled, sign in with Google or GitHub to
-              access saved work across devices and publish PDFs through links
-              you control. Moving guest work into an account requires your
-              review.
+              Where accounts are enabled, sign in with Google or GitHub to open
+              saved work on any device and share version PDFs by link. Moving
+              guest work into an account requires your review.
             </dd>
           </div>
         </dl>
         <p className={note}>
-          Verso uses one single-column resume template. PDF/UA, universal ATS
-          compatibility, and Safari compatibility remain unverified.
+          Verso uses one single-column resume template. Full use in Safari and
+          Firefox, PDF/UA, and universal ATS compatibility remain unverified.
         </p>
       </div>
     </section>
@@ -390,13 +433,14 @@ export function Welcome() {
           </a>
         </section>
         <Workflow />
+        <LayoutSection />
         <Languages />
         <Control />
         <section
           className="welcome-frame pb-[clamp(32px,5vw,64px)]"
           aria-labelledby="closing-title"
         >
-          <div className="relative isolate grid min-h-[280px] items-center overflow-clip rounded-[12px] border bg-accent p-[clamp(20px,5vw,68px)]">
+          <div className="group/closing relative isolate grid min-h-[280px] items-center overflow-clip rounded-[12px] border bg-accent p-[clamp(20px,5vw,68px)]">
             <div className="z-1 w-[min(65%,550px)] [@media(width<=400px)]:w-[88%]">
               <h2 className={sectionTitle} id="closing-title">
                 Start with your career record.
@@ -408,10 +452,10 @@ export function Welcome() {
               aria-hidden="true"
             >
               <div
-                className={`${closingPaper} top-0 left-0 -rotate-10 before:absolute before:inset-x-[13%] before:top-[15%] before:h-[7%] before:border-y before:border-border after:absolute after:inset-x-[13%] after:top-[28%] after:h-[7%] after:border-y after:border-border`}
+                className={`${closingPaper} top-0 left-0 -rotate-10 before:absolute before:inset-x-[13%] before:top-[15%] before:h-[7%] before:border-y before:border-border after:absolute after:inset-x-[13%] after:top-[28%] after:h-[7%] after:border-y after:border-border motion-safe:group-hover/closing:-translate-x-2.5 motion-safe:group-hover/closing:-translate-y-2.5`}
               />
               <div
-                className={`${closingPaper} top-[7%] left-[28%] grid rotate-[9deg] place-items-start justify-items-center pt-[16%] text-primary`}
+                className={`${closingPaper} top-[7%] left-[28%] grid rotate-[9deg] place-items-start justify-items-center pt-[16%] text-primary motion-safe:group-hover/closing:translate-x-2.5 motion-safe:group-hover/closing:-translate-y-2.5`}
               >
                 <BrandMark className="h-auto w-[34%]" />
               </div>

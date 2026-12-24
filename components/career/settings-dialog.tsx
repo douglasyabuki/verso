@@ -50,7 +50,7 @@ const panelDescriptions: Partial<Record<SettingsPanel, string>> = {
     "Sign-in for this browser. Signing in never moves or merges workspaces.",
   appearance: "How Verso looks in this browser. Applies immediately.",
   defaults:
-    "Appearance copied into new blank resumes. Existing resumes, presets, and starters keep their own. Changes require Save.",
+    "Appearance copied into new blank resumes. Existing resumes and presets keep their own. Changes require Save.",
   languages:
     "Languages your career content is written in. Changes require Save.",
   releases: "Unlisted public links to shared version PDFs and legacy releases.",

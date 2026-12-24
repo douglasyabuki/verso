@@ -1,8 +1,13 @@
 "use client";
 
+import { Ban } from "lucide-react";
 import { useState } from "react";
 
-import { CopyLinkButton, publicUrl } from "@/components/career/copy-link";
+import {
+  CopyLinkButton,
+  PublicLink,
+  publicUrl,
+} from "@/components/career/copy-link";
 import { versionDate } from "@/components/career/resume-versions";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -170,7 +175,6 @@ export function ReleasesPanel({
                     (active
                       ? "Untitled resume"
                       : "Resume in the previous workspace");
-                  const url = publicUrl(RELEASE_ROUTES.shared(share.token));
                   return (
                     <li
                       key={share.id}
@@ -188,16 +192,8 @@ export function ReleasesPanel({
                       <p className="text-xs text-muted-foreground">
                         Version from {versionDate(share.capturedAt)}
                       </p>
-                      <a
-                        className="text-sm break-all underline"
-                        href={RELEASE_ROUTES.shared(share.token)}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {url}
-                      </a>
+                      <PublicLink path={RELEASE_ROUTES.shared(share.token)} />
                       <div className="flex flex-wrap gap-2">
-                        <CopyLinkButton url={url} label="Copy link" />
                         <Button
                           variant="destructive"
                           size="sm"
@@ -328,7 +324,6 @@ function LegacyLinks({
           (link.provenance === "current" && resumeName(link.resumeId)) ||
           link.resumeName ||
           "Untitled resume";
-        const latestUrl = publicUrl(RELEASE_ROUTES.latest(link.token));
         return (
           <section
             key={link.id}
@@ -350,19 +345,9 @@ function LegacyLinks({
             </div>
             {note && <p className="text-sm text-muted-foreground">{note}</p>}
             {link.latestReleaseId ? (
-              <div className="flex flex-col gap-2">
-                <p className="text-sm break-all">
-                  Latest:{" "}
-                  <a
-                    className="underline"
-                    href={RELEASE_ROUTES.latest(link.token)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {latestUrl}
-                  </a>
-                </p>
-                <CopyLinkButton url={latestUrl} label="Copy latest link" />
+              <div className="flex flex-col gap-1">
+                <p className="text-sm">Latest</p>
+                <PublicLink path={RELEASE_ROUTES.latest(link.token)} />
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">
@@ -387,7 +372,10 @@ function LegacyLinks({
                       </span>
                       {latest && <Badge>Latest</Badge>}
                       {release.revokedAt && (
-                        <Badge variant="outline">Revoked</Badge>
+                        <Badge variant="outline">
+                          <Ban aria-hidden="true" data-icon="inline-start" />
+                          Revoked
+                        </Badge>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground">
@@ -396,9 +384,7 @@ function LegacyLinks({
                       {fileSize(release.bytes)}
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {!release.revokedAt && (
-                        <CopyLinkButton url={pinned} label="Copy link" />
-                      )}
+                      {!release.revokedAt && <CopyLinkButton url={pinned} />}
                       {!latest && !release.revokedAt && (
                         <Button
                           variant="outline"

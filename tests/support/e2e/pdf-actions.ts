@@ -57,6 +57,28 @@ export function pdfLinkLayout({
   }));
 }
 
+/** Create a version from the open Versions view.
+ * @param page Page showing the resume's Versions view.
+ * @param options Title replacing the suggested one, and the longest wait for the capture.
+ * @returns Completion after the dialog closes and a toast confirms the stored version.
+ * @example await createVersion(page, { title: "Sent to Acme" })
+ */
+export async function createVersion(
+  page: Page,
+  { title, timeout = 90_000 }: { title?: string; timeout?: number } = {},
+) {
+  await page
+    .getByRole("button", { name: "Create version" })
+    .click({ timeout: 20_000 });
+  const dialog = page.getByRole("dialog", { name: "Create version" });
+  if (title)
+    await dialog.getByRole("textbox", { name: "Version title" }).fill(title);
+  await dialog.getByRole("button", { name: "Create version" }).click();
+  // Only success closes the dialog. An earlier toast may still be showing.
+  await dialog.waitFor({ state: "hidden", timeout });
+  await page.getByText("Private version created").first().waitFor();
+}
+
 /** Share a version from its row in Overview and return the public URL path.
  * @param page Page showing the resume's Overview.
  * @param row Version row.

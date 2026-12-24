@@ -14,8 +14,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { HoldButton } from "@/components/ui/hold-button";
 import { errorMessage } from "@/lib/error-message";
 import { formatCount } from "@/lib/format-count";
 import type { WorkspaceIdentity } from "@/stores/career/backend";
@@ -23,7 +22,6 @@ import type {
   WorkspaceDeletionResult,
   WorkspaceDeletionStatus,
 } from "@/stores/career/controller";
-import { WORKSPACE_DELETION } from "@/types-and-constants/account";
 import type { CareerDocument } from "@/types-and-constants/career";
 
 /** A workspace under review: its identity, and its contents when they can be read.
@@ -42,7 +40,7 @@ type Stage =
 
 /** Counts shown in the confirmation for one reviewed head.
  * @param head Reviewed workspace.
- * @returns Section, entry, resume, preset, and starter counts, or null when its contents cannot be read.
+ * @returns Section, entry, resume, and preset counts, or null when its contents cannot be read.
  * @example contents(state.head)
  */
 function contents(head: ReviewedWorkspace) {
@@ -56,7 +54,6 @@ function contents(head: ReviewedWorkspace) {
     ),
     resumes: document.resumes.length,
     presets: document.presets.length,
-    starters: document.starters.length,
   };
 }
 
@@ -70,7 +67,7 @@ const sameRevision = (
 
 /** Settings › Data › Delete workspace data: permanent deletion of the active workspace.
  * Shows what is deleted and kept for the reviewed revision, offers an optional saved-content
- * backup, and requires typing DELETE. A change to the workspace after review, or a conflict
+ * backup, and requires holding to confirm. A change to the workspace after review, or a conflict
  * from storage, shows the updated contents and requires fresh confirmation. Unresolved
  * account outcomes stay visible with status-check, retry, and server-cancel actions.
  * @param props Owner kind, live head, counts, deletion status, and controller actions.
@@ -116,7 +113,6 @@ export function DeleteWorkspaceData({
   onDeleted: (result: Extract<WorkspaceDeletionResult, { ok: true }>) => void;
 }) {
   const [stage, setStage] = useState<Stage>({ kind: "closed" });
-  const [typed, setTyped] = useState("");
   const [backupError, setBackupError] = useState("");
   const [notice, setNotice] = useState("");
   const account = owner === "account";
@@ -125,7 +121,6 @@ export function DeleteWorkspaceData({
 
   const review = (changed = false) => {
     if (!head) return;
-    setTyped("");
     setBackupError("");
     setNotice("");
     setStage({ kind: "confirm", reviewed: head, changed });
@@ -157,7 +152,9 @@ export function DeleteWorkspaceData({
     setStage({ kind: "error", message: result.message });
   };
 
-  const confirm = async (reviewed: ReviewedWorkspace) => {
+  const confirm = async () => {
+    if (stage.kind !== "confirm" || stale || busy) return;
+    const { reviewed } = stage;
     setStage({ kind: "deleting", reviewed });
     settle(
       await onDelete({
@@ -285,7 +282,7 @@ export function DeleteWorkspaceData({
                   <AlertTitle>Your workspace changed</AlertTitle>
                   <AlertDescription>
                     It changed since you opened this. Review the updated
-                    contents and type {WORKSPACE_DELETION.confirmation} again.
+                    contents before holding to delete.
                   </AlertDescription>
                   {stale && (
                     <Button
@@ -316,17 +313,11 @@ export function DeleteWorkspaceData({
                         </li>
                         <li>
                           Workspace settings: resume defaults, content
-                          languages,{" "}
+                          languages, and{" "}
                           {formatCount(
                             counts.presets,
                             "layout preset",
                             "layout presets",
-                          )}
-                          , and{" "}
-                          {formatCount(
-                            counts.starters,
-                            "resume starter",
-                            "resume starters",
                           )}
                         </li>
                       </>
@@ -409,37 +400,19 @@ export function DeleteWorkspaceData({
                     </p>
                   )}
                 </div>
-                <Field>
-                  <FieldLabel htmlFor="delete-workspace-confirmation">
-                    Type {WORKSPACE_DELETION.confirmation} to confirm
-                  </FieldLabel>
-                  <Input
-                    id="delete-workspace-confirmation"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={typed}
-                    disabled={stage.kind === "deleting" || stale}
-                    onChange={(event) => setTyped(event.target.value)}
-                  />
-                  <FieldDescription>
-                    Unsaved drafts are deleted too; you don&apos;t need to save
-                    or discard them first.
-                  </FieldDescription>
-                </Field>
+                <p className="text-muted-foreground">
+                  Unsaved drafts are deleted too. You can delete the workspace
+                  with drafts still open.
+                </p>
               </div>
               <AlertDialogFooter>
                 <AlertDialogCancel disabled={stage.kind === "deleting"}>
                   Cancel
                 </AlertDialogCancel>
-                <Button
+                <HoldButton
                   variant="destructive"
-                  disabled={
-                    typed !== WORKSPACE_DELETION.confirmation ||
-                    stage.kind === "deleting" ||
-                    stale ||
-                    busy
-                  }
-                  onClick={() => void confirm(reviewed)}
+                  disabled={stage.kind === "deleting" || stale || busy}
+                  onHold={() => void confirm()}
                 >
                   {stage.kind === "deleting" ? (
                     <LoaderCircle
@@ -450,10 +423,8 @@ export function DeleteWorkspaceData({
                   ) : (
                     <Trash2 data-icon="inline-start" aria-hidden="true" />
                   )}
-                  {stage.kind === "deleting"
-                    ? "Deleting…"
-                    : "Delete workspace data"}
-                </Button>
+                  {stage.kind === "deleting" ? "Deleting…" : "Hold to delete"}
+                </HoldButton>
               </AlertDialogFooter>
             </>
           )}

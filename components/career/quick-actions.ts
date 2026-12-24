@@ -4,8 +4,8 @@ import {
   Columns2,
   Copy,
   Download,
+  Eye,
   FileDiff,
-  FilePlus2,
   Globe,
   Languages,
   Link2Off,
@@ -38,7 +38,7 @@ export type CareerActions = {
   createEntry: (sectionId: string, open: CareerNavigationAction) => void;
   toggleSectionArchived: (sectionId: string) => void;
   deleteSection: (sectionId: string) => void;
-  createLibraryItem: (kind: "preset" | "starter") => void;
+  createLibraryItem: () => void;
   /** A Save is running; commands are unavailable until it settles. */
   busy: boolean;
 };
@@ -109,18 +109,6 @@ export function resumeQuickActions(
         : "Activate another content language first.",
       onSelect: () => actions.copy(resume),
     },
-    ...(actions.saveStarter
-      ? [
-          {
-            key: "starter",
-            label: "Save as starter",
-            icon: FilePlus2,
-            disabled: document.starters.length >= 100,
-            hint: "Limit of 100 starters reached.",
-            onSelect: () => actions.saveStarter?.(resume),
-          },
-        ]
-      : []),
     ...(actions.useLayoutForBlankResumes
       ? [
           {
@@ -162,14 +150,16 @@ export function createVersionAction(
   };
 }
 
-/** Version row: compare, download and, for accounts, sharing (with Copy link once shared) first; Stop sharing and Delete last after a divider. */
+/** Version row: compare, preview, download, rename and sharing actions, followed by destructive actions. */
 export function versionQuickActions(
   count: number,
   busy: boolean,
   actions: {
     compare: () => void;
     compareCurrent: () => void;
+    preview: () => void;
     download: () => void;
+    rename: () => void;
     delete: () => void;
   },
   sharing?: {
@@ -195,10 +185,24 @@ export function versionQuickActions(
       onSelect: actions.compareCurrent,
     },
     {
+      key: "preview",
+      label: "Preview PDF",
+      icon: Eye,
+      onSelect: actions.preview,
+    },
+    {
       key: "download",
       label: "Download PDF",
       icon: Download,
       onSelect: actions.download,
+    },
+    {
+      key: "rename",
+      label: "Rename",
+      icon: Pencil,
+      disabled: busy,
+      hint: busyHint,
+      onSelect: actions.rename,
     },
     ...(sharing
       ? [
@@ -358,30 +362,27 @@ export function careerDetailsQuickActions(
   ];
 }
 
-/** Layout presets or Resume starters row. */
+/** Layout presets row. */
 export function libraryQuickActions(
   document: CareerDocument,
-  kind: "preset" | "starter",
   actions: CareerActions,
   open: (destination: string) => void,
 ): QuickAction[] {
-  const collection = kind === "preset" ? "presets" : "starters";
   return [
-    openAction(() => open(collection)),
+    openAction(() => open("presets")),
     {
       key: "create",
-      label: `Create ${kind}`,
+      label: "Create preset",
       icon: Plus,
-      disabled: actions.busy || document[collection].length >= 100,
-      hint: actions.busy ? busyHint : `Limit of 100 ${collection} reached.`,
-      onSelect: () => actions.createLibraryItem(kind),
+      disabled: actions.busy || document.presets.length >= 100,
+      hint: actions.busy ? busyHint : "Limit of 100 presets reached.",
+      onSelect: () => actions.createLibraryItem(),
     },
   ];
 }
 
-/** Management actions for a saved layout preset or resume starter. */
+/** Management actions for a saved layout preset. */
 export function libraryItemQuickActions(
-  kind: "preset" | "starter",
   count: number,
   busy: boolean,
   actions: { edit: () => void; duplicate: () => void; delete: () => void },
@@ -400,7 +401,7 @@ export function libraryItemQuickActions(
       label: "Duplicate",
       icon: Copy,
       disabled: busy || count >= 100,
-      hint: busy ? busyHint : `Limit of 100 ${kind}s reached.`,
+      hint: busy ? busyHint : "Limit of 100 presets reached.",
       onSelect: actions.duplicate,
     },
     {

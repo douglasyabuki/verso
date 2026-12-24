@@ -61,7 +61,6 @@ function fixture() {
       linkIds: [],
       evidenceIds: ["proof"],
       hiddenEvidenceDetails: { proof: { score: true } },
-      fieldDefaults: ["title"],
     },
     {
       sectionId: certificates.id,
@@ -72,7 +71,6 @@ function fixture() {
       linkIds: [],
     },
   ];
-  resume.createdSectionIds = [certificates.id, languages.id];
   resume.overrides[certification.fields[0].id] = "Tailored TOEFL";
   resume.layout.entryLayouts = {
     version: 1,
@@ -162,12 +160,8 @@ describe("career record deletion", () => {
       },
     ]);
     const saved = result.next.resumes[0];
-    expect(saved.selection[0]).toMatchObject({
-      evidenceIds: [],
-      fieldDefaults: ["title"],
-    });
+    expect(saved.selection[0]).toMatchObject({ evidenceIds: [] });
     expect(saved.selection[0].hiddenEvidenceDetails).toBeUndefined();
-    expect(saved.createdSectionIds).toEqual(["languages"]);
     expect(saved.overrides[certification.fields[0].id]).toBeUndefined();
     expect(saved.layout.entryLayouts).toEqual({
       version: 1,

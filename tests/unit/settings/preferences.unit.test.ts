@@ -24,7 +24,8 @@ describe("validated workspace and Settings destinations", () => {
     ["settings/editing-preview", "settings/account"],
     ["library", "library"],
     ["preset/compact", "preset/compact"],
-    ["starter/empty", "starter/empty"],
+    ["starters", "unavailable"],
+    ["starter/empty", "unavailable"],
     ["new-entry/section/entry", "new-entry/section/entry"],
     ["settings/account", "settings/account"],
     ["settings/billing", "unavailable"],
@@ -53,7 +54,6 @@ describe("validated workspace and Settings destinations", () => {
     );
     expect(destinationExists(document, "resume-content/missing")).toBe(false);
     expect(destinationExists(document, "preset/missing")).toBe(false);
-    expect(destinationExists(document, "starter/missing")).toBe(false);
     expect(destinationExists(document, "new-section/new")).toBe(false);
     expect(
       destinationExists(document, "new-section/new", "new-section/new"),

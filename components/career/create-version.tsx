@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type SyntheticEvent, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -9,7 +9,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import type { QuickAction } from "@/components/ui/quick-actions";
+import { toast } from "@/components/ui/toast";
+import {
+  singleLine,
+  suggestedVersionTitle,
+} from "@/lib/career/version-details";
 import {
   VERSION_BLOCKED,
   VERSION_CHANGED,
@@ -18,95 +25,121 @@ import {
 import { errorMessage } from "@/lib/error-message";
 import type { CareerController } from "@/stores/career/controller";
 import type { LivePreview } from "@/stores/output/live-preview";
+import { VERSION_DETAIL_LIMITS } from "@/types-and-constants/versions";
 
-/** Capture the saved resume as a private version, with progress and retry in a dialog.
- * @param props Version owner, preview coordinator, resume, the unsaved-changes guard, the create command, and the ID of the visible text explaining a disabled command.
- * @returns The Create version button and its dialog.
- * @example <CreateVersion controller={controller} preview={preview} resumeId={id} guard={guard} action={createVersionAction(false, null)} />
+/** Title and capture the saved resume as a private version, with progress and retry in a dialog and success in a toast.
+ * @param props Version owner, preview coordinator, saved resume, the unsaved-changes guard, the create command, and the ID of the visible text explaining a disabled command.
+ * @returns The Create version button and its dialog. An entered title survives a failed attempt, even after closing the dialog.
+ * @example <CreateVersion controller={controller} preview={preview} resume={resume} guard={guard} action={createVersionAction(false, null)} />
  */
 export function CreateVersion({
   controller,
   preview,
-  resumeId,
+  resume,
   guard,
   action,
   reasonId,
 }: {
   controller: CareerController;
   preview: LivePreview;
-  resumeId: string;
+  resume: { id: string; name: string };
   guard: (action: () => void) => void;
   action: Omit<QuickAction, "onSelect">;
   reasonId?: string;
 }) {
-  const [dialog, setDialog] = useState<{
-    phase: "pending" | "done" | "error";
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [status, setStatus] = useState<{
+    phase: "form" | "pending" | "error";
     message: string;
-  } | null>(null);
-  const create = async () => {
+  }>({ phase: "form", message: "" });
+  const { phase, message } = status;
+  const busy = phase === "pending";
+  const start = () => {
+    // A failed attempt keeps its title for the next one.
+    if (phase !== "error")
+      setTitle(suggestedVersionTitle(resume.name, new Date()));
+    setStatus({ phase: "form", message: "" });
+    setOpen(true);
+  };
+  const create = async (event: SyntheticEvent) => {
+    event.preventDefault();
+    if (!open || busy || !singleLine(title)) return;
     const progress = (message: string) =>
-      setDialog({ phase: "pending", message });
+      setStatus({ phase: "pending", message });
     progress("Preparing the saved PDF…");
     try {
-      const message = await controller.createVersion(
-        resumeId,
+      const created = await controller.createVersion(
+        resume.id,
         preview,
         progress,
+        title,
       );
-      setDialog({ phase: "done", message });
+      setStatus({ phase: "form", message: "" });
+      setOpen(false);
+      toast.add({ type: "success", ...created });
     } catch (error) {
-      setDialog({ phase: "error", message: errorMessage(error) });
+      setStatus({ phase: "error", message: errorMessage(error) });
     }
   };
-  const busy = dialog?.phase === "pending";
+  // Retrying cannot help until the saved resume is reviewed again.
+  const refused =
+    phase === "error" &&
+    [VERSION_BLOCKED, VERSION_CHANGED, VERSION_EMPTY].includes(message);
   const Icon = action.icon;
   return (
     <>
       <Button
         disabled={busy || action.disabled}
         aria-describedby={action.disabled && action.hint ? reasonId : undefined}
-        onClick={() => guard(() => void create())}
+        onClick={() => guard(start)}
       >
         <Icon data-icon="inline-start" />
         {action.label}
       </Button>
       <Dialog
-        open={!!dialog}
-        onOpenChange={(open) => {
-          if (!open && !busy) setDialog(null);
+        open={open}
+        onOpenChange={(next) => {
+          if (!next && !busy) setOpen(false);
         }}
       >
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Create version</DialogTitle>
-            <DialogDescription
-              role={dialog?.phase === "error" ? "alert" : "status"}
-            >
-              {dialog?.message}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => setDialog(null)}
-            >
-              Close
-            </Button>
-            {dialog?.phase === "error" &&
-              ![VERSION_BLOCKED, VERSION_CHANGED, VERSION_EMPTY].includes(
-                dialog.message,
-              ) && (
-                <Button
-                  onClick={() => {
-                    setDialog(null);
-                    guard(() => void create());
-                  }}
-                >
-                  Retry
+          <form className="contents" onSubmit={(event) => void create(event)}>
+            <DialogHeader>
+              <DialogTitle>Create version</DialogTitle>
+              <DialogDescription role={phase === "error" ? "alert" : "status"}>
+                {message ||
+                  "Keeps this resume’s saved content and PDF as they are now. The title is private and can be changed later."}
+              </DialogDescription>
+            </DialogHeader>
+            <Field>
+              <FieldLabel htmlFor={`${id}-title`}>Version title</FieldLabel>
+              <Input
+                id={`${id}-title`}
+                value={title}
+                readOnly={busy}
+                required
+                maxLength={VERSION_DETAIL_LIMITS.title}
+                autoComplete="off"
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </Field>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => setOpen(false)}
+              >
+                {phase === "error" ? "Close" : "Cancel"}
+              </Button>
+              {!refused && (
+                <Button type="submit" disabled={busy || !singleLine(title)}>
+                  {phase === "error" ? "Retry" : "Create version"}
                 </Button>
               )}
-          </DialogFooter>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </>

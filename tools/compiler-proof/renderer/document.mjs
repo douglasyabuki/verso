@@ -214,6 +214,7 @@ export class DocumentJob {
         const at = text.indexOf(word);
         return at >= 0 && part.start < at + word.length && part.end > at;
       });
+      const hex = mark ? mark[2] : options.color?.slice(1);
       const id = this.atoms.length;
       const atom = {
         text,
@@ -229,8 +230,10 @@ export class DocumentJob {
         spaceAfter: Boolean(parts[index + 1]?.space),
         contact: options.contact === true,
         link,
-        color: mark
-          ? `${mark[2]
+        // Header contacts never take the link color.
+        ownColor: options.ownColor === true,
+        color: hex
+          ? `${hex
               .match(/../g)
               .map((hex) => (parseInt(hex, 16) / 255).toFixed(4))
               .join(" ")} rg`

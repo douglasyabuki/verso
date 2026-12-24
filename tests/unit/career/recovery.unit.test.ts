@@ -8,7 +8,12 @@ import {
   parsePortable,
   previewResumeScope,
 } from "@/lib/career/model";
-import { draftAge, newestFirst, recoveryForScope } from "@/lib/career/recovery";
+import {
+  draftAge,
+  hasDraftChanges,
+  newestFirst,
+  recoveryForScope,
+} from "@/lib/career/recovery";
 import { createResume } from "@/lib/career/resumes";
 import type { CareerDraft } from "@/types-and-constants/career";
 
@@ -247,6 +252,35 @@ describe("recovery changes", () => {
         labels,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("unchanged drafts", () => {
+  const baseline = { heading: {}, wording: { "en-US": "Saved" } };
+  const changed = (
+    values: unknown,
+    scope = "summary",
+    from: unknown = baseline,
+  ) => hasDraftChanges({ scope, baseline: from, values });
+
+  it("ignores reverted values and blank wording but keeps real edits", () => {
+    expect(changed(structuredClone(baseline))).toBe(false);
+    expect(changed({ ...baseline, heading: { "en-US": "" } })).toBe(false);
+    expect(changed({ ...baseline, wording: { "en-US": "" } })).toBe(true);
+    expect(changed({ ...baseline, wording: { "en-US": "Edited" } })).toBe(true);
+    expect(changed({ name: "" }, "new-entry/a/b", null)).toBe(true);
+    expect(changed({ title: "" }, "resume-wording/a", {})).toBe(true);
+  });
+
+  it("keeps a prepared Save whose outcome can be unknown", () => {
+    expect(
+      hasDraftChanges({
+        scope: "summary",
+        baseline,
+        values: baseline,
+        operationId: "prepared",
+      }),
+    ).toBe(true);
   });
 });
 

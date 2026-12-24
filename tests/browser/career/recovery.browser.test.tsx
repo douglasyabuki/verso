@@ -598,6 +598,46 @@ describe("career editing boundaries", () => {
     expect(await owner.drafts()).toEqual([]);
   });
 
+  it("removes the stored draft when its edits are reverted and stores later edits again", async () => {
+    const controller = await controllerOwner();
+    const owner = await storage();
+    const summary = controller.getSnapshot().head!.document.summary;
+    const edited = { ...summary, wording: { "en-US": "Edited" } };
+    controller.open("summary");
+    controller.change(edited);
+    await controller.flushRecovery();
+    expect(await owner.drafts()).toHaveLength(1);
+    // Clearing the field leaves blank wording rather than no wording.
+    controller.change({ ...summary, wording: { "en-US": "" } });
+    await controller.flushRecovery();
+    expect(await owner.drafts()).toEqual([]);
+    controller.change(edited);
+    await controller.flushRecovery();
+    expect(await owner.drafts()).toEqual([
+      storedDraft(controller.getSnapshot().draft),
+    ]);
+  });
+
+  it("drops unchanged drafts already stored and skips them on import", async () => {
+    const owner = await storage();
+    const head = await owner.load(createCareerDocument());
+    const unchanged = {
+      ...summaryDraft(head),
+      values: head.document.summary,
+    };
+    const edited = summaryDraft(head);
+    await owner.writeDraft(unchanged);
+    await owner.writeDraft(edited);
+    const controller = await controllerOwner();
+    expect(controller.getSnapshot().recovery).toEqual([edited]);
+    expect(await owner.drafts()).toEqual([edited]);
+    await expect(controller.importRecovery([unchanged])).rejects.toThrow(
+      /no changes to restore/,
+    );
+    await controller.importRecovery([unchanged, edited]);
+    expect(await owner.drafts()).toHaveLength(2);
+  });
+
   it("lists stored drafts with their age and discards one only after confirmation", async () => {
     const owner = await storage();
     const head = await owner.load(createCareerDocument());

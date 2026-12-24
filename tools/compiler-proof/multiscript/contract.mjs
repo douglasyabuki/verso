@@ -1,6 +1,6 @@
 /** Full renderer contract: typed resumes through the application template.
  *
- * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|entryLinks|linkGaps|fieldColors|fieldWeights|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
+ * Usage: node tools/compiler-proof/multiscript/contract.mjs [all|contents|boundaries|layouts|entryRows|entryLinks|linkGaps|contactColors|fieldColors|fieldWeights|oversized|numericFooters|pagination] [chromium|firefox|webkit] [language tag]
  *
  * Needs prepared compiler assets and the renderer cache, Playwright browsers, and
  * VERSO_PROOF_PYTHON with PyMuPDF. The fieldWeights check also needs fontTools.
@@ -156,7 +156,8 @@ function layoutProblems(value, layout) {
   const atoms = layout.flatMap(({ lines }) =>
     lines
       .filter(({ text }) => !headings.has(text.trim()))
-      .flatMap((line) => line.atoms),
+      .flatMap((line) => line.atoms)
+      .filter(({ ownColor }) => !ownColor),
   );
   const linkColors = new Set(
     atoms.filter(({ link }) => link !== undefined).map(({ color }) => color),
@@ -665,7 +666,13 @@ function choices() {
     ...pair(
       "linkColor",
       ["dark-navy", "dark-teal", "#225EA8"],
-      color((v) => v.contacts.atoms.at(-1).color),
+      color(
+        (v) =>
+          v.lines
+            .flatMap(({ atoms }) => atoms)
+            .find(({ link, ownColor }) => link !== undefined && !ownColor)
+            .color,
+      ),
     ),
     ...pair(
       "dividerColor",
@@ -1129,6 +1136,80 @@ async function entryRows() {
       problems.slice(0, 5).join("; "),
     );
   }
+}
+
+/** Verify that every contact and separator shares one color, clickable or not,
+ * while body links keep Link color and geometry does not change. */
+async function contactColors() {
+  const teal = "#115E59";
+  const url = `https://example.com/${"research-notes/".repeat(10)}archive`;
+  for (const language of ["en-US", "ar-SA"].filter(
+    (tag) => !only || tag === only,
+  ))
+    for (const whatsApp of [false, true])
+      for (const wrapped of [false, true]) {
+        const geometry = [];
+        for (const contactColor of [undefined, teal]) {
+          const value = resume(language, {
+            entries: 1,
+            settings: { bodyColor: "#252525", linkColor: "#225EA8" },
+            layout: {
+              contactRows: 2,
+              contactRowGap: 2,
+              contactSeparator: "bar",
+              ...(contactColor && { contactColor }),
+            },
+          });
+          const phone = value.contacts.find(({ kind }) => kind === "phone");
+          if (whatsApp)
+            phone.url = "https://api.whatsapp.com/send?phone=12025550147";
+          if (wrapped) value.contacts.push({ kind: "link", text: url, url });
+          const name = `${language} contacts ${contactColor ?? "automatic"}${whatsApp ? " WhatsApp" : ""}${wrapped ? " wrapped" : ""}`;
+          // Separators print between contacts on a row, never at its end.
+          const rows = [];
+          for (let at = 0; at < value.contacts.length; at += 2)
+            rows.push(
+              value.contacts
+                .slice(at, at + 2)
+                .map(({ text }) => text)
+                .join(" | "),
+            );
+          const { layout } = await verify(
+            name.replaceAll(/[ #]+/g, "-"),
+            value,
+            { textBlocks: resumeText(value).toSpliced(1, 1, ...rows) },
+          );
+          geometry.push(
+            JSON.stringify(
+              flat(layout).map(({ left, right, y }) => [left, right, y]),
+            ),
+          );
+          const atoms = flat(layout).flatMap((line) => line.atoms);
+          const contacts = atoms.filter(({ ownColor }) => ownColor);
+          const links = atoms.filter(
+            ({ link, ownColor }) => link !== undefined && !ownColor,
+          );
+          report(
+            name,
+            contacts.some(({ link }) => link !== undefined) &&
+              contacts.some(({ link }) => link === undefined) &&
+              contacts.every(({ color }) =>
+                hasColor(color, contactColor ?? "#252525"),
+              ) &&
+              links.length > 0 &&
+              links.every(({ color }) => hasColor(color, "#225EA8")),
+            JSON.stringify([
+              ...new Set(contacts.map(({ color }) => color)),
+              "links",
+              ...new Set(links.map(({ color }) => color)),
+            ]),
+          );
+        }
+        report(
+          `${language} contact color keeps geometry${whatsApp ? " WhatsApp" : ""}${wrapped ? " wrapped" : ""}`,
+          geometry[0] === geometry[1],
+        );
+      }
 }
 
 /** Verify per-field colors: each colored field's glyphs take its fill, while
@@ -2606,6 +2687,7 @@ try {
     entryRows,
     entryLinks,
     linkGaps,
+    contactColors,
     fieldColors,
     fieldWeights,
     oversized,

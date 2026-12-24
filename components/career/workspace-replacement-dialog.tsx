@@ -77,11 +77,14 @@ function WorkspaceSummary({
   document,
   filename,
   versions,
+  importing = false,
 }: {
   title: string;
   document: CareerDocument;
   filename?: string;
   versions: number;
+  /** State the count as the versions this review imports. */
+  importing?: boolean;
 }) {
   const { sections, resumes } = document;
   return (
@@ -94,9 +97,14 @@ function WorkspaceSummary({
       )}
       <p className="mt-1 text-xs text-muted-foreground">
         {sections.length} {sections.length === 1 ? "section" : "sections"} ·{" "}
-        {resumes.length} {resumes.length === 1 ? "resume" : "resumes"} ·{" "}
-        {versionCount(versions).replace(/^No/, "no")}
+        {resumes.length} {resumes.length === 1 ? "resume" : "resumes"}
+        {!importing && ` · ${versionCount(versions).replace(/^No/, "no")}`}
       </p>
+      {importing && (
+        <p className="mt-1 text-sm">
+          {versionCount(versions)} will be imported.
+        </p>
+      )}
       {resumes.length > 0 && (
         <ul className="mt-2 list-disc ps-4 text-sm wrap-anywhere">
           {resumes.map((resume) => (
@@ -176,12 +184,6 @@ export function WorkspaceReplacementDialog({
                 : "This replaces the older workspace copy, which has no private versions."}
             </p>
           )}
-          {!restoring && !review.versions && review.kind === "replace" && (
-            <p className="text-sm text-muted-foreground">
-              This file contains no private versions, so the incoming workspace
-              starts without any.
-            </p>
-          )}
           <ShareNotes review={review} />
           <div className="grid gap-3 sm:grid-cols-2">
             <WorkspaceSummary
@@ -198,6 +200,7 @@ export function WorkspaceReplacementDialog({
                   : review.incoming
               }
               versions={incoming}
+              importing={!restoring}
             />
           </div>
           {saving && progress && (

@@ -73,6 +73,7 @@ import {
   CareerResumeCollection,
   ResumeActionsMenu,
   ResumeContentEditor,
+  type ResumeIdentity,
   ResumeIdentityFields,
   ResumeManager,
   ResumeOverview,
@@ -88,6 +89,7 @@ import {
   SetupLibrary,
 } from "@/components/career/setup-library";
 import { VersionComparison } from "@/components/career/version-comparison";
+import { WorkspaceBackups } from "@/components/career/workspace-backups";
 import {
   type WorkspaceReplacement,
   WorkspaceReplacementDialog,
@@ -96,7 +98,7 @@ import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { CareerSectionIconPicker } from "@/components/content/career-section-icon-picker";
 import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { Badge, BadgeDot } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -163,9 +165,9 @@ import {
   entrySchema,
   languageEvidenceSchema,
   readScope,
+  resumeDetailsDraftSchema,
   resumeLayoutSchema,
   sectionPropertiesSchema,
-  starterCreationSchema,
 } from "@/lib/career/model";
 import {
   destinationExists,
@@ -196,7 +198,6 @@ import {
   removeEntryChoices,
   type ResumeContent,
 } from "@/lib/career/resumes";
-import { captureStarter } from "@/lib/career/starters";
 import { CAREER_TERMS } from "@/lib/career/terminology";
 import { BACKUP_FILENAME } from "@/lib/career/version-backup";
 import { errorMessage } from "@/lib/error-message";
@@ -345,52 +346,6 @@ function DraftEditor({
   onOpenEntry?: (entryId: string) => void;
 }) {
   const [raw, setRaw] = useState<string | null>(null);
-  const creation = scope.startsWith("starter-create/")
-    ? starterCreationSchema.safeParse(values)
-    : null;
-  if (creation?.success)
-    return (
-      <FieldGroup>
-        <p className="text-sm">
-          Resume creation is pending. Save retries this same prepared creation;
-          Cancel discards it. No entries or personal wording are copied.
-        </p>
-        <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
-          <dt>Resume</dt>
-          <dd>{creation.data.resume.name || "Untitled resume"}</dd>
-          <dt>Language</dt>
-          <dd>{creation.data.resume.language}</dd>
-          <dt>Paper</dt>
-          <dd>{creation.data.resume.layout.paper.toUpperCase()}</dd>
-        </dl>
-        {creation.data.resume.selection.map((selection) => {
-          const section =
-            creation.data.sections.find(
-              (item) => item.id === selection.sectionId,
-            ) ??
-            document.sections.find((item) => item.id === selection.sectionId);
-          return (
-            <p
-              key={selection.sectionId}
-              className="text-xs text-muted-foreground"
-            >
-              {section?.name || "Unavailable section"}:{" "}
-              {creation.data.sections.some(
-                (item) => item.id === selection.sectionId,
-              )
-                ? "Create empty section"
-                : "Reuse Career section"}
-            </p>
-          );
-        })}
-        <p className="text-xs text-muted-foreground">
-          If a mapped section changed, cancel this creation and review mappings
-          again in Create resume. Export recovery remains available in Data
-          &amp; backups.
-        </p>
-      </FieldGroup>
-    );
-
   const resume = document.resumes.find(
     (item) => item.id === scope.split("/")[1],
   );
@@ -404,7 +359,7 @@ function DraftEditor({
   )
     return (
       <ResumeIdentityFields
-        values={values as { name: string; color?: CareerResume["color"] }}
+        values={values as ResumeIdentity}
         onChange={onChange}
         document={document}
         resume={resume}
@@ -824,6 +779,7 @@ function LanguagesEditor({
                 <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                   {item.tag}
                   <Badge variant={item.active ? "secondary" : "outline"}>
+                    <BadgeDot active={item.active} />
                     {item.active ? "Active" : "Inactive"}
                   </Badge>
                 </p>
@@ -898,11 +854,15 @@ function RestoreFileButton({
   id,
   label,
   icon: Icon,
+  variant = "outline",
+  className,
   onSelect,
 }: {
   id: string;
   label: string;
   icon: LucideIcon;
+  variant?: "outline" | "ghost";
+  className?: string;
   onSelect: (file: File) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -913,7 +873,8 @@ function RestoreFileButton({
         id={id}
         type="button"
         size="sm"
-        variant="outline"
+        variant={variant}
+        className={className}
         onClick={() => input.current?.click()}
       >
         <Icon data-icon="inline-start" aria-hidden="true" />
@@ -1406,7 +1367,11 @@ export function CareerWorkspace({
   const releases = useReleases({
     session: account?.session,
     onSessionInvalid: () => account?.store.invalidate(),
+    versionsDestination: destination.startsWith("resume-versions/")
+      ? destination
+      : undefined,
   });
+  const releaseStore = releases?.store;
   const accountMode = state.storageMode === "account";
   // Replacement, restore and reset move version shares between workspace slots.
   const shareGeneration = accountMode ? state.head?.generation : undefined;
@@ -1415,8 +1380,8 @@ export function CareerWorkspace({
     const seen = seenShareGeneration.current;
     seenShareGeneration.current = shareGeneration;
     if (seen !== undefined && shareGeneration !== seen)
-      void releases?.store.load().catch(() => {});
-  }, [releases, shareGeneration]);
+      void releaseStore?.load({ supersede: true }).catch(() => {});
+  }, [releaseStore, shareGeneration]);
   const preview = useLivePreview(
     controller,
     activeResume?.id ?? "",
@@ -1594,7 +1559,7 @@ export function CareerWorkspace({
     const { mode, resumeId, nextId, impact } = deleted;
     const links =
       impact.latest.length + impact.pinned.length + impact.shares.length;
-    if (links) void releases?.store.load();
+    if (links) void releaseStore?.load({ supersede: true }).catch(() => {});
     const removed = [
       impact.versions.length &&
         `${impact.versions.length} private ${impact.versions.length === 1 ? "version" : "versions"} deleted`,
@@ -2217,35 +2182,31 @@ export function CareerWorkspace({
       ? "Library"
       : destination === "presets"
         ? "Layout presets"
-        : destination === "starters"
-          ? "Resume starters"
-          : destination.startsWith("preset/")
-            ? "Layout preset"
-            : destination.startsWith("starter/")
-              ? "Resume starter"
-              : destination === "resumes"
-                ? "Resumes"
-                : comparingResumes
-                  ? "Compare resumes"
-                  : versionRoute
-                    ? "Compare versions"
-                    : activeResume
-                      ? activeResume.name || "Untitled resume"
-                      : scope === "profile"
-                        ? "Profile"
-                        : scope === "summary"
-                          ? "Summary"
-                          : scope === "languages"
-                            ? "Content languages"
-                            : scope === "backups"
-                              ? "Backups & settings"
-                              : scope === "sections"
-                                ? "Section order"
-                                : scope.startsWith("selection/")
-                                  ? "Resume content & order"
-                                  : contextSection
-                                    ? contextSection.name || contextSection.kind
-                                    : "Career details · Overview";
+        : destination.startsWith("preset/")
+          ? "Layout preset"
+          : destination === "resumes"
+            ? "Resumes"
+            : comparingResumes
+              ? "Compare resumes"
+              : versionRoute
+                ? "Compare versions"
+                : activeResume
+                  ? activeResume.name || "Untitled resume"
+                  : scope === "profile"
+                    ? "Profile"
+                    : scope === "summary"
+                      ? "Summary"
+                      : scope === "languages"
+                        ? "Content languages"
+                        : scope === "backups"
+                          ? "Backups & settings"
+                          : scope === "sections"
+                            ? "Section order"
+                            : scope.startsWith("selection/")
+                              ? "Resume content & order"
+                              : contextSection
+                                ? contextSection.name || contextSection.kind
+                                : "Career details · Overview";
   const iconKind =
     scope === "profile"
       ? "profile"
@@ -2266,28 +2227,24 @@ export function CareerWorkspace({
     ? "Resume layout"
     : scope.startsWith("preset/")
       ? "Layout preset"
-      : scope.startsWith("starter/")
-        ? "Resume starter"
-        : scope.startsWith("starter-create/")
-          ? "Create resume from starter"
-          : scope.startsWith("language-evidence/")
-            ? "New test or certificate"
-            : scope.startsWith("resume-content/")
-              ? "Resume content & order"
-              : scope.startsWith("resume-wording/")
-                ? "Resume wording"
-                : scope === "profile"
-                  ? "Your profile"
-                  : scope === "summary"
-                    ? "Summary"
-                    : scope.startsWith("entry/")
-                      ? "Entry details"
-                      : scope.startsWith("entries/") || scope === "sections"
-                        ? "Order"
-                        : scope.startsWith("section/") ||
-                            scope.startsWith("new-section/")
-                          ? "Section details"
-                          : title;
+      : scope.startsWith("language-evidence/")
+        ? "New test or certificate"
+        : scope.startsWith("resume-content/")
+          ? "Resume content & order"
+          : scope.startsWith("resume-wording/")
+            ? "Resume wording"
+            : scope === "profile"
+              ? "Your profile"
+              : scope === "summary"
+                ? "Summary"
+                : scope.startsWith("entry/")
+                  ? "Entry details"
+                  : scope.startsWith("entries/") || scope === "sections"
+                    ? "Order"
+                    : scope.startsWith("section/") ||
+                        scope.startsWith("new-section/")
+                      ? "Section details"
+                      : title;
 
   /** Resolve the language draft, then open one transaction that creates a
    * certification and attaches it. A language that was never saved stops here. */
@@ -2424,7 +2381,7 @@ export function CareerWorkspace({
       if ((await controller.cancel(target)).kind !== "discarded") return false;
     }
     const saved = await controller.command(scope, values, reviewed);
-    if (saved) navigate(scope.startsWith("preset/") ? "presets" : "starters");
+    if (saved) navigate("presets");
     else navigate(scope);
     return saved;
   };
@@ -2689,23 +2646,17 @@ export function CareerWorkspace({
     },
     toggleSectionArchived: (id) => toggleRecordArchive({ kind: "section", id }),
     deleteSection: (id) => startRecordDelete({ kind: "section", id }),
-    createLibraryItem: (kind) => {
+    createLibraryItem: () => {
       const document = controller.getSnapshot().head!.document;
-      const collection = kind === "preset" ? "presets" : "starters";
-      if (controller.getSnapshot().saving || document[collection].length >= 100)
+      if (controller.getSnapshot().saving || document.presets.length >= 100)
         return;
-      const base = {
+      const preset = {
         id: crypto.randomUUID(),
         name: "",
         template: CAREER_TEMPLATE,
         layout: structuredClone(appLayoutDefaults),
       };
-      navigate(
-        `${kind}/${base.id}`,
-        kind === "starter"
-          ? { ...base, sections: [], summaryIncluded: false }
-          : base,
-      );
+      navigate(`preset/${preset.id}`, preset);
     },
   };
   const addResume = () =>
@@ -2733,7 +2684,6 @@ export function CareerWorkspace({
         ? careerEntryLabel(parsed.data, contentLanguage)
         : name || "an unsaved entry";
     }
-    if (kind === "starter-create") return "a resume from a starter";
     if (kind.startsWith("resume") || kind === "selection") {
       const resume = documentValue.resumes.find((item) => item.id === id);
       const part = (
@@ -2749,10 +2699,7 @@ export function CareerWorkspace({
         .filter(Boolean)
         .join(" · ");
     }
-    if (kind === "preset" || kind === "starter")
-      return (
-        name || (kind === "preset" ? "a layout preset" : "a resume starter")
-      );
+    if (kind === "preset") return name || "a layout preset";
     return (
       (
         {
@@ -2830,8 +2777,6 @@ export function CareerWorkspace({
     const [kind, id] = draft.scope.split("/");
     if (kind === "defaults" || kind === "languages") return "settings/data";
     if (kind === "preset") return "presets";
-    if (kind === "starter") return "starters";
-    if (kind === "starter-create") return "resumes";
     if (kind.startsWith("resume") || kind === "selection")
       return doc.resumes.some((resume) => resume.id === id)
         ? `resume-overview/${id}`
@@ -3021,7 +2966,7 @@ export function CareerWorkspace({
         )}
         {section === "workspace" && backupPending && (
           <p role="status" className="text-sm text-muted-foreground">
-            Preparing backup with versions…
+            Preparing backup with private versions…
           </p>
         )}
         {error && (
@@ -3039,7 +2984,7 @@ export function CareerWorkspace({
     <div className="flex flex-col gap-4">
       <SettingsSection
         title="Workspace"
-        description="Backups contain saved career details, resumes, and workspace settings. A backup with versions also contains your private versions and their PDFs. Importing either opens a review before replacing the workspace."
+        description="Saved career details, resumes, and workspace settings live here."
       >
         <div className="flex flex-col gap-1 text-xs text-muted-foreground">
           {accountMode ? (
@@ -3056,41 +3001,39 @@ export function CareerWorkspace({
           ) : null}
           <p role="status">{state.status}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              try {
-                exportWorkspace();
-              } catch (error) {
-                setDataError({
-                  section: "workspace",
-                  message: errorMessage(error),
-                });
-              }
-            }}
-          >
-            <Download data-icon="inline-start" aria-hidden="true" />
-            Download workspace backup
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={backupPending || !state.durable}
-            onClick={() => void exportBackup()}
-          >
-            <Download data-icon="inline-start" aria-hidden="true" />
-            Download backup with versions
-          </Button>
-          <RestoreFileButton
-            id="workspace-import"
-            label="Import workspace backup"
-            icon={FileUp}
-            onSelect={(file) => void importFile(file, "workspace")}
-          />
-        </div>
-        {dataSectionFeedback("workspace")}
+        <WorkspaceBackups
+          exportWorkspace={() => {
+            setDataError(null);
+            try {
+              exportWorkspace();
+            } catch (error) {
+              setDataError({
+                section: "workspace",
+                message: errorMessage(error),
+              });
+            }
+          }}
+          exportBackup={() => void exportBackup()}
+          pending={backupPending}
+          unavailableReason={
+            state.storageMode === "session"
+              ? "Private versions can't be included while Saves stay in this tab. Return to durable saving to include them."
+              : state.durable
+                ? undefined
+                : "Private versions can't be included because saving is unavailable."
+          }
+          importButton={
+            <RestoreFileButton
+              id="workspace-import"
+              label="Import backup…"
+              icon={FileUp}
+              variant="ghost"
+              className="w-full justify-start sm:w-auto"
+              onSelect={(file) => void importFile(file, "workspace")}
+            />
+          }
+          feedback={dataSectionFeedback("workspace")}
+        />
         {previousAvailable && (
           <div className="flex flex-col items-start gap-2">
             <p className="text-sm text-muted-foreground">
@@ -3272,9 +3215,7 @@ export function CareerWorkspace({
     !settingsDraft &&
     !missingDestination &&
     !comparing &&
-    !["library", "presets", "starters", "resumes", "backups"].includes(
-      destination,
-    ) &&
+    !["library", "presets", "resumes", "backups"].includes(destination) &&
     !/^resume-(?:overview|versions)\//.test(destination);
   const orderShown =
     listSection && (!listSection.archived || controller.isDirty("order"));
@@ -3288,7 +3229,8 @@ export function CareerWorkspace({
     .join("\n");
   const settingsForm =
     state.draft && settingsDraft ? (
-      <div className="flex flex-col gap-4">
+      // Fills the panel so the actions rest at its bottom when the form is short.
+      <div className="flex flex-1 flex-col gap-4">
         {recoveryIssue("form")}
         <fieldset
           disabled={state.saving || formReviewOpen}
@@ -3330,7 +3272,7 @@ export function CareerWorkspace({
           status={
             controller.isDirty() ? state.recoveryStatus : "No unsaved changes"
           }
-          className="-mx-(--scroll-inset) -mb-(--scroll-inset) px-(--scroll-inset) [--card-spacing:--spacing(4)]"
+          className="-mx-(--scroll-inset) mt-auto -mb-(--scroll-inset) px-(--scroll-inset) [--card-spacing:--spacing(4)]"
         >
           <Button
             variant="outline"
@@ -3433,20 +3375,6 @@ export function CareerWorkspace({
         document={documentValue}
         saving={state.saving}
         useLayoutForBlankResumes={(resume) => reviewLayoutAsDefaults(resume.id)}
-        saveStarter={(resume) =>
-          resolveTargets(controller.navigationTargets(), () => {
-            const current = controller
-              .getSnapshot()
-              .head?.document.resumes.find((item) => item.id === resume.id);
-            if (current) {
-              const starter = captureStarter(
-                controller.getSnapshot().head!.document,
-                current,
-              );
-              navigate(`starter/${starter.id}`, starter);
-            }
-          })
-        }
         getDocument={() => controller.getSnapshot().head!.document}
         getResume={(id) =>
           controller
@@ -3561,8 +3489,6 @@ export function CareerWorkspace({
                     />
                   ) : libraryKind === "preset" ? (
                     <Palette aria-hidden="true" />
-                  ) : libraryKind === "starter" ? (
-                    <FileText aria-hidden="true" />
                   ) : iconKind ? (
                     <CareerSectionIcon
                       kind={iconKind}
@@ -3611,19 +3537,13 @@ export function CareerWorkspace({
                   editing={destination === `resume-details/${activeResume.id}`}
                 />
               )}
-              {(destination === "presets" || destination === "starters") && (
+              {destination === "presets" && (
                 <Button
-                  disabled={
-                    state.saving || documentValue[destination].length >= 100
-                  }
-                  onClick={() =>
-                    careerActions.createLibraryItem(
-                      destination === "presets" ? "preset" : "starter",
-                    )
-                  }
+                  disabled={state.saving || documentValue.presets.length >= 100}
+                  onClick={() => careerActions.createLibraryItem()}
                 >
                   <Plus data-icon="inline-start" />
-                  Create {destination === "presets" ? "preset" : "starter"}
+                  Create preset
                 </Button>
               )}
               {destination === "overview" && !state.draft && (
@@ -3991,9 +3911,8 @@ export function CareerWorkspace({
             >
               {destination === "library" ? (
                 <LibraryOverview navigate={navigate} />
-              ) : destination === "presets" || destination === "starters" ? (
+              ) : destination === "presets" ? (
                 <SetupLibrary
-                  kind={destination === "presets" ? "preset" : "starter"}
                   document={documentValue}
                   navigate={navigate}
                   disabled={state.saving}
@@ -4096,9 +4015,8 @@ export function CareerWorkspace({
               ) : state.draft &&
                 activeResume &&
                 scope.startsWith("resume-details/") &&
-                careerDocumentSchema.shape.resumes.element
-                  .pick({ name: true, color: true, hanForms: true })
-                  .safeParse(state.draft.values).success ? (
+                resumeDetailsDraftSchema.safeParse(state.draft.values)
+                  .success ? (
                 <Card>
                   <CardHeader variant="bar">
                     <CardTitle
@@ -4110,6 +4028,7 @@ export function CareerWorkspace({
                     </CardTitle>
                     <CardDescription>
                       The name and color identify this resume in your workspace.
+                      The PDF filename applies to its downloads.
                     </CardDescription>
                   </CardHeader>
                   <CardBody>
@@ -4117,12 +4036,7 @@ export function CareerWorkspace({
                       {recoveryIssue("form")}
                       <fieldset disabled={state.saving || formReviewOpen}>
                         <ResumeIdentityFields
-                          values={
-                            state.draft.values as {
-                              name: string;
-                              color?: CareerResume["color"];
-                            }
-                          }
+                          values={state.draft.values as ResumeIdentity}
                           onChange={(values) => controller.change(values)}
                           document={documentValue}
                           resume={activeResume}
@@ -4262,14 +4176,8 @@ export function CareerWorkspace({
                           }
                           className="flex flex-col gap-4"
                         >
-                          {scope.startsWith("preset/") ||
-                          scope.startsWith("starter/") ? (
+                          {scope.startsWith("preset/") ? (
                             <SetupEditor
-                              kind={
-                                scope.startsWith("preset/")
-                                  ? "preset"
-                                  : "starter"
-                              }
                               values={state.draft.values}
                               onChange={(values) => controller.change(values)}
                             />
@@ -4491,17 +4399,11 @@ export function CareerWorkspace({
                                         ? "resumes"
                                         : scope.startsWith("preset/")
                                           ? "presets"
-                                          : scope.startsWith("starter/")
-                                            ? "starters"
-                                            : scope.startsWith(
-                                                  "starter-create/",
-                                                )
-                                              ? `resume-content/${scopeId}`
-                                              : activeResume
-                                                ? destination
-                                                : contextSection
-                                                  ? `list/${contextSection.id}`
-                                                  : "overview",
+                                          : activeResume
+                                            ? destination
+                                            : contextSection
+                                              ? `list/${contextSection.id}`
+                                              : "overview",
                                   );
                               })
                           }
@@ -4536,17 +4438,11 @@ export function CareerWorkspace({
                                           : "resumes"
                                         : scope.startsWith("preset/")
                                           ? "presets"
-                                          : scope.startsWith("starter/")
-                                            ? "starters"
-                                            : scope.startsWith(
-                                                  "starter-create/",
-                                                )
-                                              ? `resume-content/${scopeId}`
-                                              : activeResume
-                                                ? destination
-                                                : contextSection
-                                                  ? `list/${contextSection.id}`
-                                                  : "overview",
+                                          : activeResume
+                                            ? destination
+                                            : contextSection
+                                              ? `list/${contextSection.id}`
+                                              : "overview",
                                   );
                               })
                           }

@@ -309,3 +309,81 @@ it("keeps a stored version and its share exact through a Career details Save and
     status: "committed",
   });
 });
+
+it("captures the authoritative filename and keeps it through later Saves", async () => {
+  const { id, head, save, send, request } = await owner();
+  const scope = "resume-details/resume";
+  const details = {
+    name: "Application",
+    color: "indigo",
+    hanForms: "automatic",
+  };
+  const custom = { ...details, pdfFilename: { mode: "custom", base: "Acme" } };
+  const reviewed = { ...request, pdfBaseFilename: "Ana-Souza-Application" };
+  expect(
+    (await send("POST", { ...reviewed, pdfBaseFilename: "a/b" } as never))
+      .status,
+  ).toBe(400);
+  expect((await send("POST", reviewed)).status).toBe(200);
+  await save(scope, details, custom);
+  const saved = await loadAccountWorkspace(id);
+  expect(saved.document.resumes[0].pdfFilename).toEqual(custom.pdfFilename);
+  // The receipt still answers the same request; another base is another request.
+  expect(await (await send("POST", reviewed)).json()).toEqual({
+    status: "committed",
+  });
+  expect((await send("POST", request)).status).toBe(409);
+  const next = { ...reviewed, operationId: randomUUID() };
+  expect((await send("POST", next)).status).toBe(409);
+  // Requests prepared before filenames existed derive the committed one.
+  const older = { ...request, operationId: randomUUID() };
+  expect((await send("POST", older)).status).toBe(200);
+  const bases = async () =>
+    Object.fromEntries(
+      (
+        (await (await send("GET")).json()) as {
+          versionId: string;
+          pdfBaseFilename?: string;
+        }[]
+      ).map((row) => [row.versionId, row.pdfBaseFilename]),
+    );
+  expect(await bases()).toEqual({
+    [request.operationId]: "Ana-Souza-Application",
+    [older.operationId]: "Acme",
+  });
+  // A version stored before the migration has no base to list.
+  await database.prisma.resumeVersion.updateMany({
+    where: { userId: id, versionId: older.operationId },
+    data: { pdfBaseFilename: null },
+  });
+  expect(Object.keys(await bases())).toHaveLength(2);
+  expect((await bases())[older.operationId]).toBeUndefined();
+  expect(head.document.resumes[0]).not.toHaveProperty("pdfFilename");
+});
+
+it("rechecks the filename behind a concurrent Save", async () => {
+  const { id, save, request } = await owner();
+  const details = {
+    name: "Application",
+    color: "indigo",
+    hanForms: "automatic",
+  };
+  const [saved, captured] = await queueBehindOwner(database, id, [
+    () =>
+      save("resume-details/resume", details, {
+        ...details,
+        pdfFilename: { mode: "custom", base: "Acme" },
+      }),
+    () =>
+      accountVersionOperation(
+        id,
+        { ...request, pdfBaseFilename: "Ana-Souza-Application" },
+        pdf(),
+      ),
+  ]);
+  expect(saved.status).toBe("fulfilled");
+  expect(captured).toMatchObject({
+    status: "rejected",
+    reason: { code: "conflict" },
+  });
+});
