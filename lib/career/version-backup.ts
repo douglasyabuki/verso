@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { validateDocument } from "@/lib/career/model";
 import { canonicalJson, sha256Hex } from "@/lib/career/output";
+import { pdfBaseSchema } from "@/lib/career/pdf-filename";
 import {
   versionDetailsBytes,
   versionDetailsSchema,
@@ -50,6 +51,8 @@ const archiveShape = {
   snapshotBytes: z.number().int().positive().max(VERSION_LIMITS.snapshotBytes),
   pdfBytes: z.number().int().positive().max(VERSION_LIMITS.pdfBytes),
   details: versionDetailsSchema.optional(),
+  /** Can differ from the resume's current filename; absent in older backups. */
+  pdfBaseFilename: pdfBaseSchema.optional(),
 };
 
 /** Strict metadata of one packaged or staged version, with its private details. */

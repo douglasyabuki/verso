@@ -19,6 +19,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { versionPdfFilename } from "@/lib/career/pdf-filename";
 import { errorMessage } from "@/lib/error-message";
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { VersionMetadata } from "@/types-and-constants/versions";
@@ -37,21 +38,22 @@ type VersionPdfRequest = {
   controller: CareerController;
   lifetime: string;
   version: VersionMetadata;
-  fileName: string;
+  /** The resume's current saved "Add capture date" setting. */
+  appendDate: boolean;
 };
 
 function VersionPdfReader({
   controller,
   lifetime,
   version,
-  fileName,
+  appendDate,
   onReadError,
   onViewerError,
 }: VersionPdfRequest & {
   onReadError: (message: string) => void;
   onViewerError: () => void;
 }) {
-  const [url, setUrl] = useState<string>();
+  const [file, setFile] = useState<{ url: string; base: string }>();
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -60,12 +62,14 @@ function VersionPdfReader({
       !cancelled &&
       versionPreviewLifetime(controller.getSnapshot()) === lifetime;
 
-    void controller
-      .versionPart(version, "pdf")
-      .then((pdf) => {
+    void Promise.all([
+      controller.versionPart(version, "pdf"),
+      controller.versionPdfBase(version),
+    ])
+      .then(([pdf, base]) => {
         if (!current()) return;
         ownedUrl = URL.createObjectURL(pdf);
-        setUrl(ownedUrl);
+        setFile({ url: ownedUrl, base });
       })
       .catch((error: unknown) => {
         if (!current()) return;
@@ -79,12 +83,12 @@ function VersionPdfReader({
     };
   }, [controller, lifetime, onReadError, version]);
 
-  return url ? (
+  return file ? (
     <LazyPdfPreview
       document={{
         key: `${version.collectionId}/${version.versionId}`,
-        url,
-        fileName,
+        url: file.url,
+        fileName: versionPdfFilename(file.base, version.capturedAt, appendDate),
       }}
       onDocumentError={onViewerError}
     />

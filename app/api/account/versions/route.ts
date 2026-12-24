@@ -10,6 +10,7 @@ import {
   accountVersionOperation,
   readAccountVersions,
 } from "@/lib/account/version-repository";
+import { pdfBaseSchema } from "@/lib/career/pdf-filename";
 import { versionTitleSchema } from "@/lib/career/version-details";
 import { VERSION_PDF_LIMIT } from "@/lib/career/versions";
 import {
@@ -29,6 +30,7 @@ const schema: z.ZodType<VersionRequest> = z.strictObject({
   pdfSha256: digest,
   fingerprint: z.string().regex(/^sha256:[a-f0-9]{64}$/),
   title: versionTitleSchema.optional(),
+  pdfBaseFilename: pdfBaseSchema.optional(),
 });
 const selection = z.strictObject({
   collectionId: z.uuid(),

@@ -55,6 +55,7 @@ import {
   currentVersionScope,
   freezeResume,
   resumeStarts,
+  sameReview,
   VERSION_CHANGED,
   VERSION_RENDERER,
   versionDigests,
@@ -1531,7 +1532,8 @@ export class CareerStorage implements CareerBackend {
     };
     if (await this.transaction(["versions"], "readonly", receipt)) return;
     const frozen = freezeResume((await this.load()).document, request.resumeId);
-    if (frozen.snapshot !== snapshot) throw new Error(VERSION_CHANGED);
+    const reviewed = { snapshot, pdfBaseFilename: request.pdfBaseFilename };
+    if (!sameReview(frozen, reviewed)) throw new Error(VERSION_CHANGED);
     const { snapshotBytes, pdfBytes } = await versionDigests(
       frozen,
       bytes,
@@ -1553,16 +1555,16 @@ export class CareerStorage implements CareerBackend {
         const current = await requestResult<CareerHead>(
           tx.objectStore("heads").get("guest"),
         );
-        if (
-          !currentVersionScope(current, request, current.resumeStarts ?? {}) ||
-          freezeResume(current.document, request.resumeId).snapshot !== snapshot
-        )
+        if (!currentVersionScope(current, request, current.resumeStarts ?? {}))
           throw new Error(VERSION_CHANGED);
+        const committed = freezeResume(current.document, request.resumeId);
+        if (!sameReview(committed, reviewed)) throw new Error(VERSION_CHANGED);
         const existing = await this.activeVersions(tx, current);
         const metadata: VersionMetadata = {
           ...identity,
           collectionId,
           versionId,
+          pdfBaseFilename: committed.pdfBaseFilename,
           rendererId: VERSION_RENDERER,
           capturedAt: new Date().toISOString(),
           snapshotBytes,

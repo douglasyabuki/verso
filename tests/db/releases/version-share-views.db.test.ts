@@ -42,7 +42,7 @@ beforeAll(async () => {
   });
   existingOwner = await createUser(database.prisma, randomUUID());
   await seedWorkspace(database, existingOwner);
-  // The current client expects later columns, so insert this older capture directly.
+  // Later columns do not exist yet, so insert this older capture without reading them back.
   const { document, workspaceId, revision, generation, collectionId } =
     await loadAccountWorkspace(existingOwner);
   existingVersion = {
@@ -70,6 +70,7 @@ beforeAll(async () => {
       pdfBytes: existingPdf.byteLength,
       snapshot: JSON.parse(snapshot),
     },
+    select: { versionId: true },
   });
   await database.prisma.versionPdf.create({
     data: { ...key, pdf: Uint8Array.from(existingPdf) },

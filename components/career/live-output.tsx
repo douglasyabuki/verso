@@ -42,17 +42,13 @@ import {
 import type { useLivePreview } from "@/hooks/output/use-live-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
 import type { CareerHead } from "@/stores/career/persistence";
-import type { ResumePreview, SavedPreview } from "@/stores/output/live-preview";
+import type { ResumePreview } from "@/stores/output/live-preview";
 import type {
   CareerResume,
   ResumeOutputTarget,
 } from "@/types-and-constants/career";
 
 type ReadingPosition = { identity: string; ref: { current: PdfViewPosition } };
-
-function savedFile(output: SavedPreview) {
-  return `verso-${output.tag.resumeId}-${output.language}-${output.revision}.pdf`;
-}
 
 /** The Live preview preference as the preview header presents and changes it. */
 export type LivePreviewControl = {
@@ -182,7 +178,7 @@ export function LiveOutput({
     coordinator.requestSaved("download", (saved) => {
       const link = document.createElement("a");
       link.href = saved.url;
-      link.download = savedFile(saved);
+      link.download = saved.fileName;
       document.body.append(link);
       link.click();
       link.remove();
@@ -203,7 +199,7 @@ export function LiveOutput({
             url: output.url,
             fileName:
               output.kind === "saved"
-                ? savedFile(output)
+                ? output.fileName
                 : "verso-unsaved-draft.pdf",
           },
           targetPages: output.targetPages,
@@ -326,11 +322,14 @@ export function LiveOutput({
             .filter(Boolean)
             .join(" · ")}
         </p>
-        {state.saved && state.downloadUrl === state.saved.url && (
+        {state.directDownload && (
+          // Without a current saved PDF there is no `href`, so nothing stale downloads.
           <a
-            className="w-fit text-xs underline"
-            href={state.saved.url}
-            download={savedFile(state.saved)}
+            className="w-fit text-xs underline aria-disabled:no-underline aria-disabled:opacity-50"
+            href={state.saved?.url}
+            download={state.saved?.fileName}
+            role={state.saved ? undefined : "link"}
+            aria-disabled={state.saved ? undefined : true}
           >
             Download saved PDF directly
           </a>

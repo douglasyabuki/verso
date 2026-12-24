@@ -1978,3 +1978,73 @@ test("keeps a Portuguese section together, with custom rows, and breaks an overs
     ),
   ).toBeVisible();
 });
+
+test("names every current-resume download from the saved filename and reuses its PDF", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(20_000);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const { document } = fixture();
+  const resume = createResume(document, "en-US");
+  resume.name = "Application";
+  resume.summaryIncluded = true;
+  document.resumes = [resume];
+  await seed(page, document, `resume-details/${resume.id}`);
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  const direct = output.getByRole("link", {
+    name: "Download saved PDF directly",
+  });
+  const receive = async (start: () => Promise<unknown>) => {
+    const downloaded = page.waitForEvent("download", { timeout: 60_000 });
+    await start();
+    const file = await downloaded;
+    return {
+      name: file.suggestedFilename(),
+      bytes: await readFile((await file.path())!),
+    };
+  };
+  const fromMenu = () =>
+    receive(() => chooseSavedPdfAction(page, "Download saved PDF"));
+  const rename = async (base: string) => {
+    await page.getByRole("textbox", { name: "Custom filename" }).fill(base);
+    await save.click();
+    await expect(save).toBeDisabled();
+  };
+
+  const automatic = await fromMenu();
+  expect(automatic.name).toBe("Ana-Silva-Application.pdf");
+  await expect(direct).toHaveAttribute("download", automatic.name);
+  const url = await direct.getAttribute("href");
+  expect(url).toMatch(/^blob:/);
+
+  // Live: a filename-only Save keeps the same blob under the new name.
+  await page
+    .getByRole("combobox", { name: "PDF filename" })
+    .selectOption("custom");
+  await rename("Ana for Acme.pdf");
+  await expect(direct).toHaveAttribute("download", "Ana for Acme.pdf");
+  await expect(direct).toHaveAttribute("href", url!);
+
+  // Manual: the reuse check restores the link without an update.
+  await output.getByRole("button", { name: "PDF preview options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Live preview" }).click();
+  await page.keyboard.press("Escape");
+  await rename("Ana 履歴書");
+  await expect(direct).toHaveAttribute("download", "Ana 履歴書.pdf");
+  await expect(direct).toHaveAttribute("href", url!);
+  // An unsaved name never reaches a saved download.
+  await page.getByRole("textbox", { name: "Custom filename" }).fill("Draft");
+  const viaLink = await receive(() => direct.click());
+  await output.getByRole("button", { name: "PDF actions" }).click();
+  const viaViewer = await receive(() =>
+    page
+      .getByRole("menuitem", { name: "Download saved PDF", exact: true })
+      .click(),
+  );
+  for (const file of [viaLink, viaViewer, await fromMenu()]) {
+    expect(file.name).toBe("Ana 履歴書.pdf");
+    expect(file.bytes.equals(automatic.bytes)).toBe(true);
+  }
+});

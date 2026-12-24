@@ -28,7 +28,10 @@ async function packaged(
 it("round-trips the workspace and exact version payloads with their original identities", async () => {
   const { document, resume } = showcaseWorkspace();
   const versions = [
-    await archivedVersion(document, resume.id),
+    // Differs from the resume's own filename; the other predates filenames.
+    await archivedVersion(document, resume.id, {
+      pdfBaseFilename: "Sent to Acme",
+    }),
     await archivedVersion(document, resume.id, { pdf: sizedPdf(2048, 0) }),
   ];
   const { text, bytes } = await packaged(document, versions);
@@ -76,6 +79,12 @@ it("rejects a package whose versions were altered, unassociated, duplicated or o
       entry.pdf = "not base64!";
     }),
   ).rejects.toThrow(/base64/);
+  for (const base of ["", "a/b", "CON", "Ana.pdf", " Ana", null])
+    await expect(
+      variant((entry) => {
+        entry.pdfBaseFilename = base;
+      }),
+    ).rejects.toThrow();
   const duplicated = structuredClone(value);
   duplicated.versions.push(duplicated.versions[0]);
   await expect(parseBackup(duplicated, bytes)).rejects.toThrow(/twice/);

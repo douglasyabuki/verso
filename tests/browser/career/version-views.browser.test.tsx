@@ -5,6 +5,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
+import { resumePdfBase } from "@/lib/career/pdf-filename";
 import { VERSION_BLOCKED, VERSION_EMPTY } from "@/lib/career/versions";
 import { CareerStorage } from "@/stores/career/persistence";
 import { previewPdf } from "@/tests/fixtures/pdf";
@@ -594,3 +595,92 @@ it.each([
     await expect.element(page.getByText(reason, { exact: true })).toBeVisible();
   },
 );
+
+it("downloads a version under its captured name from the menu and preview, with the current date setting", async () => {
+  await page.viewport(1440, 900);
+  const { owner, ids, resume, document } = await seed();
+  // The first version predates filenames and falls back to its frozen names.
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open("verso-local");
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  const { collectionId } = await owner.load();
+  await new Promise<void>((resolve, reject) => {
+    const tx = database.transaction("versions", "readwrite");
+    const store = tx.objectStore("versions");
+    const key = [collectionId!, ids[0]];
+    const read = store.get(key);
+    read.onsuccess = () => {
+      const { pdfBaseFilename, ...older } = read.result;
+      expect(pdfBaseFilename).toBeTruthy();
+      store.put(older, key);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+  database.close();
+  const captured = resumePdfBase(document, resume);
+  const downloads: { name: string; blob: Blob }[] = [];
+  const blobs = new Map<string, Blob>();
+  const create = URL.createObjectURL.bind(URL);
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    const url = create(blob);
+    blobs.set(url, blob as Blob);
+    return url;
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads.push({ name: this.download, blob: blobs.get(this.href)! });
+  });
+  const controller = await open(`resume-versions/${resume.id}`);
+  const scope = `resume-details/${resume.id}`;
+  const details = { name: "Renamed later", color: "rose" };
+  const profile = structuredClone(document.profile);
+  profile.fields[0].wording["en-US"] = "Someone Else";
+  expect(await controller.command("profile", profile)).toBe(true);
+
+  const check = async (minute: number, expected: string) => {
+    const label = labels[minute - 1];
+    downloads.length = 0;
+    await versionMenu(label).click();
+    await page
+      .getByRole("menuitem", { name: "Download PDF", exact: true })
+      .click();
+    await expect.poll(() => downloads.length).toBe(1);
+    expect(downloads[0].name).toBe(expected);
+    expect(new Uint8Array(await downloads[0].blob.arrayBuffer())).toEqual(
+      previewPdf(`version ${minute}`, minute === 3 ? 1 : 3),
+    );
+    await previewVersion(label);
+    const dialog = previewDialog();
+    await expect
+      .element(dialog.getByRole("textbox", { name: "PDF page number" }))
+      .toBeEnabled();
+    await dialog.getByRole("button", { name: "PDF actions" }).click();
+    const item = page.getByRole("menuitem", {
+      name: "Download PDF",
+      exact: true,
+    });
+    await expect.element(item).toHaveAttribute("download", expected);
+    await userEvent.keyboard("{Escape}");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+  };
+  for (const appendVersionCaptureDate of [false, true, false]) {
+    expect(
+      await controller.command(scope, { ...details, appendVersionCaptureDate }),
+    ).toBe(true);
+    const rows = await owner.listVersions();
+    for (const minute of [1, 3]) {
+      const { capturedAt } = rows.find(
+        ({ versionId }) => versionId === ids[minute - 1],
+      )!;
+      const date = appendVersionCaptureDate
+        ? `-${capturedAt.slice(0, 10)}`
+        : "";
+      await check(minute, `${captured}${date}.pdf`);
+    }
+  }
+});

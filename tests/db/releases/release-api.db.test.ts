@@ -15,7 +15,13 @@ import { DELETE as stopSharing } from "@/app/api/account/versions/shares/[shareI
 import { POST as share } from "@/app/api/account/versions/shares/route";
 import { GET as pinned } from "@/app/pdf/[token]/[number]/route";
 import { GET as latest } from "@/app/pdf/[token]/route";
-import { GET as shared } from "@/app/pdf/v/[token]/route";
+import { GET as shared, HEAD as sharedHead } from "@/app/pdf/v/[token]/route";
+import {
+  commitAccountSave,
+  loadAccountWorkspace,
+} from "@/lib/account/workspace-repository";
+import { scopeFingerprint } from "@/lib/career/commit";
+import { readScope } from "@/lib/career/model";
 import {
   createSession,
   createUser,
@@ -152,6 +158,45 @@ it("shares a version through the routes and serves its original bytes as resume.
   );
   expect(served.headers.get("etag")).toBe(`"${version.pdfSha256}"`);
   expect(new Uint8Array(await served.arrayBuffer())).toEqual(
+    pdf("shared bytes"),
+  );
+
+  // Private filename settings never reach the public link.
+  const current = await loadAccountWorkspace(client.userId);
+  const scope = "resume-details/resume";
+  const baseline = readScope(current.document, scope);
+  const change = {
+    id: randomUUID(),
+    workspaceId: current.workspaceId,
+    generation: current.generation,
+    scope,
+    baseline,
+    values: {
+      ...(baseline as object),
+      pdfFilename: { mode: "custom", base: "Private name" },
+      appendVersionCaptureDate: true,
+    },
+  };
+  await commitAccountSave(client.userId, {
+    ...change,
+    knownRevision: current.revision,
+    fingerprint: scopeFingerprint(change),
+  });
+  const renamed = await loadAccountWorkspace(client.userId);
+  expect(renamed.document.resumes[0].appendVersionCaptureDate).toBe(true);
+  const probe = await sharedHead(
+    new Request(`${ORIGIN}/pdf/v/${token}`, { method: "HEAD" }),
+    params({ token }),
+  );
+  expect(probe.body).toBeNull();
+  const again = await sharedGet(token);
+  for (const response of [probe, again]) {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toBe(
+      "inline; filename=\"resume.pdf\"; filename*=UTF-8''resume.pdf",
+    );
+  }
+  expect(new Uint8Array(await again.arrayBuffer())).toEqual(
     pdf("shared bytes"),
   );
 

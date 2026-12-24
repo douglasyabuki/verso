@@ -4,6 +4,7 @@ import {
   outputFingerprint,
   sha256Hex,
 } from "@/lib/career/output";
+import { automaticPdfBase, resumePdfBase } from "@/lib/career/pdf-filename";
 import { resolveResumeOutput } from "@/lib/career/render-input";
 import {
   buildResumeComparison,
@@ -39,7 +40,7 @@ export type VersionSnapshot = {
   format: 1;
   resumeId: string;
   name: string;
-  input: { language: string };
+  input: { language: string; name?: string };
   groups: FrozenGroup[];
 };
 
@@ -142,7 +143,7 @@ export function frozenGroups(
 /** Resolve a revision-independent snapshot, including visible rich text and effective settings.
  * @param document Acknowledged content.
  * @param resumeId Reviewed resume.
- * @returns Canonical frozen JSON and inputs for verifying the worker fingerprint. Throws on missing or blocked content.
+ * @returns Canonical frozen JSON, inputs for verifying the worker fingerprint, and the filename base captured beside the snapshot. Throws on missing or blocked content.
  * @example freezeResume(head.document, resumeId)
  */
 export function freezeResume(document: CareerDocument, resumeId: string) {
@@ -167,7 +168,40 @@ export function freezeResume(document: CareerDocument, resumeId: string) {
     provenance,
     groups,
   });
-  return { snapshot, input, packs };
+  return {
+    snapshot,
+    input,
+    packs,
+    pdfBaseFilename: resumePdfBase(document, resume),
+  };
+}
+
+/** Check that a frozen resume is still the one a request reviewed.
+ * @param frozen Resume frozen from the authoritative document.
+ * @param reviewed Reviewed snapshot text, and its filename base unless the request predates filenames.
+ * @returns {boolean} True when the content and any requested base are unchanged.
+ * @example sameReview(freezeResume(head.document, id), reviewed)
+ */
+export function sameReview(
+  frozen: Pick<ReturnType<typeof freezeResume>, "snapshot" | "pdfBaseFilename">,
+  reviewed: { snapshot: string; pdfBaseFilename?: string },
+): boolean {
+  return (
+    frozen.snapshot === reviewed.snapshot &&
+    (reviewed.pdfBaseFilename === undefined ||
+      frozen.pdfBaseFilename === reviewed.pdfBaseFilename)
+  );
+}
+
+/** Name a version captured before filenames were stored.
+ * @param snapshot Its frozen content.
+ * @returns {string} Automatic base from the frozen profile and resume names, or "Resume".
+ * @example snapshotPdfBase(snapshot) // "Ana-Souza-Application"
+ */
+export function snapshotPdfBase(
+  snapshot: Partial<Pick<VersionSnapshot, "name" | "input">>,
+): string {
+  return automaticPdfBase(snapshot.input?.name ?? "", snapshot.name ?? "");
 }
 
 /** Whether the saved resume prints a summary or a section with entries, so a version is more than its name and contact details. */

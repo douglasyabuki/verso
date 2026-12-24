@@ -99,7 +99,10 @@ async function owner() {
   };
   const document = readyDocument("Imported Name");
   const versions = [
-    await archivedVersion(document, "resume"),
+    // Differs from the incoming resume's filename; the other predates filenames.
+    await archivedVersion(document, "resume", {
+      pdfBaseFilename: "Sent to Acme",
+    }),
     await archivedVersion(document, "resume", { pdf: sizedPdf(4096) }),
   ];
   const stageAll = async (collectionId = randomUUID()) => {
@@ -150,6 +153,7 @@ it("adopts a staged collection with exact payloads, keeps the outgoing pair and 
       ...metadata,
       collectionId: replaced.collectionId,
     });
+    expect(row.pdfBaseFilename).toBe(metadata.pdfBaseFilename);
     expect(
       await readAccountVersions(id, {
         collectionId: replaced.collectionId!,
@@ -305,5 +309,38 @@ it("rejects staged versions for a resume the incoming workspace lacks", async ()
       staged,
     }),
   ).rejects.toMatchObject({ code: "invalid" });
+  expect(await loadAccountWorkspace(id)).toEqual(head);
+});
+
+it("rejects invalid filenames and staged rows that differ from their manifest", async () => {
+  const { id, api, document, versions, stageAll } = await owner();
+  const head = await loadAccountWorkspace(id);
+  const [version] = versions;
+  const invalid = {
+    ...version,
+    metadata: { ...version.metadata, pdfBaseFilename: "Ana.pdf" },
+  };
+  expect((await api.stage(randomUUID(), [invalid])).status).toBe(400);
+  const { versionId } = version.metadata;
+  for (const data of [
+    { pdfBaseFilename: "Other" },
+    { pdfBaseFilename: null },
+    { capturedAt: new Date(0) },
+  ]) {
+    const staged = await stageAll();
+    await database.prisma.resumeVersion.updateMany({
+      where: { userId: id, collectionId: staged.collectionId, versionId },
+      data,
+    });
+    await expect(
+      replaceAccountWorkspace(id, {
+        operationId: randomUUID(),
+        kind: "replace",
+        reviewed: head,
+        document,
+        staged,
+      }),
+    ).rejects.toMatchObject({ code: "conflict" });
+  }
   expect(await loadAccountWorkspace(id)).toEqual(head);
 });

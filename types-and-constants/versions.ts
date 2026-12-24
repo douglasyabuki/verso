@@ -31,6 +31,8 @@ export type VersionRequest = Readonly<{
   fingerprint: string;
   /** Initial private title; absent in requests prepared before titles existed. */
   title?: string;
+  /** Reviewed PDF filename without `.pdf`; absent in requests and versions that predate it. */
+  pdfBaseFilename?: string;
 }>;
 
 /** Resume lifetime that a version request or deletion was reviewed in. */

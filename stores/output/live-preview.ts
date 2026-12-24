@@ -1,5 +1,6 @@
 ﻿import { draftConflict } from "@/lib/career/conflict";
 import type { PreviewResumeScope } from "@/lib/career/model";
+import { resumePdfBase } from "@/lib/career/pdf-filename";
 import {
   previewCheckpoint,
   projectPreview,
@@ -13,6 +14,7 @@ import type {
 } from "@/lib/career/preview-protocol";
 import {
   freezeResume,
+  sameReview,
   VERSION_BLOCKED,
   VERSION_CHANGED,
 } from "@/lib/career/versions";
@@ -25,7 +27,12 @@ import type {
   ResumeOutputIssue,
 } from "@/types-and-constants/career";
 
-export type SavedPreview = PreviewOutput & { kind: "saved" };
+export type SavedPreview = PreviewOutput & {
+  kind: "saved";
+  /** Download name from the committed head this output was verified for, which can
+   * be newer than the `revision` its bytes were rendered at. */
+  fileName: string;
+};
 export type DraftPreview = Omit<PreviewOutput, "revision" | "trigger"> & {
   kind: "draft";
 };
@@ -70,7 +77,8 @@ type Snapshot = {
   failure: Failure | null;
   savedFailure: Failure | null;
   actions: readonly SavedPdfAction[];
-  downloadUrl: string | null;
+  /** Offer a direct link after the first download; it works while `saved` is current. */
+  directDownload: boolean;
 };
 
 const empty: Snapshot = {
@@ -84,7 +92,7 @@ const empty: Snapshot = {
   failure: null,
   savedFailure: null,
   actions: [],
-  downloadUrl: null,
+  directDownload: false,
 };
 
 /** Share the worker between the preview pane and saved resume comparison.
@@ -94,7 +102,7 @@ export class LivePreview {
   private state = empty;
   private owner: CareerController | null = null;
   private capture: {
-    snapshot: string | null;
+    frozen: ReturnType<typeof freezeResume> | null;
     resumeId: string;
     head: CareerHead;
     reject: (error: Error) => void;
@@ -131,7 +139,10 @@ export class LivePreview {
   private comparisonOrder: readonly string[] = [];
   private comparisonListeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private savedIntent = false;
+  /** Pending saved output; "manual" compiles even while Live preview is off. */
+  private savedIntent: "manual" | "automatic" | false = false;
+  /** Pending readiness check, which also reuses the retained PDF when it still
+   * matches the saved resume. It never compiles. */
   private inspectSaved = false;
   private draftIntent: "manual" | "automatic" | null = null;
   private actions = new Map<SavedPdfAction, (output: SavedPreview) => void>();
@@ -248,7 +259,7 @@ export class LivePreview {
       this.target &&
       this.savedHead !== this.target.head
     ) {
-      this.savedIntent = true;
+      this.savedIntent = "automatic";
       this.schedule();
     } else if (resumed) this.schedule();
   }
@@ -312,18 +323,24 @@ export class LivePreview {
     if (headChanged || !sameIdentity) {
       this.savedHead = null;
       this.publish({ saved: null, savedFailure: null });
-      this.savedIntent = Boolean(
+      this.savedIntent =
         this.target &&
         (this.actions.size ||
           this.editor ||
-          (sameIdentity && this.automaticSaved)),
+          (sameIdentity && this.automaticSaved))
+          ? "automatic"
+          : false;
+      // Without automatic output, the retained PDF may still match this head.
+      this.inspectSaved = Boolean(
+        this.target &&
+        (!this.savedIntent || (!this.automaticSaved && this.readySaved)),
       );
-      this.inspectSaved = Boolean(this.target && !this.savedIntent);
       const cached = this.currentSaved();
       if (cached && this.savedIntent && (this.visible || this.editor)) {
         this.readySaved = cached;
         this.savedHead = head;
         this.savedIntent = false;
+        this.inspectSaved = false;
         this.publish({ saved: cached });
         if (!draft) this.offer(cached, null);
       }
@@ -360,7 +377,7 @@ export class LivePreview {
     if (!draft && previous?.draft && sameIdentity && this.target) {
       if (this.savedHead === this.target.head && this.readySaved)
         this.offer(this.readySaved, null);
-      else this.savedIntent = true;
+      else this.savedIntent = "automatic";
     }
     if (this.target) {
       const phase = this.conflict
@@ -391,7 +408,7 @@ export class LivePreview {
     ) {
       if (this.active.lane === "draft") this.draftIntent = "automatic";
       else if (this.active.inspect) this.inspectSaved = true;
-      else this.savedIntent = true;
+      else this.savedIntent = "automatic";
       this.supersede();
       if (!this.active.inspect) this.publish({ phase: "pending" });
     }
@@ -460,10 +477,10 @@ export class LivePreview {
         this.isPaneJob(this.active) &&
         this.isCurrent(this.active)
       ) {
-        if (this.active.comparison) this.savedIntent = true;
+        if (this.active.comparison) this.savedIntent = "manual";
         return;
       }
-      this.savedIntent = true;
+      this.savedIntent = "manual";
     }
     this.schedule(true);
   };
@@ -485,10 +502,10 @@ export class LivePreview {
       this.isPaneJob(this.active) &&
       this.isCurrent(this.active)
     ) {
-      if (this.active.comparison) this.savedIntent = true;
+      if (this.active.comparison) this.savedIntent = "automatic";
       return;
     }
-    this.savedIntent = true;
+    this.savedIntent = "automatic";
     if (this.active?.lane === "draft" && !this.active.obsolete) {
       this.draftIntent = this.active.manual ? "manual" : "automatic";
       this.supersede();
@@ -511,10 +528,9 @@ export class LivePreview {
     )
       return false;
     if (head === pin.head) return true;
+    if (!pin.frozen) return false;
     try {
-      return (
-        freezeResume(head.document, pin.resumeId).snapshot === pin.snapshot
-      );
+      return sameReview(freezeResume(head.document, pin.resumeId), pin.frozen);
     } catch {
       return false;
     }
@@ -532,7 +548,7 @@ export class LivePreview {
    * @param owner Controller that initiated this review.
    * @param head Acknowledged head at review time.
    * @param resumeId Selected resume.
-   * @returns Saved bytes and frozen content. Rejects on selection, owner, generation or snapshot change.
+   * @returns Saved bytes and frozen content. Rejects on selection, owner, generation, snapshot or filename change.
    * @example await preview.requestCapture(controller,head,resumeId)
    */
   async requestCapture(
@@ -559,7 +575,7 @@ export class LivePreview {
       this.capture = {
         head,
         resumeId,
-        snapshot: frozen?.snapshot ?? null,
+        frozen,
         reject,
       };
       if (!this.target || !this.matchesCapture(this.target.head))
@@ -735,7 +751,7 @@ export class LivePreview {
       return (
         this.comparisonOrder.includes(job.target.resume.id) ||
         (this.isPaneJob(job) &&
-          (this.actions.size > 0 || (this.visible && this.savedIntent)))
+          (this.actions.size > 0 || (this.visible && !!this.savedIntent)))
       );
     if (!this.isPaneJob(job)) return false;
     if (job.lane === "saved") return true;
@@ -784,12 +800,11 @@ export class LivePreview {
     const idle = this.visible && !this.text && !this.gesture && !this.sorting;
     const draftEligible =
       draft && !this.conflict && (manual || (this.live && idle));
-    // Without automatic saved output, only readiness inspection runs on its own.
-    const savedEligible =
-      (this.savedIntent || this.inspectSaved) &&
-      (priority ||
-        immediate ||
-        ((this.automaticSaved || !this.savedIntent) && idle));
+    const savedNow = priority || immediate || this.savedIntent === "manual";
+    // Without automatic saved output, only the inspection runs on its own.
+    const savedEligible = this.savedIntent
+      ? savedNow || ((this.automaticSaved || this.inspectSaved) && idle)
+      : this.inspectSaved && (savedNow || idle);
     const lane =
       priority && savedEligible
         ? "saved"
@@ -799,8 +814,7 @@ export class LivePreview {
             ? "saved"
             : null;
     if (!lane) return;
-    if (immediate || priority || manual)
-      void this.run(lane, Boolean(immediate || manual || priority));
+    if (manual || savedNow) void this.run(lane, true);
     else
       this.timer = setTimeout(() => {
         this.timer = null;
@@ -821,7 +835,7 @@ export class LivePreview {
         savedFailure: null,
         saved,
         ...(actions.some(([kind]) => kind === "download")
-          ? { downloadUrl: saved.url }
+          ? { directDownload: true }
           : {}),
       });
       for (const [, deliver] of actions)
@@ -854,7 +868,10 @@ export class LivePreview {
     if (!target || this.active || this.saving) return;
     const id = target.resume.id;
     const comparison = Boolean(comparisonTarget);
-    const inspect = lane === "saved" && !comparison && !this.savedIntent;
+    const inspect =
+      lane === "saved" &&
+      !comparison &&
+      !(this.savedIntent && (manual || this.automaticSaved));
     const retained = this.comparison.get(id);
     const cached =
       this.readySaved?.tag.resumeId === id
@@ -879,7 +896,7 @@ export class LivePreview {
       });
     } else if (lane === "draft") this.draftIntent = null;
     else {
-      this.savedIntent = false;
+      if (!inspect) this.savedIntent = false;
       this.inspectSaved = false;
     }
     const forPane = () =>
@@ -914,7 +931,11 @@ export class LivePreview {
               ? { id: draft.draftId, version: draft.draftVersion, scope }
               : null,
           reuse: {
-            saved: cached?.tag.fingerprint,
+            // Inspection only revalidates the pane's own PDF.
+            saved:
+              inspect && cached !== this.readySaved
+                ? undefined
+                : cached?.tag.fingerprint,
             draft: this.readyDraft?.tag.fingerprint,
           },
         },
@@ -923,7 +944,10 @@ export class LivePreview {
       if (!this.isCurrent(job)) return;
       if (message.kind === "ready") this.accept(job, message.result);
       else if (message.kind === "inspected" && forPane())
-        this.publish({ phase: "idle", issues: empty.issues });
+        this.publish({
+          phase: this.savedIntent ? "pending" : "idle",
+          issues: empty.issues,
+        });
       else if (message.kind === "blocked") {
         if (forPane())
           this.publish({ phase: "blocked", issues: message.issues });
@@ -1042,6 +1066,7 @@ export class LivePreview {
       const saved: SavedPreview = {
         ...base,
         kind: "saved",
+        fileName: `${resumePdfBase(head.document, resume)}.pdf`,
         revision: prior?.kind === "saved" ? prior.revision : head.revision,
         trigger: "editor-open",
       };

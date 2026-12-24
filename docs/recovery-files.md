@@ -264,7 +264,9 @@ the immutable request hash and doubles as the receipt. The version ID is the
 operation ID. Prepare hashes outside the write transaction, then check the
 receipt, authoritative head, resume lifetime, canonical content and usage in
 one transaction before adding metadata, text and a PDF Blob. Listing metadata
-does not read the payload stores.
+does not read the payload stores. The transaction also recomputes the version's
+[`pdfBaseFilename`](architecture.md#pdf-filenames) and rejects a request that pinned
+another one. Metadata stored without it stays as it is.
 
 IndexedDB version 3 adds `versionDetails`, with the same keys, for each version's
 [private title and notes](architecture.md#version-titles-and-notes). A version
@@ -356,8 +358,10 @@ accounts a manifest checked again after the payloads are fetched. Each version
 keeps its version ID, resume ID, capture date, capture identity, renderer ID,
 fingerprint, digests and sizes. Its snapshot is the canonical JSON value and its
 PDF the original bytes in base64. An optional `details` holds its title and notes
-with their dates and revisions; a file without it imports untitled versions. Builds
-that predate `details` reject a file that has it. Public links, receipts, drafts, staging and
+with their dates and revisions; a file without it imports untitled versions. An
+optional `pdfBaseFilename` holds the captured filename. Import validates it and keeps
+it with the original capture date, even when it differs from the resume's current
+filename. Builds that predate either field reject a file that has it. Public links, receipts, drafts, staging and
 deletion inverses are excluded. Export rechecks every digest.
 
 The file is limited to 72 MiB. That covers a 4-MiB document and a full 50-MiB
@@ -388,7 +392,8 @@ existing resumes or their frozen layout defaults. Workspace schema 2 and recover
 format 1 remain unchanged. Device theme and automatic preview refresh are
 excluded from both exports.
 
-Resume drafts use `resume-details/<id>` for name/icon color,
+Resume drafts use `resume-details/<id>` for name/icon color and the optional
+[PDF filename settings](architecture.md#pdf-filenames),
 `resume-content/<id>` for visibility/order/contact/summary configuration, and
 `resume-wording/<id>` for display overrides. Nullable `resume/<id>` requests
 represent one creation or deletion. Earlier schema-2 `selection/<id>` drafts and

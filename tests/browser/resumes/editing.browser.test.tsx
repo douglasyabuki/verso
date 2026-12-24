@@ -772,3 +772,79 @@ describe("resume editing and transactional lifecycle", () => {
     });
   });
 });
+
+it("names a resume's PDF the same in the editor and Overview, and keeps an invalid draft", async () => {
+  const { document, resume } = fixture();
+  let controller = await owner(document);
+  window.history.replaceState({}, "", `?scope=resume-overview/${resume.id}`);
+  const screen = await render(<CareerWorkspace controller={controller} />);
+  const main = page.getByRole("main");
+  const saved = () => controller.getSnapshot().head!.document.resumes[0];
+  await expect.element(main.getByText("Ana-Application.pdf")).toBeVisible();
+  await main
+    .getByRole("button", { name: "Actions for Application", exact: true })
+    .click();
+  await page
+    .getByRole("menuitem", { name: "Edit properties", exact: true })
+    .click();
+  const mode = page.getByRole("combobox", { name: "PDF filename" });
+  const custom = page.getByRole("textbox", { name: "Custom filename" });
+  const date = page.getByRole("checkbox", {
+    name: "Add capture date to version downloads",
+  });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+  await expect.element(mode).toHaveValue("automatic");
+  await expect.element(date).not.toBeChecked();
+  const name = page.getByRole("textbox", { name: "Resume name", exact: true });
+  await name.fill("Back/end");
+  await expect
+    .element(main.getByText("Downloads as Ana-Back-end.pdf"))
+    .toBeVisible();
+  await mode.selectOptions("custom");
+  await expect.element(custom).toHaveValue("Ana-Back-end");
+  // Returning to Automatic leaves nothing but the new name to save.
+  await mode.selectOptions("automatic");
+  await name.fill("Application");
+  await expect.element(save).toBeDisabled();
+
+  await mode.selectOptions("custom");
+  await custom.fill("Ana/Acme");
+  await expect
+    .element(page.getByText(/^Remove these characters/))
+    .toBeVisible();
+  await expect.element(custom).toHaveAttribute("aria-invalid", "true");
+  await save.click();
+  await expect.poll(() => controller.getSnapshot().error).toMatch(/characters/);
+  await expect.element(custom).toHaveValue("Ana/Acme");
+  expect(saved()).not.toHaveProperty("pdfFilename");
+  await cancel.click();
+  await expect.element(mode).toHaveValue("automatic");
+
+  await mode.selectOptions("custom");
+  await custom.fill("Ana Acme.PDF");
+  await expect
+    .element(main.getByText("Downloads as Ana Acme.pdf"))
+    .toBeVisible();
+  await date.click();
+  await save.click();
+  await expect
+    .poll(() => saved().pdfFilename)
+    .toEqual({ mode: "custom", base: "Ana Acme" });
+  expect(saved().appendVersionCaptureDate).toBe(true);
+  await expect.element(custom).toHaveValue("Ana Acme");
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await expect.element(main.getByText("Ana Acme.pdf")).toBeVisible();
+
+  expect(await controller.history("undo")).toBe(true);
+  expect(saved()).not.toHaveProperty("pdfFilename");
+  expect(saved()).not.toHaveProperty("appendVersionCaptureDate");
+  await expect.element(main.getByText("Ana-Application.pdf")).toBeVisible();
+  expect(await controller.history("redo")).toBe(true);
+  await expect.element(main.getByText("Ana Acme.pdf")).toBeVisible();
+
+  await screen.unmount();
+  controller = await owner();
+  await render(<CareerWorkspace controller={controller} />);
+  await expect.element(main.getByText("Ana Acme.pdf")).toBeVisible();
+});

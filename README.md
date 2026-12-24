@@ -238,6 +238,13 @@ resumes, customize each resume, and generate PDFs in the browser.
   is labelled **Live** or **Manual**; turn **Live preview** off in the preview's
   **PDF preview options** (…) menu to update only with **Update preview**. The
   choice applies to this browser.
+- Each resume has a **PDF filename** in **Edit properties**. **Automatic** joins the
+  saved full name in the resume's language and the resume name, such as
+  `Douglas-Yabuki-Resume.pdf`. **Custom** keeps the name you enter; `.pdf` is added
+  for you. The Overview shows the saved filename, which every download of the
+  current resume uses. Copies of a resume keep its filename settings. In Manual
+  preview, saving only a new filename briefly disables **Download saved PDF
+  directly** while Verso checks whether the PDF can be reused.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
   a navbar Appearance control.
   An interactive fictional example shows which parts of one career record two
@@ -272,6 +279,11 @@ resumes, customize each resume, and generate PDFs in the browser.
   date the resume was used. Titles and notes never change the captured content, the
   PDF, its file name or a public link, and are not part of workspace Undo. Versions
   created before titles existed show their capture date until renamed.
+- A version keeps the PDF filename its resume had at capture; later renames never
+  change it. **Add capture date to version downloads** in the resume's **Edit
+  properties** adds the capture's UTC date, such as
+  `Douglas-Yabuki-Resume-2026-12-24.pdf`, to all of its private version downloads.
+  Public links always serve `resume.pdf`.
 - Signed-in users can **Share PDF** from a version row. The review opens the exact
   stored PDF; confirming creates one public link at `/pdf/v/…` that serves those
   bytes as `resume.pdf`. Dates and history stay private. Each version has

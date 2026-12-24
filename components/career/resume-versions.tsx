@@ -54,9 +54,10 @@ import {
 import { QuickActionsMenu } from "@/components/ui/quick-actions";
 import { toast } from "@/components/ui/toast";
 import type { Releases } from "@/hooks/releases/use-releases";
+import { versionPdfFilename } from "@/lib/career/pdf-filename";
 import { versionBlocker } from "@/lib/career/versions";
 import { errorMessage } from "@/lib/error-message";
-import { downloadFile, fileSlug } from "@/lib/output/files";
+import { downloadFile } from "@/lib/output/files";
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { LivePreview } from "@/stores/output/live-preview";
 import type { CareerResume } from "@/types-and-constants/career";
@@ -283,15 +284,20 @@ export function ResumeVersions({
       });
     }
   };
-  const pdfFilename = (version: VersionMetadata) =>
-    `${fileSlug(resume.name)}-${version.capturedAt.slice(0, 19).replace(/[T:]/g, "-")}.pdf`;
   const download = async (version: VersionMetadata) => {
     setDownloadError("");
     try {
-      const pdf = await controller.versionPart(version, "pdf");
+      const [pdf, base] = await Promise.all([
+        controller.versionPart(version, "pdf"),
+        controller.versionPdfBase(version),
+      ]);
       downloadFile(
         new Uint8Array(await pdf.arrayBuffer()),
-        pdfFilename(version),
+        versionPdfFilename(
+          base,
+          version.capturedAt,
+          resume.appendVersionCaptureDate,
+        ),
         "application/pdf",
       );
     } catch (failure) {
@@ -588,7 +594,7 @@ export function ResumeVersions({
           version={pdfPreview.version}
           date={versionDate(pdfPreview.version.capturedAt)}
           resumeName={resume.name}
-          fileName={pdfFilename(pdfPreview.version)}
+          appendDate={resume.appendVersionCaptureDate ?? false}
           open={pdfPreview.open && sameWorkspace}
           missing={versions !== null && !listed(pdfPreview.version)}
           onClose={() => setPdfPreview({ ...pdfPreview, open: false })}

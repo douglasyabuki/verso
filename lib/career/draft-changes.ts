@@ -3,6 +3,7 @@ import { diffArrays } from "diff";
 import { sameScope } from "@/lib/career/commit";
 import { careerFieldLabel } from "@/lib/career/labels";
 import { layoutScopeComparison } from "@/lib/career/layout";
+import { pdfFilenameText } from "@/lib/career/pdf-filename";
 import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import { richTextSchema, wordingSpans } from "@/lib/career/wording";
 import type { CareerDraft, CareerSection } from "@/types-and-constants/career";
@@ -47,6 +48,7 @@ type Labels = {
 const fieldNames: Record<string, string> = {
   ...templateSettingLabels,
   achievementIds: "Achievements",
+  appendVersionCaptureDate: "Add capture date to version downloads",
   contactAlignment: CONTACT_ALIGNMENT_LABEL,
   contactColor: CONTACT_COLOR_LABEL,
   contactItemGap: CONTACT_ITEM_GAP_LABEL,
@@ -77,6 +79,7 @@ const fieldNames: Record<string, string> = {
   languageItemsExplicit: "Explicit language details and links",
   linkIds: "Links",
   ongoing: CURRENTLY_WORKING_LABEL,
+  pdfFilename: "PDF filename",
   phoneWhatsApp: PHONE_WHATSAPP_LABEL,
   credentialDateCaptions: CREDENTIAL_CAPTIONS_LABEL,
   dateFormat: DATE_FORMAT_LABEL,
@@ -267,6 +270,12 @@ export function draftChanges(
     if (sameScope(before, after)) return;
     const a = asRecord(before);
     const b = asRecord(after);
+    if (key === "pdfFilename") {
+      const from = pdfFilenameText(before);
+      const to = pdfFilenameText(after);
+      if (from !== to) add(label, "Changed", from, to);
+      return;
+    }
     if (key === "linkAppearance" || key === "defaultLinkAppearance") {
       const prefix = key === "defaultLinkAppearance" ? "Default " : "";
       if (a?.icons !== b?.icons)
@@ -423,7 +432,9 @@ export function draftChanges(
         return;
       }
     }
-    if (key === "ongoing") {
+    if (key === "ongoing" || key === "appendVersionCaptureDate") {
+      // Absence means No, so an explicit default is not a change.
+      if ((before === true) === (after === true)) return;
       add(
         label,
         "Changed",

@@ -9,6 +9,11 @@ import {
   reusableEntryRulesSchema,
 } from "@/lib/career/entry-layout";
 import { LANGUAGE_TAG_MAX, parseLanguageTag } from "@/lib/career/language-tag";
+import {
+  pdfFilenameDraftSchema,
+  pdfFilenameInputSchema,
+  pdfFilenameSchema,
+} from "@/lib/career/pdf-filename";
 import { richTextSchema } from "@/lib/career/wording";
 import { colorSchema, settingsSchema } from "@/lib/output/schema";
 import type {
@@ -271,6 +276,27 @@ const resumeSchema = z.strictObject({
   layout: resumeLayoutSchema,
   /** Han glyph forms; omitted means automatic from the language tag. */
   hanForms: z.enum(HAN_FORM_SETTINGS).optional(),
+  /** Download name; omitted means automatic from the profile and resume names. */
+  pdfFilename: pdfFilenameSchema.optional(),
+  /** Whether private version downloads end with their capture date; omitted means no. */
+  appendVersionCaptureDate: z.boolean().optional(),
+});
+
+const resumeIdentitySchema = resumeSchema.pick({
+  name: true,
+  color: true,
+  hanForms: true,
+  appendVersionCaptureDate: true,
+});
+
+/** Resume properties as Save receives them, with a normalized filename. */
+export const resumeDetailsSchema = resumeIdentitySchema.extend({
+  pdfFilename: pdfFilenameInputSchema.optional(),
+});
+
+/** Resume properties the form can show, including an unfinished filename. */
+export const resumeDetailsDraftSchema = resumeIdentitySchema.extend({
+  pdfFilename: pdfFilenameDraftSchema.optional(),
 });
 
 export const presetSchema = z.strictObject({
@@ -1201,6 +1227,11 @@ export function readScope(document: CareerDocument, scope: string): unknown {
         name: resume.name,
         color: resume.color ?? "indigo",
         hanForms: resume.hanForms ?? "automatic",
+        // Omitted when absent, so Undo can restore the absence.
+        ...(resume.pdfFilename && { pdfFilename: resume.pdfFilename }),
+        ...(resume.appendVersionCaptureDate !== undefined && {
+          appendVersionCaptureDate: resume.appendVersionCaptureDate,
+        }),
       };
     if (kind === "resume-wording") return resume.overrides;
     if (kind === "resume-layout") return resume.layout;
@@ -1354,13 +1385,12 @@ export function applyScope(
       next.resumes.push(resume);
     }
   } else if (kind === "resume-details") {
-    const details = resumeSchema
-      .pick({ name: true, color: true, hanForms: true })
-      .parse(values);
-    Object.assign(
-      next.resumes.find((item) => item.id === target)!,
-      details,
-    );
+    const details = resumeDetailsSchema.parse(values);
+    const resume = next.resumes.find((item) => item.id === target)!;
+    // Older scope values and Undo omit these settings to clear them.
+    delete resume.pdfFilename;
+    delete resume.appendVersionCaptureDate;
+    Object.assign(resume, details);
   } else if (kind === "resume-wording") {
     const resume = next.resumes.find((item) => item.id === target)!;
     resume.overrides = resumeSchema.shape.overrides.parse(values);

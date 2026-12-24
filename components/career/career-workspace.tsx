@@ -73,6 +73,7 @@ import {
   CareerResumeCollection,
   ResumeActionsMenu,
   ResumeContentEditor,
+  type ResumeIdentity,
   ResumeIdentityFields,
   ResumeManager,
   ResumeOverview,
@@ -164,6 +165,7 @@ import {
   entrySchema,
   languageEvidenceSchema,
   readScope,
+  resumeDetailsDraftSchema,
   resumeLayoutSchema,
   sectionPropertiesSchema,
 } from "@/lib/career/model";
@@ -357,7 +359,7 @@ function DraftEditor({
   )
     return (
       <ResumeIdentityFields
-        values={values as { name: string; color?: CareerResume["color"] }}
+        values={values as ResumeIdentity}
         onChange={onChange}
         document={document}
         resume={resume}
@@ -4013,9 +4015,8 @@ export function CareerWorkspace({
               ) : state.draft &&
                 activeResume &&
                 scope.startsWith("resume-details/") &&
-                careerDocumentSchema.shape.resumes.element
-                  .pick({ name: true, color: true, hanForms: true })
-                  .safeParse(state.draft.values).success ? (
+                resumeDetailsDraftSchema.safeParse(state.draft.values)
+                  .success ? (
                 <Card>
                   <CardHeader variant="bar">
                     <CardTitle
@@ -4027,6 +4028,7 @@ export function CareerWorkspace({
                     </CardTitle>
                     <CardDescription>
                       The name and color identify this resume in your workspace.
+                      The PDF filename applies to its downloads.
                     </CardDescription>
                   </CardHeader>
                   <CardBody>
@@ -4034,12 +4036,7 @@ export function CareerWorkspace({
                       {recoveryIssue("form")}
                       <fieldset disabled={state.saving || formReviewOpen}>
                         <ResumeIdentityFields
-                          values={
-                            state.draft.values as {
-                              name: string;
-                              color?: CareerResume["color"];
-                            }
-                          }
+                          values={state.draft.values as ResumeIdentity}
                           onChange={(values) => controller.change(values)}
                           document={documentValue}
                           resume={activeResume}

@@ -190,8 +190,12 @@ export async function projectPreview(
       heading: wording(document.summary.heading ?? {}),
       wording: wording(document.summary.wording),
     });
-    put("outsideBytes", index.bytes - jsonBytes(resume));
-    const { overrides, ...base } = resume;
+    // Filename settings never reach the renderer; only their size counts.
+    const { pdfFilename, appendVersionCaptureDate, ...rendered } = resume;
+    void pdfFilename;
+    void appendVersionCaptureDate;
+    put("outsideBytes", index.bytes - jsonBytes(rendered));
+    const { overrides, ...base } = rendered;
     for (const [key, value] of Object.entries(base))
       put("resume/" + key, value);
     for (const [id, value] of Object.entries(overrides)) {

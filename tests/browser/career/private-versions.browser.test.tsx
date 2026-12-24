@@ -239,3 +239,47 @@ it("checks lost account responses before retry, then retires an interrupted uplo
     await deleteAccountStorage(identity.userId);
   }
 });
+
+it("captures the reviewed filename, rejects a changed one and derives it for older requests", async () => {
+  const { document, resume } = showcaseWorkspace();
+  const owner = await storage();
+  const first = await owner.load(document);
+  const scope = `resume-details/${resume.id}`;
+  const details = {
+    name: resume.name,
+    color: resume.color ?? "indigo",
+    hanForms: "automatic",
+  };
+  const save = async (baseline: unknown, values: unknown) => {
+    const edit = request(await owner.load(), scope, baseline, values);
+    await owner.prepare(edit);
+    return owner.commit(edit.id);
+  };
+  const automatic = await prepare(first, undefined, "Automatic");
+  const stale = await prepare(first, undefined, "Stale");
+  const older = await prepare(first, undefined, "Older");
+  delete older.request.pdfBaseFilename;
+  await owner.captureVersion(automatic);
+  const custom = { ...details, pdfFilename: { mode: "custom", base: "Acme" } };
+  const renamed = await save(details, custom);
+  await expect(owner.captureVersion(stale)).rejects.toThrow(/changed/);
+  // The same committed request is still a receipt after the rename.
+  await owner.captureVersion(automatic);
+  // A date-only change does not touch the reviewed base.
+  const reviewed = await prepare(renamed, undefined, "Custom");
+  await save(custom, { ...custom, appendVersionCaptureDate: true });
+  await owner.captureVersion(reviewed);
+  await owner.captureVersion(older);
+  const bases = Object.fromEntries(
+    (await owner.listVersions()).map((row) => [
+      row.versionId,
+      row.pdfBaseFilename,
+    ]),
+  );
+  expect(bases).toEqual({
+    [automatic.request.operationId]: automatic.request.pdfBaseFilename,
+    [reviewed.request.operationId]: "Acme",
+    [older.request.operationId]: "Acme",
+  });
+  expect(automatic.request.pdfBaseFilename).not.toBe("Acme");
+});

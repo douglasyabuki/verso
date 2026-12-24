@@ -85,6 +85,11 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
@@ -104,6 +109,11 @@ import { setEvidenceDetail } from "@/lib/career/evidence-details";
 import { resolveLinkIcon } from "@/lib/career/link-icons";
 import { certificationArchived } from "@/lib/career/model";
 import { HAN_FORM_LABELS } from "@/lib/career/output-text";
+import {
+  customPdfBase,
+  pdfBaseProblem,
+  resumePdfBase,
+} from "@/lib/career/pdf-filename";
 import {
   automaticHanForms,
   resumeUsesHanForms,
@@ -149,11 +159,117 @@ import {
 } from "@/types-and-constants/career";
 import type { SectionIconId } from "@/types-and-constants/section-icons";
 
-type ResumeIdentity = {
-  name: string;
-  color?: CareerResume["color"];
-  hanForms?: CareerResume["hanForms"];
-};
+/** Form values of a resume's properties; a custom filename may be unfinished. */
+export type ResumeIdentity = Pick<
+  CareerResume,
+  "name" | "color" | "hanForms" | "pdfFilename" | "appendVersionCaptureDate"
+>;
+
+/** Choose the download name of a saved resume and show the result.
+ * @param props Form values, their change handler, and the saved workspace and resume.
+ * @returns The filename mode, the custom name with its error, and the capture-date setting.
+ * @example <PdfFilenameFields values={values} onChange={change} document={document} resume={resume} />
+ */
+function PdfFilenameFields({
+  values,
+  onChange,
+  document,
+  resume,
+}: {
+  values: ResumeIdentity;
+  onChange: (values: ResumeIdentity) => void;
+  document: CareerDocument;
+  resume: CareerResume;
+}) {
+  const id = useId();
+  const { pdfFilename, appendVersionCaptureDate, ...identity } = values;
+  const entered = pdfFilename?.mode === "custom" ? pdfFilename.base : undefined;
+  const automatic = resumePdfBase(document, {
+    language: resume.language,
+    name: values.name,
+  });
+  const base = entered === undefined ? automatic : customPdfBase(entered);
+  const error = entered === undefined ? undefined : pdfBaseProblem(base);
+  // Defaults are omitted, so returning to them matches a resume without settings.
+  const change = (
+    filename: ResumeIdentity["pdfFilename"],
+    appendDate: boolean | undefined,
+  ) =>
+    onChange({
+      ...identity,
+      ...(filename?.mode === "custom" && { pdfFilename: filename }),
+      ...(appendDate && { appendVersionCaptureDate: true }),
+    });
+  const result = (
+    <>
+      Downloads as <bdi className="wrap-anywhere">{base}.pdf</bdi>
+    </>
+  );
+  return (
+    <>
+      <Field>
+        <FieldLabel htmlFor={`${id}-mode`}>PDF filename</FieldLabel>
+        <NativeSelect
+          id={`${id}-mode`}
+          value={entered === undefined ? "automatic" : "custom"}
+          aria-describedby={entered === undefined ? `${id}-result` : undefined}
+          onChange={(event) =>
+            change(
+              event.target.value === "custom"
+                ? { mode: "custom", base: automatic }
+                : undefined,
+              appendVersionCaptureDate,
+            )
+          }
+        >
+          <NativeSelectOption value="automatic">Automatic</NativeSelectOption>
+          <NativeSelectOption value="custom">Custom</NativeSelectOption>
+        </NativeSelect>
+        {entered === undefined && (
+          <FieldDescription id={`${id}-result`}>{result}</FieldDescription>
+        )}
+      </Field>
+      {entered !== undefined && (
+        <Field data-invalid={Boolean(error)}>
+          <FieldLabel htmlFor={`${id}-base`}>Custom filename</FieldLabel>
+          <InputGroup>
+            <InputGroupInput
+              id={`${id}-base`}
+              data-issue-field="pdfFilename"
+              value={entered}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={Boolean(error)}
+              aria-describedby={`${id}-result`}
+              onChange={(event) =>
+                change(
+                  { mode: "custom", base: event.target.value },
+                  appendVersionCaptureDate,
+                )
+              }
+            />
+            <InputGroupAddon align="inline-end">.pdf</InputGroupAddon>
+          </InputGroup>
+          {error ? (
+            <FieldError id={`${id}-result`}>{error}</FieldError>
+          ) : (
+            <FieldDescription id={`${id}-result`}>{result}</FieldDescription>
+          )}
+        </Field>
+      )}
+      <Field orientation="horizontal">
+        <Checkbox
+          id={`${id}-date`}
+          checked={appendVersionCaptureDate ?? false}
+          onCheckedChange={(checked) => change(pdfFilename, checked === true)}
+        />
+        <FieldLabel htmlFor={`${id}-date`}>
+          Add capture date to version downloads
+        </FieldLabel>
+      </Field>
+    </>
+  );
+}
 
 export function ResumeIdentityFields({
   values,
@@ -215,6 +331,14 @@ export function ResumeIdentityFields({
             PDF. Automatic follows the language tag {resume.language}.
           </FieldDescription>
         </Field>
+      )}
+      {document && resume && (
+        <PdfFilenameFields
+          values={values}
+          onChange={onChange}
+          document={document}
+          resume={resume}
+        />
       )}
     </FieldGroup>
   );
@@ -691,6 +815,10 @@ export function ResumeOverview({
             </dd>
             <dt>Language</dt>
             <dd>{contentLanguageName(resume.language)}</dd>
+            <dt>PDF filename</dt>
+            <dd className="wrap-anywhere">
+              <bdi>{resumePdfBase(document, resume)}.pdf</bdi>
+            </dd>
             <dt>Selected sections</dt>
             <dd>{sections.length}</dd>
             <dt>Selected entries</dt>

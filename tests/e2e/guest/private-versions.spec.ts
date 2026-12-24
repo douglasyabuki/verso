@@ -41,7 +41,8 @@ for (const language of ["en-US", "ar-SA", "zh-Hans-CN"]) {
     await createVersion(page, { title: `Sent ${language}` });
     const downloaded = page.waitForEvent("download");
     await chooseSavedPdfAction(page, "Download saved PDF");
-    const bytes = await readFile(await (await downloaded).path());
+    const saved = await downloaded;
+    const bytes = await readFile(await saved.path());
     await page.reload();
     await expect(page.getByText(`Sent ${language}`)).toBeVisible();
     await installHarness(page);
@@ -70,7 +71,8 @@ for (const language of ["en-US", "ar-SA", "zh-Hans-CN"]) {
     await page.getByRole("menuitem", { name: "Download PDF" }).click();
     const copy = await exported;
     expect(await readFile(await copy.path())).toEqual(bytes);
-    expect(copy.suggestedFilename()).toMatch(/^[a-z0-9-]+\.pdf$/);
+    expect(copy.suggestedFilename()).toMatch(/^[\p{L}\p{M}\p{N}-]+\.pdf$/u);
+    expect(copy.suggestedFilename()).toBe(saved.suggestedFilename());
     expect(stored.digest).toEqual(
       createHash("sha256").update(bytes).digest("hex"),
     );

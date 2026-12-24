@@ -200,26 +200,28 @@ model PublicRelease {
 }
 
 model ResumeVersion {
-  userId         String
-  collectionId   String
-  versionId      String
-  workspaceId    String
-  generation     Int
-  revision       Int
-  resumeId       String
-  capturedAt     DateTime    @default(now())
-  rendererId     String
-  fingerprint    String
-  snapshotSha256 String
-  pdfSha256      String
-  snapshotBytes  Int
-  pdfBytes       Int
-  snapshot       Json
-  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pdf            VersionPdf?
-  share          VersionShare?
-  details        VersionDetail?
-  notes          VersionNote[]
+  userId          String
+  collectionId    String
+  versionId       String
+  workspaceId     String
+  generation      Int
+  revision        Int
+  resumeId        String
+  capturedAt      DateTime       @default(now())
+  rendererId      String
+  fingerprint     String
+  snapshotSha256  String
+  pdfSha256       String
+  snapshotBytes   Int
+  pdfBytes        Int
+  // Download name captured with the version; null when it predates filenames.
+  pdfBaseFilename String?
+  snapshot        Json
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pdf             VersionPdf?
+  share           VersionShare?
+  details         VersionDetail?
+  notes           VersionNote[]
 
   @@id([userId, collectionId, versionId])
   @@map("resume_version")

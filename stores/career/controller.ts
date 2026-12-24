@@ -17,6 +17,7 @@ import {
   careerDocumentSchema,
   createCareerDocument,
   readScope,
+  resumeDetailsSchema,
   resumeLayoutSchema,
   UnsupportedWorkspaceError,
   validateDocument,
@@ -52,6 +53,8 @@ import {
 } from "@/lib/career/version-details";
 import {
   freezeResume,
+  sameReview,
+  snapshotPdfBase,
   VERSION_CHANGED,
   versionDigests,
   type VersionSnapshot,
@@ -672,7 +675,7 @@ export class CareerController {
         current.generation !== generation ||
         current.workspaceId !== workspaceId ||
         (current !== head &&
-          freezeResume(current.document, resumeId).snapshot !== frozen.snapshot)
+          !sameReview(freezeResume(current.document, resumeId), frozen))
       )
         throw new Error(VERSION_CHANGED);
       const request = Object.freeze({
@@ -686,6 +689,7 @@ export class CareerController {
         pdfSha256,
         fingerprint,
         title,
+        pdfBaseFilename: frozen.pdfBaseFilename,
       });
       progress("Storing the private version…");
       await storage.captureVersion(
@@ -764,6 +768,18 @@ export class CareerController {
     return typeof value === "string"
       ? (JSON.parse(value) as VersionSnapshot)
       : value;
+  }
+
+  /** Resolve a version's download name, without the optional capture date.
+   * @param version Listed version.
+   * @returns {Promise<string>} Captured base, or one from the frozen names for a version that predates filenames. Throws when that snapshot cannot be read.
+   * @example await controller.versionPdfBase(version) // "Ana-Souza-Application"
+   */
+  async versionPdfBase(version: VersionMetadata): Promise<string> {
+    return (
+      version.pdfBaseFilename ??
+      snapshotPdfBase(await this.versionPart(version, "snapshot"))
+    );
   }
 
   /** Read one version's private title and notes.
@@ -3218,9 +3234,7 @@ export class CareerController {
                   }
                 : {
                     ...created,
-                    ...schema
-                      .pick({ name: true, color: true, hanForms: true })
-                      .parse(draft.values),
+                    ...resumeDetailsSchema.parse(draft.values),
                   };
       applyScope(head.document, `resume/${created.id}`, resume);
       await this.flushRecovery();

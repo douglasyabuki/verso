@@ -497,6 +497,38 @@ the selectors, filters, zoom, pane toggle and reading positions. Version PDFs co
 from stored bytes. Their object URLs and viewers are released when a version leaves
 the pair or the PDFs tab closes.
 
+### PDF filenames
+
+`lib/career/pdf-filename.ts` is the only place that builds or validates filenames.
+A resume's optional `pdfFilename` is `{ mode: "automatic" }` or
+`{ mode: "custom", base }`; a missing value means Automatic, and a missing
+`appendVersionCaptureDate` means no date. Both belong to the `resume-details` scope,
+so they use its Save, conflict, recovery, and Undo rules, and Undo restores their
+absence. Drafts may hold an invalid custom name; Save normalizes it to NFC, removes
+one trailing `.pdf`, and rejects names that are unsafe on common file systems.
+
+Automatic joins the saved profile name in the resume's language and the resume name
+with hyphens, keeping case and Unicode letters, marks, and numbers. It is shortened
+between characters and falls back to `Resume`. Bases are limited to 180 UTF-8 bytes,
+which leaves room for the date and extension.
+
+Filename settings are outside renderer input and the output fingerprint. Every
+current-resume download uses the saved lane, even while a draft is visible, and takes
+its name from the committed head that satisfied it. That head can be newer than the
+revision the reused bytes were rendered at. When a Save leaves the fingerprint
+unchanged, the preview keeps the same bytes and blob URL under the new name. In
+Manual mode a Save starts a check that can only reuse the retained PDF, never
+compile. The direct link has no `href` until the check ends, and after a mismatch
+until **Update preview** or a download prepares the PDF. The viewer keeps the
+previous PDF meanwhile.
+
+A capture pins `pdfBaseFilename` with the reviewed content, and the authoritative
+transaction recomputes it from the committed head; a difference requires a fresh
+review. Requests without it take the committed base. Versions stored without it
+resolve it from the profile and resume names in their snapshot. Menu and preview
+downloads both use `versionPdfFilename`, which appends the capture's UTC date when
+the resume's current saved setting asks for it.
+
 ### Sharing versions
 
 Public sharing starts from a stored account version, never from the editor or the

@@ -132,7 +132,11 @@ POST accepts strict review metadata and a PDF. Under the owner lock the server
 derives the snapshot from the committed document, checks the renderer fingerprint,
 PDF markers and digests, and writes `resume_version`, `version_pdf` and
 `version_receipt` atomically, with the title in `version_detail`. The title is part
-of the hashed request. Capture never shares a version.
+of the hashed request, as is the reviewed `pdfBaseFilename` when present. The server
+recomputes that base from the committed document under the lock, returns
+`conflict` when it differs, and stores its own value. The nullable column is empty
+for older versions, whose [filename](architecture.md#pdf-filenames) the client
+resolves from the snapshot. Capture never shares a version.
 
 The account-local IndexedDB marker retains the request identity and digests.
 After a lost response, PATCH checks the receipt before any retry with retained
@@ -265,7 +269,8 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   count. HEAD requests and requests that find no PDF do not count. The route serves the stored bytes
   unchanged as inline `resume.pdf` with `no-store`, nosniff, noindex and
   no-referrer, and shares the common 404. Capture dates, history and
-  resume names never leave the account. The count is available only in the
+  resume names never leave the account, and filename settings never change the
+  served name. The count is available only in the
   owner's release list. Existing links start at zero on rollout. Revoking a
   share deletes its counter along with its URL.
 - Replacement keeps shares with their collection: the outgoing pair becomes the

@@ -48,6 +48,11 @@ it("moves a guest workspace and its exact versions through a backup, Undo and a 
     throw new Error("Expected a backup with versions");
   expect(imported.document).toEqual(document);
   expect(imported.versions).toHaveLength(1);
+  expect(original[0].pdfBaseFilename).toBeTruthy();
+  expect(imported.versions![0].metadata).toMatchObject({
+    capturedAt: original[0].capturedAt,
+    pdfBaseFilename: original[0].pdfBaseFilename,
+  });
 
   // A capture after the review changes the outgoing collection, so the
   // reviewed replacement must not commit.

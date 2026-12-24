@@ -18,6 +18,7 @@ import {
 import {
   currentVersionScope,
   freezeResume,
+  sameReview,
   VERSION_CHANGED,
   VERSION_PDF_LIMIT,
   VERSION_RENDERER,
@@ -95,7 +96,10 @@ export async function accountVersionOperation(
         throw new Error(VERSION_CHANGED);
       frozen = freezeResume(document, resumeId);
       digests = await versionDigests(frozen, action, request.fingerprint);
-      if (digests.snapshotSha256 !== request.snapshotSha256)
+      if (
+        digests.snapshotSha256 !== request.snapshotSha256 ||
+        !sameReview(frozen, { ...request, snapshot: frozen.snapshot })
+      )
         throw new Error(VERSION_CHANGED);
     } catch (error) {
       if (error instanceof VersionPayloadError)
@@ -128,6 +132,7 @@ export async function accountVersionOperation(
         ...identity,
         ...digests,
         resumeId,
+        pdfBaseFilename: frozen.pdfBaseFilename,
         rendererId: VERSION_RENDERER,
         snapshot: JSON.parse(frozen.snapshot),
       },
@@ -202,8 +207,9 @@ export async function readAccountVersions(
         },
         orderBy: [{ capturedAt: "desc" }, { versionId: "desc" }],
       });
-      return rows.map(({ details, _count, ...row }) => ({
+      return rows.map(({ details, _count, pdfBaseFilename, ...row }) => ({
         ...row,
+        ...(pdfBaseFilename !== null && { pdfBaseFilename }),
         title: details?.title ?? null,
         titleRevision: details?.titleRevision ?? 0,
         detailRevision: details?.revision ?? 0,

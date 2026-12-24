@@ -2,6 +2,7 @@ import { careerEntryLabel } from "@/components/career/career-entry-list";
 import { Badge } from "@/components/ui/badge";
 import { FieldDescription } from "@/components/ui/field";
 import { draftChanges } from "@/lib/career/draft-changes";
+import { pdfFilenameText } from "@/lib/career/pdf-filename";
 import {
   detailRowLabel,
   linkRowLabel,
@@ -56,6 +57,8 @@ const names: Record<string, string> = {
   fields: "Fields",
   achievements: "Achievements",
   links: "Links",
+  pdfFilename: "PDF filename",
+  appendVersionCaptureDate: "Add capture date to version downloads",
 };
 
 /** Flatten safely rendered values into labeled comparison rows, matching records by identity.
@@ -67,7 +70,9 @@ const names: Record<string, string> = {
 function comparisonRows(value: unknown, prefix = ""): Map<string, string> {
   const rows = new Map<string, string>();
   const walk = (item: unknown, key: string, label: string) => {
-    if (Array.isArray(item)) {
+    if (key === "/pdfFilename")
+      rows.set(`${key}\0${label}`, pdfFilenameText(item));
+    else if (Array.isArray(item)) {
       if (
         item.every((span) => span && typeof span === "object" && "text" in span)
       ) {

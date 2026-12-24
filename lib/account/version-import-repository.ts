@@ -59,8 +59,9 @@ export async function readAccountCollections(
       revision: head.revision,
       generation: head.generation,
       collectionId: head.collectionId,
-      active: active.map(({ details, ...row }) => ({
+      active: active.map(({ details, pdfBaseFilename, ...row }) => ({
         ...row,
+        ...(pdfBaseFilename !== null && { pdfBaseFilename }),
         capturedAt: row.capturedAt.toISOString(),
         detailRevision: details?.revision ?? 0,
       })) satisfies AccountCollections["active"],

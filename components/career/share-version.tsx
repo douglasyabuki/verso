@@ -3,7 +3,7 @@
 import { Globe, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { CopyLinkButton, publicUrl } from "@/components/career/copy-link";
+import { PublicLink } from "@/components/career/copy-link";
 import { versionDate, versionTitle } from "@/components/career/resume-versions";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -118,7 +118,6 @@ export function ShareVersion({
     }
   };
   const date = versionDate(version.capturedAt);
-  const url = share && publicUrl(RELEASE_ROUTES.shared(share.token));
   let title = "Share this version";
   let description =
     "Review the PDF before sharing it. Anyone with the link will be able to open it.";
@@ -159,18 +158,8 @@ export function ShareVersion({
             <dt className="text-muted-foreground">PDF</dt>
             <dd>{fileSize(version.pdfBytes)}</dd>
           </dl>
-          {share && url && !confirmStop && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border p-2 ps-3">
-              <a
-                className="min-w-0 flex-1 break-all underline"
-                href={RELEASE_ROUTES.shared(share.token)}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {url}
-              </a>
-              <CopyLinkButton url={url} label="Copy link" />
-            </div>
+          {share && !confirmStop && (
+            <PublicLink path={RELEASE_ROUTES.shared(share.token)} />
           )}
           {!share && (
             <>
@@ -231,7 +220,7 @@ export function ShareVersion({
                 {pending === "stop" ? "Stopping…" : "Stop sharing"}
               </Button>
             </>
-          ) : share && url ? (
+          ) : share ? (
             <>
               <Button
                 variant="destructive"

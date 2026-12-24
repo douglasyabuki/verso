@@ -444,3 +444,182 @@ it("waits for Update preview while Live preview is off and resumes pending outpu
     preview.dispose();
   }
 });
+
+/** Download once in Manual mode, then Save only a custom filename. */
+async function renamedInManualMode() {
+  const context = setup();
+  const { preview, state, resume, controller } = context;
+  const urls = vi.spyOn(URL, "createObjectURL");
+  preview.configure(resume.id, false, false, controller, false);
+  preview.setVisible(true);
+  const download = vi.fn();
+  preview.requestSaved("download", download);
+  await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+  const worker = PreviewWorker.instance;
+  finish(worker, worker.jobs[0], "same");
+  await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+  const { saved, candidate } = preview.getSnapshot();
+  preview.promote(candidate!);
+  expect(saved).toMatchObject({ fileName: "Saved-Resume.pdf", revision: 1 });
+  const head = structuredClone(state.head);
+  head.revision = 2;
+  head.document.resumes[0].pdfFilename = { mode: "custom", base: "Renamed" };
+  vi.mocked(controller.getSnapshot).mockReturnValue({ ...state, head });
+  preview.observe({ ...state, head }, false);
+  // The link has nothing to offer until the check ends; the viewer keeps its PDF.
+  expect(preview.getSnapshot()).toMatchObject({
+    saved: null,
+    directDownload: true,
+    displayed: saved,
+  });
+  await vi.advanceTimersByTimeAsync(300);
+  await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+  expect(worker.jobs[1]).toMatchObject({
+    inspect: true,
+    reuse: { saved: "same" },
+  });
+  expect(preview.getSnapshot()).toMatchObject({
+    saved: null,
+    displayed: saved,
+  });
+  return { ...context, worker, saved: saved!, urls, download };
+}
+
+it("restores the direct link under a new filename when the retained PDF still matches", async () => {
+  const { preview, worker, saved, urls } = await renamedInManualMode();
+  try {
+    worker.reply({
+      kind: "ready",
+      result: {
+        id: worker.jobs[1].id,
+        fingerprint: "same",
+        targetPages: 2,
+        template: "yabuki-reference@2.0.0",
+        reuse: "saved",
+      },
+    });
+    const renamed = {
+      url: saved.url,
+      bytes: saved.bytes,
+      fileName: "Renamed.pdf",
+      // The bytes keep the revision they were rendered at.
+      revision: 1,
+    };
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot()).toMatchObject({
+        saved: renamed,
+        displayed: renamed,
+        candidate: null,
+        phase: "idle",
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(worker.jobs).toHaveLength(2);
+    expect(urls).toHaveBeenCalledTimes(1);
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("keeps the direct link unavailable after a mismatch until Update preview prepares the PDF", async () => {
+  const { preview, worker, saved } = await renamedInManualMode();
+  try {
+    // An Update pressed during the check still compiles afterwards.
+    worker.reply({ kind: "inspected", id: worker.jobs[1].id });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(worker.jobs).toHaveLength(2);
+    expect(preview.getSnapshot()).toMatchObject({
+      saved: null,
+      displayed: saved,
+    });
+    preview.update();
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(3));
+    expect(worker.jobs[2].inspect).toBe(false);
+    finish(worker, worker.jobs[2], "next");
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot()).toMatchObject({
+        saved: { fileName: "Renamed.pdf", revision: 2 },
+        directDownload: true,
+      }),
+    );
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("compiles once for an Update or download requested while the reuse check runs", async () => {
+  for (const action of ["update", "download"] as const) {
+    const { preview, worker, download } = await renamedInManualMode();
+    try {
+      if (action === "update") preview.update();
+      else preview.requestSaved("download", download);
+      worker.reply({ kind: "inspected", id: worker.jobs[1].id });
+      await vi.waitFor(() => expect(worker.jobs).toHaveLength(3));
+      expect(worker.jobs[2].inspect).toBe(false);
+      finish(worker, worker.jobs[2], "next");
+      await vi.waitFor(() =>
+        expect(preview.getSnapshot().saved?.fileName).toBe("Renamed.pdf"),
+      );
+      expect(download).toHaveBeenCalledTimes(action === "update" ? 1 : 2);
+    } finally {
+      preview.dispose();
+    }
+  }
+});
+
+it("rechecks the retained PDF in an editor without dropping its pending update", async () => {
+  const { preview, state, resume, controller } = setup();
+  try {
+    preview.configure(resume.id, true, false, controller, false);
+    preview.setVisible(true);
+    preview.requestSaved("download", vi.fn());
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    finish(worker, worker.jobs[0], "same");
+    await vi.waitFor(() => expect(preview.getSnapshot().saved).toBeTruthy());
+    preview.promote(preview.getSnapshot().candidate!);
+    const head = structuredClone(state.head);
+    head.revision = 2;
+    preview.observe({ ...state, head }, false);
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    expect(worker.jobs[1].inspect).toBe(true);
+    worker.reply({ kind: "inspected", id: worker.jobs[1].id });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(worker.jobs).toHaveLength(2);
+    expect(preview.getSnapshot().phase).toBe("pending");
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("names a queued download from the head that satisfies it, and refuses a capture whose filename changed", async () => {
+  const { preview, state, resume, controller } = setup();
+  const download = vi.fn();
+  try {
+    const capture = preview.requestCapture(controller, state.head, resume.id);
+    preview.requestSaved("download", download);
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    const head = structuredClone(state.head);
+    head.revision = 2;
+    // The checkbox does not rename the capture, so its review still holds.
+    head.document.resumes[0].appendVersionCaptureDate = true;
+    preview.observe({ ...state, head }, false);
+    expect(preview.getSnapshot().actions).toContain("capture");
+    const renamed = structuredClone(head);
+    renamed.revision = 3;
+    renamed.document.resumes[0].pdfFilename = { mode: "custom", base: "New" };
+    preview.observe({ ...state, head: renamed }, false);
+    await expect(capture).rejects.toThrow(/changed/);
+    finish(worker, worker.jobs[0], "stale");
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    finish(worker, worker.jobs[1], "saved");
+    await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+    expect(download).toHaveBeenCalledWith(
+      expect.objectContaining({ fileName: "New.pdf", revision: 3 }),
+    );
+  } finally {
+    preview.dispose();
+  }
+});
