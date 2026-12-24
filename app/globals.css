@@ -643,6 +643,12 @@ html[data-theme-switching] *::after {
     .welcome-language-folder {
       display: none;
     }
+
+    .welcome-capability {
+      visibility: visible !important;
+      grid-template-rows: 1fr !important;
+      opacity: 1 !important;
+    }
   }
 }
 
@@ -676,6 +682,87 @@ html[data-theme-switching] *::after {
 @utility welcome-selected-source {
   background-color: var(--accent);
   --source-check: 1;
+}
+
+/* Workflow illustrations: `Reveal` holds each first frame as "pending", then plays
+ * it once. Without the attribute every part keeps its finished styles. */
+@utility welcome-reveal {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-reveal] & {
+      animation: var(--reveal-name) var(--reveal-duration, 420ms)
+        cubic-bezier(0.22, 0.68, 0.26, 1) var(--reveal-delay, 400ms) backwards;
+    }
+
+    [data-reveal="pending"] & {
+      animation-play-state: paused;
+    }
+  }
+}
+
+@utility welcome-reveal-row {
+  --reveal-name: welcome-reveal-row;
+  @apply welcome-reveal;
+}
+
+@utility welcome-reveal-box {
+  --reveal-name: welcome-reveal-box;
+  @apply welcome-reveal;
+}
+
+@utility welcome-reveal-tick {
+  --reveal-name: welcome-reveal-tick;
+  @apply welcome-reveal;
+}
+
+@utility welcome-reveal-line {
+  transform: scaleX(0);
+  transform-origin: right;
+
+  --reveal-name: welcome-reveal-line;
+  @apply welcome-reveal;
+}
+
+@utility welcome-reveal-mark {
+  --reveal-name: welcome-reveal-mark;
+  --reveal-duration: 900ms;
+  @apply welcome-reveal;
+}
+
+@keyframes welcome-reveal-row {
+  from {
+    background-color: transparent;
+  }
+}
+
+@keyframes welcome-reveal-box {
+  from {
+    background-color: transparent;
+    border-color: var(--input);
+  }
+}
+
+@keyframes welcome-reveal-tick {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes welcome-reveal-line {
+  from {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes welcome-reveal-mark {
+  from {
+    background-color: transparent;
+    text-decoration-color: transparent;
+  }
+
+  40% {
+    background-color: color-mix(in oklab, var(--primary), transparent 65%);
+  }
 }
 
 @theme inline {

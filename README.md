@@ -248,10 +248,11 @@ resumes, customize each resume, and generate PDFs in the browser.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
   a navbar Appearance control.
   An interactive fictional example shows which parts of one career record two
-  independently tailored resumes use. The content languages section shows static
-  images of six real example PDFs (English, Arabic, Japanese, Traditional Chinese,
-  Korean, and Russian); they need no JavaScript or motion and scroll sideways on
-  narrow screens. The welcome page respects reduced-motion preferences. The workspace lives at
+  independently tailored resumes use. Static fictional examples illustrate the
+  workflow, including private versions and Compare, and two entry arrangements.
+  The content languages section shows images of six real example PDFs (English,
+  Arabic, Japanese, Traditional Chinese, Korean, and Russian) in an interactive
+  folder, which is hidden without JavaScript. The welcome page respects reduced-motion preferences. The workspace lives at
   `/app` for guests and account owners.
   Deep links such as `/app/settings/account` survive reload and sign-in.
 - **Create version** in a resume’s **Versions** view stores its saved
