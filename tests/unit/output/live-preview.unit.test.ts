@@ -250,6 +250,7 @@ it("reports readiness blockers through Issues and lets failed capture renders re
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -743,6 +744,274 @@ it("names a queued download from the head that satisfies it, and refuses a captu
     expect(download).toHaveBeenCalledWith(
       expect.objectContaining({ fileName: "New.pdf", revision: 3 }),
     );
+  } finally {
+    preview.dispose();
+  }
+});
+
+/** Open a Wording draft, optionally at a later version. */
+function wordingDraft(
+  { state, resume, name }: ReturnType<typeof setup>,
+  draftVersion = 1,
+) {
+  return {
+    ...state,
+    draft: {
+      workspaceId: state.head.workspaceId,
+      generation: 1,
+      baselineRevision: 1,
+      draftId: "wording",
+      draftVersion,
+      scope: `resume-wording/${resume.id}`,
+      baseline: resume.overrides,
+      values: { [name.id]: `Draft ${draftVersion}` },
+    },
+  };
+}
+
+/** Finish the saved PDF an open editor renders first, leaving it staged. */
+async function stagedSaved() {
+  const context = setup();
+  const { preview } = context;
+  preview.setVisible(true);
+  await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+  const worker = PreviewWorker.instance;
+  finish(worker, worker.jobs[0], "saved");
+  await vi.waitFor(() =>
+    expect(preview.getSnapshot().candidate?.kind).toBe("saved"),
+  );
+  return { ...context, worker, saved: preview.getSnapshot().candidate! };
+}
+
+/** Compile and display the first draft version over the saved PDF. */
+async function displayedDraft() {
+  const context = await stagedSaved();
+  const { preview, worker, saved } = context;
+  preview.promote(saved);
+  preview.observe(wordingDraft(context), true);
+  await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+  finish(worker, worker.jobs[1], "draft-1");
+  await vi.waitFor(() =>
+    expect(preview.getSnapshot().candidate?.kind).toBe("draft"),
+  );
+  const draft = preview.getSnapshot().candidate!;
+  expect(preview.getSnapshot().verifiedDraft).toBeNull();
+  preview.promote(draft);
+  expect(preview.getSnapshot()).toMatchObject({ phase: "idle" });
+  expect(preview.getSnapshot().displayed).toBe(draft);
+  expect(preview.getSnapshot().verifiedDraft).toBe(draft);
+  return { ...context, draft };
+}
+
+/** Report that a draft renders to the retained saved PDF. */
+function matchSaved(worker: PreviewWorker, request: PreviewRequest) {
+  expect(request.reuse.saved).toBe("saved");
+  worker.reply({
+    kind: "ready",
+    result: {
+      id: request.id,
+      fingerprint: "saved",
+      targetPages: 2,
+      template: "yabuki-reference@2.0.0",
+      reuse: "saved",
+    },
+  });
+}
+
+it("does not verify a saved PDF that finishes rendering after the draft started compiling", async () => {
+  const context = await stagedSaved();
+  const { preview, worker, saved } = context;
+  try {
+    preview.observe(wordingDraft(context), true);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    expect(worker.jobs[1].draft?.version).toBe(1);
+    preview.promote(saved);
+    expect(preview.getSnapshot()).toMatchObject({
+      displayed: saved,
+      verifiedDraft: null,
+      phase: "updating",
+    });
+    finish(worker, worker.jobs[1], "draft-1");
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot().candidate?.kind).toBe("draft"),
+    );
+    const draft = preview.getSnapshot().candidate!;
+    preview.promote(draft);
+    expect(preview.getSnapshot().verifiedDraft).toBe(draft);
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("drops draft verification on an edit and a failed refresh, and restores it after Retry", async () => {
+  const context = await displayedDraft();
+  const { preview, worker, draft } = context;
+  try {
+    preview.observe(wordingDraft(context, 2), true);
+    expect(preview.getSnapshot()).toMatchObject({
+      displayed: draft,
+      verifiedDraft: null,
+      phase: "pending",
+    });
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(3));
+    worker.reply({
+      kind: "failed",
+      id: worker.jobs[2].id,
+      message: "Render interrupted",
+      log: "",
+    });
+    await vi.waitFor(() => expect(preview.getSnapshot().phase).toBe("failed"));
+    expect(preview.getSnapshot()).toMatchObject({
+      displayed: draft,
+      verifiedDraft: null,
+    });
+    preview.update();
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(4));
+    finish(worker, worker.jobs[3], "draft-2");
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot().candidate?.kind).toBe("draft"),
+    );
+    const next = preview.getSnapshot().candidate!;
+    preview.promote(next);
+    expect(preview.getSnapshot().verifiedDraft).toBe(next);
+    expect(next.url).not.toBe(draft.url);
+
+    // Another tab's Save changes the content behind the same draft.
+    const state = wordingDraft(context, 2);
+    preview.observe({ ...state, head: { ...state.head, revision: 2 } }, true);
+    expect(preview.getSnapshot()).toMatchObject({
+      displayed: next,
+      verifiedDraft: null,
+    });
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("leaves no verified draft after the viewer fails or the draft is blocked", async () => {
+  const context = await displayedDraft();
+  const { preview, worker, draft } = context;
+  try {
+    preview.observe(wordingDraft(context, 2), true);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(3));
+    finish(worker, worker.jobs[2], "draft-2");
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot().candidate?.kind).toBe("draft"),
+    );
+    preview.viewerFailed(preview.getSnapshot().candidate!, "Unreadable PDF");
+    expect(preview.getSnapshot()).toMatchObject({
+      displayed: draft,
+      verifiedDraft: null,
+      phase: "failed",
+    });
+    preview.observe(wordingDraft(context, 3), true);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(4));
+    worker.reply({ kind: "blocked", id: worker.jobs[3].id, issues: [] });
+    await vi.waitFor(() => expect(preview.getSnapshot().phase).toBe("blocked"));
+    expect(preview.getSnapshot()).toMatchObject({
+      displayed: draft,
+      verifiedDraft: null,
+    });
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("drops draft verification when a discarded draft gives way to the saved PDF", async () => {
+  const { preview, state, saved } = await displayedDraft();
+  try {
+    preview.observe(state, false);
+    expect(preview.getSnapshot().verifiedDraft).toBeNull();
+    preview.promote(preview.getSnapshot().candidate!);
+    expect(preview.getSnapshot()).toMatchObject({
+      displayed: { url: saved.url, kind: "saved" },
+      verifiedDraft: null,
+      phase: "idle",
+    });
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("keeps the verified draft when only the saved download fails", async () => {
+  const context = setup();
+  const { preview, controller, resume } = context;
+  try {
+    // In Manual mode the saved PDF is not prepared behind the draft.
+    preview.configure(resume.id, true, false, controller, false);
+    preview.setVisible(true);
+    preview.observe(wordingDraft(context), true);
+    preview.update();
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    finish(worker, worker.jobs[0], "draft-1");
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot().candidate?.kind).toBe("draft"),
+    );
+    const draft = preview.getSnapshot().candidate!;
+    preview.promote(draft);
+    preview.requestSaved("download", vi.fn());
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    worker.reply({
+      kind: "failed",
+      id: worker.jobs[1].id,
+      message: "Render interrupted",
+      log: "",
+    });
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot().savedFailure).toBeTruthy(),
+    );
+    expect(preview.getSnapshot().verifiedDraft).toBe(draft);
+  } finally {
+    preview.dispose();
+  }
+});
+
+it("verifies reused saved bytes for a matching draft, on screen or staged again", async () => {
+  const context = await stagedSaved();
+  const { preview, worker, saved } = context;
+  const urls = vi.spyOn(URL, "createObjectURL");
+  const matching = {
+    displayed: { url: saved.url, bytes: saved.bytes, kind: "saved" },
+    matchesSaved: true,
+    phase: "idle",
+  };
+  try {
+    preview.promote(saved);
+    expect(preview.getSnapshot().verifiedDraft).toBeNull();
+    preview.observe(wordingDraft(context), true);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    matchSaved(worker, worker.jobs[1]);
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot()).toMatchObject(matching),
+    );
+    expect(preview.getSnapshot().verifiedDraft).toBe(
+      preview.getSnapshot().displayed,
+    );
+    expect(urls).not.toHaveBeenCalled();
+
+    preview.observe(wordingDraft(context, 2), true);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(3));
+    finish(worker, worker.jobs[2], "draft-2");
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot().candidate?.kind).toBe("draft"),
+    );
+    preview.promote(preview.getSnapshot().candidate!);
+    expect(urls).toHaveBeenCalledTimes(1);
+
+    preview.observe(wordingDraft(context, 3), true);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(4));
+    matchSaved(worker, worker.jobs[3]);
+    await vi.waitFor(() =>
+      expect(preview.getSnapshot().candidate?.kind).toBe("saved"),
+    );
+    expect(preview.getSnapshot().verifiedDraft).toBeNull();
+    preview.promote(preview.getSnapshot().candidate!);
+    expect(preview.getSnapshot()).toMatchObject(matching);
+    expect(preview.getSnapshot().verifiedDraft).toBe(
+      preview.getSnapshot().displayed,
+    );
+    expect(urls).toHaveBeenCalledTimes(1);
   } finally {
     preview.dispose();
   }

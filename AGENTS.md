@@ -99,7 +99,9 @@ limitations. Keep it current when shipped behavior changes.
   server session on every request. Account Save success requires server acknowledgment;
   typing remains local recovery. Preserve session/origin checks and atomic receipts.
 - Render effective content with safe text encoding and verified language
-  capabilities. Download and publish use saved PDF artifacts. Saving, recovery,
+  capabilities. Download and publish use saved PDF artifacts. The one exception is
+  **Download draft PDF**, which saves the viewer's verified draft under an unsaved-draft
+  filename; publishing, sharing, and capture never use drafts. Saving, recovery,
   compilation, backup, and release status are distinct. Public PDFs require
   reviewed publication or explicit automatic-release opt-in. Preserve immutable
   releases, quotas, and uncached revocation behavior.

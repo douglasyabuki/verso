@@ -3,6 +3,7 @@
 import { cn } from "cn";
 import {
   Download,
+  FilePen,
   FileText,
   Hand,
   MoreHorizontal,
@@ -42,11 +43,13 @@ import {
 import type { useLivePreview } from "@/hooks/output/use-live-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
 import type { CareerHead } from "@/stores/career/persistence";
-import type { ResumePreview } from "@/stores/output/live-preview";
+import type { LivePreview, ResumePreview } from "@/stores/output/live-preview";
 import type {
   CareerResume,
   ResumeOutputTarget,
 } from "@/types-and-constants/career";
+
+const DRAFT_FILE_NAME = "verso-unsaved-draft.pdf";
 
 type ReadingPosition = { identity: string; ref: { current: PdfViewPosition } };
 
@@ -79,6 +82,37 @@ function previewMode(control: LivePreviewControl) {
     live: false,
     hint: "Use Update preview to see changes. Turn on Live preview in PDF preview options.",
   };
+}
+
+/** Explain why the draft PDF cannot be downloaded. Eligibility itself comes only
+ * from the coordinator's `verifiedDraft`.
+ * @param state Preview snapshot without a verified draft.
+ * @param control The preference and the destination kind.
+ * @returns A short reason naming the next step.
+ * @example draftDownloadHint(state, livePreview) // "PDF is updating"
+ */
+function draftDownloadHint(
+  state: ReturnType<LivePreview["getSnapshot"]>,
+  control: LivePreviewControl,
+) {
+  if (!control.editor) return "Open Wording, Layout, or Content & order";
+  if (!state.draft) return "No unsaved changes";
+  if (state.phase === "paused") return "Resolve the save conflict first";
+  if (state.phase === "blocked") return "Resolve Issues first";
+  if (state.phase === "failed") return "Out of date. Choose Retry";
+  if (state.phase === "pending" && !control.enabled)
+    return "Choose Update preview";
+  return "PDF is updating";
+}
+
+/** Save a PDF that is already in memory under a filename. */
+function saveFile(url: string, fileName: string) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
 }
 
 /** Label next to the preview title saying whether this view updates on its own.
@@ -175,15 +209,22 @@ export function LiveOutput({
     };
   }, [coordinator, visible]);
   const download = () =>
-    coordinator.requestSaved("download", (saved) => {
-      const link = document.createElement("a");
-      link.href = saved.url;
-      link.download = saved.fileName;
-      document.body.append(link);
-      link.click();
-      link.remove();
-    });
-  const savedActions: QuickAction[] = [
+    coordinator.requestSaved("download", (saved) =>
+      saveFile(saved.url, saved.fileName),
+    );
+  const downloadActions: QuickAction[] = [
+    {
+      key: "download-draft",
+      label: "Download draft PDF",
+      icon: FilePen,
+      disabled: !state.verifiedDraft,
+      hint: draftDownloadHint(state, livePreview),
+      onSelect: () => {
+        // An edit can land between this render and the click.
+        const draft = coordinator.getSnapshot().verifiedDraft;
+        if (draft) saveFile(draft.url, DRAFT_FILE_NAME);
+      },
+    },
     {
       key: "download",
       label: "Download saved PDF",
@@ -198,9 +239,7 @@ export function LiveOutput({
             key: output.key,
             url: output.url,
             fileName:
-              output.kind === "saved"
-                ? output.fileName
-                : "verso-unsaved-draft.pdf",
+              output.kind === "saved" ? output.fileName : DRAFT_FILE_NAME,
           },
           targetPages: output.targetPages,
           keepOverflow: output.keepOverflow,
@@ -306,7 +345,7 @@ export function LiveOutput({
                   </DropdownMenuCheckboxItem>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                <QuickActionItems actions={savedActions} />
+                <QuickActionItems actions={downloadActions} />
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

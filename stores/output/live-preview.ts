@@ -86,6 +86,9 @@ type Snapshot = {
   displayed: ResumePreview | null;
   saved: SavedPreview | null;
   draft: boolean;
+  /** The displayed PDF once verified for the current draft, including reused saved
+   * bytes. The only gate for downloading a draft; null when verification is lost. */
+  verifiedDraft: ResumePreview | null;
   matchesSaved: boolean;
   phase: Phase;
   issues: ResumeOutputIssue[];
@@ -101,6 +104,7 @@ const empty: Snapshot = {
   displayed: null,
   saved: null,
   draft: false,
+  verifiedDraft: null,
   matchesSaved: false,
   phase: "idle",
   issues: [],
@@ -367,12 +371,14 @@ export class LivePreview {
         this.state.draft !== Boolean(draft) ||
         this.state.issues.length ||
         this.state.failure ||
+        this.state.verifiedDraft ||
         this.state.matchesSaved
       )
         this.publish({
           draft: Boolean(draft),
           issues: empty.issues,
           failure: null,
+          verifiedDraft: null,
           matchesSaved: false,
         });
     }
@@ -385,6 +391,7 @@ export class LivePreview {
       // An unsuccessful Save or an unconfirmed Cancel may leave this exact form open.
       this.draftVersion = null;
       this.draftIntent = "automatic";
+      this.publish({ verifiedDraft: null });
     }
     if (this.active && !this.isCurrent(this.active)) this.supersede();
     if (this.candidateJob && !this.isCurrent(this.candidateJob))
@@ -402,7 +409,11 @@ export class LivePreview {
           : this.draftIntent || this.savedIntent
             ? "pending"
             : this.state.phase;
-      if (phase !== this.state.phase) this.publish({ phase });
+      if (phase !== this.state.phase)
+        this.publish({
+          phase,
+          ...(phase === "paused" ? { verifiedDraft: null } : {}),
+        });
     }
     this.deliver();
     this.schedule();
@@ -672,11 +683,16 @@ export class LivePreview {
       (this.candidateJob && !this.isCurrent(this.candidateJob))
     )
       return false;
+    const verified = this.candidateJob?.lane === "draft";
     this.candidateJob = null;
+    // A saved candidate can finish after a newer draft started compiling.
+    const compiling =
+      this.active?.lane === "draft" && this.isCurrent(this.active);
     this.publish({
       displayed: candidate,
+      verifiedDraft: verified ? candidate : null,
       candidate: null,
-      phase: this.draftIntent ? "pending" : "idle",
+      phase: this.draftIntent ? "pending" : compiling ? "updating" : "idle",
     });
     return true;
   }
@@ -686,7 +702,11 @@ export class LivePreview {
     if (this.state.candidate !== candidate) return;
     this.draftVersion = null;
     this.dropCandidate();
-    this.publish({ phase: "failed", failure: { message, log: "" } });
+    this.publish({
+      phase: "failed",
+      failure: { message, log: "" },
+      verifiedDraft: null,
+    });
   }
 
   /** Release this workspace's resources. @example preview.dispose() */
@@ -939,6 +959,7 @@ export class LivePreview {
       this.candidateJob = null;
       this.publish({
         displayed: output,
+        verifiedDraft: job?.lane === "draft" ? output : null,
         candidate: null,
         phase: "idle",
         failure: null,
@@ -1010,7 +1031,12 @@ export class LivePreview {
       !inspect &&
       this.comparisonOrder.includes(id);
     if (forPane() && !inspect)
-      this.publish({ phase: "updating", failure: null, issues: empty.issues });
+      this.publish({
+        phase: "updating",
+        failure: null,
+        issues: empty.issues,
+        verifiedDraft: null,
+      });
     try {
       const checkpoint = previewCheckpoint(() => this.isCurrent(job));
       const draft = lane === "draft" ? target.draft : null;
@@ -1058,7 +1084,11 @@ export class LivePreview {
         });
       else if (message.kind === "blocked") {
         if (forPane())
-          this.publish({ phase: "blocked", issues: message.issues });
+          this.publish({
+            phase: "blocked",
+            issues: message.issues,
+            verifiedDraft: null,
+          });
         if (forComparison())
           this.setComparison(id, {
             head: target.head,
@@ -1087,7 +1117,8 @@ export class LivePreview {
           log: (error as Failure).log ?? "",
         };
         if (review) review.finish(new Error(failure.message));
-        if (forPane()) this.publish({ phase: "failed", failure });
+        if (forPane())
+          this.publish({ phase: "failed", failure, verifiedDraft: null });
         if (forComparison())
           this.setComparison(id, {
             head: target.head,

@@ -43,10 +43,10 @@ export async function downloadReviewJson(
   };
 }
 
-/** Choose an action from the PDF preview header's PDF preview options menu. */
+/** Choose a download from the PDF preview header's PDF preview options menu. */
 export async function chooseSavedPdfAction(
   page: Page,
-  action: "Download saved PDF",
+  action: "Download saved PDF" | "Download draft PDF",
 ) {
   await page
     .getByRole("region", { name: "Resume PDF output" })

@@ -257,12 +257,14 @@ resumes, customize each resume, and generate PDFs in the browser.
   generated. On mobile, select **PDF preview** to see the draft. The preview title
   is labelled **Live** or **Manual**; turn **Live preview** off in the preview's
   **PDF preview options** (…) menu to update only with **Update preview**. The
-  choice applies to this browser.
+  choice applies to this browser. **Download draft PDF** in the same menu saves the
+  displayed draft as `verso-unsaved-draft.pdf`, for example to
+  [check its layout with your AI](docs/resume-review.md#check-the-draft-pdf-with-your-ai).
 - Each resume has a **PDF filename** in **Edit properties**. **Automatic** joins the
   saved full name in the resume's language and the resume name, such as
   `Douglas-Yabuki-Resume.pdf`. **Custom** keeps the name you enter; `.pdf` is added
-  for you. The Overview shows the saved filename, which every download of the
-  current resume uses. Copies of a resume keep its filename settings. In Manual
+  for you. The Overview shows the saved filename, which every saved download
+  of the current resume uses. Copies of a resume keep its filename settings. In Manual
   preview, saving only a new filename briefly disables **Download saved PDF
   directly** while Verso checks whether the PDF can be reused.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
@@ -336,7 +338,10 @@ operations. The preview labels unsaved PDFs **Draft PDF · Unsaved** and keeps t
 last readable version visible while updating; if an update fails, that version is
 marked **Out of date** with the error and a **Retry** button. **Download saved PDF**
 in the preview's **PDF preview options** (…) menu prepares the committed PDF on
-demand. Incomplete content can be saved. The preview’s
+demand. **Download draft PDF** is available while the status reads **Draft PDF ·
+Unsaved** or **Draft matches saved PDF**. Otherwise the menu says what to do
+first, such as **Update preview** or **Retry**. Drafts in Career details have no
+draft PDF. Incomplete content can be saved. The preview’s
 **Issues** list links to fields that need attention for Save or PDF generation.
 
 ## Technology

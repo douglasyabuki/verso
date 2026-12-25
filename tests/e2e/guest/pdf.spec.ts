@@ -92,17 +92,26 @@ async function seed(
   return revision;
 }
 
-async function downloadSaved(page: Page, specimenPath?: string) {
+async function downloadPdf(
+  page: Page,
+  action: Parameters<typeof chooseSavedPdfAction>[1],
+  specimenPath?: string,
+) {
   const downloaded = page.waitForEvent("download", { timeout: 110_000 });
-  await chooseSavedPdfAction(page, "Download saved PDF");
+  await chooseSavedPdfAction(page, action);
   const file = await downloaded;
   if (specimenPath) await file.saveAs(specimenPath);
   const bytes = await readFile((await file.path())!);
   await installPdfInspector(page);
-  return page.evaluate(
+  const pdf = await page.evaluate(
     (base64) => window.careerPdf.inspectPdf(base64),
     bytes.toString("base64"),
   );
+  return { name: file.suggestedFilename(), pdf };
+}
+
+async function downloadSaved(page: Page, specimenPath?: string) {
+  return (await downloadPdf(page, "Download saved PDF", specimenPath)).pdf;
 }
 
 function textColor(
@@ -335,6 +344,124 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
   expect(reloadedText).toContain(rewrite);
   expect(reloadedText).toContain(draftName);
   expect(reloadedText).not.toContain("Release dashboard");
+});
+
+test("downloads the draft PDF with a staged suggestion separately from the saved PDF, and only while it is current", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { document, resume } = resumeReviewWorkspace();
+  const original = "Automated deployment checks with GitHub Actions.";
+  const rewrite = "Used GitHub Actions to automate deployment checks.";
+  const revision = await seed(page, document, `resume-overview/${resume.id}`);
+  const proposal = {
+    format: "verso.review-proposal",
+    schemaVersion: 1,
+    resumeId: resume.id,
+    language: resume.language,
+    baseRevision: revision,
+    reviewId: "a7k3",
+    edits: [
+      {
+        area: "Wording",
+        operation: "customize",
+        target: {
+          sectionId: "experience",
+          entryId: "northwind",
+          fieldId: "deployment_checks",
+        },
+        before: original,
+        beforeSource: "custom",
+        after: rewrite,
+        reason: "Emphasize workflow automation.",
+      },
+    ],
+  };
+  await page.locator("button[data-resume-actions]").click();
+  await page
+    .getByRole("menuitem", { name: "Import review proposals", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Import review proposals" });
+  await dialog.getByLabel("Review proposal JSON").setInputFiles({
+    name: "proposal.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(proposal)),
+  });
+  await dialog.getByRole("checkbox", { name: "Select suggestion" }).check();
+  await dialog
+    .getByRole("button", { name: "Stage selected in Wording" })
+    .click();
+  await expect(dialog).toBeHidden();
+
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const status = output.getByRole("status").first();
+  const form = page.getByRole("region", { name: "Editing form" });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+  const ready = () =>
+    expect(
+      output.getByText("Draft PDF · Unsaved", { exact: true }),
+    ).toBeVisible({ timeout: 45_000 });
+  const textOf = ({ pages }: Awaited<ReturnType<typeof downloadSaved>>) =>
+    pages.map(({ text }) => text).join("\n");
+  const expectDraftDisabled = async () => {
+    await output.getByRole("button", { name: "PDF preview options" }).click();
+    await expect(
+      page.getByRole("menuitem", { name: /^Download draft PDF/ }),
+    ).toBeDisabled();
+    await page.keyboard.press("Escape");
+  };
+
+  await ready();
+  const draft = await downloadPdf(page, "Download draft PDF");
+  expect(draft.name).toBe("verso-unsaved-draft.pdf");
+  expect(draft.pdf.info).toMatchObject({
+    Subject: expect.stringMatching(/^Verso unsaved draft/),
+  });
+  expect(textOf(draft.pdf)).toContain(rewrite);
+  expect(textOf(draft.pdf)).not.toContain(original);
+
+  const saved = await downloadPdf(page, "Download saved PDF");
+  expect(saved.name).toMatch(/^Alex-Morgan-.+\.pdf$/);
+  expect(textOf(saved.pdf)).toContain(original);
+  expect(textOf(saved.pdf)).not.toContain(rewrite);
+  await expect(save).toBeEnabled();
+
+  // Hangul needs a font pack that has not loaded yet; fail its download.
+  let failing = true;
+  await page.route("**/renderer/packs/kr.font.br", (route) =>
+    failing ? route.fulfill({ status: 503, body: "" }) : route.continue(),
+  );
+  const name = form.getByRole("group", {
+    name: "Profile · Full name",
+    exact: true,
+  });
+  await name.getByRole("button", { name: "Customize", exact: true }).click();
+  await name.getByRole("textbox").fill("김민준 Alex");
+  // Typing holds the refresh, so the previous draft stays on screen.
+  await expect(status).toContainText("Showing previous draft");
+  await expectDraftDisabled();
+  await expect(status).toContainText("Out of date · Draft PDF · Unsaved", {
+    timeout: 45_000,
+  });
+  await expect(
+    output.getByRole("region", { name: "PDF document pages" }),
+  ).toContainText("Alex Morgan");
+  await expectDraftDisabled();
+
+  failing = false;
+  await output.getByRole("button", { name: "Retry", exact: true }).click();
+  await ready();
+  const retried = textOf((await downloadPdf(page, "Download draft PDF")).pdf);
+  expect(retried).toContain("김민준");
+  expect(retried).toContain(rewrite);
+
+  await save.click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  const committed = textOf(await downloadSaved(page));
+  expect(committed).toContain("김민준");
+  expect(committed).toContain(rewrite);
 });
 
 test("stages one mixed review proposal through Wording and Content & order into only the reviewed resume", async ({

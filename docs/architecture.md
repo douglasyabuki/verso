@@ -513,8 +513,8 @@ between characters and falls back to `Resume`. Bases are limited to 180 UTF-8 by
 which leaves room for the date and extension.
 
 Filename settings are outside renderer input and the output fingerprint. Every
-current-resume download uses the saved lane, even while a draft is visible, and takes
-its name from the committed head that satisfied it. That head can be newer than the
+saved download of the current resume uses the saved lane, even while a draft is
+visible, and takes its name from the committed head that satisfied it. That head can be newer than the
 revision the reused bytes were rendered at. When a Save leaves the fingerprint
 unchanged, the preview keeps the same bytes and blob URL under the new name. In
 Manual mode a Save starts a check that can only reuse the retained PDF, never
@@ -690,6 +690,19 @@ metadata says unsaved and the pane labels it Draft PDF · Unsaved. Saved output
 retains its actual compiled revision. When a refresh fails or is blocked, the pane
 keeps the last readable PDF labeled Out of date with its version, shows the failure,
 and offers Retry.
+
+**Download draft PDF** reuses the artifact on screen and never compiles. The
+coordinator publishes it as `verifiedDraft`, the only gate for both the menu item and
+its click. It is set when a draft job's output becomes the displayed PDF, and it is
+either that same object or null. Verification is lost with an edit, a new head, a save
+conflict, a new draft job, a blocked or failed refresh, a viewer failure during
+staging, or a saved PDF replacing the displayed one. A failed saved download does not
+affect it. There are two ready states. **Draft PDF · Unsaved** has draft bytes whose
+Subject says unsaved. **Draft matches saved PDF** reuses the saved bytes, so their
+Subject names the saved revision and only the filename, `verso-unsaved-draft.pdf`,
+marks the download as a draft. PDF.js errors reach the coordinator only while a PDF is
+staged; if an accepted PDF cannot be shown when the pane reopens, the viewer reports
+it and the verified bytes stay downloadable.
 
 PDF comparison requests committed artifacts from that same worker. Requests are
 keyed to the selected resume and the observed committed head. Each side can

@@ -141,6 +141,31 @@ Check **I reviewed what Save will change**, then choose **Stage selected in
 Career details**. If the impact changes before staging finishes, review it and
 confirm again. Save in the editor to update the resumes.
 
+## Check the draft PDF with your AI
+
+After staging suggestions in Wording, Content & order, or Layout, you can send the
+unsaved PDF to your AI for a second pass on wrapping, spacing, and page breaks:
+
+1. With Live preview off, choose **Update preview**.
+2. Wait until the preview reads **Draft PDF · Unsaved** or **Draft matches saved
+   PDF**.
+3. Open **PDF preview options** (…) and choose **Download draft PDF**.
+
+Both states download the PDF on screen as `verso-unsaved-draft.pdf`. When the draft
+matches the saved PDF, Verso reuses the saved file, so the filename is what
+identifies the download as a draft and the PDF's own properties name the saved
+revision.
+
+The action is unavailable while the PDF is updating, out of date, or blocked, and
+the menu says what to do first. **Download saved PDF** stays separate and keeps the
+last saved content until you **Save**. Career details suggestions have no draft PDF,
+so save them before checking the result.
+
+The draft PDF includes the contact details your resume prints. The review JSON you
+exported earlier describes the saved revision and not this draft, so make small
+layout changes by hand. For new suggestions to import, **Save** and start a new
+review.
+
 ## Fictional trial
 
 The handoff trial uses a fictional software engineer, Alex Morgan, and a
