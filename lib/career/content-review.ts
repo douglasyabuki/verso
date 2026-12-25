@@ -6,8 +6,18 @@ import {
   contentLists,
   contentNodes,
 } from "@/lib/career/content-selection";
-import { careerIdSchema, careerLanguageSchema } from "@/lib/career/model";
+import { layoutKey } from "@/lib/career/layout-proposal";
+import {
+  careerIdSchema,
+  careerLanguageSchema,
+  wordingOverrideKeySchema,
+} from "@/lib/career/model";
 import type { ReviewProposal } from "@/lib/career/review-proposal";
+import {
+  type RichText,
+  richTextSchema,
+  sameWording,
+} from "@/lib/career/wording";
 import type {
   CareerDocument,
   CareerResume,
@@ -28,6 +38,24 @@ const targetSchema = z.strictObject({
   property: z.enum(EVIDENCE_DETAIL_KEYS).optional(),
 });
 const listSchema = z.enum(REVIEW_SELECTION_LISTS);
+// Older exports can omit any of these properties; an omission stays manual.
+const recordSchema = z.object({
+  id: wordingOverrideKeySchema,
+  shared: richTextSchema.optional(),
+  fact: z.string().optional(),
+  url: z.string().optional(),
+});
+const recordsSchema = z.array(recordSchema).optional();
+const ownerSchema = z.object({
+  sectionId: careerIdSchema,
+  entryId: careerIdSchema,
+  fields: recordsSchema,
+  achievements: recordsSchema,
+  links: recordsSchema,
+});
+const additionalSchema = ownerSchema.extend({
+  evidence: z.array(ownerSchema).optional(),
+});
 // Other export content is not needed as evidence and is ignored.
 const originalSchema = z.object({
   format: z.literal("verso.resume-review"),
@@ -59,7 +87,41 @@ const originalSchema = z.object({
       }),
     ),
   }),
+  profile: z.object({ fields: recordsSchema, links: recordsSchema }).optional(),
+  summary: z
+    .object({
+      heading: recordSchema.optional(),
+      wording: recordSchema.optional(),
+    })
+    .optional(),
+  content: z
+    .array(
+      z.object({
+        sectionId: careerIdSchema,
+        heading: recordSchema.optional(),
+        entries: z.array(additionalSchema.omit({ sectionId: true })).optional(),
+      }),
+    )
+    .optional(),
+  additionalCareerDetails: z.array(additionalSchema).optional(),
+  layout: z
+    .looseObject({
+      pageBreaks: z
+        .array(z.object({ sectionId: careerIdSchema, value: z.string() }))
+        .optional(),
+    })
+    .optional(),
+  layoutReference: z.array(z.object({ key: z.string() })).optional(),
 });
+
+/** Exported shared values of one Career details record; absent properties were omitted. */
+export type OriginalDetails = {
+  sectionId?: string;
+  entryId?: string;
+  shared?: RichText;
+  fact?: string;
+  url?: string;
+};
 
 export type OriginalReview = Pick<
   z.infer<typeof originalSchema>,
@@ -67,6 +129,10 @@ export type OriginalReview = Pick<
 > & {
   states: Map<string, ReviewSelectionState>;
   orders: Map<string, string[]>;
+  /** Exported values of the Layout reference controls, with page breaks by section. */
+  layout: Map<string, unknown>;
+  /** Shared facts, wording, and link destinations by record ID. */
+  details: Map<string, OriginalDetails>;
 };
 
 /** Read the complete selection evidence for one saved resume.
@@ -162,9 +228,92 @@ export function shareSelection(
   };
 }
 
+/** Index the shared values an export discloses.
+ * @param review Parsed export content.
+ * @returns {Map<string, OriginalDetails> | null} Values by record ID, or null when the export lists one record with different values or owners.
+ * @example originalDetails(parsed.data)?.get("northwind_title")?.shared
+ */
+function originalDetails(
+  review: z.infer<typeof originalSchema>,
+): Map<string, OriginalDetails> | null {
+  const details = new Map<string, OriginalDetails>();
+  let consistent = true;
+  const add = (
+    records: (z.infer<typeof recordSchema> | undefined)[] | undefined,
+    owner: Pick<OriginalDetails, "sectionId" | "entryId"> = {},
+  ) => {
+    for (const record of records ?? []) {
+      if (!record) continue;
+      const { id, shared, fact, url } = record;
+      const previous = details.get(id);
+      // The current-role label repeats under every current role.
+      if (id.startsWith("@") && previous) continue;
+      const wording = previous?.shared;
+      if (
+        previous &&
+        (previous.sectionId !== owner.sectionId ||
+          previous.entryId !== owner.entryId ||
+          previous.fact !== fact ||
+          previous.url !== url ||
+          (wording === undefined || shared === undefined
+            ? wording !== shared
+            : !sameWording(wording, shared)))
+      )
+        consistent = false;
+      details.set(id, {
+        ...owner,
+        ...(shared !== undefined && { shared }),
+        ...(fact !== undefined && { fact }),
+        ...(url !== undefined && { url }),
+      });
+    }
+  };
+  const addEntry = ({
+    sectionId,
+    entryId,
+    fields,
+    achievements,
+    links,
+    evidence,
+  }: z.infer<typeof additionalSchema>) => {
+    for (const records of [fields, achievements, links])
+      add(records, { sectionId, entryId });
+    for (const item of evidence ?? [])
+      for (const records of [item.fields, item.links])
+        add(records, { sectionId: item.sectionId, entryId: item.entryId });
+  };
+  add(review.profile?.fields);
+  add(review.profile?.links);
+  add([review.summary?.heading, review.summary?.wording]);
+  for (const { sectionId, heading, entries } of review.content ?? []) {
+    add([heading], { sectionId });
+    for (const entry of entries ?? []) addEntry({ ...entry, sectionId });
+  }
+  review.additionalCareerDetails?.forEach(addEntry);
+  return consistent ? details : null;
+}
+
+/** Index the exported values of the controls in the export's Layout reference.
+ * @param review Parsed export content.
+ * @returns {Map<string, unknown>} Values by setting key, with page breaks keyed by section.
+ * @example originalLayout(parsed.data).get("marginTop")
+ */
+function originalLayout({
+  layout,
+  layoutReference,
+}: z.infer<typeof originalSchema>): Map<string, unknown> {
+  const values = new Map<string, unknown>();
+  for (const { key } of layoutReference ?? [])
+    if (key === "pageBreaks")
+      for (const { sectionId, value } of layout?.pageBreaks ?? [])
+        values.set(layoutKey(key, sectionId), value);
+    else if (layout && Object.hasOwn(layout, key)) values.set(key, layout[key]);
+  return values;
+}
+
 /** Read the original export selected on this device after enforcing its byte limit.
  * @param file File chosen by the user.
- * @returns The selection evidence or a user-facing error.
+ * @returns The selection, Layout, and Career details evidence, or a user-facing error.
  * @example await readOriginalReview(file)
  */
 export async function readOriginalReview(
@@ -207,7 +356,17 @@ export function parseOriginalReview(json: string): OriginalReview | string {
     selection.orders.some(({ ids }) => new Set(ids).size !== ids.length)
   )
     return "The original review contains duplicate selection details.";
-  return { resume, review, states, orders };
+  const details = originalDetails(parsed.data);
+  if (!details)
+    return "The original review lists different values for the same record.";
+  return {
+    resume,
+    review,
+    states,
+    orders,
+    layout: originalLayout(parsed.data),
+    details,
+  };
 }
 
 /** Key a selection state by its record and optional attachment detail.

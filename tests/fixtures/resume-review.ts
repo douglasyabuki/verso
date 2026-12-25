@@ -180,6 +180,36 @@ export function resumeReviewWorkspace() {
   return { document, resume };
 }
 
+/** Two resumes in different languages that share the Release dashboard link; the second overrides its label. */
+export function bilingualReviewWorkspace() {
+  const { document, resume } = resumeReviewWorkspace();
+  const portuguese = "pt-BR";
+  document.languages.push({ tag: portuguese, active: true });
+  document.profile.fields[0].wording[portuguese] = "Alex Morgan";
+  const section = document.sections.find(({ id }) => id === "projects")!;
+  section.heading[portuguese] = "Projetos";
+  const entry = section.entries[0];
+  entry.fields.find(({ key }) => key === "title")!.wording[portuguese] =
+    "Painel de versões";
+  entry.links[0].label[portuguese] = "Repositório";
+  const selection = {
+    sectionId: "projects",
+    entryIds: [entry.id],
+    fieldIds: [`${entry.id}_title`],
+    achievementIds: [],
+    linkIds: [`${entry.id}_link`],
+  };
+  resume.selection.push(selection);
+  const other = createResume(document, portuguese);
+  other.id = "engenharia";
+  other.name = "Engenharia de Software";
+  other.profileSelection = [...(resume.profileSelection ?? [])];
+  other.selection = [structuredClone(selection)];
+  other.overrides = { [`${entry.id}_link`]: "Código do painel" };
+  document.resumes = [resume, other];
+  return { document, resume, other };
+}
+
 const layoutReference = [
   {
     key: "paper",

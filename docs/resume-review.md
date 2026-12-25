@@ -42,8 +42,8 @@ Open **Import review proposals** in the same resume’s actions and choose the
 standalone JSON file from your agent. Both guests and signed-in users can review
 files locally. The file limit is 4 MiB and the proposal may contain up to 200
 edits, including invalid and manual rows. The review shows malformed edits
-alongside valid suggestions. **Career details** and **Layout** recommendations
-are available for manual application.
+alongside valid suggestions. Wording suggestions need only the proposal. The
+other editors also need the [original review](#check-suggestions-against-the-original-review).
 
 For Wording, compare the saved source and value, any differing draft wording,
 and the proposal’s result. A change to the saved text, its rich formatting, or
@@ -63,23 +63,26 @@ commit the draft. On phones, use the **PDF preview** tab. Both files and the
 remaining suggestions stay available through **Return to review proposal** until
 you close the dialog. Stage and Save one editor at a time.
 
-### Stage Content & order
+### Check suggestions against the original review
 
-Choose the **Original review JSON** you gave your AI as well. Its resume ID,
-language tag, saved revision, review ID, and selection context ID must match the
-proposal. Without a matching file, Content & order suggestions stay manual.
+To stage Content & order, Layout, or Career details suggestions, choose the
+**Original review JSON** you gave your AI as well. Its resume ID, language tag,
+saved revision, review ID, and selection context ID must match the proposal.
+Without a matching file, these suggestions stay manual.
 
 Verso first checks each `before` value against the original review, then compares
 the verified values with the latest saved resume after every observed Save and
 again before staging:
 
-| Status                             | Meaning                                                                                                                    |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| **Manual recommendation**          | The export withheld an ID, selection, neighbor, or complete order, or the proposal used `manual: true`.                    |
-| **Does not match original review** | The proposal misquoted the export, even if its value matches the resume now.                                               |
-| **Stale**                          | The saved selection or original neighbors changed, or a record or destination neighbor was deleted, moved, or unavailable. |
-| **Already applied**                | The saved resume already has the result.                                                                                   |
-| **Edited in your draft**           | The open Content & order draft already changes this choice or list.                                                        |
+| Status                             | Meaning                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **Manual recommendation**          | The export left out the ID, value, or order, the edit is unsupported, or the proposal used `manual: true`.                |
+| **Does not match original review** | The proposal misquoted the export, even if its value matches the resume now.                                              |
+| **Stale**                          | The saved value, selection, or neighbors changed, or a record or destination neighbor was deleted, moved, or unavailable. |
+| **Already applied**                | The saved resume already has the result.                                                                                  |
+| **Edited in your draft**           | The open draft already changes this value, choice, or list.                                                               |
+
+### Stage Content & order
 
 Each inclusion lists the entries it adds with their fields, achievements, links,
 attachments, and attachment details. Re-including a section restores the choices
@@ -98,6 +101,45 @@ the remaining items keep their relative order. Competing places, cycles, and
 moves that do not identify one place are shown as conflicts. The order of the
 file and of your selections has no effect. Approved changes are staged as one
 update that keeps unrelated edits in the draft.
+
+### Stage Layout
+
+Each suggestion shows the control's group, label, and unit with the original,
+saved, and proposed values, and your draft's value when it differs. Page breaks
+also name their section, and the export must list that section's value. Verso
+checks values and units with the Layout editor's own rules and marks an invalid
+one as an invalid edit. Controls outside the export's Layout reference stay
+manual.
+
+**Stage selected in Layout** changes only the selected controls, so other draft
+edits and a section's own arrangement stay in place. Check **Draft PDF ·
+Unsaved** before you **Save**. The page warning threshold changes warnings only.
+The saved PDF keeps the previous layout until you save.
+
+### Stage Career details
+
+Suggestions can replace existing shared wording, facts, and link destinations in
+Profile, Summary, section headings, entry fields, achievements, and links. The
+export must include the property being replaced, and an exported blank counts. A
+link's label and destination are separate suggestions. Archived sections and
+entries must be restored first, and deleted records are stale. An end date needs
+**Currently working here** unchecked first.
+
+Shared edits can change several resumes. Select edits from one Career details
+editor at a time to see their impact:
+
+- **Already in your draft** lists the effect of unsaved edits in that editor.
+- **Added by this proposal** lists what the selected edits add to that draft.
+- **What Save will change** combines both.
+
+Each list names the affected resumes and separates printed text, link
+destinations, wording kept by a resume's override, and PDF issues that appear or
+are resolved. It works even when a PDF is blocked. If the merged draft cannot be
+saved, the review shows the reason.
+
+Check **I reviewed what Save will change**, then choose **Stage selected in
+Career details**. If the impact changes before staging finishes, review it and
+confirm again. Save in the editor to update the resumes.
 
 ## Fictional trial
 
@@ -145,7 +187,9 @@ second resume.
 > editable fields, wording sources, included content, order, and supported
 > layout controls.
 >
-> [Insert the [Content & order instructions](#content--order-instructions) here.]
+> [Insert the [Content & order](#content--order-instructions), [Career
+> details](#career-details-instructions), and [Layout](#layout-instructions)
+> instructions here.]
 >
 > Additional Career details are evidence I have chosen to share. They are not
 > currently included in this resume.
@@ -197,7 +241,8 @@ second resume.
 > [Paste the job posting here]
 
 For the JSON-only trial, replace the opening two paragraphs with the following
-and omit the Layout recommendation and updated-PDF checklist instructions.
+and omit the Layout instructions, Layout recommendation, and updated-PDF
+checklist.
 
 > I am tailoring a resume in Verso for the job description below. The PDF
 > could not be generated. Review the attached `verso.resume-review` JSON for
@@ -258,6 +303,58 @@ The worked example changes `atlas, beacon, comet, drift, ember` to
 ]
 ```
 
+### Career details instructions
+
+Both copied prompts include:
+
+> - Use `replace` to change an existing shared value. Copy the record's `id` into
+>   `target.fieldId` with any owning section and entry IDs. For a section heading,
+>   use its section ID as the field ID.
+> - Set `target.property` to the exported property you are replacing: `shared` for
+>   wording, `fact` for a fact such as a date or email address, or `url` for a
+>   link's destination. A link's `shared` property is its label. Propose the label
+>   and the destination as separate edits.
+> - Copy that property's exact exported value into `before`, including rich-text
+>   spans, marks, and links. An exported empty string is a valid `before` value. If
+>   the export leaves the property out, use `manual: true`.
+> - Quote `shared`, even when `effective` or an override shows different text. The
+>   edit changes shared wording in the resume's language only. A fact or
+>   destination changes for every resume that uses it, and an override keeps its
+>   own text.
+
+For example, this edit changes a link's destination:
+
+```json
+{
+  "area": "Career details",
+  "operation": "replace",
+  "target": {
+    "sectionId": "projects",
+    "entryId": "release_dashboard",
+    "fieldId": "release_dashboard_link",
+    "property": "url"
+  },
+  "before": "https://example.org/release-dashboard",
+  "after": "https://example.org/dashboard",
+  "reason": "Use the current address."
+}
+```
+
+### Layout instructions
+
+The PDF prompt also includes:
+
+> - Use `setLayout` with `target.settingKey` set to a key from `layoutReference`.
+>   Add `target.unit` when the control has a unit. Quote the value from `layout` in
+>   `before` and give the new value in `after`, as a number for a numeric control
+>   and as the choice's key otherwise.
+> - For Auto, use the control's `auto.value`, `template-default`. For Automatic page
+>   breaks, use `automatic`.
+> - For `pageBreaks`, also set `target.sectionId` and quote that section's exported
+>   value. If the export does not list the section, use `manual: true`.
+> - Propose one value per control. Recommendations about anything outside the
+>   Layout reference belong in your questions.
+
 ## Proposal example
 
 Append the example to the instructions. The achievement is eligible for
@@ -311,7 +408,9 @@ Content & order with the matching original review.
 
 Operations are `replace`, `customize`, `useCareerWording`, `include`,
 `exclude`, `move`, and `setLayout`. Moves identify immediate neighbors by ID.
-Layout edits use `target.settingKey` and `target.unit` when applicable.
+Layout edits use `target.settingKey`, `target.unit` when applicable, and
+`target.sectionId` for page breaks. Career details `replace` uses
+`target.property`.
 Wording `replace` and `customize` set an override. `useCareerWording` expects
 the exact inherited wording or editor default in `after` and removes the
 override. Use certification ownership IDs for evidence printed under Languages.

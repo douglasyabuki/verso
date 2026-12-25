@@ -176,6 +176,19 @@ export function LayoutFields({
     "Page & margins": true,
     Text: true,
   });
+  // Reveal a newly requested field once, so its group can still be collapsed.
+  const [revealed, setRevealed] = useState<string>();
+  if (revealed !== focusField) {
+    setRevealed(focusField);
+    const group = layoutGroups.find(
+      (group) =>
+        focusField !== undefined &&
+        (focusField.startsWith("pageBreaks/")
+          ? group.name === ARRANGEMENT_GROUP
+          : groupKeys(group).includes(focusField)),
+    );
+    if (group) setOpened({ ...opened, [group.name]: true });
+  }
   const [hovered, setHovered] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const raw = (values && typeof values === "object" ? values : {}) as Record<
@@ -650,6 +663,7 @@ export function LayoutFields({
       <div
         key={key}
         data-preview-field={key}
+        tabIndex={focusField === key ? -1 : undefined}
         className={
           key === "paper" ? "col-span-full flex flex-col gap-4" : "min-w-0"
         }
@@ -722,7 +736,6 @@ export function LayoutFields({
             key={group.name}
             open={
               opened[group.name] ||
-              (focusField !== undefined && keys.includes(focusField)) ||
               issues.some((issue) => keys.includes(String(issue.path[0])))
             }
             onOpenChange={(value) =>
@@ -844,6 +857,11 @@ export function LayoutFields({
                         changeLayout({ entryLayouts: value })
                       }
                       onDraggingChange={entries.onDraggingChange}
+                      focusSectionId={
+                        focusField?.startsWith("pageBreaks/")
+                          ? focusField.slice("pageBreaks/".length)
+                          : undefined
+                      }
                     />
                   ) : (
                     <p className="text-xs text-muted-foreground">

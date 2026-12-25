@@ -27,6 +27,7 @@ import {
   downloadReviewFile,
   downloadReviewJson,
   inspectLatestPreview,
+  inspectPreviews,
   openAiReview,
   pdfLinkLayout,
 } from "@/tests/support/e2e/pdf-actions";
@@ -525,6 +526,94 @@ test("stages one mixed review proposal through Wording and Content & order into 
   expect(untouched.indexOf("Northwind Labs")).toBeLessThan(
     untouched.indexOf("Harbor Systems"),
   );
+});
+
+test("stages Layout suggestions into the draft PDF and changes the saved download only after Save", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { document, resume } = resumeReviewWorkspace();
+  resume.layout.paper = "a4";
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-overview/${resume.id}`);
+  const review = await openAiReview(page);
+  const { json } = await downloadReviewJson(page, review);
+  await review.getByRole("button", { name: "Close", exact: true }).click();
+  const edit = (settingKey: string, before: unknown, after: unknown) => ({
+    area: "Layout",
+    operation: "setLayout",
+    target: { settingKey },
+    before,
+    after,
+    reason: "Use the page better.",
+  });
+  const proposal = {
+    format: "verso.review-proposal",
+    schemaVersion: 1,
+    resumeId: json.resume.id,
+    language: json.resume.language,
+    baseRevision: json.resume.revision,
+    reviewId: json.review.id,
+    selectionContextId: json.review.selectionContextId,
+    edits: [edit("paper", "a4", "letter"), edit("marginLeft", 35, 15)],
+  };
+  await page.locator("button[data-resume-actions]").click();
+  await page
+    .getByRole("menuitem", { name: "Import review proposals", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Import review proposals" });
+  for (const [label, value] of [
+    ["Review proposal JSON", proposal],
+    ["Original review JSON", json],
+  ] as const)
+    await dialog.getByLabel(label).setInputFiles({
+      name: "review.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(value)),
+    });
+  const selectable = dialog.getByRole("checkbox", {
+    name: "Select suggestion",
+  });
+  await expect(selectable).toHaveCount(2);
+  for (const checkbox of await selectable.all()) await checkbox.check();
+  await dialog
+    .getByRole("button", { name: "Stage selected in Layout" })
+    .click();
+  await expect(dialog).toBeHidden();
+
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const form = page.getByRole("region", { name: "Editing form" });
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 45_000 });
+  await expect(
+    page.getByRole("button", { name: "Update preview", exact: true }),
+  ).toBeVisible();
+  const geometry = ({
+    pages: [first],
+  }: Awaited<ReturnType<typeof downloadSaved>>) => ({
+    width: Math.round(first.width),
+    // The body starts at the left margin; the name may be centered.
+    left: Math.round(Math.min(...first.positions.map(({ left }) => left))),
+  });
+  const a4 = { width: 595, left: 99 };
+  const letter = { width: 612, left: 43 };
+  expect((await inspectPreviews(page)).map(geometry)).toContainEqual(letter);
+  // The displayed page has US Letter proportions.
+  await expect
+    .poll(async () => {
+      const box = await output
+        .locator('.page[data-page-number="1"]')
+        .boundingBox();
+      return box && box.width / box.height;
+    })
+    .toBeCloseTo(8.5 / 11, 1.5);
+  expect(geometry(await downloadSaved(page))).toEqual(a4);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  expect(geometry(await downloadSaved(page))).toEqual(letter);
 });
 
 test("downloads a pinned review across a draft and a Save in another tab, then refreshes explicitly", async ({

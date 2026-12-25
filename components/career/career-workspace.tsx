@@ -155,7 +155,8 @@ import { useLivePreview } from "@/hooks/output/use-live-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
 import { useResumeReview } from "@/hooks/output/use-resume-review";
 import { useReleases } from "@/hooks/releases/use-releases";
-import { archiveBarrier } from "@/lib/career/commit";
+import { reviewCareerImpact } from "@/lib/career/career-impact";
+import { archiveBarrier, sameScope } from "@/lib/career/commit";
 import { draftConflict } from "@/lib/career/conflict";
 import { buildContentPatch } from "@/lib/career/content-proposal";
 import {
@@ -165,6 +166,7 @@ import {
   sameAppearance,
   sameLayout,
 } from "@/lib/career/layout";
+import { buildLayoutPatch, layoutKey } from "@/lib/career/layout-proposal";
 import {
   careerDocumentSchema,
   createEntry,
@@ -959,7 +961,9 @@ export function CareerWorkspace({
         scope === "resume-wording"
           ? document.getElementById(`resume-wording-${resumeId}-${fieldId}`)
           : document.querySelector<HTMLElement>(
-              `[data-preview-field="${CSS.escape(fieldId)}"]`,
+              scope === "career"
+                ? "[data-editing-form-heading]"
+                : `[data-preview-field="${CSS.escape(fieldId)}"]`,
             );
       const control =
         focusRow || row?.matches("input,button,[role=checkbox]")
@@ -991,6 +995,8 @@ export function CareerWorkspace({
   const [proposalPaused, setProposalPaused] = useState(false);
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalNotice, setProposalNotice] = useState("");
+  // A new object shows the preview pane so a staged Layout can be inspected.
+  const [previewRequest, setPreviewRequest] = useState<object | null>(null);
   const proposalJob = useRef<AbortController | null>(null);
   const [review, setReview] = useState<WorkspaceReplacement | null>(null);
   const [replacementProgress, setReplacementProgress] = useState("");
@@ -2959,6 +2965,7 @@ export function CareerWorkspace({
   };
   const stageProposal = ({
     editor,
+    impact,
     proposal,
     original,
     rows,
@@ -2970,10 +2977,19 @@ export function CareerWorkspace({
     if (!proposalTarget || proposalBusy) return;
     const job = new AbortController();
     proposalJob.current = job;
-    const inWording = editor === "wording";
-    const editorName = inWording ? "Wording" : "Content & order";
-    const editorScope = inWording ? "resume-wording" : "resume-content";
-    const scope = `${editorScope}/${proposalTarget.resumeId}`;
+    const career = rows[0]?.career;
+    const [editorName, editorScope] =
+      editor === "career"
+        ? [career?.editor ?? "Career details", "career"]
+        : {
+            wording: ["Wording", "resume-wording"],
+            content: ["Content & order", "resume-content"],
+            layout: ["Layout", "resume-layout"],
+          }[editor];
+    const scope =
+      editor === "career"
+        ? career!.scope
+        : `${editorScope}/${proposalTarget.resumeId}`;
     const finish = (notice: string, paused = false) => {
       if (job.signal.aborted) return;
       setProposalNotice(notice);
@@ -3044,8 +3060,52 @@ export function CareerWorkspace({
         finish(
           `Review the current ${editorName} draft before staging these suggestions.`,
         );
-      let updated: CareerResume["overrides"] | ResumeContent | null;
-      if (inWording) {
+      let updated: unknown;
+      if (editor === "layout" || editor === "career") {
+        const edited =
+          draft && controller.isDirty() && draft.scope === scope
+            ? draft
+            : undefined;
+        const latest = reviewProposalRows(
+          proposal,
+          head.document,
+          resume,
+          undefined,
+          undefined,
+          { original, open: edited },
+        );
+        const unchanged = rows.every(
+          (row) =>
+            row.status === "eligible" && sameScope(row, latest[row.index]),
+        );
+        if (editor === "layout") {
+          const values = edited ? edited.values : resume.layout;
+          if (!resumeLayoutSchema.safeParse(values).success) {
+            invalidDraft();
+            return;
+          }
+          updated =
+            unchanged && buildLayoutPatch(values, rows, head.document, resume);
+        } else if (unchanged) {
+          const result = reviewCareerImpact(
+            head.document,
+            rows,
+            language,
+            edited?.values,
+          );
+          if (result && "error" in result) {
+            finish(`The merged draft cannot be saved. ${result.error}`);
+            return;
+          }
+          if (result && !sameScope(result.impact, impact)) {
+            finish(
+              "The impact on your resumes changed. Review it and confirm again.",
+            );
+            return;
+          }
+          updated = result?.values;
+        }
+      } else if (editor === "wording") {
         const values = proposalOverrides.safeParse(
           draft ? draft.values : resume.overrides,
         );
@@ -3107,8 +3167,15 @@ export function CareerWorkspace({
       controller.change(updated);
       onStaged();
       finish("", true);
+      const { layout, change, target } = rows[0];
+      // Shared wording was reviewed in this resume's language.
+      if (career) setLanguage(language);
+      if (layout) setPreviewRequest({});
       setIssueFocus({
-        fieldId: inWording ? rows[0].target!.row.id : rows[0].change!.id,
+        fieldId:
+          career?.id ??
+          change?.id ??
+          (layout ? layoutKey(layout.key, layout.sectionId) : target!.row.id),
         resumeId: resume.id,
         scope: editorScope,
         focusRow: true,
@@ -3644,11 +3711,7 @@ export function CareerWorkspace({
           resume={proposalResume}
           draft={proposalOverrides.safeParse(proposalDraft?.values).data}
           baseline={proposalOverrides.safeParse(proposalDraft?.baseline).data}
-          contentDraft={
-            state.draft?.scope === `resume-content/${proposalResume?.id}`
-              ? state.draft
-              : null
-          }
+          openDraft={state.draft}
           revision={state.head!.revision}
         />
       )}
@@ -3708,6 +3771,7 @@ export function CareerWorkspace({
             careerActions={careerActions}
             destination={destination}
             editorRequest={issueFocus ?? libraryEditorRequest}
+            previewRequest={previewRequest}
             libraryItemState={
               state.draft?.values && typeof state.draft.values === "object"
                 ? "new"

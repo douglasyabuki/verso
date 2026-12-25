@@ -735,6 +735,16 @@ describes what each inclusion adds, and resolves an approved batch without
 depending on row order. Staging rechecks the batch and applies it as one change
 to the existing draft. Only an explicit Save commits it.
 
+`lib/career/layout-proposal.ts` compares settings through the export's value
+projection and patches only the selected controls. Page breaks go through the
+same setter as the editor, which keeps a section's local arrangement.
+`lib/career/career-proposal.ts` maps a shared record to its existing Save scope.
+`lib/career/career-impact.ts` resolves every resume in three in-memory states,
+the saved workspace, the current draft, and the draft merged with the selected
+edits, using the output resolver and scope validation that Save uses. The
+confirmation holds the displayed impact, and staging computes it again after
+navigation and recovery guards. A different result needs a new confirmation.
+
 ## Capacity and measurement
 
 Canonical model limits include 120 resumes, 100 sections, 2,000 total entries,

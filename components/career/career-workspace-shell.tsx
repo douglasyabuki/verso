@@ -9,7 +9,7 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { BrandLockup } from "@/components/brand/brand";
 import { contentLanguageName } from "@/components/career/career-fields";
@@ -592,6 +592,7 @@ export function CareerWorkspaceShell({
   output,
   onMobilePreview,
   editorRequest,
+  previewRequest,
   libraryItemState,
 }: CareerNavigation & {
   language: string;
@@ -608,10 +609,19 @@ export function CareerWorkspaceShell({
   output: (visible: boolean) => ReactNode;
   onMobilePreview?: () => void;
   editorRequest?: object | null;
+  /** A new object shows the wide-screen preview pane if it is hidden. */
+  previewRequest?: object | null;
   libraryItemState?: "new" | "missing";
 }) {
   const { layout, changeLayout } = useWorkspaceLayout();
   const desktop = useMediaQuery("(min-width: 1024px)");
+  const shownPreview = useRef(previewRequest);
+  useEffect(() => {
+    if (shownPreview.current === previewRequest) return;
+    shownPreview.current = previewRequest;
+    if (previewRequest && desktop && !layout.preview)
+      changeLayout({ preview: true });
+  }, [previewRequest, desktop, layout.preview, changeLayout]);
   const [panel, setPanel] = useState({
     value: "editor",
     request: editorRequest,
