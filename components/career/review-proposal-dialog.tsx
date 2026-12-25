@@ -5,6 +5,8 @@ import {
   CircleAlert,
   ClipboardList,
   FilePenLine,
+  FileX2,
+  ListOrdered,
   Pencil,
 } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
@@ -20,9 +22,26 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { sameScope } from "@/lib/career/commit";
+import {
+  type ContentApprovals,
+  type ContentEffect,
+  type ContentEffectItem,
+  reviewContentBatch,
+} from "@/lib/career/content-proposal";
+import {
+  type OriginalReview,
+  originalReviewMismatch,
+  readOriginalReview,
+} from "@/lib/career/content-review";
+import { resumeContentSchema } from "@/lib/career/model";
 import {
   type ProposalConfirmations,
   type ProposalRow,
@@ -33,20 +52,27 @@ import {
 import { type RichText, wordingSpans, wordingText } from "@/lib/career/wording";
 import type {
   CareerDocument,
+  CareerDraft,
   CareerResume,
 } from "@/types-and-constants/career";
 
 export type ProposalSelection = {
+  editor: "wording" | "content";
   proposal: ReviewProposal;
+  original: OriginalReview | null;
   rows: ProposalRow[];
   language: string;
   confirmations: ProposalConfirmations;
+  approvals: ContentApprovals;
+  /** Clears the staged suggestions while keeping the files and other selections. */
+  onStaged: () => void;
 };
 
 const statuses = {
   eligible: { label: "Ready to select", icon: Check },
   manual: { label: "Manual recommendation", icon: ClipboardList },
   malformed: { label: "Invalid edit", icon: CircleAlert },
+  mismatch: { label: "Does not match original review", icon: FileX2 },
   stale: { label: "Stale", icon: CircleAlert },
   applied: { label: "Already applied", icon: Check },
   local: { label: "Edited in your draft", icon: Pencil },
@@ -90,6 +116,66 @@ function WordingComparison({
   );
 }
 
+function EffectItem({ item }: { item: ContentEffectItem }) {
+  return (
+    <>
+      {item.removed ? <s>{item.label}</s> : item.label}
+      {item.value && (
+        <span className="text-muted-foreground"> · {item.value}</span>
+      )}
+      {item.removed && " · Left out by another selected suggestion"}
+    </>
+  );
+}
+
+function InclusionEffects({
+  section,
+  effects,
+}: {
+  section: boolean;
+  effects: ContentEffect[];
+}) {
+  return (
+    <div className="flex flex-col gap-2 wrap-anywhere">
+      <h4 className="font-medium">
+        {section ? "Entries this section will restore" : "This will add"}
+      </h4>
+      {effects.length === 0 && <p>No entries will be restored.</p>}
+      <ul className="flex flex-col gap-3">
+        {effects.map((effect) => (
+          <li key={effect.id} className="flex flex-col gap-1">
+            <p className="font-medium">
+              <EffectItem item={effect} />
+            </p>
+            {!effect.removed &&
+              effect.groups.map((group) => (
+                <div key={group.label}>
+                  <p className="text-muted-foreground">{group.label}</p>
+                  <ul className="list-disc ps-5">
+                    {group.items.map((item) => (
+                      <li key={item.id}>
+                        <EffectItem item={item} />
+                        {!item.removed && Boolean(item.details?.length) && (
+                          <ul className="list-disc ps-5">
+                            {item.details?.map((detail) => (
+                              <li key={detail.id}>
+                                <EffectItem item={detail} />
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function ReviewProposalDialog({
   open,
   busy,
@@ -99,6 +185,7 @@ export function ReviewProposalDialog({
   resume,
   draft,
   baseline,
+  contentDraft: openContentDraft,
   revision,
   onClose,
   onStage,
@@ -111,6 +198,8 @@ export function ReviewProposalDialog({
   resume?: CareerResume;
   draft?: CareerResume["overrides"];
   baseline?: CareerResume["overrides"];
+  /** Open Content & order draft for this resume. */
+  contentDraft: CareerDraft | null;
   revision: number;
   onClose: () => void;
   onStage: (selection: ProposalSelection) => void;
@@ -123,13 +212,55 @@ export function ReviewProposalDialog({
   const [confirmedLanguage, setConfirmedLanguage] = useState("");
   const [confirmed, setConfirmed] = useState<ProposalConfirmations>({});
   const [selected, setSelected] = useState<number[]>([]);
+  const originalVersion = useRef(0);
+  const [readingOriginal, setReadingOriginal] = useState(false);
+  const [originalError, setOriginalError] = useState("");
+  const [originalFile, setOriginalFile] = useState<OriginalReview | null>(null);
+  // Each Content & order approval covers exactly the effects shown at that time.
+  const [approvals, setApprovals] = useState<ContentApprovals>({});
   const language = resume?.language ?? "";
+  const contentValues = openContentDraft?.values;
+  const contentBase = openContentDraft?.baseline;
+  // Parsing creates new objects; keep them stable while the draft is unchanged.
+  // An untouched draft can predate the latest Save, so the saved selection applies.
+  const [contentDraft, contentBaseline] = useMemo(
+    () =>
+      sameScope(contentValues, contentBase)
+        ? []
+        : [contentValues, contentBase].map(
+            (value) => resumeContentSchema.safeParse(value).data,
+          ),
+    [contentValues, contentBase],
+  );
+  const mismatch =
+    proposal && originalFile && originalReviewMismatch(proposal, originalFile);
+  const original = mismatch ? null : originalFile;
   const rows = useMemo(
     () =>
       proposal && resume
-        ? reviewProposalRows(proposal, document, resume, draft, baseline)
+        ? reviewProposalRows(proposal, document, resume, draft, baseline, {
+            original,
+            draft: contentDraft,
+            baseline: contentBaseline,
+          })
         : [],
-    [proposal, document, resume, draft, baseline],
+    [
+      proposal,
+      document,
+      resume,
+      draft,
+      baseline,
+      original,
+      contentDraft,
+      contentBaseline,
+    ],
+  );
+  const batch = useMemo(
+    () =>
+      resume
+        ? reviewContentBatch(rows, selected, document, resume, contentDraft)
+        : null,
+    [rows, selected, document, resume, contentDraft],
   );
   const languageReady = Boolean(
     language &&
@@ -145,17 +276,62 @@ export function ReviewProposalDialog({
     setConfirmed(Object.fromEntries(currentConfirmations));
   if (confirmedLanguage && confirmedLanguage !== language)
     setConfirmedLanguage("");
+  const expired = Object.entries(approvals).flatMap(([key, effects]) => {
+    const index = Number(key);
+    return rows[index]?.status === "eligible" &&
+      sameScope(batch?.effects.get(index), effects)
+      ? []
+      : [index];
+  });
+  if (expired.length) {
+    setApprovals(
+      Object.fromEntries(
+        Object.entries(approvals).filter(
+          ([index]) => !expired.includes(Number(index)),
+        ),
+      ),
+    );
+    setSelected(selected.filter((index) => !expired.includes(index)));
+  }
 
   const selectable = (row: ProposalRow) =>
     row.status === "eligible" &&
     (!row.confirmation || sameScope(row.confirmation, confirmed[row.index]));
   const selection = rows.filter((row) => selected.includes(row.index));
+  const wordingSelection = selection.filter((row) => !row.change);
+  const contentSelection = selection.filter((row) => row.change);
+  const stage = (editor: ProposalSelection["editor"]) => {
+    if (!proposal) return;
+    const staged = editor === "wording" ? wordingSelection : contentSelection;
+    onStage({
+      editor,
+      proposal,
+      original,
+      rows: staged,
+      language,
+      confirmations: confirmed,
+      approvals,
+      onStaged: () => {
+        const remaining = (index: number) =>
+          !staged.some((row) => row.index === index);
+        setSelected((previous) => previous.filter(remaining));
+        setApprovals((previous) =>
+          Object.fromEntries(
+            Object.entries(previous).filter(([index]) =>
+              remaining(Number(index)),
+            ),
+          ),
+        );
+      },
+    });
+  };
   const read = async (file: File) => {
     const version = ++readVersion.current;
     setProposal(null);
     setConfirmed({});
     setConfirmedLanguage("");
     setSelected([]);
+    setApprovals({});
     setError("");
     setReading(true);
     const parsed = await readReviewProposal(file, resumeId);
@@ -164,8 +340,20 @@ export function ReviewProposalDialog({
     else setProposal(parsed);
     setReading(false);
   };
+  const readOriginal = async (file: File) => {
+    const version = ++originalVersion.current;
+    setOriginalFile(null);
+    setOriginalError("");
+    setReadingOriginal(true);
+    const parsed = await readOriginalReview(file);
+    if (version !== originalVersion.current) return;
+    if (typeof parsed === "string") setOriginalError(parsed);
+    else setOriginalFile(parsed);
+    setReadingOriginal(false);
+  };
   const close = () => {
     readVersion.current++;
+    originalVersion.current++;
     onClose();
   };
 
@@ -181,8 +369,8 @@ export function ReviewProposalDialog({
           <DialogTitle>Import review proposals</DialogTitle>
           <DialogDescription>
             Review a local JSON file for {resume?.name || "this resume"}. Stage
-            selected suggestions in Wording, then preview and Save in the
-            editor.
+            selected suggestions in Wording or Content &amp; order, then preview
+            and Save in each editor.
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-auto p-1">
@@ -202,13 +390,37 @@ export function ReviewProposalDialog({
                 }}
               />
             </Field>
+            <Field>
+              <FieldLabel htmlFor={`${prefix}-original`}>
+                Original review JSON
+              </FieldLabel>
+              <Input
+                id={`${prefix}-original`}
+                type="file"
+                accept=".json,application/json"
+                aria-describedby={`${prefix}-original-help`}
+                disabled={busy || !resume}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (file) void readOriginal(file);
+                }}
+              />
+              <FieldDescription id={`${prefix}-original-help`}>
+                Needed only to stage Content &amp; order suggestions. Choose the
+                review JSON you shared with your AI.
+              </FieldDescription>
+            </Field>
             {!resume && (
               <p role="alert">
                 This resume or workspace is no longer available.
               </p>
             )}
             {reading && <p role="status">Reading proposal…</p>}
+            {readingOriginal && <p role="status">Reading original review…</p>}
             {(error || notice) && <p role="alert">{error || notice}</p>}
+            {(originalError || mismatch) && (
+              <p role="alert">{originalError || mismatch}</p>
+            )}
             {proposal && resume && (
               <>
                 <p className="text-sm wrap-anywhere text-muted-foreground">
@@ -244,6 +456,9 @@ export function ReviewProposalDialog({
                   const { edit } = row;
                   const fieldId = row.target?.row.id;
                   const isSelected = selected.includes(row.index);
+                  const effects = batch?.effects.get(row.index);
+                  const satisfiedBy = batch?.satisfied.get(row.index);
+                  const issue = isSelected && batch?.issues.get(row.index);
                   return (
                     <section
                       key={row.index}
@@ -261,6 +476,15 @@ export function ReviewProposalDialog({
                           <Icon aria-hidden="true" data-icon="inline-start" />
                           {label}
                         </Badge>
+                        {satisfiedBy && (
+                          <Badge variant="outline">
+                            <Check
+                              aria-hidden="true"
+                              data-icon="inline-start"
+                            />
+                            Satisfied by {satisfiedBy.owner} approval
+                          </Badge>
+                        )}
                         {row.target && !row.target.row.included && (
                           <Badge variant="outline">
                             <CircleAlert
@@ -275,6 +499,13 @@ export function ReviewProposalDialog({
                         )}
                       </div>
                       {row.message && <p>{row.message}</p>}
+                      {satisfiedBy && (
+                        <p>
+                          Including {satisfiedBy.label} already restores this
+                          selection.
+                        </p>
+                      )}
+                      {issue && <p role="alert">{issue}</p>}
                       {edit && row.status === "manual" && (
                         <p className="wrap-anywhere text-muted-foreground">
                           {[
@@ -311,7 +542,24 @@ export function ReviewProposalDialog({
                               wording={row.draft}
                             />
                           )}
-                          {row.proposed ? (
+                          {row.selection ? (
+                            <>
+                              <div>
+                                <dt className="font-medium">Original</dt>
+                                <dd>{row.selection.original}</dd>
+                              </div>
+                              {row.selection.saved && (
+                                <div>
+                                  <dt className="font-medium">Saved now</dt>
+                                  <dd>{row.selection.saved}</dd>
+                                </div>
+                              )}
+                              <div>
+                                <dt className="font-medium">Proposed</dt>
+                                <dd>{row.selection.proposed}</dd>
+                              </div>
+                            </>
+                          ) : row.proposed ? (
                             <WordingComparison
                               label="Proposed wording"
                               wording={row.proposed}
@@ -342,6 +590,16 @@ export function ReviewProposalDialog({
                           </div>
                         </dl>
                       )}
+                      {row.change?.kind === "include" && effects && (
+                        <InclusionEffects
+                          section={
+                            !edit?.target.entryId &&
+                            Boolean(edit?.target.sectionId) &&
+                            !edit?.target.fieldId
+                          }
+                          effects={effects}
+                        />
+                      )}
                       {row.confirmation && (
                         <Field orientation="horizontal">
                           <Checkbox
@@ -368,7 +626,8 @@ export function ReviewProposalDialog({
                           </FieldLabel>
                         </Field>
                       )}
-                      {(row.status === "eligible" || isSelected) && (
+                      {((row.status === "eligible" && !satisfiedBy) ||
+                        isSelected) && (
                         <Field orientation="horizontal">
                           <Checkbox
                             id={`${rowId}-select`}
@@ -379,11 +638,26 @@ export function ReviewProposalDialog({
                             }
                             checked={isSelected}
                             onCheckedChange={(checked) => {
+                              if (row.change) {
+                                const next = { ...approvals };
+                                if (checked && effects)
+                                  next[row.index] = effects;
+                                else delete next[row.index];
+                                setApprovals(next);
+                                setSelected([
+                                  ...selected.filter(
+                                    (index) => index !== row.index,
+                                  ),
+                                  ...(checked ? [row.index] : []),
+                                ]);
+                                return;
+                              }
                               setSelected((previous) => [
                                 ...previous.filter(
                                   (index) =>
                                     index !== row.index &&
                                     (!checked ||
+                                      Boolean(rows[index]?.change) ||
                                       rows[index]?.target?.row.id !== fieldId),
                                 ),
                                 ...(checked ? [row.index] : []),
@@ -418,21 +692,26 @@ export function ReviewProposalDialog({
             disabled={
               busy ||
               !languageReady ||
-              !selection.length ||
-              !selection.every(selectable)
+              !wordingSelection.length ||
+              !wordingSelection.every(selectable)
             }
-            onClick={() => {
-              if (proposal)
-                onStage({
-                  proposal,
-                  rows: selection,
-                  language,
-                  confirmations: confirmed,
-                });
-            }}
+            onClick={() => stage("wording")}
           >
             <FilePenLine aria-hidden="true" data-icon="inline-start" />
             Stage selected in Wording
+          </Button>
+          <Button
+            disabled={
+              busy ||
+              !languageReady ||
+              !contentSelection.length ||
+              !contentSelection.every(selectable) ||
+              Boolean(batch?.issues.size)
+            }
+            onClick={() => stage("content")}
+          >
+            <ListOrdered aria-hidden="true" data-icon="inline-start" />
+            Stage selected in Content &amp; order
           </Button>
         </DialogFooter>
       </DialogContent>

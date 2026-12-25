@@ -157,6 +157,7 @@ import { useResumeReview } from "@/hooks/output/use-resume-review";
 import { useReleases } from "@/hooks/releases/use-releases";
 import { archiveBarrier } from "@/lib/career/commit";
 import { draftConflict } from "@/lib/career/conflict";
+import { buildContentPatch } from "@/lib/career/content-proposal";
 import {
   layoutAppearance,
   layoutDefaults,
@@ -171,6 +172,7 @@ import {
   entrySchema,
   languageEvidenceSchema,
   readScope,
+  resumeContentSchema,
   resumeDetailsDraftSchema,
   resumeLayoutSchema,
   sectionPropertiesSchema,
@@ -978,7 +980,7 @@ export function CareerWorkspace({
     action: () => void;
     targets: CareerDraftTarget[];
     issueNavigation?: boolean;
-    proposalNavigation?: boolean;
+    proposalNavigation?: string;
     onCancel?: () => void;
   } | null>(null);
   const [proposalTarget, setProposalTarget] = useState<{
@@ -1203,6 +1205,7 @@ export function CareerWorkspace({
       action: () => void,
       issueNavigation = false,
       onBlocked?: () => void,
+      proposalEditor?: string,
     ) => {
       if (controller.getSnapshot().saving) {
         onBlocked?.();
@@ -1216,7 +1219,7 @@ export function CareerWorkspace({
             action,
             targets: dirty,
             issueNavigation,
-            proposalNavigation: Boolean(onBlocked),
+            proposalNavigation: proposalEditor,
             onCancel: onBlocked,
           });
         else action();
@@ -2955,15 +2958,22 @@ export function CareerWorkspace({
     });
   };
   const stageProposal = ({
+    editor,
     proposal,
+    original,
     rows,
     language,
     confirmations,
+    approvals,
+    onStaged,
   }: ProposalSelection) => {
     if (!proposalTarget || proposalBusy) return;
     const job = new AbortController();
     proposalJob.current = job;
-    const scope = `resume-wording/${proposalTarget.resumeId}`;
+    const inWording = editor === "wording";
+    const editorName = inWording ? "Wording" : "Content & order";
+    const editorScope = inWording ? "resume-wording" : "resume-content";
+    const scope = `${editorScope}/${proposalTarget.resumeId}`;
     const finish = (notice: string, paused = false) => {
       if (job.signal.aborted) return;
       setProposalNotice(notice);
@@ -2973,6 +2983,14 @@ export function CareerWorkspace({
     const apply = async () => {
       await controller.refresh();
       if (job.signal.aborted) return;
+      const opened = controller.getSnapshot();
+      // Rebase an untouched editor after a Save elsewhere; local edits stay in place.
+      if (
+        opened.head &&
+        opened.draft?.scope === scope &&
+        draftConflict(opened.head, opened.draft)
+      )
+        controller.open(scope, "form", true);
       const current = controller.getSnapshot();
       const head = current.head;
       const resume = head?.document.resumes.find(
@@ -3017,36 +3035,62 @@ export function CareerWorkspace({
           navigate(scope);
         }
         finish(
-          "Resolve Wording recovery, conflicts, or the pending Save, then return to this proposal.",
+          `Resolve ${editorName} recovery, conflicts, or the pending Save, then return to this proposal.`,
           true,
         );
         return;
       }
-      const values = proposalOverrides.safeParse(
-        draft ? draft.values : resume.overrides,
-      );
-      const baseline = proposalOverrides.safeParse(
-        draft ? draft.baseline : resume.overrides,
-      );
-      if (!values.success || !baseline.success) {
+      const invalidDraft = () =>
         finish(
-          "Review the current Wording draft before staging these suggestions.",
+          `Review the current ${editorName} draft before staging these suggestions.`,
         );
-        return;
+      let updated: CareerResume["overrides"] | ResumeContent | null;
+      if (inWording) {
+        const values = proposalOverrides.safeParse(
+          draft ? draft.values : resume.overrides,
+        );
+        const baseline = proposalOverrides.safeParse(
+          draft ? draft.baseline : resume.overrides,
+        );
+        if (!values.success || !baseline.success) {
+          invalidDraft();
+          return;
+        }
+        updated = buildProposalPatch(
+          values.data,
+          rows,
+          reviewProposalRows(
+            proposal,
+            head.document,
+            resume,
+            values.data,
+            baseline.data,
+          ),
+          confirmations,
+        );
+      } else {
+        const values = draft && resumeContentSchema.safeParse(draft.values);
+        const baseline = draft && resumeContentSchema.safeParse(draft.baseline);
+        if (values?.success === false || baseline?.success === false) {
+          invalidDraft();
+          return;
+        }
+        updated = buildContentPatch(
+          rows,
+          approvals,
+          reviewProposalRows(
+            proposal,
+            head.document,
+            resume,
+            undefined,
+            undefined,
+            { original, draft: values?.data, baseline: baseline?.data },
+          ),
+          head.document,
+          resume,
+          values?.data,
+        );
       }
-      const latest = reviewProposalRows(
-        proposal,
-        head.document,
-        resume,
-        values.data,
-        baseline.data,
-      );
-      const updated = buildProposalPatch(
-        values.data,
-        rows,
-        latest,
-        confirmations,
-      );
       if (!updated) {
         finish(
           "A selected suggestion changed. Review the current values before staging again.",
@@ -3056,16 +3100,17 @@ export function CareerWorkspace({
       navigate(scope);
       if (controller.getSnapshot().draft?.scope !== scope) {
         finish(
-          "Wording could not be opened. Review the editor before staging again.",
+          `${editorName} could not be opened. Review the editor before staging again.`,
         );
         return;
       }
       controller.change(updated);
-      closeProposal();
+      onStaged();
+      finish("", true);
       setIssueFocus({
-        fieldId: rows[0].target!.row.id,
+        fieldId: inWording ? rows[0].target!.row.id : rows[0].change!.id,
         resumeId: resume.id,
-        scope: "resume-wording",
+        scope: editorScope,
         focusRow: true,
       });
     };
@@ -3084,6 +3129,7 @@ export function CareerWorkspace({
         ),
       true,
       () => finish("", leavingDirty),
+      editorName,
     );
   };
   const recoveryIssue = (target: CareerDraftTarget) => {
@@ -3598,6 +3644,11 @@ export function CareerWorkspace({
           resume={proposalResume}
           draft={proposalOverrides.safeParse(proposalDraft?.values).data}
           baseline={proposalOverrides.safeParse(proposalDraft?.baseline).data}
+          contentDraft={
+            state.draft?.scope === `resume-content/${proposalResume?.id}`
+              ? state.draft
+              : null
+          }
           revision={state.head!.revision}
         />
       )}
@@ -4802,7 +4853,7 @@ export function CareerWorkspace({
                   </DialogTitle>
                   <DialogDescription>
                     {guard?.proposalNavigation
-                      ? "Save your changes before opening Wording to stage the selected suggestions."
+                      ? `Save your changes before opening ${guard.proposalNavigation} to stage the selected suggestions.`
                       : guard?.issueNavigation
                         ? "Save your changes before opening the editor for this issue."
                         : guard?.targets[0] === "order"

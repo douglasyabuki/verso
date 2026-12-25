@@ -26,7 +26,14 @@ includes the resume identity, exact language, saved revision, review identifier,
 included content in resume order, any additional selected records, the focused
 Layout reference, and sanitized readiness issues. A missing `override`
 indicates shared wording when the export includes an `effective` value. An empty
-`override` preserves an intentional blank. Reviews use their own format and do
+`override` preserves an intentional blank. `selection.states` lists the target
+IDs and selection of each disclosed record, and `selection.orders` lists the
+complete order of a sortable list only when every selected ID in it is
+disclosed. `selected` means that the record and its owners are included.
+`retained` tells whether a record inside an excluded owner keeps its own choice.
+Contact IDs and their order need the profile opt-in. Changing the shared records
+or that opt-in issues a new `review.selectionContextId`, even at the same saved
+revision, so keep the JSON you gave your AI. Reviews use their own format and do
 not update backup freshness.
 
 ## Import review proposals
@@ -35,8 +42,8 @@ Open **Import review proposals** in the same resume’s actions and choose the
 standalone JSON file from your agent. Both guests and signed-in users can review
 files locally. The file limit is 4 MiB and the proposal may contain up to 200
 edits, including invalid and manual rows. The review shows malformed edits
-alongside valid suggestions. **Career details**, **Content & order**, and
-**Layout** recommendations are available for manual application.
+alongside valid suggestions. **Career details** and **Layout** recommendations
+are available for manual application.
 
 For Wording, compare the saved source and value, any differing draft wording,
 and the proposal’s result. A change to the saved text, its rich formatting, or
@@ -52,7 +59,45 @@ already edited there. Resolve any open recovery or Save conflict before
 staging. **Keep editing** leaves a dirty form or order draft open. Use **Return
 to review proposal** to resume with your selections. After staging, inspect
 **Draft PDF · Unsaved** or choose **Update preview**, and explicitly **Save** to
-commit the Wording draft. On phones, use the **PDF preview** tab.
+commit the draft. On phones, use the **PDF preview** tab. Both files and the
+remaining suggestions stay available through **Return to review proposal** until
+you close the dialog. Stage and Save one editor at a time.
+
+### Stage Content & order
+
+Choose the **Original review JSON** you gave your AI as well. Its resume ID,
+language tag, saved revision, review ID, and selection context ID must match the
+proposal. Without a matching file, Content & order suggestions stay manual.
+
+Verso first checks each `before` value against the original review, then compares
+the verified values with the latest saved resume after every observed Save and
+again before staging:
+
+| Status                             | Meaning                                                                                                                    |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **Manual recommendation**          | The export withheld an ID, selection, neighbor, or complete order, or the proposal used `manual: true`.                    |
+| **Does not match original review** | The proposal misquoted the export, even if its value matches the resume now.                                               |
+| **Stale**                          | The saved selection or original neighbors changed, or a record or destination neighbor was deleted, moved, or unavailable. |
+| **Already applied**                | The saved resume already has the result.                                                                                   |
+| **Edited in your draft**           | The open Content & order draft already changes this choice or list.                                                        |
+
+Each inclusion lists the entries it adds with their fields, achievements, links,
+attachments, and attachment details. Re-including a section restores the choices
+it kept, and including an entry for the first time selects its active details.
+This list comes from your current workspace, so it can name records you did not
+share. A selected exclusion that removes something from it is marked there. If
+the list changes, select the inclusion again to approve it.
+
+An unused entry in an excluded section needs both inclusions. When the section
+already restores the entry, its own suggestion shows **Satisfied by section
+approval**. Excluding a section conflicts with including anything inside it.
+
+Moves stay inside one sortable list. Verso applies inclusions and exclusions,
+lifts out the moved items, and places them beside their requested neighbors while
+the remaining items keep their relative order. Competing places, cycles, and
+moves that do not identify one place are shown as conflicts. The order of the
+file and of your selections has no effect. Approved changes are staged as one
+update that keeps unrelated edits in the draft.
 
 ## Fictional trial
 
@@ -86,8 +131,10 @@ allowed alternatives and units for each control. It correctly described Auto
 entry spacing, per-section page breaks, and the warning threshold.
 
 The final handoff repeated both cases using files downloaded from the completed
-dialog. The guest PDF spec also exercises importing and saving fictional Wording
-changes while keeping a Content & order recommendation manual.
+dialog. The guest PDF spec also imports fictional proposals. One keeps a Content
+& order recommendation manual, and another stages Wording and then Content &
+order, checking the draft and saved PDFs of the reviewed resume and an untouched
+second resume.
 
 ## Review instructions
 
@@ -97,6 +144,8 @@ changes while keeping a Content & order recommendation manual.
 > Use the PDF to assess what a recruiter sees. Use the JSON to understand
 > editable fields, wording sources, included content, order, and supported
 > layout controls.
+>
+> [Insert the [Content & order instructions](#content--order-instructions) here.]
 >
 > Additional Career details are evidence I have chosen to share. They are not
 > currently included in this resume.
@@ -147,7 +196,7 @@ changes while keeping a Content & order recommendation manual.
 >
 > [Paste the job posting here]
 
-For the JSON-only trial, replace the first two paragraphs with the following
+For the JSON-only trial, replace the opening two paragraphs with the following
 and omit the Layout recommendation and updated-PDF checklist instructions.
 
 > I am tailoring a resume in Verso for the job description below. The PDF
@@ -157,11 +206,63 @@ and omit the Layout recommendation and updated-PDF checklist instructions.
 > about wrapping, spacing, and page breaks. Do not claim to have inspected a
 > PDF.
 
+### Content & order instructions
+
+Both copied prompts include the same instructions after their openings:
+
+> Copy `review.selectionContextId` from the attached JSON into the proposal's
+> top-level `selectionContextId`. Quote every Content & order `before` value from
+> the original export, even if you know about later changes.
+>
+> - Find the record in `selection.states` and copy its target IDs. For the
+>   current-role field, use the `selectionId` shown beside it. For a detail of an
+>   attached certificate, also copy `target.property`.
+> - For `include`, set `before` to the exported `selected` value and `after` to
+>   true. For `exclude`, set `after` to false.
+> - To use a record from an excluded section, propose including the section and
+>   the record as separate edits. To leave out something an inclusion restores or
+>   selects, add an `exclude` edit for it and quote its exported `selected` value.
+> - For `move`, `afterId` is the immediate predecessor and `beforeId` is the
+>   immediate successor. For an item in the list, `before` gives both original
+>   neighbors, with null at the start or end. For an item outside the list, use
+>   `before: false` and also propose its inclusion.
+> - In a move's `after`, give one or both immediate neighbors in the final order.
+>   An explicit null means the start or end of the list. The order of the edits
+>   has no effect.
+> - If the export withholds a target ID, selection state, required neighbor, or
+>   complete sibling order, use `manual: true`. Leave unknown IDs out and use
+>   `before: null` when the original value is unknown.
+
+The worked example changes `atlas, beacon, comet, drift, ember` to
+`atlas, drift, comet, beacon, ember`. The two moved entries form one chain between
+`atlas` and `beacon`:
+
+```json
+[
+  {
+    "area": "Content & order",
+    "operation": "move",
+    "target": { "sectionId": "projects", "entryId": "drift" },
+    "before": { "afterId": "comet", "beforeId": "ember" },
+    "after": { "afterId": "atlas", "beforeId": "comet" },
+    "reason": "Lead with the project most relevant to the posting."
+  },
+  {
+    "area": "Content & order",
+    "operation": "move",
+    "target": { "sectionId": "projects", "entryId": "comet" },
+    "before": { "afterId": "beacon", "beforeId": "drift" },
+    "after": { "afterId": "drift", "beforeId": "beacon" },
+    "reason": "Keep the two related projects adjacent."
+  }
+]
+```
+
 ## Proposal example
 
 Append the example to the instructions. The achievement is eligible for
-staging if the saved source and wording still match. The project remains a
-manual recommendation in Content & order.
+staging if the saved source and wording still match. The project can be staged in
+Content & order with the matching original review.
 
 ```json
 {
@@ -171,6 +272,7 @@ manual recommendation in Content & order.
   "language": "en-US",
   "baseRevision": 42,
   "reviewId": "a7k3",
+  "selectionContextId": "5c0f8a52-7d5e-4a55-9a53-0f6a1f0f6c1e",
   "edits": [
     {
       "priority": "high",
@@ -208,7 +310,7 @@ manual recommendation in Content & order.
 ```
 
 Operations are `replace`, `customize`, `useCareerWording`, `include`,
-`exclude`, `move`, and `setLayout`. Moves identify neighboring items by ID.
+`exclude`, `move`, and `setLayout`. Moves identify immediate neighbors by ID.
 Layout edits use `target.settingKey` and `target.unit` when applicable.
 Wording `replace` and `customize` set an override. `useCareerWording` expects
 the exact inherited wording or editor default in `after` and removes the

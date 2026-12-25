@@ -3,6 +3,10 @@ import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
+import {
+  exportResumeReview,
+  prepareResumeReview,
+} from "@/lib/career/resume-review";
 import { CareerController } from "@/stores/career/controller";
 import { openCareerStorage } from "@/stores/career/persistence";
 import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
@@ -12,6 +16,7 @@ const controllers: CareerController[] = [];
 const initialUrl = window.location.href;
 const wording = "resume-wording/software_engineer";
 const layout = "resume-layout/software_engineer";
+const content = "resume-content/software_engineer";
 const original = "Automated deployment checks with GitHub Actions.";
 const replacement = {
   area: "Wording",
@@ -47,8 +52,14 @@ async function owner() {
   return controller;
 }
 
-async function workspace(scope: string) {
+async function workspace(
+  scope: string,
+  prepare?: (
+    resume: ReturnType<typeof resumeReviewWorkspace>["resume"],
+  ) => void,
+) {
   const { document, resume } = resumeReviewWorkspace();
+  prepare?.(resume);
   resume.overrides.experience = "Experience";
   const storage = await openCareerStorage();
   try {
@@ -294,4 +305,159 @@ it("keeps the dirty editor and selected proposals when Keep editing is chosen", 
   expect(controller.getSnapshot().draft?.values).toMatchObject({
     deployment_checks: replacement.after,
   });
+});
+
+it("stages approved Content & order beside other draft edits and keeps the files for the next editor", async () => {
+  const { controller, resume } = await workspace(content, (resume) => {
+    resume.selection.push({
+      sectionId: "projects",
+      hidden: true,
+      entryIds: ["private_project"],
+      fieldIds: ["private_project_title"],
+      achievementIds: ["private_project_detail"],
+      linkIds: [],
+    });
+  });
+  const writer = await owner();
+  const head = controller.getSnapshot().head!;
+  const json = exportResumeReview(
+    prepareResumeReview(head.document, resume.id, head.revision)!,
+    head.revision,
+    "test",
+    new Set(["release_dashboard"]),
+    false,
+    true,
+    "context",
+  );
+  const choice = {
+    area: "Content & order",
+    operation: "include",
+    before: false,
+    after: true,
+    reason: "Relevant.",
+  };
+  const edits = [
+    { ...choice, target: { sectionId: "projects" } },
+    {
+      ...choice,
+      target: { sectionId: "projects", entryId: "release_dashboard" },
+    },
+    {
+      ...choice,
+      operation: "move",
+      target: { sectionId: "skills", entryId: "postgresql" },
+      before: { afterId: "typescript", beforeId: null },
+      after: { afterId: null },
+    },
+    { ...replacement, beforeSource: "custom" },
+    { ...choice, before: true, target: { sectionId: "projects" } },
+  ];
+  await openProposal();
+  await expect.element(dialog()).toBeVisible();
+  const inputs = () =>
+    dialog().element().querySelectorAll<HTMLInputElement>("input[type=file]");
+  const file = (value: unknown, name: string) =>
+    new File([JSON.stringify(value)], name, { type: "application/json" });
+  const envelope = {
+    format: "verso.review-proposal",
+    schemaVersion: 1,
+    resumeId: resume.id,
+    language: "en-US",
+    baseRevision: head.revision,
+    reviewId: "test",
+    selectionContextId: "context",
+    edits,
+  };
+  await userEvent.upload(inputs()[0], file(envelope, "proposal.json"));
+  await expect
+    .element(dialog().getByText("Manual recommendation").first())
+    .toBeVisible();
+  await userEvent.upload(
+    inputs()[1],
+    file(
+      { ...json, review: { ...json.review, selectionContextId: "other" } },
+      "other.json",
+    ),
+  );
+  await expect
+    .element(dialog().getByText(/different selection context ID/))
+    .toBeVisible();
+  await userEvent.upload(inputs()[1], file(json, "original.json"));
+  await expect
+    .element(dialog().getByText("Does not match original review"))
+    .toBeVisible();
+
+  const stageContent = () =>
+    dialog().getByRole("button", { name: "Stage selected in Content & order" });
+  const section = row(/order › Projects$/).first();
+  const approve = section.getByRole("checkbox", { name: "Select suggestion" });
+  const project = row(/› Release dashboard$/);
+  await expect
+    .element(section.getByText(/Private detail sentinel/))
+    .toBeVisible();
+  await project.getByRole("checkbox", { name: "Select suggestion" }).click();
+  await expect
+    .element(project.getByText(/Approve the inclusion of “Projects” too/))
+    .toBeVisible();
+  await expect.element(stageContent()).toBeDisabled();
+  await approve.click();
+  await select(/› PostgreSQL$/).click();
+  await select(/Achievement 1/).click();
+  await expect.element(stageContent()).toBeEnabled();
+
+  expect(
+    await writer.command(layout, { ...resume.layout, marginTop: 30 }),
+  ).toBe(true);
+  await controller.refresh();
+  await expect.element(approve).toBeChecked();
+  const selection = structuredClone(
+    writer.getSnapshot().head!.document.resumes[0].selection,
+  );
+  selection.at(-1)!.achievementIds = [];
+  expect(
+    await writer.command(content, {
+      selection,
+      profileSelection: resume.profileSelection,
+      summaryIncluded: resume.summaryIncluded,
+    }),
+  ).toBe(true);
+  await controller.refresh();
+  await expect.element(approve).not.toBeChecked();
+  await expect.element(select(/› PostgreSQL$/)).toBeChecked();
+  await approve.click();
+  await stageContent().click();
+  await expect.element(dialog()).not.toBeInTheDocument();
+  await expect.poll(() => controller.getSnapshot().draft?.scope).toBe(content);
+  const values = controller.getSnapshot().draft!.values as typeof resume;
+  expect(
+    values.selection.find(({ sectionId }) => sectionId === "projects"),
+  ).toMatchObject({
+    hidden: false,
+    entryIds: ["private_project", "release_dashboard"],
+  });
+  expect(
+    values.selection.find(({ sectionId }) => sectionId === "skills")?.entryIds,
+  ).toEqual(["postgresql", "typescript"]);
+  expect(controller.getSnapshot().head!.document.resumes[0].selection).toEqual(
+    selection,
+  );
+
+  await page.getByRole("button", { name: "Return to review proposal" }).click();
+  await expect.element(select(/Achievement 1/)).toBeChecked();
+  await expect
+    .element(row(/› PostgreSQL$/).getByText("Edited in your draft"))
+    .toBeVisible();
+  await stage().click();
+  await page
+    .getByRole("dialog", { name: "Unsaved form", exact: true })
+    .getByRole("button", { name: "Save and go" })
+    .click();
+  await expect.poll(() => controller.getSnapshot().draft?.scope).toBe(wording);
+  expect(controller.getSnapshot().draft?.values).toMatchObject({
+    deployment_checks: replacement.after,
+  });
+  await page.getByRole("button", { name: "Return to review proposal" }).click();
+  await expect
+    .element(row(/› PostgreSQL$/).getByText("Already applied"))
+    .toBeVisible();
 });

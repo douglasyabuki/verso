@@ -336,6 +336,197 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
   expect(reloadedText).not.toContain("Release dashboard");
 });
 
+test("stages one mixed review proposal through Wording and Content & order into only the reviewed resume", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { document, resume } = resumeReviewWorkspace();
+  const original = "Automated deployment checks with GitHub Actions.";
+  const rewrite = "Used GitHub Actions to automate deployment checks.";
+  const role = createEntry("experience");
+  role.id = "harbor";
+  role.name = "Harbor Systems";
+  role.fields[0].id = "harbor_title";
+  role.fields[0].wording["en-US"] = "Support Engineer";
+  role.fields[1].id = "harbor_organization";
+  role.fields[1].wording["en-US"] = "Harbor Systems";
+  document.sections[0].entries.push(role);
+  resume.selection[0].entryIds.push("harbor");
+  resume.selection[0].fieldIds.push("harbor_title", "harbor_organization");
+  resume.selection.push({
+    sectionId: "projects",
+    hidden: true,
+    entryIds: ["private_project"],
+    fieldIds: ["private_project_title"],
+    achievementIds: ["private_project_detail"],
+    linkIds: [],
+  });
+  const other = structuredClone(resume);
+  other.id = "other_resume";
+  other.name = "Other resume";
+  document.resumes.push(other);
+
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-overview/${resume.id}`);
+  const review = await openAiReview(page);
+  await review
+    .getByRole("button", { name: /Additional Career details/ })
+    .click();
+  await review.getByRole("button", { name: /Projects · 0 selected/ }).click();
+  await review
+    .getByRole("checkbox", { name: "Release dashboard", exact: true })
+    .check();
+  const { json } = await downloadReviewJson(page, review);
+  await review.getByRole("button", { name: "Close", exact: true }).click();
+  // The export withholds the retained project and the list order it would reveal.
+  expect(JSON.stringify(json)).not.toMatch(/private_project|Private/);
+  expect(
+    json.selection.orders.some(
+      ({ list, sectionId }) => list === "entries" && sectionId === "projects",
+    ),
+  ).toBe(false);
+
+  const include = {
+    area: "Content & order",
+    operation: "include",
+    before: false,
+    after: true,
+    reason: "Demonstrates PostgreSQL experience.",
+  };
+  const proposal = {
+    format: "verso.review-proposal",
+    schemaVersion: 1,
+    resumeId: json.resume.id,
+    language: json.resume.language,
+    baseRevision: json.resume.revision,
+    reviewId: json.review.id,
+    selectionContextId: json.review.selectionContextId,
+    edits: [
+      {
+        area: "Wording",
+        operation: "customize",
+        target: {
+          sectionId: "experience",
+          entryId: "northwind",
+          fieldId: "deployment_checks",
+        },
+        before: original,
+        beforeSource: "custom",
+        after: rewrite,
+        reason: "Emphasize workflow automation.",
+      },
+      { ...include, target: { sectionId: "projects" } },
+      {
+        ...include,
+        target: { sectionId: "projects", entryId: "release_dashboard" },
+      },
+      {
+        area: "Content & order",
+        operation: "move",
+        target: { sectionId: "experience", entryId: "harbor" },
+        before: { afterId: "northwind", beforeId: null },
+        after: { afterId: null, beforeId: "northwind" },
+        reason: "Lead with systems support.",
+      },
+    ],
+  };
+
+  await page.locator("button[data-resume-actions]").click();
+  await page
+    .getByRole("menuitem", { name: "Import review proposals", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Import review proposals" });
+  for (const [label, value] of [
+    ["Review proposal JSON", proposal],
+    ["Original review JSON", json],
+  ] as const)
+    await dialog.getByLabel(label).setInputFiles({
+      name: "review.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(value)),
+    });
+  const select = (name: RegExp) =>
+    dialog
+      .getByRole("region", { name })
+      .getByRole("checkbox", { name: "Select suggestion" });
+  await select(/Achievement 1/).check();
+  await dialog
+    .getByRole("button", { name: "Stage selected in Wording" })
+    .click();
+  await expect(dialog).toBeHidden();
+
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const form = page.getByRole("region", { name: "Editing form" });
+  const draftReady = () =>
+    expect(
+      output.getByText("Draft PDF · Unsaved", { exact: true }),
+    ).toBeVisible({ timeout: 45_000 });
+  const saveChanges = async () => {
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+      form.getByText("No unsaved changes", { exact: true }),
+    ).toBeVisible();
+  };
+  const textOf = (pdf: Awaited<ReturnType<typeof downloadSaved>>) =>
+    pdf.pages.map(({ text }) => text).join("\n");
+  await draftReady();
+  await inspectLatestPreview(page, rewrite);
+  const beforeWording = textOf(await downloadSaved(page));
+  expect(beforeWording).toContain(original);
+  expect(beforeWording).not.toContain(rewrite);
+  await saveChanges();
+
+  await page.getByRole("button", { name: "Return to review proposal" }).click();
+  await expect(
+    dialog
+      .getByRole("region", { name: /Achievement 1/ })
+      .getByText("Already applied"),
+  ).toBeVisible();
+  const section = dialog.getByRole("region", { name: /order › Projects$/ });
+  await expect(
+    section.getByText("Private finance tracker", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(section.getByText(/Private detail sentinel/)).toBeVisible();
+  await select(/order › Projects$/).check();
+  await select(/› Release dashboard$/).check();
+  await select(/› Harbor Systems$/).check();
+  await dialog
+    .getByRole("button", { name: "Stage selected in Content & order" })
+    .click();
+  await expect(dialog).toBeHidden();
+
+  await draftReady();
+  const expectChanged = (text: string) => {
+    expect(text).toContain(rewrite);
+    expect(text).toContain("Private detail sentinel");
+    expect(text).toContain("tracking failed deployments");
+    expect(text.indexOf("Harbor Systems")).toBeGreaterThan(-1);
+    expect(text.indexOf("Harbor Systems")).toBeLessThan(
+      text.indexOf("Northwind Labs"),
+    );
+  };
+  expectChanged(
+    textOf(await inspectLatestPreview(page, "Private detail sentinel")),
+  );
+  const beforeContent = textOf(await downloadSaved(page));
+  expect(beforeContent).toContain(rewrite);
+  expect(beforeContent).not.toMatch(/Private detail|failed deployments/);
+  expect(beforeContent.indexOf("Northwind Labs")).toBeLessThan(
+    beforeContent.indexOf("Harbor Systems"),
+  );
+  await saveChanges();
+  await page.reload();
+  expectChanged(textOf(await downloadSaved(page)));
+
+  await page.goto(`/app/resume-content/${other.id}`);
+  const untouched = textOf(await downloadSaved(page));
+  expect(untouched).toContain(original);
+  expect(untouched).not.toMatch(/Private detail|failed deployments/);
+  expect(untouched.indexOf("Northwind Labs")).toBeLessThan(
+    untouched.indexOf("Harbor Systems"),
+  );
+});
+
 test("downloads a pinned review across a draft and a Save in another tab, then refreshes explicitly", async ({
   page,
   context,

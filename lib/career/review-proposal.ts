@@ -2,6 +2,11 @@ import { z } from "zod";
 
 import { sameScope } from "@/lib/career/commit";
 import {
+  type ContentChange,
+  contentProposalRows,
+} from "@/lib/career/content-proposal";
+import type { OriginalReview } from "@/lib/career/content-review";
+import {
   careerIdSchema,
   careerLanguageSchema,
   careerTextSchema,
@@ -9,6 +14,7 @@ import {
   wordingOverrideKeySchema,
 } from "@/lib/career/model";
 import {
+  type ResumeContent,
   resumeSelectedIds,
   resumeWordingGroups,
   type ResumeWordingRow,
@@ -50,6 +56,7 @@ const envelope = z.strictObject({
   language: careerLanguageSchema.optional(),
   baseRevision: z.int().nonnegative(),
   reviewId: careerIdSchema,
+  selectionContextId: careerIdSchema.optional(),
   edits: z.array(z.unknown()).max(EDIT_LIMIT),
   questions: z.array(careerTextSchema).optional(),
 });
@@ -82,7 +89,7 @@ const editSchema = z.strictObject({
   manual: z.boolean().optional(),
 });
 
-type Edit = z.infer<typeof editSchema>;
+export type ProposalEdit = z.infer<typeof editSchema>;
 type Source = z.infer<typeof sourceSchema>;
 type Wording = { source: Source; value: RichText };
 type Target = {
@@ -93,19 +100,30 @@ type Target = {
 };
 
 export type ReviewProposal = Omit<z.infer<typeof envelope>, "edits"> & {
-  edits: ({ edit: Edit } | { error: string; location?: string })[];
+  edits: ({ edit: ProposalEdit } | { error: string; location?: string })[];
 };
 
 export type ProposalRow = {
   index: number;
   location: string;
-  status: "eligible" | "manual" | "malformed" | "stale" | "applied" | "local";
+  status:
+    | "eligible"
+    | "manual"
+    | "malformed"
+    | "mismatch"
+    | "stale"
+    | "applied"
+    | "local";
   message?: string;
-  edit?: Edit;
+  edit?: ProposalEdit;
   target?: Target;
   saved?: Wording;
   draft?: Wording;
   proposed?: Wording;
+  /** Verified Content & order change. */
+  change?: ContentChange;
+  /** Readable Content & order values, with the saved value when it changed. */
+  selection?: { original: string; saved?: string; proposed: string };
   confirmation?: { saved: Wording; proposed: Wording; inherited?: RichText };
 };
 
@@ -221,12 +239,20 @@ function sameWording(left: RichText, right: RichText): boolean {
   return sameScope(left, right);
 }
 
-/** Resolve proposal rows against the saved resume and the optional live Wording draft.
+/** Evidence and the optional live draft used to verify Content & order edits. */
+export type ContentReview = {
+  original: OriginalReview | null;
+  draft?: ResumeContent;
+  baseline?: ResumeContent;
+};
+
+/** Resolve proposal rows against the saved resume and the optional live drafts.
  * @param proposal Validated envelope with independent row results.
  * @param document Current saved workspace.
  * @param resume Current saved resume identified by the proposal.
  * @param draft Overrides in the active Wording draft, if open.
  * @param baseline Saved overrides that the active draft started from.
+ * @param content Matching original review and active Content & order draft, if available.
  * @returns Rows in file order, with trusted locations, source-aware status, and required confirmations.
  * @example reviewProposalRows(proposal, document, resume)
  */
@@ -236,7 +262,22 @@ export function reviewProposalRows(
   resume: CareerResume,
   draft?: CareerResume["overrides"],
   baseline?: CareerResume["overrides"],
+  content?: ContentReview,
 ): ProposalRow[] {
+  const contentRows = new Map(
+    contentProposalRows(
+      proposal.edits.flatMap((item, index) =>
+        "edit" in item && item.edit.area === "Content & order"
+          ? [{ index, edit: item.edit }]
+          : [],
+      ),
+      content?.original ?? null,
+      document,
+      resume,
+      content?.draft,
+      content?.baseline,
+    ).map((row) => [row.index, row]),
+  );
   const targets = new Map<string, Target>();
   const groups = resumeWordingGroups(document, resume);
   const currentRole = groups.some((group) => group.id === "experience-dates");
@@ -321,6 +362,8 @@ export function reviewProposalRows(
         status: "manual",
         message: "Unsupported area or operation.",
       };
+    const contentRow = contentRows.get(index);
+    if (contentRow) return contentRow;
     if (
       area !== "Wording" ||
       !["replace", "customize", "useCareerWording"].includes(operation)

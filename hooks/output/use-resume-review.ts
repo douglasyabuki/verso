@@ -30,6 +30,8 @@ type Pdf =
 
 type Pinned = {
   id: string;
+  /** Reissued whenever the shared records or profile choice change. */
+  contextId: string;
   head: CareerHead;
   base: NonNullable<ReturnType<typeof prepareResumeReview>>;
   choices: ReviewAdditionalEntry[];
@@ -197,6 +199,7 @@ export function useResumeReview(
       pin.selected,
       pin.includeProfile,
       pin.pdf.kind === "ready",
+      pin.contextId,
     );
     pin.instructions = reviewInstructions(pin.json.resume, pin.json.review);
   }
@@ -259,6 +262,7 @@ export function useResumeReview(
     const previous = session.pinned;
     previous?.abort.abort();
     const id = crypto.randomUUID().slice(0, 8);
+    const contextId = crypto.randomUUID();
     const selected = new Set(
       base.choices.flatMap(({ entryId }) =>
         previous?.selected.has(entryId) ? [entryId] : [],
@@ -272,9 +276,11 @@ export function useResumeReview(
       selected,
       includeProfile,
       false,
+      contextId,
     );
     const pin: Pinned = {
       id,
+      contextId,
       head,
       base,
       choices: base.choices,
@@ -395,6 +401,11 @@ export function useResumeReview(
         if (include && eligible.has(id)) selected.add(id);
         if (!include) selected.delete(id);
       }
+      if (
+        selected.size !== pin.selected.size ||
+        [...selected].some((id) => !pin.selected.has(id))
+      )
+        pin.contextId = crypto.randomUUID();
       pin.selected = selected;
       pin.references = reviewReferences(pin.base, selected);
       updateExport(pin);
@@ -404,6 +415,7 @@ export function useResumeReview(
       const pin = checkedPin();
       const session = current.current;
       if (!pin || !session) return;
+      if (pin.includeProfile !== include) pin.contextId = crypto.randomUUID();
       pin.includeProfile = include;
       updateExport(pin);
       show(session);

@@ -372,12 +372,18 @@ it.each([true, false])(
     const { resume } = fixture();
     const prompt = reviewInstructions(
       { ...resume, language: "pt-BR", revision: 42 },
-      { id: "a7k3", pdfAvailable, profileIncluded: false },
+      {
+        id: "a7k3",
+        selectionContextId: "context",
+        pdfAvailable,
+        profileIncluded: false,
+      },
     );
-    const example = prompt.split("```json\n")[1].split("\n```")[0];
+    const example = prompt.split("```json\n").at(-1)!.split("\n```")[0];
     const proposal = parseReviewProposal(example, resume.id);
     expect(proposal).toMatchObject({
       language: "pt-BR",
+      selectionContextId: "context",
       edits: [
         { edit: { beforeSource: "custom" } },
         { edit: { operation: "include" } },
