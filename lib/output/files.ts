@@ -26,6 +26,7 @@ export function fileSlug(value: string): string {
  * @param data File content.
  * @param name Filename.
  * @param type MIME type.
+ * @param signal Optional lifetime that releases the temporary URL early.
  * @returns {void} Nothing; URL is released later.
  * @example downloadFile(json, "backup.json", "application/json")
  */
@@ -33,7 +34,9 @@ export function downloadFile(
   data: Uint8Array | string,
   name: string,
   type: string,
+  signal?: AbortSignal,
 ): void {
+  if (signal?.aborted) return;
   const blob = new Blob(
     [typeof data === "string" ? data : new Uint8Array(data).buffer],
     { type },
@@ -45,7 +48,13 @@ export function downloadFile(
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  const release = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", release);
+    URL.revokeObjectURL(url);
+  };
+  const timer = setTimeout(release, 60_000);
+  signal?.addEventListener("abort", release, { once: true });
 }
 
 /**

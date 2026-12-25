@@ -65,6 +65,7 @@ import {
 } from "@/components/career/quick-actions";
 import { RecoveryList } from "@/components/career/recovery-list";
 import { ResumeComparison } from "@/components/career/resume-comparison";
+import { ResumeReviewDialog } from "@/components/career/resume-review-dialog";
 import {
   ResumeVersions,
   VersionSummary,
@@ -148,6 +149,7 @@ import { toast } from "@/components/ui/toast";
 import { useAccountActions } from "@/hooks/account/use-account-actions";
 import { useLivePreview } from "@/hooks/output/use-live-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
+import { useResumeReview } from "@/hooks/output/use-resume-review";
 import { useReleases } from "@/hooks/releases/use-releases";
 import { archiveBarrier } from "@/lib/career/commit";
 import { draftConflict } from "@/lib/career/conflict";
@@ -1387,6 +1389,11 @@ export function CareerWorkspace({
     activeResume?.id ?? "",
     keepPreviewCurrent,
     state.preferences.livePreview,
+  );
+  const aiReview = useResumeReview(
+    controller,
+    preview.coordinator,
+    accountMode,
   );
   const previewResume =
     activeResume ??
@@ -3370,10 +3377,18 @@ export function CareerWorkspace({
         unconfirmed={unconfirmedAccountWork}
         exportRecovery={exportRecovery}
       />
+      <ResumeReviewDialog
+        review={aiReview}
+        onIssue={(target) => {
+          aiReview.close();
+          openOutputIssue(target);
+        }}
+      />
 
       <ResumeManager
         document={documentValue}
         saving={state.saving}
+        reviewWithAi={aiReview.open}
         useLayoutForBlankResumes={(resume) => reviewLayoutAsDefaults(resume.id)}
         getDocument={() => controller.getSnapshot().head!.document}
         getResume={(id) =>

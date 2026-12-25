@@ -1,6 +1,10 @@
+import { randomUUID } from "node:crypto";
+
 import { expect, test } from "@playwright/test";
 
+import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
 import {
+  database,
   editFullName,
   revision,
   saveButton,
@@ -8,7 +12,95 @@ import {
   signIn,
   status,
 } from "@/tests/support/e2e/accounts";
+import {
+  downloadReviewFile,
+  downloadReviewJson,
+  openAiReview,
+} from "@/tests/support/e2e/pdf-actions";
 setupAccountTests();
+
+test("exports acknowledged account review files offline and invalidates after reconnecting", async ({
+  page,
+  browser,
+  context,
+}) => {
+  test.setTimeout(120_000);
+  const { userId } = await signIn(context);
+  await page.clock.install();
+  const { document, resume } = resumeReviewWorkspace();
+  await database.query(
+    `INSERT INTO account_workspace ("userId", "workspaceId", revision, generation, document, "updatedAt")
+      VALUES ($1, $2, 1, 0, $3, now())`,
+    [userId, randomUUID(), JSON.stringify(document)],
+  );
+  await page.goto(`/app/resume-overview/${resume.id}`);
+  await expect(status(page, "Saved to account · revision 1")).toBeVisible();
+  const dialog = await openAiReview(page);
+  await expect(
+    dialog.getByRole("button", { name: "Download PDF", exact: true }),
+  ).toBeEnabled({ timeout: 45_000 });
+  await context.setOffline(true);
+  await expect(
+    dialog.getByText("Working offline", { exact: true }),
+  ).toBeVisible();
+  const pdf = await downloadReviewFile(page, dialog, "Download PDF");
+  const { name, json } = await downloadReviewJson(page, dialog);
+  expect(pdf.bytes.subarray(0, 4).toString()).toBe("%PDF");
+  expect(name).toBe(pdf.name.replace(/\.pdf$/, ".json"));
+  expect(json.resume.revision).toBe(1);
+  expect(await revision(userId)).toBe(1);
+
+  const writer = await browser.newContext();
+  try {
+    await signIn(writer, userId);
+    const otherDevice = await writer.newPage();
+    await otherDevice.goto("/app/entry/northwind");
+    await otherDevice
+      .getByRole("button", { name: "Entry actions", exact: true })
+      .click();
+    await otherDevice
+      .getByRole("menuitem", { name: "Delete entry", exact: true })
+      .click();
+    await otherDevice
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete entry", exact: true })
+      .click();
+    await expect.poll(() => revision(userId)).toBe(2);
+    await expect(
+      dialog.getByRole("button", { name: "Download PDF", exact: true }),
+    ).toBeEnabled();
+  } finally {
+    await writer.close();
+  }
+  // Reconnect through the normal freshness path after its shared event window.
+  await page.clock.runFor(61_000);
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(
+    dialog.getByText("This review is no longer available"),
+  ).toBeVisible({ timeout: 35_000 });
+  await expect(dialog.getByRole("button", { name: /^Download/ })).toHaveCount(
+    0,
+  );
+
+  const other = await browser.newContext();
+  try {
+    await signIn(other);
+    const otherPage = await other.newPage();
+    await otherPage.goto(`/app/resume-overview/${resume.id}`);
+    await expect(
+      status(otherPage, "Saved to account · revision 0"),
+    ).toBeVisible();
+    await expect(
+      otherPage.getByText("Software Engineer", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      otherPage.getByRole("dialog", { name: "Review with your AI" }),
+    ).toHaveCount(0);
+  } finally {
+    await other.close();
+  }
+});
 
 test("saves to the account, survives reload, and isolates another user", async ({
   page,

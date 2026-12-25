@@ -709,6 +709,23 @@ the same resume. A resume, owner, or workspace generation change clears that
 position and retained output. Renderer defaults are 120 seconds for initialization
 and 30 seconds for rendering.
 
+## Resume review exports
+
+An open [resume review](resume-review.md) holds one immutable committed head in
+the browser. The optional picker and the JSON use an allowlisted projection of
+that head. The saved preview coordinator schedules a pinned PDF job on the same
+worker and can reuse saved bytes with a matching rendering fingerprint. Pinned
+results never become the editor preview. A newer Save changes the freshness
+notice while **Refresh** adopts the new head.
+
+The review observes committed changes synchronously and tracks the Career
+details section and entry IDs it shares, including certifications printed under
+Languages. Observed deletion of any referenced record, removal of the reviewed
+resume, or a change in workspace identity invalidates the review. Download
+actions check the latest observed head again. Closing, refreshing, invalidation,
+and owner changes release pinned resources. Review files are independent of
+private versions and backup freshness.
+
 ## Capacity and measurement
 
 Canonical model limits include 120 resumes, 100 sections, 2,000 total entries,

@@ -291,6 +291,14 @@ describe("Quick actions", () => {
 
     const contextualCompare = page.getByRole("menuitem", { name: /^Compare/ });
     const assertUnavailable = async () => {
+      await expect
+        .element(
+          page.getByRole("menuitem", {
+            name: "Review with your AI…",
+            exact: true,
+          }),
+        )
+        .toBeEnabled();
       await expect.element(contextualCompare).toBeDisabled();
       await expect
         .element(contextualCompare)
@@ -308,6 +316,17 @@ describe("Quick actions", () => {
     await resume.click();
     await main.getByRole("button", actions).click();
     await assertUnavailable();
+    await main.getByRole("button", actions).click();
+    await page
+      .getByRole("menuitem", { name: "Review with your AI…", exact: true })
+      .click();
+    const aiReview = page.getByRole("dialog", {
+      name: "Review with your AI",
+      exact: true,
+    });
+    await expect.element(aiReview).toBeVisible();
+    await aiReview.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.element(aiReview).not.toBeInTheDocument();
 
     expect(await controller.command(`resume/${second.id}`, second)).toBe(true);
     await resumes.click();

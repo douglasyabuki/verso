@@ -1,6 +1,47 @@
+import { readFile } from "node:fs/promises";
+
 import type { Locator, Page } from "@playwright/test";
 
 import { installPdfInspector } from "@/tests/support/e2e/career-harness";
+import type { ResumeReviewExport } from "@/types-and-constants/resume-review";
+
+/** Open review from the active resume's page-header actions. */
+export async function openAiReview(page: Page) {
+  await page.locator("button[data-resume-actions]").click();
+  await page
+    .getByRole("menuitem", { name: "Review with your AI…", exact: true })
+    .click();
+  return page.getByRole("dialog", { name: "Review with your AI", exact: true });
+}
+
+/** Read an actual browser download from the review dialog. */
+export async function downloadReviewFile(
+  page: Page,
+  dialog: Locator,
+  name: string,
+) {
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    dialog.getByRole("button", { name, exact: true }).click(),
+  ]);
+  return {
+    name: download.suggestedFilename(),
+    bytes: await readFile((await download.path())!),
+  };
+}
+
+/** Decode the versioned review JSON from a real download. */
+export async function downloadReviewJson(
+  page: Page,
+  dialog: Locator,
+  name = "Download JSON",
+) {
+  const file = await downloadReviewFile(page, dialog, name);
+  return {
+    name: file.name,
+    json: JSON.parse(file.bytes.toString("utf8")) as ResumeReviewExport,
+  };
+}
 
 /** Choose an action from the PDF preview header's PDF preview options menu. */
 export async function chooseSavedPdfAction(

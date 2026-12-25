@@ -56,7 +56,22 @@ type Job = {
   inspect: boolean;
   comparison: boolean;
   cached: SavedPreview | null;
+  review?: ReviewPdfRequest;
 };
+type ReviewPdfRequest = {
+  target: Target;
+  signal: AbortSignal;
+  finish: (result: SavedPreview | Error) => void;
+};
+
+/** A review PDF could not be prepared because the reviewed content is incomplete.
+ * @example if (error instanceof ReviewPdfBlocked) showIssues(error.issues)
+ */
+export class ReviewPdfBlocked extends Error {
+  constructor(readonly issues: ResumeOutputIssue[]) {
+    super("The saved resume has PDF readiness issues.");
+  }
+}
 export type ComparisonPreview = {
   head: CareerHead;
   phase: "pending" | "updating" | "ready" | "blocked" | "failed";
@@ -107,6 +122,7 @@ export class LivePreview {
     head: CareerHead;
     reject: (error: Error) => void;
   } | null = null;
+  private review: ReviewPdfRequest | null = null;
   private listeners = new Set<() => void>();
   private issueListeners = new Set<() => void>();
   private worker: Worker | null = null;
@@ -302,8 +318,7 @@ export class LivePreview {
       previous?.draft?.draftVersion !== draft?.draftVersion ||
       previous?.draft?.baseline !== draft?.baseline;
     const savingChanged = this.saving !== state.saving;
-    if (!headChanged && !draftChanged && !savingChanged && sameIdentity)
-      return;
+    if (!headChanged && !draftChanged && !savingChanged && sameIdentity) return;
     if (!sameIdentity && previous) this.resetPane();
     if (this.capture && headChanged && head && !this.matchesCapture(head))
       this.rejectCapture(VERSION_CHANGED);
@@ -591,6 +606,53 @@ export class LivePreview {
     return { output, frozen };
   }
 
+  /** Prepare saved bytes for a pinned review without changing the editor preview.
+   * @param owner Active workspace controller.
+   * @param head The immutable committed head reviewed by the customer.
+   * @param resumeId Resume to render, independent of the pane's selection.
+   * @param signal Cancels preparation and releases the returned PDF's URL.
+   * @returns {Promise<SavedPreview>} Verified saved PDF; rejects on cancellation, readiness, or compilation failure.
+   * @example await preview.requestReviewPdf(controller, head, resumeId, signal)
+   */
+  requestReviewPdf(
+    owner: CareerController,
+    head: CareerHead,
+    resumeId: string,
+    signal: AbortSignal,
+  ): Promise<SavedPreview> {
+    const resume = head.document.resumes.find(({ id }) => id === resumeId);
+    if (signal.aborted) return Promise.reject(signal.reason);
+    if (
+      this.owner !== owner ||
+      !resume ||
+      this.review ||
+      !this.reviewHeadMatches(head, resumeId)
+    )
+      return Promise.reject(new Error(VERSION_CHANGED));
+
+    return new Promise((resolve, reject) => {
+      const abort = () => {
+        if (this.active?.review === review) this.supersede();
+        review.finish(new DOMException("Review canceled", "AbortError"));
+        this.schedule();
+      };
+      const review: ReviewPdfRequest = {
+        target: { head, resume, draft: null, scope: null },
+        signal,
+        finish: (result) => {
+          if (this.review !== review) return;
+          this.review = null;
+          signal.removeEventListener("abort", abort);
+          if (result instanceof Error) reject(result);
+          else resolve(result);
+        },
+      };
+      this.review = review;
+      signal.addEventListener("abort", abort, { once: true });
+      this.schedule();
+    });
+  }
+
   /** Return only the saved PDF verified for the currently observed head. @example preview.currentSaved() */
   currentSaved = () => {
     if (this.saving || !this.target) return null;
@@ -712,6 +774,7 @@ export class LivePreview {
   }
 
   private stopWorker() {
+    this.review?.finish(new Error(VERSION_CHANGED));
     this.active = null;
     this.worker?.terminate();
     this.worker = null;
@@ -746,6 +809,13 @@ export class LivePreview {
   }
 
   private isCurrent(job: Job) {
+    if (job.review)
+      return (
+        !job.obsolete &&
+        this.review === job.review &&
+        !job.review.signal.aborted &&
+        this.reviewHeadMatches(job.target.head, job.target.resume.id)
+      );
     if (job.obsolete || this.head !== job.target.head) return false;
     if (job.comparison)
       return (
@@ -767,8 +837,19 @@ export class LivePreview {
 
   private isPaneJob(job: Job) {
     return (
+      !job.review &&
       this.target?.head === job.target.head &&
       this.target.resume.id === job.target.resume.id
+    );
+  }
+
+  private reviewHeadMatches(reviewed: CareerHead, resumeId: string) {
+    const latest = this.owner?.getSnapshot().head;
+    return (
+      latest?.workspaceId === reviewed.workspaceId &&
+      latest.collectionId === reviewed.collectionId &&
+      latest.generation === reviewed.generation &&
+      latest.document.resumes.some(({ id }) => id === resumeId)
     );
   }
 
@@ -777,6 +858,14 @@ export class LivePreview {
     this.timer = null;
     if (this.active || this.saving) return;
     const priority = this.actions.size > 0;
+    if (!priority && this.review) {
+      const review = this.review;
+      if (this.reviewHeadMatches(review.target.head, review.target.resume.id)) {
+        void this.run("saved", true, undefined, review);
+        return;
+      }
+      review.finish(new Error(VERSION_CHANGED));
+    }
     const comparisonId = this.comparisonOrder.find(
       (id) => this.comparison.get(id)?.phase === "pending",
     );
@@ -863,13 +952,19 @@ export class LivePreview {
     this.publish({ candidate: null });
   }
 
-  private async run(lane: Lane, manual: boolean, comparisonTarget?: Target) {
-    const target = comparisonTarget ?? this.target;
+  private async run(
+    lane: Lane,
+    manual: boolean,
+    comparisonTarget?: Target,
+    review?: ReviewPdfRequest,
+  ) {
+    const target = review?.target ?? comparisonTarget ?? this.target;
     if (!target || this.active || this.saving) return;
     const id = target.resume.id;
     const comparison = Boolean(comparisonTarget);
     const inspect =
       lane === "saved" &&
+      !review &&
       !comparison &&
       !(this.savedIntent && (manual || this.automaticSaved));
     const retained = this.comparison.get(id);
@@ -877,7 +972,7 @@ export class LivePreview {
       this.readySaved?.tag.resumeId === id
         ? this.readySaved
         : (retained?.output ?? null);
-    const job = {
+    const job: Job = {
       id: ++this.nextId,
       target,
       lane,
@@ -885,7 +980,11 @@ export class LivePreview {
       inspect,
       obsolete: false,
       comparison,
-      cached,
+      cached:
+        review && cached?.tag.generation !== target.head.generation
+          ? null
+          : cached,
+      review,
     };
     this.active = job;
     if (comparison) {
@@ -894,17 +993,22 @@ export class LivePreview {
         phase: "updating",
         output: cached,
       });
-    } else if (lane === "draft") this.draftIntent = null;
-    else {
-      if (!inspect) this.savedIntent = false;
-      this.inspectSaved = false;
+    } else if (!review) {
+      if (lane === "draft") this.draftIntent = null;
+      else {
+        if (!inspect) this.savedIntent = false;
+        this.inspectSaved = false;
+      }
     }
     const forPane = () =>
       this.isPaneJob(job) &&
       !comparison &&
       (lane === "draft" || !this.target?.draft);
     const forComparison = () =>
-      lane === "saved" && !inspect && this.comparisonOrder.includes(id);
+      !review &&
+      lane === "saved" &&
+      !inspect &&
+      this.comparisonOrder.includes(id);
     if (forPane() && !inspect)
       this.publish({ phase: "updating", failure: null, issues: empty.issues });
     try {
@@ -935,13 +1039,17 @@ export class LivePreview {
             saved:
               inspect && cached !== this.readySaved
                 ? undefined
-                : cached?.tag.fingerprint,
-            draft: this.readyDraft?.tag.fingerprint,
+                : job.cached?.tag.fingerprint,
+            draft: review ? undefined : this.readyDraft?.tag.fingerprint,
           },
         },
         checkpoint,
       );
       if (!this.isCurrent(job)) return;
+      if (review && message.kind === "blocked") {
+        review.finish(new ReviewPdfBlocked(message.issues));
+        return;
+      }
       if (message.kind === "ready") this.accept(job, message.result);
       else if (message.kind === "inspected" && forPane())
         this.publish({
@@ -970,12 +1078,15 @@ export class LivePreview {
           });
         }
       } else if (message.kind === "failed") throw message;
+      else if (review)
+        review.finish(new Error("The review PDF could not be prepared."));
     } catch (error) {
       if (this.isCurrent(job)) {
         const failure = {
           message: String((error as Failure).message ?? error),
           log: (error as Failure).log ?? "",
         };
+        if (review) review.finish(new Error(failure.message));
         if (forPane()) this.publish({ phase: "failed", failure });
         if (forComparison())
           this.setComparison(id, {
@@ -993,6 +1104,7 @@ export class LivePreview {
         }
       }
     } finally {
+      review?.finish(new Error(VERSION_CHANGED));
       if (this.active === job) {
         this.active = null;
         this.schedule();
@@ -1034,14 +1146,26 @@ export class LivePreview {
       fingerprint: result.fingerprint,
     };
     const bytes = prior?.bytes ?? result.bytes!;
+    if (
+      job.review &&
+      (result.template !== resume.template ||
+        (result.reuse
+          ? result.reuse !== "saved" ||
+            !job.cached ||
+            job.cached.tag.resumeId !== resume.id ||
+            job.cached.tag.generation !== head.generation ||
+            job.cached.tag.fingerprint !== result.fingerprint
+          : !result.bytes?.length))
+    )
+      throw new Error("The prepared PDF did not match this review.");
     const url =
-      prior?.url ??
+      (!job.review ? prior?.url : undefined) ??
       URL.createObjectURL(
         new Blob([bytes as Uint8Array<ArrayBuffer>], {
           type: "application/pdf",
         }),
       );
-    this.urls.add(url);
+    if (!job.review) this.urls.add(url);
     const base = {
       tag,
       bytes,
@@ -1067,9 +1191,21 @@ export class LivePreview {
         ...base,
         kind: "saved",
         fileName: `${resumePdfBase(head.document, resume)}.pdf`,
-        revision: prior?.kind === "saved" ? prior.revision : head.revision,
+        revision:
+          !job.review && prior?.kind === "saved"
+            ? prior.revision
+            : head.revision,
         trigger: "editor-open",
       };
+      if (job.review) {
+        job.review.signal.addEventListener(
+          "abort",
+          () => URL.revokeObjectURL(url),
+          { once: true },
+        );
+        job.review.finish(saved);
+        return;
+      }
       const forPane =
         this.isPaneJob(job) &&
         (!job.comparison ||

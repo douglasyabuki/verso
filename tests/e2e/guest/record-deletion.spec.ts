@@ -1,6 +1,94 @@
 import { expect, test } from "@playwright/test";
 
+import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
 import { installHarness } from "@/tests/support/e2e/career-harness";
+import {
+  downloadReviewJson,
+  openAiReview,
+} from "@/tests/support/e2e/pdf-actions";
+
+test("invalidates a prepared review after cross-tab deletion and keeps it invalid after Undo", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120_000);
+  await page.goto("/app");
+  await expect(
+    page.getByRole("heading", { name: /^Career details/ }),
+  ).toBeVisible();
+  await installHarness(page);
+  const { document, resume } = resumeReviewWorkspace();
+  await page.evaluate(async (document) => {
+    const storage = await window.careerHarness.openCareerStorage();
+    try {
+      await storage.replace(await storage.load(), document);
+    } finally {
+      storage.close();
+    }
+  }, document);
+  await page.goto(`/app/resume-overview/${resume.id}`);
+  const review = await openAiReview(page);
+  await review
+    .getByRole("button", { name: /Additional Career details/ })
+    .click();
+  await review.getByRole("button", { name: /Projects · 0 selected/ }).click();
+  const selected = review.getByRole("checkbox", { name: "Release dashboard" });
+  await selected.check();
+  await expect(
+    review.getByRole("button", { name: "Download PDF", exact: true }),
+  ).toBeEnabled({ timeout: 45_000 });
+
+  const writer = await context.newPage();
+  try {
+    const remove = async (id: string) => {
+      await writer.goto(`/app/entry/${id}`);
+      await writer
+        .getByRole("button", { name: "Entry actions", exact: true })
+        .click();
+      await writer
+        .getByRole("menuitem", { name: "Delete entry", exact: true })
+        .click();
+      await writer
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Delete entry", exact: true })
+        .click();
+    };
+    await remove("private_project");
+    await expect(
+      review.getByText("Newer saved content available"),
+    ).toBeVisible();
+    await expect(
+      review.getByRole("checkbox", { name: "Private finance tracker" }),
+    ).toHaveCount(0);
+    expect(
+      (await downloadReviewJson(page, review)).json.additionalCareerDetails[0]
+        .entryId,
+    ).toBe("release_dashboard");
+
+    await remove("release_dashboard");
+    await expect(
+      review.getByText("This review is no longer available"),
+    ).toBeVisible();
+    await expect(review.getByRole("button", { name: /^Download/ })).toHaveCount(
+      0,
+    );
+    await expect(
+      review.getByRole("button", { name: "What you’re sharing" }),
+    ).toHaveCount(0);
+    await writer
+      .getByRole("button", { name: "Undo", exact: true })
+      .first()
+      .click();
+    await expect(
+      review.getByText("This review is no longer available"),
+    ).toBeVisible();
+    await expect(review.getByRole("button", { name: /^Download/ })).toHaveCount(
+      0,
+    );
+  } finally {
+    await writer.close();
+  }
+});
 
 test("opens archived records through direct links, reload and Back/Forward, and restores them independently", async ({
   page,

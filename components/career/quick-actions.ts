@@ -14,6 +14,7 @@ import {
   Pencil,
   Plus,
   Settings2,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 
@@ -90,6 +91,12 @@ export function resumeQuickActions(
       ...compareAction(document, actions.saving),
       label: "Compare",
       onSelect: () => actions.compare(resume),
+    },
+    {
+      key: "review-with-ai",
+      label: "Review with your AI…",
+      icon: Sparkles,
+      onSelect: () => actions.reviewWithAi(resume),
     },
     {
       key: "duplicate",

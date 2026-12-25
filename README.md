@@ -173,6 +173,15 @@ resumes, customize each resume, and generate PDFs in the browser.
   resumes on narrow screens. Each PDF keeps its reading position while you check
   **Content**. Appearance presets, duplication, and a fictional sample
   workspace help reuse existing setups.
+- **Review with your AI…** in a resume's actions prepares a saved PDF, a
+  matching JSON review file, and copyable instructions. Choose any unused
+  Career details you want to share and review their wording and links first.
+  JSON omits profile and contact information by default. Attach the files to
+  your AI with the job posting, then apply its suggestions in Verso. Explicitly
+  **Refresh** to review a newer Save. Permanent deletion of an included record
+  clears the open review once this device observes the deletion. Account
+  downloads can use locally available saved files while offline. If the PDF
+  cannot be prepared, use the JSON-only instructions.
 - A resume's **Layout** opens on its settings, starting with **Page & margins**;
   the PDF preview (the **PDF preview** tab on phones) shows the result.
   **Layout presets** in the Layout header opens a dialog: choose a preset to
