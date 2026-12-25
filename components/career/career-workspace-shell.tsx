@@ -174,6 +174,10 @@ function ResumeSidebarCollection({
       setOpenMobile(false);
       resumeActions.reviewWithAi(resume);
     },
+    importReviewProposals: (resume) => {
+      setOpenMobile(false);
+      resumeActions.importReviewProposals(resume);
+    },
     compare: (resume) => {
       setOpenMobile(false);
       resumeActions.compare(resume);

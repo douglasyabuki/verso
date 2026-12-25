@@ -69,6 +69,12 @@ const wordingOverrideKey = z.union([
   z.enum(CREDENTIAL_CAPTIONS),
   z.literal(CURRENT_ROLE_WORDING),
 ]);
+export {
+  id as careerIdSchema,
+  language as careerLanguageSchema,
+  text as careerTextSchema,
+  wordingOverrideKey as wordingOverrideKeySchema,
+};
 const date = z
   .string()
   .refine(

@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   FileDiff,
+  FileUp,
   Globe,
   Languages,
   Link2Off,
@@ -97,6 +98,12 @@ export function resumeQuickActions(
       label: "Review with your AI…",
       icon: Sparkles,
       onSelect: () => actions.reviewWithAi(resume),
+    },
+    {
+      key: "import-review-proposals",
+      label: "Import review proposals",
+      icon: FileUp,
+      onSelect: () => actions.importReviewProposals(resume),
     },
     {
       key: "duplicate",

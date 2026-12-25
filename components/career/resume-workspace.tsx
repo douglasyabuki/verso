@@ -358,10 +358,12 @@ export function ResumeManager({
   useLayoutForBlankResumes,
   deleteResume,
   reviewWithAi,
+  importReviewProposals,
 }: {
   /** Review a deletion with the versions and public URLs it affects. */
   deleteResume: (id: string) => void;
   reviewWithAi: (id: string) => void;
+  importReviewProposals: (id: string) => void;
   getDocument: () => CareerDocument;
   /** Review a resume's saved layout as the workspace default for new blank resumes. */
   useLayoutForBlankResumes?: (resume: CareerResume) => void;
@@ -426,6 +428,7 @@ export function ResumeManager({
     saving,
     useLayoutForBlankResumes,
     reviewWithAi: (resume) => reviewWithAi(resume.id),
+    importReviewProposals: (resume) => importReviewProposals(resume.id),
     edit: (resume) => navigate(`resume-details/${resume.id}`),
     compare: (resume) => {
       if (getDocument().resumes.length < 2 || !getResume(resume.id)) return;
@@ -656,6 +659,7 @@ export type ResumeActions = {
   edit: (resume: CareerResume) => void;
   compare: (resume: CareerResume) => void;
   reviewWithAi: (resume: CareerResume) => void;
+  importReviewProposals: (resume: CareerResume) => void;
   duplicate: (resume: CareerResume) => void;
   copy: (resume: CareerResume) => void;
   delete: (resume: CareerResume) => void;

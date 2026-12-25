@@ -181,6 +181,161 @@ test("exports the fictional resume for the external review trial", async ({
   await expect(page).toHaveURL(/\/app\/resume-wording\/software_engineer$/);
 });
 
+test("imports a review proposal into the fictional resume's Wording draft", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { document, resume } = resumeReviewWorkspace();
+  const draftName = "Alex A. Morgan";
+  const original = "Automated deployment checks with GitHub Actions.";
+  const rewrite = "Used GitHub Actions to automate deployment checks.";
+  await capturePreviewPdfs(page);
+  await seed(page, document, `resume-overview/${resume.id}`);
+  const review = await openAiReview(page);
+  await review
+    .getByRole("button", { name: /Additional Career details/ })
+    .click();
+  await review.getByRole("button", { name: /Projects · 0 selected/ }).click();
+  await review
+    .getByRole("checkbox", { name: "Release dashboard", exact: true })
+    .check();
+  const { json } = await downloadReviewJson(page, review);
+  await review.getByRole("button", { name: "Close", exact: true }).click();
+  const experience = json.content.find(
+    ({ sectionId }) => sectionId === "experience",
+  )!;
+  const northwind = experience.entries[0];
+  const achievement = northwind.achievements[0];
+  const project = json.additionalCareerDetails.find(
+    ({ label }) => label === "Release dashboard",
+  )!;
+  const proposal = {
+    format: "verso.review-proposal",
+    schemaVersion: 1,
+    resumeId: json.resume.id,
+    language: json.resume.language,
+    baseRevision: json.resume.revision,
+    reviewId: json.review.id,
+    edits: [
+      {
+        area: "Wording",
+        operation: "customize",
+        target: {
+          sectionId: experience.sectionId,
+          entryId: northwind.entryId,
+          fieldId: achievement.id,
+        },
+        before: achievement.effective,
+        beforeSource: "custom",
+        after: rewrite,
+        reason: "Emphasize workflow automation.",
+      },
+      {
+        area: "Wording",
+        operation: "replace",
+        target: {
+          sectionId: experience.sectionId,
+          fieldId: experience.heading.id,
+        },
+        before: experience.heading.effective,
+        beforeSource: "inherited",
+        after: "Work history",
+        reason: "Clarify the heading.",
+      },
+      {
+        area: "Content & order",
+        operation: "include",
+        location: `${project.sectionLabel} › ${project.label}`,
+        target: { sectionId: project.sectionId, entryId: project.entryId },
+        before: false,
+        after: true,
+        reason: "Demonstrates PostgreSQL experience.",
+      },
+    ],
+  };
+
+  const form = page.getByRole("region", { name: "Editing form" });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+  const saveChanges = async () => {
+    await save.click();
+    await expect(
+      form.getByText("No unsaved changes", { exact: true }),
+    ).toBeVisible();
+  };
+  await page.getByRole("tab", { name: "Layout", exact: true }).click();
+  await form.getByRole("textbox", { name: /Top margin/ }).fill("24");
+  await saveChanges();
+  await page.getByRole("tab", { name: "Wording", exact: true }).click();
+  const heading = form.getByRole("group", {
+    name: "Experience · Heading",
+    exact: true,
+  });
+  await heading.getByRole("button", { name: "Customize", exact: true }).click();
+  await saveChanges();
+  const name = form.getByRole("group", {
+    name: "Profile · Full name",
+    exact: true,
+  });
+  await name.getByRole("button", { name: "Customize", exact: true }).click();
+  await name.getByRole("textbox").fill(draftName);
+
+  await page.locator("button[data-resume-actions]").click();
+  await page
+    .getByRole("menuitem", { name: "Import review proposals", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Import review proposals" });
+  await dialog.getByLabel("Review proposal JSON").setInputFiles({
+    name: "proposal.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(proposal)),
+  });
+  await expect(
+    dialog.getByText("The saved wording source changed."),
+  ).toBeVisible();
+  await expect(dialog.getByText("Manual recommendation")).toBeVisible();
+  const selectable = dialog.getByRole("checkbox", {
+    name: "Select suggestion",
+  });
+  await expect(selectable).toHaveCount(1);
+  await expect(selectable).not.toBeChecked();
+  await selectable.check();
+  await dialog
+    .getByRole("button", { name: "Stage selected in Wording" })
+    .click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    form.getByRole("group", { name: /Northwind Labs · Achievement 1/ }),
+  ).toBeFocused();
+
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  await expect(
+    output.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 45_000 });
+  const draft = await inspectLatestPreview(page, rewrite);
+  const draftText = draft.pages.map(({ text }) => text).join("\n");
+  expect(draftText).toContain(draftName);
+  expect(draftText).not.toContain("Release dashboard");
+
+  const saved = await downloadSaved(page);
+  const savedText = saved.pages.map(({ text }) => text).join("\n");
+  expect(savedText).toContain(original);
+  expect(savedText).toContain("Alex Morgan");
+  expect(savedText).not.toContain(rewrite);
+  expect(savedText).not.toContain(draftName);
+  await saveChanges();
+  await page.reload();
+  await expect(name.getByRole("textbox")).toHaveValue(draftName);
+  await expect(heading.getByRole("textbox")).toHaveValue("Experience");
+  await expect(
+    heading.getByRole("button", { name: "Use career wording", exact: true }),
+  ).toBeVisible();
+  const reloaded = await downloadSaved(page);
+  const reloadedText = reloaded.pages.map(({ text }) => text).join("\n");
+  expect(reloadedText).toContain(rewrite);
+  expect(reloadedText).toContain(draftName);
+  expect(reloadedText).not.toContain("Release dashboard");
+});
+
 test("downloads a pinned review across a draft and a Save in another tab, then refreshes explicitly", async ({
   page,
   context,
