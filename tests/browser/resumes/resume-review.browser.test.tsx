@@ -138,6 +138,43 @@ it("keeps profile opt-in unchecked, previews and deselects shared entries, and o
   expect(onIssue).toHaveBeenCalledWith(target);
 });
 
+it("issues a new selection context only when the shared records or profile choice change", async () => {
+  const { screen, requests } = harness();
+  requests.mockRejectedValue(new Error("compiler unavailable"));
+  const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await screen();
+  await page.getByRole("button", { name: "Open review" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review with your AI",
+    exact: true,
+  });
+  const context = async () => {
+    const calls = copied.mock.calls.length;
+    await dialog
+      .getByRole("button", { name: /Copy review instructions|Copied/ })
+      .click();
+    await expect.poll(() => copied.mock.calls.length).toBe(calls + 1);
+    return copied.mock.calls
+      .at(-1)![0]
+      .match(/"selectionContextId": "([^"]+)"/)![1];
+  };
+  const first = await context();
+  expect(await context()).toBe(first);
+  await dialog
+    .getByRole("checkbox", {
+      name: "Include profile and contact information in JSON",
+    })
+    .click();
+  const profile = await context();
+  await dialog
+    .getByRole("button", { name: /Additional Career details/ })
+    .click();
+  await dialog
+    .getByRole("button", { name: "Select all in Projects", exact: true })
+    .click();
+  expect(new Set([first, profile, await context()]).size).toBe(3);
+});
+
 it("aborts a preparing review on deletion and ignores a late result even after Undo", async () => {
   const { head, screen, requests, advance } = harness();
   const pending = Promise.withResolvers<SavedPreview>();

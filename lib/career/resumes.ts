@@ -221,14 +221,14 @@ export function currentRoleLabel(resume: CareerResume): string {
 /** Resolve visibility without losing the stored hidden configuration or old schema-2 defaults.
  * @param document Committed career records.
  * @param resume Stored independent resume configuration.
- * @returns {CareerResume} Effective output selection with explicit contacts and summary visibility.
+ * @returns {T} Effective output selection with explicit contacts and summary visibility.
  * @example effectiveResume(document, resume).selection
  */
-export function effectiveResume(
+export function effectiveResume<T extends ResumeContent>(
   document: Pick<CareerDocument, "profile"> &
     Partial<Pick<CareerDocument, "sections">>,
-  resume: CareerResume,
-): CareerResume {
+  resume: T,
+): T {
   const languages = new Set(
     document.sections
       ?.filter((section) => section.kind === "languages")

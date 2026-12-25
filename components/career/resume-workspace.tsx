@@ -105,7 +105,11 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ResumeColorPicker } from "@/components/variants/resume-color-picker";
 import { useListEntrance } from "@/hooks/use-list-entrance";
-import { setEvidenceDetail } from "@/lib/career/evidence-details";
+import {
+  changeContentList,
+  changeEvidenceDetail,
+  contentListIds,
+} from "@/lib/career/content-selection";
 import { resolveLinkIcon } from "@/lib/career/link-icons";
 import { certificationArchived } from "@/lib/career/model";
 import { HAN_FORM_LABELS } from "@/lib/career/output-text";
@@ -122,14 +126,12 @@ import {
   copyResume,
   createResume,
   currentRoleLabel,
-  detailsForNewEntries,
   effectiveResume,
   resolveResumeWording,
   type ResumeContent,
   type ResumeFieldOwner,
   resumeWordingGroups,
   type ResumeWordingRow,
-  updateEntryChoices,
 } from "@/lib/career/resumes";
 import {
   CAREER_TERMS,
@@ -1080,9 +1082,12 @@ export function ResumeContentEditor({
   }
   const target = focusRequest?.fieldId;
   const entryMatches = (entry: CareerEntry) =>
-    [...entry.fields, ...entry.achievements, ...entry.links].some(
-      (item) => item.id === target,
-    );
+    [
+      ...entry.fields,
+      ...entry.achievements,
+      ...entry.links,
+      ...(entry.evidence ?? []),
+    ].some((item) => item.id === target);
   const [showArchived, setShowArchived] = useState(false);
   const effective = effectiveResume(document, { ...resume, ...values });
   const wording = (id: string, shared: Record<string, RichText>) =>
@@ -1123,40 +1128,20 @@ export function ResumeContentEditor({
               label={label}
               hidden={config.hiddenEvidenceDetails?.[item.id]}
               onChange={(key, included) =>
-                changeSection(config.sectionId, (current) =>
-                  setEvidenceDetail(current, item.id, key, included),
+                onChange(
+                  changeEvidenceDetail(
+                    values,
+                    config.sectionId,
+                    item.id,
+                    key,
+                    included,
+                  ),
                 )
               }
             />
           ),
       };
     });
-  const changeSection = (
-    id: string,
-    update: (
-      value: CareerResume["selection"][number],
-    ) => CareerResume["selection"][number],
-  ) => {
-    const current = values.selection.find(
-      (section) => section.sectionId === id,
-    ) ?? {
-      sectionId: id,
-      entryIds: [],
-      fieldIds: [],
-      achievementIds: [],
-      linkIds: [],
-      hidden: true,
-    };
-    const changed = update(current);
-    onChange({
-      ...values,
-      selection: values.selection.some((section) => section.sectionId === id)
-        ? values.selection.map((section) =>
-            section.sectionId === id ? changed : section,
-          )
-        : [...values.selection, changed],
-    });
-  };
   const contacts: Choice[] = [
     ...document.profile.fields
       .filter((field) => field.key !== "fullName")
@@ -1208,7 +1193,14 @@ export function ResumeContentEditor({
             selected={effective.profileSelection!}
             revision={document}
             onChange={(profileSelection) =>
-              onChange({ ...values, profileSelection })
+              onChange(
+                changeContentList(
+                  document,
+                  values,
+                  { list: "contacts" },
+                  profileSelection,
+                ),
+              )
             }
           />
         </CardContent>
@@ -1221,6 +1213,7 @@ export function ResumeContentEditor({
           <label className="flex items-start gap-2">
             <Checkbox
               aria-label="Include summary"
+              data-preview-field={document.summary.id}
               checked={effective.summaryIncluded}
               onCheckedChange={(summaryIncluded) =>
                 onChange({
@@ -1273,29 +1266,11 @@ export function ResumeContentEditor({
         scope={`${resume.id}:sections`}
         selected={effective.selection.map((item) => item.sectionId)}
         revision={document}
-        onChange={(ids) => {
-          const order = [
-            ...ids,
-            ...values.selection
-              .map((item) => item.sectionId)
-              .filter((id) => !ids.includes(id)),
-          ];
-          onChange({
-            ...values,
-            selection: order.map((sectionId) => ({
-              ...(values.selection.find(
-                (item) => item.sectionId === sectionId,
-              ) ?? {
-                sectionId,
-                entryIds: [],
-                achievementIds: [],
-                fieldIds: [],
-                linkIds: [],
-              }),
-              hidden: !ids.includes(sectionId),
-            })),
-          });
-        }}
+        onChange={(ids) =>
+          onChange(
+            changeContentList(document, values, { list: "sections" }, ids),
+          )
+        }
         items={document.sections
           .filter(
             (section) =>
@@ -1307,10 +1282,11 @@ export function ResumeContentEditor({
               (item) => item.sectionId === section.id,
             );
             const sectionVisible = configured && !configured.hidden;
-            const selectedIds =
-              configured?.entryIds.filter(
-                (id) => !configured.hiddenEntryIds?.includes(id),
-              ) ?? [];
+            const entryList = {
+              list: "entries",
+              sectionId: section.id,
+            } as const;
+            const selectedIds = contentListIds(document, values, entryList);
             return {
               id: section.id,
               issue: selectionIssue(section.id),
@@ -1319,7 +1295,10 @@ export function ResumeContentEditor({
               children: (
                 <Collapsible
                   open={
-                    opened[section.id] ?? section.entries.some(entryMatches)
+                    opened[section.id] ??
+                    section.entries.some(
+                      (entry) => entry.id === target || entryMatches(entry),
+                    )
                   }
                   onOpenChange={(open) =>
                     setOpened({ ...opened, [section.id]: open })
@@ -1354,27 +1333,9 @@ export function ResumeContentEditor({
                         query={query}
                         selected={selectedIds}
                         onChange={(ids) =>
-                          changeSection(section.id, (current) => {
-                            const entryIds = [
-                              ...ids,
-                              ...current.entryIds.filter(
-                                (id) => !ids.includes(id),
-                              ),
-                            ];
-                            return {
-                              ...current,
-                              ...detailsForNewEntries(
-                                section,
-                                current,
-                                ids,
-                                document.sections,
-                              ),
-                              entryIds,
-                              hiddenEntryIds: entryIds.filter(
-                                (id) => !ids.includes(id),
-                              ),
-                            };
-                          })
+                          onChange(
+                            changeContentList(document, values, entryList, ids),
+                          )
                         }
                         items={section.entries
                           .filter(
@@ -1467,7 +1428,18 @@ export function ResumeContentEditor({
                                 : (configured?.[key] ?? []);
                               return {
                                 key,
-                                ownIds: new Set(records.map((item) => item.id)),
+                                list: {
+                                  list: (
+                                    {
+                                      fieldIds: "fields",
+                                      evidenceIds: "attachments",
+                                      achievementIds: "achievements",
+                                      linkIds: "links",
+                                    } as const
+                                  )[key],
+                                  sectionId: section.id,
+                                  entryId: entry.id,
+                                },
                                 items: records.filter(
                                   (item) =>
                                     !item.archived || chosen.includes(item.id),
@@ -1538,47 +1510,42 @@ export function ResumeContentEditor({
                                   </CollapsibleTrigger>
                                   <CollapsibleContent>
                                     <DisclosureGuide className="flex flex-col gap-4">
-                                      {details.map(
-                                        ({ key, ownIds, items, chosen }) => (
-                                          <Choices
-                                            onDraggingChange={
-                                              preview?.setSorting
-                                            }
-                                            key={key}
-                                            label={
-                                              key === "fieldIds"
-                                                ? "Fields"
-                                                : key === "evidenceIds"
-                                                  ? EVIDENCE_TERMS.group
-                                                  : key === "achievementIds"
-                                                    ? terms.details
-                                                    : terms.links
-                                            }
-                                            scope={`${resume.id}:${entry.id}:${key}`}
-                                            revision={document}
-                                            disabled={
-                                              !selectedIds.includes(entry.id)
-                                            }
-                                            items={items}
-                                            selected={chosen.filter((id) =>
-                                              ownIds.has(id),
-                                            )}
-                                            onChange={(ids) =>
-                                              changeSection(
-                                                section.id,
-                                                (current) =>
-                                                  updateEntryChoices(
-                                                    current,
-                                                    section.kind,
-                                                    key,
-                                                    ownIds,
-                                                    ids,
-                                                  ),
-                                              )
-                                            }
-                                          />
-                                        ),
-                                      )}
+                                      {details.map(({ key, list, items }) => (
+                                        <Choices
+                                          onDraggingChange={preview?.setSorting}
+                                          key={key}
+                                          label={
+                                            key === "fieldIds"
+                                              ? "Fields"
+                                              : key === "evidenceIds"
+                                                ? EVIDENCE_TERMS.group
+                                                : key === "achievementIds"
+                                                  ? terms.details
+                                                  : terms.links
+                                          }
+                                          scope={`${resume.id}:${entry.id}:${key}`}
+                                          revision={document}
+                                          disabled={
+                                            !selectedIds.includes(entry.id)
+                                          }
+                                          items={items}
+                                          selected={contentListIds(
+                                            document,
+                                            values,
+                                            list,
+                                          )}
+                                          onChange={(ids) =>
+                                            onChange(
+                                              changeContentList(
+                                                document,
+                                                values,
+                                                list,
+                                                ids,
+                                              ),
+                                            )
+                                          }
+                                        />
+                                      ))}
                                     </DisclosureGuide>
                                   </CollapsibleContent>
                                 </Collapsible>

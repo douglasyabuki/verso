@@ -62,7 +62,15 @@ it("projects only ordered saved content, explicit wording sources and the opted-
 
   const base = prepareResumeReview(document, resume.id, 42)!;
   const chosen = new Set(["release_dashboard"]);
-  const output = exportResumeReview(base, 42, "abcd", chosen, false, true);
+  const output = exportResumeReview(
+    base,
+    42,
+    "abcd",
+    chosen,
+    false,
+    true,
+    "context",
+  );
   expect(output.resume).toMatchObject({ revision: 42, language: "en-US" });
   expect(output.content.map(({ kind }) => kind)).toEqual([
     "skills",
@@ -105,7 +113,15 @@ it("projects only ordered saved content, explicit wording sources and the opted-
   expect(JSON.stringify(output)).not.toMatch(
     /Alex Morgan|alex\.morgan|CONTACT_|private-profile|archived-link-sentinel|OTHER_|HIDDEN_ENTRY|Private finance|2026-12|defaults/,
   );
-  const optedIn = exportResumeReview(base, 42, "abcd", chosen, true, true);
+  const optedIn = exportResumeReview(
+    base,
+    42,
+    "abcd",
+    chosen,
+    true,
+    true,
+    "context",
+  );
   expect(JSON.stringify(optedIn.profile)).toMatch(
     /Alex Morgan.*alex\.morgan.*CONTACT_LINK_SENTINEL/,
   );
@@ -153,7 +169,15 @@ it("checks certification, entry and section references and removes deleted unsel
   const base = prepareResumeReview(document, resume.id, 42)!;
   const chosen = new Set(["release_dashboard"]);
   const references = reviewReferences(base, chosen);
-  const exported = exportResumeReview(base, 42, "abcd", chosen, false, true);
+  const exported = exportResumeReview(
+    base,
+    42,
+    "abcd",
+    chosen,
+    false,
+    true,
+    "context",
+  );
   expect(exported.content.at(-1)?.entries[0].evidence?.[0]).toMatchObject({
     entryId: certification.id,
     attachmentId: "language_test",
@@ -200,7 +224,15 @@ it("keeps a heading blocker actionable without leaking raw link or contact value
   });
   resume.profileSelection!.push("bad_contact");
   const base = prepareResumeReview(document, resume.id, 42)!;
-  const output = exportResumeReview(base, 42, "abcd", new Set(), false, false);
+  const output = exportResumeReview(
+    base,
+    42,
+    "abcd",
+    new Set(),
+    false,
+    false,
+    "context",
+  );
   expect(output.review.pdfAvailable).toBe(false);
   expect(output.readinessIssues).toContainEqual({
     code: "missing-heading",

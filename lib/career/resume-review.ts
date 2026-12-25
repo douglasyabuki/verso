@@ -1,3 +1,4 @@
+import { reviewSelection, shareSelection } from "@/lib/career/content-review";
 import { resolveEvidenceDetails } from "@/lib/career/evidence-details";
 import { resolveResumeOutput } from "@/lib/career/render-input";
 import {
@@ -35,6 +36,7 @@ import type {
   ReviewField,
   ReviewLink,
   ReviewSection,
+  ReviewSelection,
   ReviewWording,
 } from "@/types-and-constants/resume-review";
 
@@ -44,6 +46,8 @@ type ReviewBase = Pick<
   ResumeReviewExport,
   "profile" | "summary" | "content" | "layout"
 > & {
+  /** All selection evidence; exports filter it to the disclosed records. */
+  selection: ReviewSelection;
   resume: Omit<ResumeReviewExport["resume"], "revision">;
   choices: ReviewAdditionalEntry[];
   issues: ResumeOutputIssue[];
@@ -415,10 +419,37 @@ export function prepareResumeReview(
       },
     }),
     content,
+    selection: reviewSelection(document, stored),
     choices,
     issues: output.issues,
     layout: reviewLayout(resume.layout, content),
   };
+}
+
+/** List the Content & order identities one exported entry discloses.
+ * @param entry Included or explicitly shared entry.
+ * @returns {string[]} Entry, detail, and attachment IDs with each attached certification's exported records.
+ * @example disclosedIds(review.content[0].entries[0])
+ */
+function disclosedIds(entry: ReviewEntry): string[] {
+  const fieldIds = (fields: ReviewField[]) =>
+    fields.map((value) =>
+      "selectionId" in value && value.selectionId
+        ? value.selectionId
+        : value.id,
+    );
+  return [
+    entry.entryId,
+    ...fieldIds(entry.fields),
+    ...[...entry.achievements, ...entry.links].map(({ id }) => id),
+    ...(entry.evidence ?? []).flatMap((item) => [
+      item.attachmentId,
+      item.sectionId,
+      item.entryId,
+      ...fieldIds(item.fields),
+      ...item.links.map(({ id }) => id),
+    ]),
+  ];
 }
 
 const issueLabels: Record<ResumeOutputIssue["code"], string> = {
@@ -438,8 +469,9 @@ const issueLabels: Record<ResumeOutputIssue["code"], string> = {
  * @param selected Explicitly selected optional entry IDs.
  * @param profileIncluded Whether selected profile content may be included.
  * @param pdfAvailable Whether this session prepared verified saved PDF bytes.
+ * @param selectionContextId Identifier issued for these exact shared records and profile choice.
  * @returns {ResumeReviewExport} JSON-safe allowlisted projection for one saved resume.
- * @example exportResumeReview(base, 42, "a7k3", selected, false, true)
+ * @example exportResumeReview(base, 42, "a7k3", selected, false, true, contextId)
  */
 export function exportResumeReview(
   base: ReviewBase,
@@ -448,6 +480,7 @@ export function exportResumeReview(
   selected: ReadonlySet<string>,
   profileIncluded: boolean,
   pdfAvailable: boolean,
+  selectionContextId: string,
 ): ResumeReviewExport {
   const profile = profileIncluded ? base.profile : undefined;
   const fields = new Map<string, string>();
@@ -486,17 +519,30 @@ export function exportResumeReview(
       };
     },
   );
+  const additional = base.choices.filter(({ entryId }) =>
+    selected.has(entryId),
+  );
+  const disclosed = new Set([
+    ...[...(profile?.fields ?? []), ...(profile?.links ?? [])].map(
+      ({ id }) => id,
+    ),
+    ...(base.summary ? [base.summary.wording.id] : []),
+    ...base.content.flatMap(({ sectionId, entries }) => [
+      sectionId,
+      ...entries.flatMap(disclosedIds),
+    ]),
+    ...additional.flatMap((entry) => [entry.sectionId, ...disclosedIds(entry)]),
+  ]);
   return {
     format: "verso.resume-review",
     schemaVersion: 1,
     resume: { ...base.resume, revision },
-    review: { id, pdfAvailable, profileIncluded },
+    review: { id, selectionContextId, pdfAvailable, profileIncluded },
     ...(profile && { profile }),
     ...(base.summary && { summary: base.summary }),
     content: base.content,
-    additionalCareerDetails: base.choices.filter(({ entryId }) =>
-      selected.has(entryId),
-    ),
+    selection: shareSelection(base.selection, disclosed, profileIncluded),
+    additionalCareerDetails: additional,
     layout: base.layout,
     layoutReference: reviewLayoutReference,
     readinessIssues,

@@ -524,7 +524,8 @@ export const careerDocumentSchema = z
 export type PreviewResumeScope =
   "resume-content" | "resume-wording" | "resume-layout";
 
-const contentSchema = resumeSchema.pick({
+/** Values edited together in Content & order. */
+export const resumeContentSchema = resumeSchema.pick({
   selection: true,
   profileSelection: true,
   summaryIncluded: true,
@@ -807,7 +808,7 @@ export function previewResumeScope(
       },
     };
   }
-  const content = contentSchema.parse(values);
+  const content = resumeContentSchema.parse(values);
   checkContactArchive(document, resume, content);
   checkSelectionArchive(document, resume, content.selection);
   checkSelectionReferences(

@@ -726,6 +726,15 @@ actions check the latest observed head again. Closing, refreshing, invalidation,
 and owner changes release pinned resources. Review files are independent of
 private versions and backup freshness.
 
+`lib/career/content-selection.ts` owns the include, exclude, and reorder rules
+shared by the Content & order editor and imported proposals. Exported selection
+states and orders pass through the same sharing choices as the content.
+`lib/career/content-review.ts` checks a proposal against its original export, and
+`lib/career/content-proposal.ts` compares verified edits with the saved resume,
+describes what each inclusion adds, and resolves an approved batch without
+depending on row order. Staging rechecks the batch and applies it as one change
+to the existing draft. Only an explicit Save commits it.
+
 ## Capacity and measurement
 
 Canonical model limits include 120 resumes, 100 sections, 2,000 total entries,

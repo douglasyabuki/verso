@@ -2,6 +2,7 @@ import type { RichText } from "@/lib/career/wording";
 import type {
   CareerResume,
   CareerSection,
+  EvidenceDetailKey,
   ResumeOutputIssue,
 } from "@/types-and-constants/career";
 
@@ -59,6 +60,45 @@ export type ReviewSection = {
   entries: ReviewEntry[];
 };
 
+/** Names of the independently sortable Content & order lists. */
+export const REVIEW_SELECTION_LISTS = [
+  "contacts",
+  "sections",
+  "entries",
+  "fields",
+  "achievements",
+  "links",
+  "attachments",
+] as const;
+
+export type ReviewSelectionList = {
+  list: (typeof REVIEW_SELECTION_LISTS)[number];
+  sectionId?: string;
+  entryId?: string;
+};
+
+export type ReviewSelectionState = {
+  /** IDs a proposal copies into `target`. */
+  target: {
+    sectionId?: string;
+    entryId?: string;
+    fieldId?: string;
+    property?: EvidenceDetailKey;
+  };
+  /** Sortable list owning the record; omitted for Summary and attachment details. */
+  list?: ReviewSelectionList["list"];
+  /** Whether the resume currently includes the record and all its owners. */
+  selected: boolean;
+  /** For an excluded record, whether its own choice is kept for re-inclusion. */
+  retained?: boolean;
+};
+
+export type ReviewSelection = {
+  states: ReviewSelectionState[];
+  /** Complete selected orders; a list with any undisclosed ID is omitted. */
+  orders: (ReviewSelectionList & { ids: string[] })[];
+};
+
 export type ReviewLayout = Pick<
   CareerResume["layout"],
   | "paper"
@@ -110,13 +150,20 @@ export type ResumeReviewExport = {
   resume: Pick<CareerResume, "id" | "name" | "language" | "template"> & {
     revision: number;
   };
-  review: { id: string; pdfAvailable: boolean; profileIncluded: boolean };
+  review: {
+    id: string;
+    /** Identifies the exact shared records and profile choice in this export. */
+    selectionContextId: string;
+    pdfAvailable: boolean;
+    profileIncluded: boolean;
+  };
   profile?: { fields: ReviewField[]; links: ReviewLink[] };
   summary?: {
     heading: ReviewWording & { printed: string };
     wording: ReviewWording;
   };
   content: ReviewSection[];
+  selection: ReviewSelection;
   additionalCareerDetails: ReviewAdditionalEntry[];
   layout: ReviewLayout;
   layoutReference: readonly ReviewLayoutControl[];
