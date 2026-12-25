@@ -391,9 +391,12 @@ export function EntryArrangementFields({
   layout,
   onChange,
   onDraggingChange,
+  focusSectionId,
 }: {
   document: CareerDocument;
   resume: CareerResume;
+  /** Section to show for a page-break setting changed outside this editor. */
+  focusSectionId?: string;
   value: unknown;
   layout: EntrySampleLayout;
   onChange: (value: EntryLayoutsDraft | undefined) => void;
@@ -409,6 +412,11 @@ export function EntryArrangementFields({
   };
   const effective = effectiveResume(document, resume);
   const [sectionId, setSectionId] = useState("");
+  const [shownSectionId, setShownSectionId] = useState<string>();
+  if (shownSectionId !== focusSectionId) {
+    setShownSectionId(focusSectionId);
+    if (focusSectionId) setSectionId(focusSectionId);
+  }
   const [previewIds, setPreviewIds] = useState<Record<string, string>>({});
   // The last custom arrangement per scope, so Custom can bring it back after
   // a preset replaces it. Kept only while this editor stays mounted.
@@ -746,6 +754,7 @@ export function EntryArrangementFields({
       </div>
       <PageBreaksField
         id={`${id}-page-breaks`}
+        previewField={`pageBreaks/${section.id}`}
         value={sectionKeep(layouts, section.id)}
         defaultValue={sectionKeep(layouts, section.id, true)}
         onChange={(keep) => onChange(setSectionKeep(layouts, section.id, keep))}
@@ -891,18 +900,20 @@ const pageBreakDescriptions = {
 /** Section-wide page-break protection, independent of separately arranged entries. */
 function PageBreaksField({
   id,
+  previewField,
   value,
   defaultValue,
   onChange,
 }: {
   id: string;
+  previewField: string;
   value: EntryKeep | undefined;
   defaultValue: EntryKeep | undefined;
   onChange: (value: EntryKeep | undefined) => void;
 }) {
   const choice = value ?? "automatic";
   return (
-    <Field>
+    <Field data-preview-field={previewField} tabIndex={-1}>
       <FieldLabel htmlFor={id}>{PAGE_BREAKS_LABEL}</FieldLabel>
       <ToggleGroup
         multiple={false}

@@ -85,6 +85,10 @@ export type ResolvedResumeOutput = {
   headings: { fieldId: string; text: string; source: "career" | "custom" }[];
   /** Field provenance for visible paragraphs, outside the renderer digest. */
   provenance: { text: string; recordId: string; target: ResumeOutputTarget }[];
+  /** Clickable destinations by record, outside the renderer digest. */
+  destinations: { recordId: string; url: string }[];
+  /** Visible formatted prose by record; plain prose appears only in provenance. */
+  formatted: { recordId: string; value: Exclude<RichText, string> }[];
 };
 
 type OutputDocument = Pick<
@@ -272,6 +276,8 @@ export function resolveResumeOutput(
       packs: [],
       headings: [],
       provenance: [],
+      destinations: [],
+      formatted: [],
       issues: [
         {
           id: `${resumeId}:missing-resume`,
@@ -293,6 +299,8 @@ export function resolveResumeOutput(
     fieldId,
   });
   const visible: ResolvedResumeOutput["provenance"] = [];
+  const destinations: ResolvedResumeOutput["destinations"] = [];
+  const formatted: ResolvedResumeOutput["formatted"] = [];
   /** Record visible text with the place its source can be edited. */
   const show = (text: string, recordId: string, target: ResumeOutputTarget) => {
     if (text) visible.push({ text, recordId, target });
@@ -332,6 +340,7 @@ export function resolveResumeOutput(
     return show(text, id, wordingTarget(id));
   };
   const link = (url: string, recordId: string, target: ResumeOutputTarget) => {
+    if (url) destinations.push({ recordId, url });
     const error = urlError(url);
     if (error)
       issues.push({
@@ -375,6 +384,7 @@ export function resolveResumeOutput(
       }
       if (item.kind === "phone" && resume.layout.phoneWhatsApp === "on") {
         const url = whatsAppPhoneUrl(text);
+        if (url) destinations.push({ recordId: item.id, url });
         if (url)
           return {
             kind: "phone",
@@ -409,6 +419,8 @@ export function resolveResumeOutput(
       document.summary.id,
       wordingTarget(document.summary.id),
     );
+    if (typeof prose !== "string")
+      formatted.push({ recordId: document.summary.id, value: prose });
     for (const span of typeof prose === "string" ? [] : prose)
       if (span.href)
         link(
@@ -664,6 +676,8 @@ export function resolveResumeOutput(
             `${entryLabel}: add selected achievement ${entry.achievements.indexOf(achievement) + 1} wording in ${tag}.`,
           );
         show(wordingText(value), achievement.id, wordingTarget(achievement.id));
+        if (typeof value !== "string")
+          formatted.push({ recordId: achievement.id, value });
         for (const span of typeof value === "string" ? [] : value)
           if (span.href)
             link(span.href, achievement.id, wordingTarget(achievement.id));
@@ -797,6 +811,8 @@ export function resolveResumeOutput(
     issues: unique,
     headings,
     provenance: visible,
+    destinations,
+    formatted,
     packs: unique.length
       ? []
       : packsFor(

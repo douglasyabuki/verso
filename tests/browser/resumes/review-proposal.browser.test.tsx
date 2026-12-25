@@ -3,14 +3,19 @@ import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
+import { reviewRecordDeletion } from "@/lib/career/record-deletion";
 import {
   exportResumeReview,
   prepareResumeReview,
 } from "@/lib/career/resume-review";
 import { CareerController } from "@/stores/career/controller";
 import { openCareerStorage } from "@/stores/career/persistence";
-import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
+import {
+  bilingualReviewWorkspace,
+  resumeReviewWorkspace,
+} from "@/tests/fixtures/resume-review";
 import { deleteLocalDatabase } from "@/tests/support/browser/career";
+import type { CareerEntry } from "@/types-and-constants/career";
 
 const controllers: CareerController[] = [];
 const initialUrl = window.location.href;
@@ -39,6 +44,7 @@ afterEach(async () => {
   for (const controller of controllers)
     await expect.poll(() => controller.getSnapshot().saving).toBe(false);
   await cleanup();
+  await page.viewport(414, 896);
   await Promise.all(controllers.map((controller) => controller.dispose()));
   controllers.length = 0;
   await deleteLocalDatabase();
@@ -57,8 +63,11 @@ async function workspace(
   prepare?: (
     resume: ReturnType<typeof resumeReviewWorkspace>["resume"],
   ) => void,
+  fixture: () => ReturnType<
+    typeof resumeReviewWorkspace
+  > = resumeReviewWorkspace,
 ) {
-  const { document, resume } = resumeReviewWorkspace();
+  const { document, resume } = fixture();
   prepare?.(resume);
   resume.overrides.experience = "Experience";
   const storage = await openCareerStorage();
@@ -83,8 +92,8 @@ const select = (name: RegExp) =>
 
 async function openProposal() {
   await page
-    .getByRole("main")
     .getByRole("button", { name: "Actions for Software Engineer", exact: true })
+    .last()
     .click();
   await page
     .getByRole("menuitem", { name: "Import review proposals", exact: true })
@@ -460,4 +469,280 @@ it("stages approved Content & order beside other draft edits and keeps the files
   await expect
     .element(row(/› PostgreSQL$/).getByText("Already applied"))
     .toBeVisible();
+});
+
+async function uploadBoth(
+  { controller, resume }: Awaited<ReturnType<typeof workspace>>,
+  edits: unknown[],
+) {
+  const head = controller.getSnapshot().head!;
+  const json = exportResumeReview(
+    prepareResumeReview(head.document, resume.id, head.revision)!,
+    head.revision,
+    "test",
+    new Set(),
+    false,
+    true,
+    "context",
+  );
+  const proposal = {
+    format: "verso.review-proposal",
+    schemaVersion: 1,
+    resumeId: resume.id,
+    language: "en-US",
+    baseRevision: head.revision,
+    reviewId: "test",
+    selectionContextId: "context",
+    edits,
+  };
+  await openProposal();
+  await expect.element(dialog()).toBeVisible();
+  for (const [index, value] of [proposal, json].entries())
+    await userEvent.upload(
+      dialog().element().querySelectorAll<HTMLInputElement>("input[type=file]")[
+        index
+      ],
+      new File([JSON.stringify(value)], "review.json", {
+        type: "application/json",
+      }),
+    );
+}
+
+it("stages selected Layout controls beside other draft edits and opens the page-break setting", async () => {
+  const opened = await workspace(layout);
+  const { controller, resume } = opened;
+  controller.change({ ...resume.layout, marginTop: 30 });
+  const edit = (target: object, before: unknown, after: unknown) => ({
+    area: "Layout",
+    operation: "setLayout",
+    target,
+    before,
+    after,
+    reason: "Fit more on the page.",
+  });
+  await uploadBoth(opened, [
+    edit(
+      { settingKey: "pageBreaks", sectionId: "education" },
+      "automatic",
+      "section",
+    ),
+    edit({ settingKey: "marginLeft", unit: "mm" }, 35, 20),
+    edit({ settingKey: "marginLeft", unit: "mm" }, 35, 25),
+    edit({ settingKey: "marginTop", unit: "mm" }, resume.layout.marginTop, 12),
+  ]);
+  await expect
+    .element(row(/Top margin/).getByText("Edited in your draft"))
+    .toBeVisible();
+  await expect.element(row(/Top margin/).getByText("30 mm")).toBeVisible();
+  await select(/Page breaks/).click();
+  await select(/Left margin/)
+    .nth(0)
+    .click();
+  await select(/Left margin/)
+    .nth(1)
+    .click();
+  await expect.element(select(/Left margin/).nth(0)).not.toBeChecked();
+  await dialog()
+    .getByRole("button", { name: "Stage selected in Layout" })
+    .click();
+  await expect.element(dialog()).not.toBeInTheDocument();
+  expect(controller.getSnapshot().draft?.values).toMatchObject({
+    marginTop: 30,
+    marginLeft: 25,
+    marginRight: 35,
+    entryLayouts: { sections: [{ sectionId: "education", keep: "section" }] },
+  });
+  expect(
+    controller.getSnapshot().head?.document.resumes[0].layout.marginLeft,
+  ).toBe(35);
+  await expect
+    .poll(() => document.activeElement?.getAttribute("data-preview-field"))
+    .toBe("pageBreaks/education");
+});
+
+it("confirms shared edits against every resume and asks again when the impact changes", async () => {
+  // The sidebar offers the resume's actions while a Career details editor is open.
+  await page.viewport(1280, 900);
+  const opened = await workspace(
+    "entry/release_dashboard",
+    undefined,
+    bilingualReviewWorkspace,
+  );
+  const { controller } = opened;
+  const writer = await owner();
+  const entry = structuredClone(
+    controller.getSnapshot().draft!.values,
+  ) as CareerEntry;
+  entry.fields.find(({ key }) => key === "title")!.wording["en-US"] =
+    "Deploy dashboard";
+  controller.change(entry);
+  const target = {
+    sectionId: "projects",
+    entryId: "release_dashboard",
+    fieldId: "release_dashboard_link",
+  };
+  const edit = (target: object, before: string, after: string) => ({
+    area: "Career details",
+    operation: "replace",
+    target,
+    before,
+    after,
+    reason: "Use the current address.",
+  });
+  await uploadBoth(opened, [
+    edit(
+      { ...target, property: "url" },
+      "https://example.org/release-dashboard",
+      "https://example.org/dashboard",
+    ),
+    edit({ ...target, property: "shared" }, "Repository", "Source code"),
+    edit(
+      { sectionId: "experience", fieldId: "experience" },
+      "Experience",
+      "Work",
+    ),
+  ]);
+  await select(/Destination$/).click();
+  await expect.element(select(/Section heading$/)).toBeDisabled();
+  await select(/Label$/).click();
+
+  const effects = (name: string) =>
+    dialog().getByRole("region", { name, exact: true });
+  const drafted = effects("Already in your draft");
+  await expect
+    .element(drafted.getByText(/Deploy dashboard/).last())
+    .toBeVisible();
+  expect(drafted.element().textContent).toContain("Software Engineer · en-US");
+  expect(drafted.element().textContent).not.toMatch(/Engenharia|Source code/);
+  const added = effects("Added by this proposal").element().textContent;
+  expect(added).toContain("Software Engineer · en-US");
+  expect(added).toContain("Engenharia de Software · pt-BR");
+  expect(added).toContain("Kept by this resume’s override");
+  expect(added).toContain("Código do painel");
+  expect(added).not.toContain("Deploy dashboard");
+  const save = effects("What Save will change").element().textContent;
+  expect(save).toContain("Deploy dashboard");
+  expect(save).toContain("Source code");
+  expect(save).toContain("https://example.org/dashboard");
+
+  const stageCareer = dialog().getByRole("button", {
+    name: "Stage selected in Career details",
+  });
+  const confirm = dialog().getByRole("checkbox", {
+    name: "I reviewed what Save will change",
+  });
+  await expect.element(stageCareer).toBeDisabled();
+  await confirm.click();
+  // Another tab drops the override after confirmation, just before staging rechecks.
+  const refresh = controller.refresh.bind(controller);
+  controller.refresh = async () => {
+    controller.refresh = refresh;
+    expect(await writer.command("resume-wording/engenharia", {})).toBe(true);
+    return refresh();
+  };
+  await stageCareer.click();
+  await expect
+    .element(dialog().getByText(/impact on your resumes changed/))
+    .toBeVisible();
+  await expect.element(confirm).not.toBeChecked();
+  await expect.element(stageCareer).toBeDisabled();
+  expect(controller.getSnapshot().draft?.values).toEqual(entry);
+  expect(effects("Added by this proposal").element().textContent).not.toContain(
+    "Código do painel",
+  );
+
+  await confirm.click();
+  await stageCareer.click();
+  await expect.element(dialog()).not.toBeInTheDocument();
+  const staged = controller.getSnapshot().draft!.values as CareerEntry;
+  expect(staged.fields).toEqual(entry.fields);
+  expect(staged.links).toMatchObject([
+    {
+      url: "https://example.org/dashboard",
+      label: { "en-US": "Source code", "pt-BR": "Repositório" },
+    },
+  ]);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => controller.isDirty()).toBe(false);
+  await page.getByRole("button", { name: "Return to review proposal" }).click();
+  await expect
+    .element(row(/Destination$/).getByText("Already applied"))
+    .toBeVisible();
+  await expect.element(select(/Section heading$/)).toBeEnabled();
+});
+
+it("shows a new PDF blocker and withdraws edits to omitted, archived, and deleted records", async () => {
+  await page.viewport(1280, 900);
+  const opened = await workspace(
+    "resume-overview/software_engineer",
+    undefined,
+    bilingualReviewWorkspace,
+  );
+  const { controller } = opened;
+  const writer = await owner();
+  const edit = (fieldId: string, before: string, after: string) => ({
+    area: "Career details",
+    operation: "replace",
+    target: { fieldId },
+    before,
+    after,
+    reason: "Correct the shared value.",
+  });
+  await uploadBoth(opened, [
+    edit("release_dashboard_title", "Release dashboard", ""),
+    edit("release_dashboard_technologies", "TypeScript, PostgreSQL", "Rust"),
+  ]);
+  const omitted = dialog().getByRole("region").filter({
+    hasText: "The original review does not include this record.",
+  });
+  await expect
+    .element(omitted.getByText("Manual recommendation"))
+    .toBeVisible();
+  await select(/Release dashboard › Title$/).click();
+  const save = dialog().getByRole("region", {
+    name: "What Save will change",
+    exact: true,
+  });
+  await expect.element(save.getByText("PDF will be blocked")).toBeVisible();
+  await expect.element(save.getByText("New PDF issue")).toBeVisible();
+  await expect
+    .element(dialog().getByText("No unsaved edits in", { exact: false }))
+    .toBeVisible();
+  await dialog()
+    .getByRole("checkbox", { name: "I reviewed what Save will change" })
+    .click();
+  const stageCareer = dialog().getByRole("button", {
+    name: "Stage selected in Career details",
+  });
+  await expect.element(stageCareer).toBeEnabled();
+
+  const entry = { kind: "entry", id: "release_dashboard" } as const;
+  expect(await writer.setRecordArchived(entry, true)).toBe(true);
+  await controller.refresh();
+  await expect
+    .element(
+      dialog()
+        .getByText(/This entry is archived. Restore it/)
+        .first(),
+    )
+    .toBeVisible();
+  await expect.element(stageCareer).toBeDisabled();
+
+  const { request, impact, inverse } = (await reviewRecordDeletion(
+    writer.getSnapshot().head!,
+    entry,
+    crypto.randomUUID(),
+  ))!;
+  expect(
+    await writer.deleteCareerRecord({
+      request,
+      sectionId: impact.sectionId,
+      inverse: request.undo ? inverse : undefined,
+    }),
+  ).toBe("committed");
+  await controller.refresh();
+  await expect
+    .element(dialog().getByText("This record was deleted.").first())
+    .toBeVisible();
+  await expect.element(stageCareer).toBeDisabled();
 });

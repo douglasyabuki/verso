@@ -85,6 +85,17 @@ export async function inspectLatestPreview(page: Page, text?: string) {
   }, text);
 }
 
+/** Inspect every captured PDF blob. The saved PDF can finish preparing after the draft, so the newest blob is not always the draft. */
+export async function inspectPreviews(page: Page) {
+  await installPdfInspector(page);
+  return page.evaluate(() => {
+    const { previewPdfs } = window as typeof window & { previewPdfs?: Blob[] };
+    return Promise.all(
+      (previewPdfs ?? []).map((pdf) => window.careerPdf.inspectPdf(pdf)),
+    );
+  });
+}
+
 /** Compare rendered text and link geometry across independently opened PDFs. */
 export function pdfLinkLayout({
   pages,

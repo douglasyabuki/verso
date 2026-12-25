@@ -6,11 +6,17 @@ import {
   ClipboardList,
   FilePenLine,
   FileX2,
+  LayoutTemplate,
   ListOrdered,
   Pencil,
+  UserPen,
 } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 
+import {
+  CareerImpactReview,
+  WordingValue,
+} from "@/components/career/career-impact-review";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -29,7 +35,11 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { sameScope } from "@/lib/career/commit";
+import {
+  type CareerImpact,
+  reviewCareerImpact,
+} from "@/lib/career/career-impact";
+import { sameScope, sameScopedValues } from "@/lib/career/commit";
 import {
   type ContentApprovals,
   type ContentEffect,
@@ -41,6 +51,7 @@ import {
   originalReviewMismatch,
   readOriginalReview,
 } from "@/lib/career/content-review";
+import { layoutKey } from "@/lib/career/layout-proposal";
 import { resumeContentSchema } from "@/lib/career/model";
 import {
   type ProposalConfirmations,
@@ -49,21 +60,24 @@ import {
   type ReviewProposal,
   reviewProposalRows,
 } from "@/lib/career/review-proposal";
-import { type RichText, wordingSpans, wordingText } from "@/lib/career/wording";
 import type {
   CareerDocument,
   CareerDraft,
   CareerResume,
 } from "@/types-and-constants/career";
 
+type ProposalEditor = "wording" | "content" | "layout" | "career";
+
 export type ProposalSelection = {
-  editor: "wording" | "content";
+  editor: ProposalEditor;
   proposal: ReviewProposal;
   original: OriginalReview | null;
   rows: ProposalRow[];
   language: string;
   confirmations: ProposalConfirmations;
   approvals: ContentApprovals;
+  /** Career details impact exactly as the user confirmed it. */
+  impact: CareerImpact | null;
   /** Clears the staged suggestions while keeping the files and other selections. */
   onStaged: () => void;
 };
@@ -77,21 +91,34 @@ const statuses = {
   applied: { label: "Already applied", icon: Check },
   local: { label: "Edited in your draft", icon: Pencil },
 };
-const sources = { custom: "Custom", inherited: "Inherited" };
+const editors = [
+  { editor: "wording", area: "Wording", icon: FilePenLine },
+  { editor: "content", area: "Content & order", icon: ListOrdered },
+  { editor: "layout", area: "Layout", icon: LayoutTemplate },
+  { editor: "career", area: "Career details", icon: UserPen },
+] as const;
 
-function WordingValue({ value }: { value: RichText }) {
-  if (!wordingText(value) && !wordingSpans(value).some(({ href }) => href))
-    return <em>Blank</em>;
-  return wordingSpans(value).map(({ text, emphasis, bold, href }, index) => {
-    const content = bold ? <strong>{text}</strong> : text;
-    return (
-      <span key={index}>
-        {emphasis ? <em>{content}</em> : content}
-        {href && <> ({href})</>}
-      </span>
-    );
-  });
-}
+/** Name the editor that stages a verified row. */
+const editorOf = (row: ProposalRow): ProposalEditor =>
+  row.change
+    ? "content"
+    : row.layout
+      ? "layout"
+      : row.career
+        ? "career"
+        : "wording";
+
+/** Identify the value a row replaces; Content & order resolves its own conflicts. */
+const targetOf = ({ change, layout, career, target }: ProposalRow) =>
+  change
+    ? undefined
+    : layout
+      ? `layout/${layoutKey(layout.key, layout.sectionId)}`
+      : career
+        ? `career/${career.id}/${career.property}`
+        : `wording/${target?.row.id}`;
+
+const sources = { custom: "Custom", inherited: "Inherited" };
 
 function WordingComparison({
   label,
@@ -176,6 +203,31 @@ function InclusionEffects({
   );
 }
 
+function CareerComparison({
+  change: { original, saved, draft, proposed },
+}: {
+  change: NonNullable<ProposalRow["career"]>;
+}) {
+  return (
+    [
+      ["Original", original],
+      ["Saved now", saved],
+      ["Your draft", draft],
+      ["Proposed", proposed],
+    ] as const
+  ).map(
+    ([label, value]) =>
+      value !== undefined && (
+        <div key={label}>
+          <dt className="font-medium">{label}</dt>
+          <dd className="wrap-anywhere whitespace-pre-wrap">
+            <WordingValue value={value} />
+          </dd>
+        </div>
+      ),
+  );
+}
+
 export function ReviewProposalDialog({
   open,
   busy,
@@ -185,7 +237,7 @@ export function ReviewProposalDialog({
   resume,
   draft,
   baseline,
-  contentDraft: openContentDraft,
+  openDraft,
   revision,
   onClose,
   onStage,
@@ -198,8 +250,8 @@ export function ReviewProposalDialog({
   resume?: CareerResume;
   draft?: CareerResume["overrides"];
   baseline?: CareerResume["overrides"];
-  /** Open Content & order draft for this resume. */
-  contentDraft: CareerDraft | null;
+  /** Open form draft of any scope. */
+  openDraft: CareerDraft | null;
   revision: number;
   onClose: () => void;
   onStage: (selection: ProposalSelection) => void;
@@ -219,8 +271,21 @@ export function ReviewProposalDialog({
   // Each Content & order approval covers exactly the effects shown at that time.
   const [approvals, setApprovals] = useState<ContentApprovals>({});
   const language = resume?.language ?? "";
-  const contentValues = openContentDraft?.values;
-  const contentBase = openContentDraft?.baseline;
+  const [confirmedImpact, setConfirmedImpact] = useState<CareerImpact | null>(
+    null,
+  );
+  // An untouched draft can predate the latest Save, so the saved values apply.
+  const editedDraft = useMemo(
+    () =>
+      openDraft &&
+      !sameScopedValues(openDraft.scope, openDraft.values, openDraft.baseline)
+        ? openDraft
+        : undefined,
+    [openDraft],
+  );
+  const contentDraftOpen = openDraft?.scope === `resume-content/${resumeId}`;
+  const contentValues = contentDraftOpen ? openDraft.values : undefined;
+  const contentBase = contentDraftOpen ? openDraft.baseline : undefined;
   // Parsing creates new objects; keep them stable while the draft is unchanged.
   // An untouched draft can predate the latest Save, so the saved selection applies.
   const [contentDraft, contentBaseline] = useMemo(
@@ -242,6 +307,7 @@ export function ReviewProposalDialog({
             original,
             draft: contentDraft,
             baseline: contentBaseline,
+            open: editedDraft,
           })
         : [],
     [
@@ -253,6 +319,7 @@ export function ReviewProposalDialog({
       original,
       contentDraft,
       contentBaseline,
+      editedDraft,
     ],
   );
   const batch = useMemo(
@@ -262,6 +329,24 @@ export function ReviewProposalDialog({
         : null,
     [rows, selected, document, resume, contentDraft],
   );
+  const careerScope = rows.find(
+    (row) => row.career && selected.includes(row.index),
+  )?.career?.scope;
+  // A closed dialog keeps its confirmation without following each keystroke.
+  const impactReview = useMemo(
+    () =>
+      open && language && careerScope
+        ? reviewCareerImpact(
+            document,
+            rows.filter((row) => row.career && selected.includes(row.index)),
+            language,
+            editedDraft?.scope === careerScope ? editedDraft.values : undefined,
+          )
+        : null,
+    [open, language, careerScope, document, rows, selected, editedDraft],
+  );
+  const impact =
+    impactReview && "impact" in impactReview ? impactReview.impact : undefined;
   const languageReady = Boolean(
     language &&
     proposal &&
@@ -283,6 +368,8 @@ export function ReviewProposalDialog({
       ? []
       : [index];
   });
+  if (open && confirmedImpact && !sameScope(impact, confirmedImpact))
+    setConfirmedImpact(null);
   if (expired.length) {
     setApprovals(
       Object.fromEntries(
@@ -298,11 +385,11 @@ export function ReviewProposalDialog({
     row.status === "eligible" &&
     (!row.confirmation || sameScope(row.confirmation, confirmed[row.index]));
   const selection = rows.filter((row) => selected.includes(row.index));
-  const wordingSelection = selection.filter((row) => !row.change);
-  const contentSelection = selection.filter((row) => row.change);
-  const stage = (editor: ProposalSelection["editor"]) => {
+  const selectionFor = (editor: ProposalEditor) =>
+    selection.filter((row) => editorOf(row) === editor);
+  const stage = (editor: ProposalEditor) => {
     if (!proposal) return;
-    const staged = editor === "wording" ? wordingSelection : contentSelection;
+    const staged = selectionFor(editor);
     onStage({
       editor,
       proposal,
@@ -311,7 +398,9 @@ export function ReviewProposalDialog({
       language,
       confirmations: confirmed,
       approvals,
+      impact: confirmedImpact,
       onStaged: () => {
+        if (editor === "career") setConfirmedImpact(null);
         const remaining = (index: number) =>
           !staged.some((row) => row.index === index);
         setSelected((previous) => previous.filter(remaining));
@@ -332,6 +421,7 @@ export function ReviewProposalDialog({
     setConfirmedLanguage("");
     setSelected([]);
     setApprovals({});
+    setConfirmedImpact(null);
     setError("");
     setReading(true);
     const parsed = await readReviewProposal(file, resumeId);
@@ -369,8 +459,8 @@ export function ReviewProposalDialog({
           <DialogTitle>Import review proposals</DialogTitle>
           <DialogDescription>
             Review a local JSON file for {resume?.name || "this resume"}. Stage
-            selected suggestions in Wording or Content &amp; order, then preview
-            and Save in each editor.
+            selected suggestions one editor at a time, then review the draft and
+            Save in that editor.
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-auto p-1">
@@ -406,8 +496,8 @@ export function ReviewProposalDialog({
                 }}
               />
               <FieldDescription id={`${prefix}-original-help`}>
-                Needed only to stage Content &amp; order suggestions. Choose the
-                review JSON you shared with your AI.
+                Needed to stage Content &amp; order, Layout, and Career details
+                suggestions. Choose the review JSON you shared with your AI.
               </FieldDescription>
             </Field>
             {!resume && (
@@ -454,7 +544,10 @@ export function ReviewProposalDialog({
                   const { label, icon: Icon } = statuses[row.status];
                   const rowId = `${prefix}-${row.index}`;
                   const { edit } = row;
-                  const fieldId = row.target?.row.id;
+                  const otherScope =
+                    row.career &&
+                    careerScope &&
+                    row.career.scope !== careerScope;
                   const isSelected = selected.includes(row.index);
                   const effects = batch?.effects.get(row.index);
                   const satisfiedBy = batch?.satisfied.get(row.index);
@@ -542,7 +635,9 @@ export function ReviewProposalDialog({
                               wording={row.draft}
                             />
                           )}
-                          {row.selection ? (
+                          {row.career ? (
+                            <CareerComparison change={row.career} />
+                          ) : row.selection ? (
                             <>
                               <div>
                                 <dt className="font-medium">Original</dt>
@@ -552,6 +647,12 @@ export function ReviewProposalDialog({
                                 <div>
                                   <dt className="font-medium">Saved now</dt>
                                   <dd>{row.selection.saved}</dd>
+                                </div>
+                              )}
+                              {row.selection.draft && (
+                                <div>
+                                  <dt className="font-medium">Your draft</dt>
+                                  <dd>{row.selection.draft}</dd>
                                 </div>
                               )}
                               <div>
@@ -626,15 +727,26 @@ export function ReviewProposalDialog({
                           </FieldLabel>
                         </Field>
                       )}
+                      {row.status === "eligible" && otherScope && (
+                        <p id={`${rowId}-scope`}>
+                          Stage or clear the selected edits in another Career
+                          details editor first.
+                        </p>
+                      )}
                       {((row.status === "eligible" && !satisfiedBy) ||
                         isSelected) && (
                         <Field orientation="horizontal">
                           <Checkbox
                             id={`${rowId}-select`}
+                            aria-describedby={
+                              otherScope ? `${rowId}-scope` : undefined
+                            }
                             disabled={
                               busy ||
                               (!isSelected &&
-                                (!languageReady || !selectable(row)))
+                                (!languageReady ||
+                                  !selectable(row) ||
+                                  Boolean(otherScope)))
                             }
                             checked={isSelected}
                             onCheckedChange={(checked) => {
@@ -657,8 +769,8 @@ export function ReviewProposalDialog({
                                   (index) =>
                                     index !== row.index &&
                                     (!checked ||
-                                      Boolean(rows[index]?.change) ||
-                                      rows[index]?.target?.row.id !== fieldId),
+                                      !rows[index] ||
+                                      targetOf(rows[index]) !== targetOf(row)),
                                 ),
                                 ...(checked ? [row.index] : []),
                               ]);
@@ -672,6 +784,25 @@ export function ReviewProposalDialog({
                     </section>
                   );
                 })}
+                {careerScope && (
+                  <CareerImpactReview
+                    editor={
+                      rows.find((row) => row.career?.scope === careerScope)!
+                        .career!.editor
+                    }
+                    impact={impact}
+                    error={
+                      impactReview && "error" in impactReview
+                        ? impactReview.error
+                        : undefined
+                    }
+                    confirmed={Boolean(confirmedImpact)}
+                    busy={busy}
+                    onConfirm={(checked) =>
+                      setConfirmedImpact(checked && impact ? impact : null)
+                    }
+                  />
+                )}
                 {Boolean(proposal.questions?.length) && (
                   <div className="text-sm wrap-anywhere">
                     <h3 className="font-medium">Questions from the review</h3>
@@ -688,31 +819,28 @@ export function ReviewProposalDialog({
           <Button variant="outline" disabled={busy} onClick={close}>
             Close
           </Button>
-          <Button
-            disabled={
-              busy ||
-              !languageReady ||
-              !wordingSelection.length ||
-              !wordingSelection.every(selectable)
-            }
-            onClick={() => stage("wording")}
-          >
-            <FilePenLine aria-hidden="true" data-icon="inline-start" />
-            Stage selected in Wording
-          </Button>
-          <Button
-            disabled={
-              busy ||
-              !languageReady ||
-              !contentSelection.length ||
-              !contentSelection.every(selectable) ||
-              Boolean(batch?.issues.size)
-            }
-            onClick={() => stage("content")}
-          >
-            <ListOrdered aria-hidden="true" data-icon="inline-start" />
-            Stage selected in Content &amp; order
-          </Button>
+          {editors
+            .filter(({ area }) => rows.some(({ edit }) => edit?.area === area))
+            .map(({ editor, area, icon: Icon }) => {
+              const staged = selectionFor(editor);
+              return (
+                <Button
+                  key={editor}
+                  disabled={
+                    busy ||
+                    !languageReady ||
+                    !staged.length ||
+                    !staged.every(selectable) ||
+                    (editor === "content" && Boolean(batch?.issues.size)) ||
+                    (editor === "career" && !confirmedImpact)
+                  }
+                  onClick={() => stage(editor)}
+                >
+                  <Icon aria-hidden="true" data-icon="inline-start" />
+                  Stage selected in {area}
+                </Button>
+              );
+            })}
         </DialogFooter>
       </DialogContent>
     </Dialog>

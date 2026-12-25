@@ -1,11 +1,19 @@
 import { z } from "zod";
 
+import {
+  type CareerChange,
+  careerProposalRows,
+} from "@/lib/career/career-proposal";
 import { sameScope } from "@/lib/career/commit";
 import {
   type ContentChange,
   contentProposalRows,
 } from "@/lib/career/content-proposal";
 import type { OriginalReview } from "@/lib/career/content-review";
+import {
+  type LayoutChange,
+  layoutProposalRows,
+} from "@/lib/career/layout-proposal";
 import {
   careerIdSchema,
   careerLanguageSchema,
@@ -22,10 +30,12 @@ import {
 import {
   type RichText,
   richTextSchema,
+  sameWording,
   wordingText,
 } from "@/lib/career/wording";
 import {
   type CareerDocument,
+  type CareerDraft,
   type CareerResume,
   CURRENT_ROLE_WORDING,
 } from "@/types-and-constants/career";
@@ -122,8 +132,18 @@ export type ProposalRow = {
   proposed?: Wording;
   /** Verified Content & order change. */
   change?: ContentChange;
-  /** Readable Content & order values, with the saved value when it changed. */
-  selection?: { original: string; saved?: string; proposed: string };
+  /** Verified Layout change. */
+  layout?: LayoutChange;
+  /** Verified shared Career details change. */
+  career?: CareerChange;
+  /** Readable Content & order or Layout values. Content & order gives the saved
+   * value only when it changed; Layout gives a draft value only when it differs. */
+  selection?: {
+    original: string;
+    saved?: string;
+    draft?: string;
+    proposed: string;
+  };
   confirmation?: { saved: Wording; proposed: Wording; inherited?: RichText };
 };
 
@@ -222,28 +242,14 @@ function currentWording(
     : { source: "inherited", value: row.shared };
 }
 
-/** Compare rich text without treating an unformatted span representation as a mark.
- * @param left First validated wording value.
- * @param right Second validated wording value.
- * @returns True when the wording and its formatting match.
- * @example sameWording("Hello", [{ text: "Hello", emphasis: false, href: "" }])
- */
-function sameWording(left: RichText, right: RichText): boolean {
-  if (typeof left === "string" && Array.isArray(right))
-    return (
-      right.every(({ bold, emphasis, href }) => !bold && !emphasis && !href) &&
-      left === wordingText(right)
-    );
-  if (typeof right === "string" && Array.isArray(left))
-    return sameWording(right, left);
-  return sameScope(left, right);
-}
-
-/** Evidence and the optional live draft used to verify Content & order edits. */
+/** Evidence and the optional live drafts used to verify edits outside Wording. */
 export type ContentReview = {
   original: OriginalReview | null;
+  /** Active Content & order draft with its starting selection. */
   draft?: ResumeContent;
   baseline?: ResumeContent;
+  /** Active edited draft, used when it saves this resume's Layout or Career details. */
+  open?: Pick<CareerDraft, "scope" | "values" | "baseline">;
 };
 
 /** Resolve proposal rows against the saved resume and the optional live drafts.
@@ -252,7 +258,7 @@ export type ContentReview = {
  * @param resume Current saved resume identified by the proposal.
  * @param draft Overrides in the active Wording draft, if open.
  * @param baseline Saved overrides that the active draft started from.
- * @param content Matching original review and active Content & order draft, if available.
+ * @param content Matching original review and the other active drafts, if available.
  * @returns Rows in file order, with trusted locations, source-aware status, and required confirmations.
  * @example reviewProposalRows(proposal, document, resume)
  */
@@ -264,19 +270,41 @@ export function reviewProposalRows(
   baseline?: CareerResume["overrides"],
   content?: ContentReview,
 ): ProposalRow[] {
-  const contentRows = new Map(
-    contentProposalRows(
-      proposal.edits.flatMap((item, index) =>
-        "edit" in item && item.edit.area === "Content & order"
-          ? [{ index, edit: item.edit }]
-          : [],
+  const original = content?.original ?? null;
+  const open = content?.open;
+  const editsFor = (area: (typeof areas)[number], operation?: string) =>
+    proposal.edits.flatMap((item, index) =>
+      "edit" in item &&
+      item.edit.area === area &&
+      (!operation || item.edit.operation === operation)
+        ? [{ index, edit: item.edit }]
+        : [],
+    );
+  const verifiedRows = new Map(
+    [
+      ...contentProposalRows(
+        editsFor("Content & order"),
+        original,
+        document,
+        resume,
+        content?.draft,
+        content?.baseline,
       ),
-      content?.original ?? null,
-      document,
-      resume,
-      content?.draft,
-      content?.baseline,
-    ).map((row) => [row.index, row]),
+      ...layoutProposalRows(
+        editsFor("Layout", "setLayout"),
+        original,
+        document,
+        resume,
+        open?.scope === `resume-layout/${resume.id}` ? open : undefined,
+      ),
+      ...careerProposalRows(
+        editsFor("Career details", "replace"),
+        original,
+        document,
+        resume.language,
+        open,
+      ),
+    ].map((row) => [row.index, row]),
   );
   const targets = new Map<string, Target>();
   const groups = resumeWordingGroups(document, resume);
@@ -362,8 +390,8 @@ export function reviewProposalRows(
         status: "manual",
         message: "Unsupported area or operation.",
       };
-    const contentRow = contentRows.get(index);
-    if (contentRow) return contentRow;
+    const verifiedRow = verifiedRows.get(index);
+    if (verifiedRow) return verifiedRow;
     if (
       area !== "Wording" ||
       !["replace", "customize", "useCareerWording"].includes(operation)

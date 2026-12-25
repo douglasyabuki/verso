@@ -186,11 +186,12 @@ resumes, customize each resume, and generate PDFs in the browser.
   Guests and signed-in users can compare saved and proposed wording and stage
   selected Wording edits alongside unrelated edits already in the draft. Add the
   **Original review JSON** to stage verified inclusions, exclusions, and moves in
-  Content & order. Each inclusion lists the entries and details it will add.
-  Stage one editor at a time, check **Draft PDF · Unsaved**, and choose **Save**
-  to keep the changes. **Return to review proposal** reopens the remaining
-  suggestions. Career details and Layout suggestions remain manual
-  recommendations.
+  Content & order, settings in Layout, and edits to existing shared wording,
+  facts, and link destinations in Career details. Each inclusion lists the
+  entries and details it will add. Shared edits show every affected resume and
+  need your confirmation. Stage one editor at a time, check **Draft PDF ·
+  Unsaved** for resume edits, and choose **Save** to keep the changes. **Return
+  to review proposal** reopens the remaining suggestions.
   [Resume review](docs/resume-review.md#import-review-proposals)
 - A resume's **Layout** opens on its settings, starting with **Page & margins**;
   the PDF preview (the **PDF preview** tab on phones) shows the result.

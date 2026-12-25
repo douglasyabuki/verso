@@ -61,6 +61,35 @@ export function wordingSpans(value: RichText): RichSpan[] {
     : value;
 }
 
+/** Compare rich text without treating an unformatted span representation as a mark.
+ * @param left First validated wording value.
+ * @param right Second validated wording value.
+ * @returns {boolean} True when the wording and its formatting match.
+ * @example sameWording("Hello", [{ text: "Hello", emphasis: false, href: "" }])
+ */
+export function sameWording(left: RichText, right: RichText): boolean {
+  if (typeof left === "string" && typeof right === "string")
+    return left === right;
+  if (typeof left === "string" || typeof right === "string")
+    return (
+      [...wordingSpans(left), ...wordingSpans(right)].every(
+        ({ bold, emphasis, href }) => !bold && !emphasis && !href,
+      ) && wordingText(left) === wordingText(right)
+    );
+  return (
+    left.length === right.length &&
+    left.every((span, index) => {
+      const other = right[index];
+      return (
+        span.text === other.text &&
+        span.bold === other.bold &&
+        span.emphasis === other.emphasis &&
+        span.href === other.href
+      );
+    })
+  );
+}
+
 /** Render validated prose as escaped TeX with supported inline formatting.
  * @param value Plain or formatted wording.
  * @returns Trusted TeX; user text and destinations are escaped separately.

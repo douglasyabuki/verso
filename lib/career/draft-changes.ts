@@ -491,6 +491,13 @@ export function draftChanges(
             ? "Sections"
             : "";
   walk(before, after, key, label);
+  if (scope === "summary")
+    walk(
+      asRecord(draft.baseline)?.heading ?? {},
+      asRecord(draft.values)?.heading ?? {},
+      "heading",
+      "Summary heading",
+    );
   const oldDetails = evidenceOmissions(before);
   const newDetails = evidenceOmissions(after);
   for (const id of new Set([...oldDetails.keys(), ...newDetails.keys()])) {
