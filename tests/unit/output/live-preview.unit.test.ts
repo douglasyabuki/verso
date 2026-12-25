@@ -9,7 +9,7 @@ import type {
 import { createResume } from "@/lib/career/resumes";
 import { CareerController } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
-import { LivePreview } from "@/stores/output/live-preview";
+import { LivePreview, ReviewPdfBlocked } from "@/stores/output/live-preview";
 
 class PreviewWorker {
   static instance: PreviewWorker;
@@ -77,6 +77,130 @@ function finish(
     },
   });
 }
+
+it("renders another pinned resume across a Save while Manual preview is hidden", async () => {
+  const { preview, state, resume, controller } = setup();
+  const other = { ...resume, id: "second", name: "Second resume" };
+  state.head.document.resumes.push(other);
+  const original = state.head;
+  const abort = new AbortController();
+  try {
+    preview.configure(resume.id, false, false, controller, false);
+    const result = preview.requestReviewPdf(
+      controller,
+      original,
+      other.id,
+      abort.signal,
+    );
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    const [job] = worker.jobs;
+    expect(job).toMatchObject({ resumeId: other.id, revision: 1, draft: null });
+    state.head = { ...original, revision: 2 };
+    preview.observe(state, false);
+    expect(worker.stopped).toEqual([]);
+    finish(worker, job, "pinned");
+    await expect(result).resolves.toMatchObject({
+      revision: 1,
+      kind: "saved",
+      tag: {
+        generation: original.generation,
+        resumeId: other.id,
+        fingerprint: "pinned",
+      },
+    });
+    expect(preview.getSnapshot()).toMatchObject({
+      saved: null,
+      candidate: null,
+      displayed: null,
+    });
+  } finally {
+    abort.abort();
+    preview.dispose();
+  }
+});
+
+it("reuses matching saved bytes and rejects canceled or blocked review completions", async () => {
+  const { preview, state, resume, controller } = setup();
+  const abort = new AbortController();
+  const canceled = new AbortController();
+  try {
+    preview.configure(resume.id, false, false, controller, false);
+    const deliver = vi.fn();
+    preview.requestSaved("download", deliver);
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    finish(worker, worker.jobs[0], "shared-fingerprint");
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledOnce());
+
+    const result = preview.requestReviewPdf(
+      controller,
+      state.head,
+      resume.id,
+      abort.signal,
+    );
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    const reuse = worker.jobs[1];
+    expect(reuse.reuse.saved).toBe("shared-fingerprint");
+    worker.reply({
+      kind: "ready",
+      result: {
+        id: reuse.id,
+        reuse: "saved",
+        fingerprint: "shared-fingerprint",
+        template: "yabuki-reference@2.0.0",
+        targetPages: 2,
+      },
+    });
+    const pinned = await result;
+    const saved = deliver.mock.calls[0][0];
+    expect(pinned.bytes).toBe(saved.bytes);
+    expect(pinned.url).not.toBe(saved.url);
+    expect(preview.currentSaved()).toBe(saved);
+
+    const closing = preview.requestReviewPdf(
+      controller,
+      state.head,
+      resume.id,
+      canceled.signal,
+    );
+    const canceledResult = expect(closing).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(3));
+    canceled.abort();
+    await canceledResult;
+    finish(worker, worker.jobs[2], "late");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(preview.currentSaved()).toBe(saved);
+
+    const blocked = preview.requestReviewPdf(
+      controller,
+      state.head,
+      resume.id,
+      abort.signal,
+    );
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(4));
+    worker.reply({
+      kind: "blocked",
+      id: worker.jobs[3].id,
+      issues: [
+        {
+          id: "heading",
+          recordId: "experience",
+          code: "missing-heading",
+          message: "Add a heading.",
+        },
+      ],
+    });
+    await expect(blocked).rejects.toBeInstanceOf(ReviewPdfBlocked);
+    expect(preview.getIssues()).toEqual([]);
+  } finally {
+    abort.abort();
+    canceled.abort();
+    preview.dispose();
+  }
+});
 
 it("pins a capture to the reviewed content while ordinary saved actions follow new heads", async () => {
   const { preview, state, resume, controller } = setup();

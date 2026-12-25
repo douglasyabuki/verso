@@ -170,6 +170,10 @@ function ResumeSidebarCollection({
   };
   const sidebarResumeActions: ResumeActions = {
     ...resumeActions,
+    reviewWithAi: (resume) => {
+      setOpenMobile(false);
+      resumeActions.reviewWithAi(resume);
+    },
     compare: (resume) => {
       setOpenMobile(false);
       resumeActions.compare(resume);

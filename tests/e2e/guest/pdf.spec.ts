@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 import { expect, type Page, test } from "@playwright/test";
 
@@ -6,6 +6,12 @@ import { entryArrangements } from "@/lib/career/entry-layout";
 import { layoutAppearance } from "@/lib/career/layout";
 import { createCareerDocument, createEntry } from "@/lib/career/model";
 import { createResume } from "@/lib/career/resumes";
+import { reviewInstructions } from "@/lib/career/review-instructions";
+import {
+  resumeReviewWorkspace,
+  reviewTrialJson,
+  reviewTrialPosting,
+} from "@/tests/fixtures/resume-review";
 import {
   showcaseLinkAppearance,
   showcaseUrls,
@@ -18,7 +24,10 @@ import {
 import {
   capturePreviewPdfs,
   chooseSavedPdfAction,
+  downloadReviewFile,
+  downloadReviewJson,
   inspectLatestPreview,
+  openAiReview,
   pdfLinkLayout,
 } from "@/tests/support/e2e/pdf-actions";
 import type { CareerDocument } from "@/types-and-constants/career";
@@ -70,15 +79,16 @@ async function seed(
     }),
   ).toBeVisible({ timeout: 20_000 });
   await installHarness(page);
-  await page.evaluate(async (document) => {
+  const revision = await page.evaluate(async (document) => {
     const storage = await window.careerHarness.openCareerStorage();
     try {
-      await storage.replace(await storage.load(), document);
+      return (await storage.replace(await storage.load(), document)).revision;
     } finally {
       storage.close();
     }
   }, document);
   await page.goto(`/app/${destination}`);
+  return revision;
 }
 
 async function downloadSaved(page: Page, specimenPath?: string) {
@@ -104,6 +114,269 @@ function textColor(
       .map((run) => run.color),
   );
 }
+
+test("exports the fictional resume for the external review trial", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  const { document, resume } = resumeReviewWorkspace();
+  const revision = await seed(page, document, `resume-overview/${resume.id}`);
+  const stem = `verso-review-r${revision}-a7k3`;
+  const pdf = await downloadSaved(page, testInfo.outputPath(`${stem}.pdf`));
+  const text = pdf.pages.map((page) => page.text).join("\n");
+  expect(text).toContain("Alex Morgan");
+  expect(text).toContain("Northwind Labs");
+  expect(text).toContain("Automated deployment checks with GitHub Actions.");
+  expect(text).toContain("Harbor State College");
+  expect(text).toContain("PostgreSQL");
+  expect(text).not.toMatch(
+    /Release dashboard|Deployment monitor|Private finance/,
+  );
+
+  const json = JSON.stringify(reviewTrialJson(revision, true), null, 2);
+  expect(json).not.toMatch(
+    /Alex Morgan|alex\.morgan@example|private.sentinel/i,
+  );
+  await writeFile(testInfo.outputPath(`${stem}.json`), json);
+  await writeFile(testInfo.outputPath("job-posting.txt"), reviewTrialPosting);
+
+  document.sections[0].heading["en-US"] = "";
+  const blockedRevision = await seed(
+    page,
+    document,
+    `resume-overview/${resume.id}`,
+  );
+  await page.getByRole("button", { name: "Issues (1)", exact: true }).click();
+  await expect(
+    page.getByText(/Experience: add a section heading in en-US\./),
+  ).toBeVisible();
+  await writeFile(
+    testInfo.outputPath(`verso-review-r${blockedRevision}-a7k3.json`),
+    JSON.stringify(reviewTrialJson(blockedRevision, false), null, 2),
+  );
+  const review = await openAiReview(page);
+  await expect(review.getByText("The saved PDF needs attention")).toBeVisible();
+  const jsonOnly = await downloadReviewJson(page, review, "Download JSON only");
+  expect(jsonOnly.json.review.pdfAvailable).toBe(false);
+  await writeFile(
+    testInfo.outputPath(jsonOnly.name),
+    JSON.stringify(jsonOnly.json, null, 2),
+  );
+  await writeFile(
+    testInfo.outputPath("review-prompt-json-only.md"),
+    reviewInstructions(jsonOnly.json.resume, jsonOnly.json.review).replace(
+      "[Paste the job posting here]",
+      reviewTrialPosting,
+    ),
+  );
+  expect(jsonOnly.json.readinessIssues).toContainEqual({
+    code: "missing-heading",
+    fieldId: "experience",
+    label: "Experience heading",
+    area: "Wording",
+  });
+  await review
+    .getByRole("button", { name: "Go to issue", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/app\/resume-wording\/software_engineer$/);
+});
+
+test("downloads a pinned review across a draft and a Save in another tab, then refreshes explicitly", async ({
+  page,
+  context,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) =>
+          sessionStorage.setItem("review-test-instructions", text),
+      },
+    });
+  });
+  const { document, resume } = resumeReviewWorkspace();
+  const location = `resume-wording/${resume.id}`;
+  const oldRevision = await seed(page, document, location);
+  const form = page.getByRole("region", { name: "Editing form" });
+  const draftName = form.getByRole("group", {
+    name: "Profile · Full name",
+    exact: true,
+  });
+  await draftName
+    .getByRole("button", { name: "Customize", exact: true })
+    .click();
+  await draftName.getByRole("textbox").fill("UNSAVED_NAME_SENTINEL");
+  await page
+    .getByRole("button", { name: "Update preview", exact: true })
+    .click();
+  await expect(
+    page.getByText("Draft PDF · Unsaved", { exact: true }),
+  ).toBeVisible({ timeout: 30_000 });
+  const dialog = await openAiReview(page);
+  await dialog
+    .getByRole("button", { name: /Additional Career details/ })
+    .click();
+  await dialog.getByRole("button", { name: /Projects · 0 selected/ }).click();
+  await dialog.getByRole("checkbox", { name: "Release dashboard" }).check();
+  await dialog.getByRole("checkbox", { name: "Deployment monitor" }).check();
+  await dialog.getByRole("button", { name: "What you’re sharing" }).click();
+  await dialog
+    .getByRole("button", { name: "Projects · Release dashboard", exact: true })
+    .click();
+  await expect(
+    dialog.getByText(/https:\/\/example\.org\/release-dashboard/),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Download PDF", exact: true }),
+  ).toBeEnabled({ timeout: 45_000 });
+  const firstPdf = await downloadReviewFile(page, dialog, "Download PDF");
+
+  const writer = await context.newPage();
+  try {
+    await writer.goto(`/app/entry/northwind`);
+    await writer
+      .getByRole("textbox", { name: "Title", exact: true })
+      .fill("Developer Productivity Engineer");
+    await writer
+      .getByRole("region", { name: "Editing form" })
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
+    await expect(
+      dialog.getByText("Newer saved content available"),
+    ).toBeVisible();
+  } finally {
+    await writer.close();
+  }
+
+  const original = await downloadReviewJson(page, dialog);
+  expect(original.name).toBe(firstPdf.name.replace(/\.pdf$/, ".json"));
+  expect(original.name).toMatch(
+    new RegExp(`^verso-review-r${oldRevision}-[a-f0-9]{8}\\.json$`),
+  );
+  expect(original.json.resume.revision).toBe(oldRevision);
+  await dialog
+    .getByRole("button", { name: "Copy review instructions" })
+    .click();
+  await expect(dialog.getByText("Review instructions copied.")).toBeVisible();
+  const instructions = await page.evaluate(() =>
+    sessionStorage.getItem("review-test-instructions"),
+  );
+  expect(instructions).toContain(`"baseRevision": ${oldRevision}`);
+  await writeFile(testInfo.outputPath(firstPdf.name), firstPdf.bytes);
+  await writeFile(
+    testInfo.outputPath(original.name),
+    JSON.stringify(original.json, null, 2),
+  );
+  await writeFile(
+    testInfo.outputPath("review-prompt.md"),
+    instructions!.replace("[Paste the job posting here]", reviewTrialPosting),
+  );
+  expect(
+    original.json.additionalCareerDetails.map(({ entryId }) => entryId),
+  ).toEqual(["release_dashboard", "deployment_monitor"]);
+  expect(JSON.stringify(original.json)).not.toMatch(
+    /Alex Morgan|UNSAVED_NAME_SENTINEL|Developer Productivity Engineer|Private finance/,
+  );
+  await installPdfInspector(page);
+  const inspect = async (bytes: Buffer) =>
+    (
+      await page.evaluate(
+        (base64) => window.careerPdf.inspectPdf(base64),
+        bytes.toString("base64"),
+      )
+    ).pages
+      .map(({ text }) => text)
+      .join("\n");
+  expect(await inspect(firstPdf.bytes)).toContain("Alex Morgan");
+  expect(await inspect(firstPdf.bytes)).not.toMatch(
+    /UNSAVED_NAME_SENTINEL|Developer Productivity Engineer/,
+  );
+
+  await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Download PDF", exact: true }),
+  ).toBeEnabled({ timeout: 45_000 });
+  const updatedPdf = await downloadReviewFile(page, dialog, "Download PDF");
+  const updated = await downloadReviewJson(page, dialog);
+  expect(updated.name).toBe(updatedPdf.name.replace(/\.pdf$/, ".json"));
+  expect(updated.json.resume.revision).toBe(oldRevision + 1);
+  expect(updated.json.additionalCareerDetails).toEqual(
+    original.json.additionalCareerDetails,
+  );
+  expect(JSON.stringify(updated.json)).toContain(
+    "Developer Productivity Engineer",
+  );
+  expect(await inspect(updatedPdf.bytes)).toContain(
+    "Developer Productivity Engineer",
+  );
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(draftName.getByRole("textbox")).toHaveValue(
+    "UNSAVED_NAME_SENTINEL",
+  );
+});
+
+test("applies the review’s wording and project recommendations to only the reviewed resume", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { document, resume } = resumeReviewWorkspace();
+  const baseline = {
+    ...structuredClone(resume),
+    id: "other_resume",
+    name: "Other resume",
+  };
+  document.resumes.push(baseline);
+  await seed(page, document, `resume-wording/${resume.id}`);
+  const form = page.getByRole("region", { name: "Editing form" });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+  await form.getByRole("button", { name: /^Northwind Labs/ }).click();
+  const achievement = form.getByRole("group", {
+    name: "Experience · Northwind Labs · Achievement 1",
+    exact: true,
+  });
+  await achievement
+    .getByRole("textbox")
+    .fill("Used GitHub Actions to automate deployment checks.");
+  await save.click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+
+  await page.goto(`/app/resume-content/${resume.id}`);
+  await form
+    .getByRole("checkbox", { name: "Include Projects", exact: true })
+    .click();
+  await form
+    .getByRole("button", { name: "Projects entries", exact: true })
+    .click();
+  await form
+    .getByRole("checkbox", { name: "Include Release dashboard", exact: true })
+    .click();
+  await form
+    .getByRole("checkbox", { name: "Include Deployment monitor", exact: true })
+    .click();
+  await save.click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+
+  const text = (pdf: Awaited<ReturnType<typeof downloadSaved>>) =>
+    pdf.pages.map((page) => page.text).join("\n");
+  const updated = text(await downloadSaved(page));
+  expect(updated).toContain(
+    "Used GitHub Actions to automate deployment checks.",
+  );
+  expect(updated).toContain("Release dashboard");
+  expect(updated).toContain("Deployment monitor");
+  await page.goto(`/app/resume-overview/${baseline.id}`);
+  const original = text(await downloadSaved(page));
+  expect(original).toContain(
+    "Automated deployment checks with GitHub Actions.",
+  );
+  expect(original).not.toMatch(
+    /Used GitHub Actions|Release dashboard|Deployment monitor/,
+  );
+});
 
 test("applies, previews, saves, compares and resets project link appearance", async ({
   page,
