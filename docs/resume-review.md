@@ -25,8 +25,34 @@ The JSON uses `format: "verso.resume-review"` and `schemaVersion: 1`. It
 includes the resume identity, exact language, saved revision, review identifier,
 included content in resume order, any additional selected records, the focused
 Layout reference, and sanitized readiness issues. A missing `override`
-indicates shared wording and an empty `override` preserves an intentional
-blank. Reviews use their own format and do not update backup freshness.
+indicates shared wording when the export includes an `effective` value. An empty
+`override` preserves an intentional blank. Reviews use their own format and do
+not update backup freshness.
+
+## Import review proposals
+
+Open **Import review proposals** in the same resume’s actions and choose the
+standalone JSON file from your agent. Both guests and signed-in users can review
+files locally. The file limit is 4 MiB and the proposal may contain up to 200
+edits, including invalid and manual rows. The review shows malformed edits
+alongside valid suggestions. **Career details**, **Content & order**, and
+**Layout** recommendations are available for manual application.
+
+For Wording, compare the saved source and value, any differing draft wording,
+and the proposal’s result. A change to the saved text, its rich formatting, or
+its source can make a suggestion stale. A later Save on its own does not.
+Confirm the displayed full language tag for older files that omit it. Older
+suggestions that would replace or remove existing custom wording also require
+confirmation on each row. Confirmation applies to the displayed current
+override and proposed result, including the inherited wording for a removal.
+
+Select at most one suggestion per field and choose **Stage selected in Wording**.
+Verso keeps unrelated edits in the active Wording draft and protects fields
+already edited there. Resolve any open recovery or Save conflict before
+staging. **Keep editing** leaves a dirty form or order draft open. Use **Return
+to review proposal** to resume with your selections. After staging, inspect
+**Draft PDF · Unsaved** or choose **Update preview**, and explicitly **Save** to
+commit the Wording draft. On phones, use the **PDF preview** tab.
 
 ## Fictional trial
 
@@ -60,7 +86,8 @@ allowed alternatives and units for each control. It correctly described Auto
 entry spacing, per-section page breaks, and the warning threshold.
 
 The final handoff repeated both cases using files downloaded from the completed
-dialog. [Implementation and verification results](resume-review-handoff.md).
+dialog. The guest PDF spec also exercises importing and saving fictional Wording
+changes while keeping a Content & order recommendation manual.
 
 ## Review instructions
 
@@ -107,11 +134,14 @@ dialog. [Implementation and verification results](resume-review-handoff.md).
 > Ask about anything that needs confirmation and omit unconfirmed claims from
 > proposed text. Keep ideas that require creating new records in your questions.
 >
-> Start with a short assessment and a prioritized list of manual edits.
+> Start with a short assessment and a prioritized list of edits.
 > Finish with unanswered questions and a checklist for checking the updated
-> PDF. Include a structured `verso.review-proposal` version 1 summary following
-> the example below. Use the attached JSON's identity. The example values
-> are illustrative. The proposal is for manual application.
+> PDF. Return a standalone `verso.review-proposal` version 1 JSON file using the
+> export’s resume ID, full language tag, saved revision, and review ID. Copy the
+> exact effective wording, including any rich-text marks and links, into
+> `before`. Set `beforeSource` to `custom` when the export contains the
+> `override` key, including an empty override, and to `inherited` otherwise.
+> Give a manual recommendation when shared-only evidence has no `effective` value.
 >
 > **Job description**
 >
@@ -129,15 +159,16 @@ and omit the Layout recommendation and updated-PDF checklist instructions.
 
 ## Proposal example
 
-Append the example to the instructions. Proposals describe manual edits and
-identify the reviewed resume, revision, and review. Check the current editor
-values before applying edits, especially after a newer Save.
+Append the example to the instructions. The achievement is eligible for
+staging if the saved source and wording still match. The project remains a
+manual recommendation in Content & order.
 
 ```json
 {
   "format": "verso.review-proposal",
   "schemaVersion": 1,
   "resumeId": "software_engineer",
+  "language": "en-US",
   "baseRevision": 42,
   "reviewId": "a7k3",
   "edits": [
@@ -152,6 +183,7 @@ values before applying edits, especially after a newer Save.
         "fieldId": "deployment_checks"
       },
       "before": "Automated deployment checks with GitHub Actions.",
+      "beforeSource": "custom",
       "after": "Used GitHub Actions to automate deployment checks.",
       "reason": "The posting emphasizes workflow automation."
     },
@@ -178,3 +210,9 @@ values before applying edits, especially after a newer Save.
 Operations are `replace`, `customize`, `useCareerWording`, `include`,
 `exclude`, `move`, and `setLayout`. Moves identify neighboring items by ID.
 Layout edits use `target.settingKey` and `target.unit` when applicable.
+Wording `replace` and `customize` set an override. `useCareerWording` expects
+the exact inherited wording or editor default in `after` and removes the
+override. Use certification ownership IDs for evidence printed under Languages.
+The current-role label takes only its field ID and an empty value clears it.
+Use `manual: true` to keep a Wording suggestion manual when its source cannot be
+verified from shared-only evidence.

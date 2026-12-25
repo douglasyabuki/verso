@@ -182,6 +182,12 @@ resumes, customize each resume, and generate PDFs in the browser.
   clears the open review once this device observes the deletion. Account
   downloads can use locally available saved files while offline. If the PDF
   cannot be prepared, use the JSON-only instructions.
+- **Import review proposals** opens an agent's standalone proposal JSON locally.
+  Guests and signed-in users can compare saved and proposed wording and stage
+  selected Wording edits alongside unrelated edits already in the draft. Check
+  **Draft PDF · Unsaved** and choose **Save** to keep the changes. Career details,
+  Content & order, and Layout suggestions remain manual recommendations.
+  [Resume review](docs/resume-review.md#import-review-proposals)
 - A resume's **Layout** opens on its settings, starting with **Page & margins**;
   the PDF preview (the **PDF preview** tab on phones) shows the result.
   **Layout presets** in the Layout header opens a dialog: choose a preset to

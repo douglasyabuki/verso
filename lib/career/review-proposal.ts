@@ -1,0 +1,536 @@
+import { z } from "zod";
+
+import { sameScope } from "@/lib/career/commit";
+import {
+  careerIdSchema,
+  careerLanguageSchema,
+  careerTextSchema,
+  checkWordingReferences,
+  wordingOverrideKeySchema,
+} from "@/lib/career/model";
+import {
+  resumeSelectedIds,
+  resumeWordingGroups,
+  type ResumeWordingRow,
+} from "@/lib/career/resumes";
+import {
+  type RichText,
+  richTextSchema,
+  wordingText,
+} from "@/lib/career/wording";
+import {
+  type CareerDocument,
+  type CareerResume,
+  CURRENT_ROLE_WORDING,
+} from "@/types-and-constants/career";
+
+export const REVIEW_PROPOSAL_BYTES = 4 * 1024 * 1024;
+const EDIT_LIMIT = 200;
+const sourceSchema = z.enum(["inherited", "custom"]);
+const operations = [
+  "replace",
+  "customize",
+  "useCareerWording",
+  "include",
+  "exclude",
+  "move",
+  "setLayout",
+] as const;
+const areas = [
+  "Wording",
+  "Career details",
+  "Content & order",
+  "Layout",
+] as const;
+
+const envelope = z.strictObject({
+  format: z.literal("verso.review-proposal"),
+  schemaVersion: z.literal(1),
+  resumeId: careerIdSchema,
+  language: careerLanguageSchema.optional(),
+  baseRevision: z.int().nonnegative(),
+  reviewId: careerIdSchema,
+  edits: z.array(z.unknown()).max(EDIT_LIMIT),
+  questions: z.array(careerTextSchema).optional(),
+});
+const scalar = z.union([careerTextSchema, z.number(), z.boolean(), z.null()]);
+const manualValue = z.union([
+  richTextSchema,
+  scalar,
+  z.array(careerIdSchema).max(EDIT_LIMIT),
+  z
+    .record(careerIdSchema, scalar)
+    .refine((value) => Object.keys(value).length <= EDIT_LIMIT),
+]);
+const editSchema = z.strictObject({
+  priority: careerTextSchema.optional(),
+  area: careerTextSchema,
+  operation: careerTextSchema,
+  location: careerTextSchema.optional(),
+  target: z.strictObject({
+    sectionId: careerIdSchema.optional(),
+    entryId: careerIdSchema.optional(),
+    fieldId: wordingOverrideKeySchema.optional(),
+    settingKey: careerIdSchema.optional(),
+    unit: careerTextSchema.optional(),
+    property: careerIdSchema.optional(),
+  }),
+  before: manualValue,
+  after: manualValue,
+  beforeSource: sourceSchema.optional(),
+  reason: careerTextSchema,
+  manual: z.boolean().optional(),
+});
+
+type Edit = z.infer<typeof editSchema>;
+type Source = z.infer<typeof sourceSchema>;
+type Wording = { source: Source; value: RichText };
+type Target = {
+  row: ResumeWordingRow;
+  location: string;
+  sectionId?: string;
+  entryId?: string;
+};
+
+export type ReviewProposal = Omit<z.infer<typeof envelope>, "edits"> & {
+  edits: ({ edit: Edit } | { error: string; location?: string })[];
+};
+
+export type ProposalRow = {
+  index: number;
+  location: string;
+  status: "eligible" | "manual" | "malformed" | "stale" | "applied" | "local";
+  message?: string;
+  edit?: Edit;
+  target?: Target;
+  saved?: Wording;
+  draft?: Wording;
+  proposed?: Wording;
+  confirmation?: { saved: Wording; proposed: Wording; inherited?: RichText };
+};
+
+export type ProposalConfirmations = Record<
+  number,
+  NonNullable<ProposalRow["confirmation"]>
+>;
+
+/** Read one local proposal after enforcing its byte limit.
+ * @param file File chosen by the user.
+ * @param resumeId Resume chosen in the editor.
+ * @returns The parsed proposal or a user-facing error.
+ * @example await readReviewProposal(file, "software_engineer")
+ */
+export async function readReviewProposal(
+  file: Pick<File, "size" | "text">,
+  resumeId: string,
+): Promise<ReviewProposal | string> {
+  if (file.size > REVIEW_PROPOSAL_BYTES)
+    return "Choose a review proposal of 4 MiB or less.";
+  try {
+    return parseReviewProposal(await file.text(), resumeId);
+  } catch {
+    return "The file could not be read.";
+  }
+}
+
+/** Parse a standalone v1 proposal, keeping bounded row errors beside valid edits.
+ * @param json Local file text.
+ * @param resumeId Resume chosen in the editor.
+ * @returns The parsed proposal or an envelope error that blocks the entire file.
+ * @example parseReviewProposal(fileText, "software_engineer")
+ */
+export function parseReviewProposal(
+  json: string,
+  resumeId: string,
+): ReviewProposal | string {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    return "Choose a valid JSON file.";
+  }
+  if (
+    value &&
+    typeof value === "object" &&
+    "edits" in value &&
+    Array.isArray(value.edits) &&
+    value.edits.length > EDIT_LIMIT
+  )
+    return "A review proposal may contain at most 200 edits.";
+  if (
+    value &&
+    typeof value === "object" &&
+    "format" in value &&
+    value.format === "verso.review-proposal" &&
+    "schemaVersion" in value &&
+    value.schemaVersion !== 1
+  )
+    return "This review proposal version is unsupported.";
+  const result = envelope.safeParse(value);
+  if (!result.success)
+    return "Choose a standalone Verso review proposal with a valid identity, language, and edits.";
+  if (result.data.resumeId !== resumeId)
+    return "This proposal is for a different resume.";
+  return {
+    ...result.data,
+    edits: result.data.edits.map((raw) => {
+      const parsed = editSchema.safeParse(raw);
+      if (parsed.success) return { edit: parsed.data };
+      const location = careerTextSchema.safeParse(
+        raw && typeof raw === "object" && "location" in raw
+          ? raw.location
+          : undefined,
+      );
+      return {
+        error: "This edit has a missing, invalid, or oversized value.",
+        ...(location.success && { location: location.data }),
+      };
+    }),
+  };
+}
+
+/** Read the value and source shown by the Wording editor.
+ * @param row Resolved editor row and its inherited value.
+ * @param overrides Overrides from the saved resume or draft.
+ * @returns The custom value for an owned key, including blanks, or inherited wording.
+ * @example currentWording(row, resume.overrides)
+ */
+function currentWording(
+  row: ResumeWordingRow,
+  overrides: CareerResume["overrides"],
+): Wording {
+  return Object.hasOwn(overrides, row.id)
+    ? { source: "custom", value: overrides[row.id] }
+    : { source: "inherited", value: row.shared };
+}
+
+/** Compare rich text without treating an unformatted span representation as a mark.
+ * @param left First validated wording value.
+ * @param right Second validated wording value.
+ * @returns True when the wording and its formatting match.
+ * @example sameWording("Hello", [{ text: "Hello", emphasis: false, href: "" }])
+ */
+function sameWording(left: RichText, right: RichText): boolean {
+  if (typeof left === "string" && Array.isArray(right))
+    return (
+      right.every(({ bold, emphasis, href }) => !bold && !emphasis && !href) &&
+      left === wordingText(right)
+    );
+  if (typeof right === "string" && Array.isArray(left))
+    return sameWording(right, left);
+  return sameScope(left, right);
+}
+
+/** Resolve proposal rows against the saved resume and the optional live Wording draft.
+ * @param proposal Validated envelope with independent row results.
+ * @param document Current saved workspace.
+ * @param resume Current saved resume identified by the proposal.
+ * @param draft Overrides in the active Wording draft, if open.
+ * @param baseline Saved overrides that the active draft started from.
+ * @returns Rows in file order, with trusted locations, source-aware status, and required confirmations.
+ * @example reviewProposalRows(proposal, document, resume)
+ */
+export function reviewProposalRows(
+  proposal: ReviewProposal,
+  document: CareerDocument,
+  resume: CareerResume,
+  draft?: CareerResume["overrides"],
+  baseline?: CareerResume["overrides"],
+): ProposalRow[] {
+  const targets = new Map<string, Target>();
+  const groups = resumeWordingGroups(document, resume);
+  const currentRole = groups.some((group) => group.id === "experience-dates");
+  const selected = currentRole
+    ? resumeSelectedIds(document, resume)
+    : undefined;
+  const roleIncluded = document.sections.some(
+    ({ kind, entries }) =>
+      kind === "experience" &&
+      entries.some(
+        (entry) =>
+          entry.ongoing &&
+          entry.fields.some(
+            ({ key, id }) => key === "end" && selected?.has(id),
+          ),
+      ),
+  );
+  for (const group of groups) {
+    const entryLabels = new Map(
+      group.entries.map(({ id, label }) => [id, label]),
+    );
+    for (const row of [
+      ...group.rows,
+      ...group.entries.flatMap(({ rows }) => rows),
+    ]) {
+      targets.set(row.id, {
+        row:
+          row.id === CURRENT_ROLE_WORDING
+            ? { ...row, included: roleIncluded }
+            : row,
+        location: [
+          "Wording",
+          group.label,
+          group.id === "headings"
+            ? row.label
+            : entryLabels.get(row.entryId ?? ""),
+          group.id !== "headings" && row.shortLabel,
+        ]
+          .filter(Boolean)
+          .join(" › "),
+        sectionId:
+          row.owner === "profile" ||
+          row.owner === "summary" ||
+          row.owner === "resume"
+            ? undefined
+            : row.groupId,
+        entryId: row.entryId,
+      });
+    }
+  }
+  const sharedFacts = new Set<string>();
+  const links = new Map<string, string>();
+  for (const owner of [
+    document.profile,
+    ...document.sections.flatMap(({ entries }) => entries),
+  ]) {
+    for (const field of owner.fields) {
+      if (field.type === "url") links.set(field.id, field.fact);
+      if (field.type !== "text") sharedFacts.add(field.id);
+    }
+    for (const link of owner.links) links.set(link.id, link.url);
+  }
+  return proposal.edits.map((item, index): ProposalRow => {
+    if ("error" in item)
+      return {
+        index,
+        location: item.location || `Suggestion ${index + 1}`,
+        status: "malformed",
+        message: item.error,
+      };
+    const { edit } = item;
+    const { area, operation, target: ids } = edit;
+    const hint = edit.location || area;
+    if (
+      !areas.some((value) => value === area) ||
+      !operations.some((value) => value === operation)
+    )
+      return {
+        index,
+        edit,
+        location: hint,
+        status: "manual",
+        message: "Unsupported area or operation.",
+      };
+    if (
+      area !== "Wording" ||
+      !["replace", "customize", "useCareerWording"].includes(operation)
+    )
+      return {
+        index,
+        edit,
+        location: hint,
+        status: "manual",
+        message: `Review this recommendation in ${area}.`,
+      };
+    const id = ids.fieldId ?? "";
+    const target = targets.get(id);
+    const saved = target && currentWording(target.row, resume.overrides);
+    const inDraft = target && draft && currentWording(target.row, draft);
+    const row = {
+      index,
+      edit,
+      target,
+      location: target?.location ?? hint,
+      saved,
+      draft: sameScope(saved, inDraft) ? undefined : inDraft,
+    };
+    if (
+      links.has(id) &&
+      (sharedFacts.has(id) ||
+        ["url", "href", "destination"].includes(ids.property ?? "") ||
+        (links.get(id) &&
+          edit.before === links.get(id) &&
+          edit.before !== saved?.value))
+    )
+      return {
+        ...row,
+        location: hint,
+        status: "manual",
+        message:
+          "Link destinations are shared facts. Edit them in Career details.",
+      };
+    if (!target || !saved) {
+      const message = sharedFacts.has(id)
+        ? "This field is a shared fact. Edit it in Career details."
+        : id
+          ? "This Wording field is unavailable or was deleted."
+          : "A Wording field ID is required.";
+      return { ...row, status: id ? "manual" : "malformed", message };
+    }
+    const roleContext =
+      id === CURRENT_ROLE_WORDING &&
+      document.sections.some(
+        (section) =>
+          section.kind === "experience" &&
+          (!ids.sectionId || section.id === ids.sectionId) &&
+          section.entries.some(
+            (entry) =>
+              entry.ongoing && (!ids.entryId || entry.id === ids.entryId),
+          ),
+      );
+    if (
+      !roleContext &&
+      ((ids.sectionId !== undefined && ids.sectionId !== target.sectionId) ||
+        (ids.entryId !== undefined && ids.entryId !== target.entryId))
+    )
+      return {
+        ...row,
+        location: hint,
+        status: "manual",
+        message:
+          "The supplied section or entry ID does not own this Wording field.",
+      };
+
+    const before = richTextSchema.safeParse(edit.before);
+    const after = richTextSchema.safeParse(edit.after);
+    if (!before.success || !after.success)
+      return {
+        ...row,
+        status: "malformed",
+        message: "Use valid plain or rich wording for both values.",
+      };
+    let formatIssue: string | undefined;
+    checkWordingReferences(
+      { [id]: before.data },
+      () => (target.row.rich ? "rich" : "plain"),
+      (message) => {
+        formatIssue = message;
+      },
+    );
+    checkWordingReferences(
+      { [id]: after.data },
+      () => (target.row.rich ? "rich" : "plain"),
+      (message) => {
+        formatIssue = message;
+      },
+    );
+    if (formatIssue) return { ...row, status: "manual", message: formatIssue };
+    const inherited =
+      operation === "useCareerWording" ||
+      (id === CURRENT_ROLE_WORDING && after.data === "");
+    const proposed: Wording = {
+      source: inherited ? "inherited" : "custom",
+      value: after.data,
+    };
+    const values = { ...row, proposed };
+    const applied =
+      saved.source === proposed.source &&
+      sameWording(saved.value, proposed.value);
+    if (edit.manual)
+      return {
+        ...values,
+        status: "manual",
+        message:
+          "The review file marked this recommendation for manual application.",
+      };
+    if (edit.beforeSource && edit.beforeSource !== saved.source)
+      return {
+        ...values,
+        status: "stale",
+        message: applied
+          ? "The saved wording source changed. The requested result is already present."
+          : "The saved wording source changed.",
+      };
+    if (inherited && !sameWording(after.data, target.row.shared))
+      return {
+        ...values,
+        status: "stale",
+        message:
+          "The proposed inherited wording differs from the current inherited value.",
+      };
+    if (applied)
+      return {
+        ...values,
+        status: "applied",
+        message: "The saved source and wording already match.",
+      };
+    if (
+      typeof before.data === "string" &&
+      Array.isArray(saved.value) &&
+      before.data === wordingText(saved.value) &&
+      !sameWording(before.data, saved.value)
+    )
+      return {
+        ...values,
+        status: "manual",
+        message:
+          "The original formatting or inline links could not be verified from the plain quote.",
+      };
+    if (!sameWording(before.data, saved.value))
+      return {
+        ...values,
+        status: "stale",
+        message: "The saved wording changed.",
+      };
+    if (
+      draft &&
+      baseline &&
+      !sameScope(currentWording(target.row, baseline), inDraft)
+    )
+      return {
+        ...values,
+        status: "local",
+        message:
+          "This field has a local Wording edit. Review it in the editor.",
+      };
+    return {
+      ...values,
+      status: "eligible",
+      ...(!edit.beforeSource &&
+        saved.source === "custom" && {
+          confirmation: {
+            saved,
+            proposed,
+            ...(inherited && { inherited: target.row.shared }),
+          },
+        }),
+    };
+  });
+}
+
+/** Merge an unchanged, confirmed batch into the most recent Wording override map.
+ * @param overrides Live draft values to preserve.
+ * @param reviewed Selected rows as displayed when staging started.
+ * @param current Revalidated rows from the current workspace and draft.
+ * @param confirmations Explicitly accepted legacy override changes, indexed by suggestion.
+ * @returns The complete updated override map, or null when any row changed or repeats a target.
+ * @example buildProposalPatch(draft, selectedRows, currentRows)
+ */
+export function buildProposalPatch(
+  overrides: CareerResume["overrides"],
+  reviewed: ProposalRow[],
+  current: ProposalRow[],
+  confirmations: ProposalConfirmations = {},
+): CareerResume["overrides"] | null {
+  const next = new Map(Object.entries(overrides));
+  const edited = new Set<string>();
+  if (!reviewed.length) return null;
+  for (const expected of reviewed) {
+    const row = current[expected.index];
+    const id = row?.target?.row.id;
+    if (
+      !id ||
+      !row.proposed ||
+      row.status !== "eligible" ||
+      edited.has(id) ||
+      !sameScope(expected, row) ||
+      (row.confirmation &&
+        !sameScope(row.confirmation, confirmations[row.index]))
+    )
+      return null;
+    edited.add(id);
+    if (row.proposed.source === "custom") next.set(id, row.proposed.value);
+    else next.delete(id);
+  }
+  return Object.fromEntries(next);
+}

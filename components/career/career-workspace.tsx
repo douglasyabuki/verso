@@ -81,6 +81,10 @@ import {
   ResumeViewTabs,
   ResumeWordingEditor,
 } from "@/components/career/resume-workspace";
+import {
+  type ProposalSelection,
+  ReviewProposalDialog,
+} from "@/components/career/review-proposal-dialog";
 import { SettingsDialog } from "@/components/career/settings-dialog";
 import { SettingsSection } from "@/components/career/settings-section";
 import {
@@ -200,6 +204,10 @@ import {
   removeEntryChoices,
   type ResumeContent,
 } from "@/lib/career/resumes";
+import {
+  buildProposalPatch,
+  reviewProposalRows,
+} from "@/lib/career/review-proposal";
 import { CAREER_TERMS } from "@/lib/career/terminology";
 import { BACKUP_FILENAME } from "@/lib/career/version-backup";
 import { errorMessage } from "@/lib/error-message";
@@ -939,25 +947,27 @@ export function CareerWorkspace({
     fieldId: string;
     resumeId: string;
     scope: string;
+    focusRow?: boolean;
   } | null>(null);
   useEffect(() => {
     if (!issueFocus) return;
     const frame = requestAnimationFrame(() => {
-      const { scope, resumeId, fieldId } = issueFocus;
+      const { scope, resumeId, fieldId, focusRow } = issueFocus;
       const row =
         scope === "resume-wording"
           ? document.getElementById(`resume-wording-${resumeId}-${fieldId}`)
           : document.querySelector<HTMLElement>(
               `[data-preview-field="${CSS.escape(fieldId)}"]`,
             );
-      const control = row?.matches("input,button,[role=checkbox]")
-        ? row
-        : (row?.querySelector<HTMLElement>(
-            'input, textarea, [contenteditable="true"]',
-          ) ??
-          row?.querySelector<HTMLElement>(
-            'button[data-wording-customize], button, [role="checkbox"], [role="combobox"]',
-          ));
+      const control =
+        focusRow || row?.matches("input,button,[role=checkbox]")
+          ? row
+          : (row?.querySelector<HTMLElement>(
+              'input, textarea, [contenteditable="true"]',
+            ) ??
+            row?.querySelector<HTMLElement>(
+              'button[data-wording-customize], button, [role="checkbox"], [role="combobox"]',
+            ));
       if (control) focusAndReveal(control);
     });
     return () => cancelAnimationFrame(frame);
@@ -968,7 +978,18 @@ export function CareerWorkspace({
     action: () => void;
     targets: CareerDraftTarget[];
     issueNavigation?: boolean;
+    proposalNavigation?: boolean;
+    onCancel?: () => void;
   } | null>(null);
+  const [proposalTarget, setProposalTarget] = useState<{
+    resumeId: string;
+    workspaceId: string;
+    generation: number;
+  } | null>(null);
+  const [proposalPaused, setProposalPaused] = useState(false);
+  const [proposalBusy, setProposalBusy] = useState(false);
+  const [proposalNotice, setProposalNotice] = useState("");
+  const proposalJob = useRef<AbortController | null>(null);
   const [review, setReview] = useState<WorkspaceReplacement | null>(null);
   const [replacementProgress, setReplacementProgress] = useState("");
   // The open "Workspace replaced" toast; its Undo applies only to this generation.
@@ -1098,6 +1119,7 @@ export function CareerWorkspace({
     () => () => {
       importJob.current?.abort();
       replacementJob.current?.abort();
+      proposalJob.current?.abort();
     },
     [],
   );
@@ -1180,12 +1202,23 @@ export function CareerWorkspace({
       targets: CareerDraftTarget[],
       action: () => void,
       issueNavigation = false,
+      onBlocked?: () => void,
     ) => {
-      if (controller.getSnapshot().saving) return;
+      if (controller.getSnapshot().saving) {
+        onBlocked?.();
+        return;
+      }
       const dirty = targets.filter((target) => controller.isDirty(target));
       const clean = targets.filter((target) => !controller.isDirty(target));
       const proceed = () => {
-        if (dirty.length) setGuard({ action, targets: dirty, issueNavigation });
+        if (dirty.length)
+          setGuard({
+            action,
+            targets: dirty,
+            issueNavigation,
+            proposalNavigation: Boolean(onBlocked),
+            onCancel: onBlocked,
+          });
         else action();
       };
       if (clean.length)
@@ -1193,10 +1226,13 @@ export function CareerWorkspace({
           for (const target of clean) {
             const state = controller.getSnapshot();
             if (!(target === "form" ? state.draft : state.orderDraft)) continue;
-            if ((await controller.cancel(target)).kind !== "discarded") return;
+            if ((await controller.cancel(target)).kind !== "discarded") {
+              onBlocked?.();
+              return;
+            }
           }
           proceed();
-        })().catch(() => {});
+        })().catch(() => onBlocked?.());
       else proceed();
     },
     [controller],
@@ -2885,6 +2921,171 @@ export function CareerWorkspace({
   const uncertainSave =
     state.saveStatus.kind === "failed" &&
     state.saveStatus.reason === "uncertain";
+  const proposalResume =
+    proposalTarget &&
+    proposalTarget.generation === state.head?.generation &&
+    proposalTarget.workspaceId === state.head.workspaceId
+      ? documentValue.resumes.find(({ id }) => id === proposalTarget.resumeId)
+      : undefined;
+  const proposalDraft =
+    state.draft?.scope === `resume-wording/${proposalResume?.id}`
+      ? state.draft
+      : null;
+  const proposalOverrides =
+    careerDocumentSchema.shape.resumes.element.shape.overrides;
+  const closeProposal = () => {
+    proposalJob.current?.abort();
+    setProposalTarget(null);
+    setProposalPaused(false);
+    setProposalBusy(false);
+    setProposalNotice("");
+  };
+  const openProposal = (resumeId: string) => {
+    const head = controller.getSnapshot().head;
+    if (!head) return;
+    if (proposalTarget?.resumeId === resumeId && proposalResume) {
+      setProposalPaused(false);
+      return;
+    }
+    closeProposal();
+    setProposalTarget({
+      resumeId,
+      workspaceId: head.workspaceId,
+      generation: head.generation,
+    });
+  };
+  const stageProposal = ({
+    proposal,
+    rows,
+    language,
+    confirmations,
+  }: ProposalSelection) => {
+    if (!proposalTarget || proposalBusy) return;
+    const job = new AbortController();
+    proposalJob.current = job;
+    const scope = `resume-wording/${proposalTarget.resumeId}`;
+    const finish = (notice: string, paused = false) => {
+      if (job.signal.aborted) return;
+      setProposalNotice(notice);
+      setProposalPaused(paused);
+      setProposalBusy(false);
+    };
+    const apply = async () => {
+      await controller.refresh();
+      if (job.signal.aborted) return;
+      const current = controller.getSnapshot();
+      const head = current.head;
+      const resume = head?.document.resumes.find(
+        ({ id }) => id === proposalTarget.resumeId,
+      );
+      if (
+        !head ||
+        head.workspaceId !== proposalTarget.workspaceId ||
+        head.generation !== proposalTarget.generation ||
+        !resume ||
+        resume.id !== proposal.resumeId ||
+        resume.language !== language ||
+        (proposal.language !== undefined && proposal.language !== language)
+      ) {
+        finish(
+          "The workspace, resume, or language changed. Review a new proposal for the current resume.",
+        );
+        return;
+      }
+      if (current.saving || controller.navigationTargets(scope).length) {
+        finish("Resolve the open editor before staging these suggestions.");
+        return;
+      }
+      const draft = current.draft;
+      const recovery = recoveryForScope(
+        current.recovery,
+        scope,
+        draft?.draftId,
+      );
+      if (
+        recovery ||
+        (draft &&
+          (draft.workspaceId !== head.workspaceId ||
+            draft.operationId ||
+            draftConflict(head, draft)))
+      ) {
+        if (recovery && controller.hasPreviewDraft(draft)) navigate("backups");
+        else {
+          setResolvedRecoveryScopes((scopes) =>
+            scopes.filter((item) => item !== scope),
+          );
+          navigate(scope);
+        }
+        finish(
+          "Resolve Wording recovery, conflicts, or the pending Save, then return to this proposal.",
+          true,
+        );
+        return;
+      }
+      const values = proposalOverrides.safeParse(
+        draft ? draft.values : resume.overrides,
+      );
+      const baseline = proposalOverrides.safeParse(
+        draft ? draft.baseline : resume.overrides,
+      );
+      if (!values.success || !baseline.success) {
+        finish(
+          "Review the current Wording draft before staging these suggestions.",
+        );
+        return;
+      }
+      const latest = reviewProposalRows(
+        proposal,
+        head.document,
+        resume,
+        values.data,
+        baseline.data,
+      );
+      const updated = buildProposalPatch(
+        values.data,
+        rows,
+        latest,
+        confirmations,
+      );
+      if (!updated) {
+        finish(
+          "A selected suggestion changed. Review the current values before staging again.",
+        );
+        return;
+      }
+      navigate(scope);
+      if (controller.getSnapshot().draft?.scope !== scope) {
+        finish(
+          "Wording could not be opened. Review the editor before staging again.",
+        );
+        return;
+      }
+      controller.change(updated);
+      closeProposal();
+      setIssueFocus({
+        fieldId: rows[0].target!.row.id,
+        resumeId: resume.id,
+        scope: "resume-wording",
+        focusRow: true,
+      });
+    };
+    setProposalBusy(true);
+    setProposalNotice("");
+    const targets = controller.navigationTargets(scope);
+    const leavingDirty = targets.some((target) => controller.isDirty(target));
+    if (leavingDirty) setProposalPaused(true);
+    resolveTargets(
+      targets,
+      () =>
+        void apply().catch(() =>
+          finish(
+            "Staging could not finish. Review the proposal and try again.",
+          ),
+        ),
+      true,
+      () => finish("", leavingDirty),
+    );
+  };
   const recoveryIssue = (target: CareerDraftTarget) => {
     const order = target === "order";
     const draft = order ? state.orderDraft : state.draft;
@@ -3384,11 +3585,28 @@ export function CareerWorkspace({
           openOutputIssue(target);
         }}
       />
+      {proposalTarget && (
+        <ReviewProposalDialog
+          key={JSON.stringify(proposalTarget)}
+          open={!proposalPaused}
+          busy={proposalBusy}
+          notice={proposalNotice}
+          onClose={closeProposal}
+          onStage={stageProposal}
+          document={documentValue}
+          resumeId={proposalTarget.resumeId}
+          resume={proposalResume}
+          draft={proposalOverrides.safeParse(proposalDraft?.values).data}
+          baseline={proposalOverrides.safeParse(proposalDraft?.baseline).data}
+          revision={state.head!.revision}
+        />
+      )}
 
       <ResumeManager
         document={documentValue}
         saving={state.saving}
         reviewWithAi={aiReview.open}
+        importReviewProposals={openProposal}
         useLayoutForBlankResumes={(resume) => reviewLayoutAsDefaults(resume.id)}
         getDocument={() => controller.getSnapshot().head!.document}
         getResume={(id) =>
@@ -3551,6 +3769,14 @@ export function CareerWorkspace({
                   actions={resumeActions}
                   editing={destination === `resume-details/${activeResume.id}`}
                 />
+              )}
+              {proposalPaused && proposalTarget && !proposalBusy && (
+                <Button
+                  variant="outline"
+                  onClick={() => setProposalPaused(false)}
+                >
+                  Return to review proposal
+                </Button>
               )}
               {destination === "presets" && (
                 <Button
@@ -4561,7 +4787,10 @@ export function CareerWorkspace({
             <Dialog
               open={Boolean(guard)}
               onOpenChange={(open) => {
-                if (!open) setGuard(null);
+                if (!open) {
+                  guard?.onCancel?.();
+                  setGuard(null);
+                }
               }}
             >
               <DialogContent>
@@ -4572,11 +4801,13 @@ export function CareerWorkspace({
                       : "Unsaved form"}
                   </DialogTitle>
                   <DialogDescription>
-                    {guard?.issueNavigation
-                      ? "Save your changes before opening the editor for this issue."
-                      : guard?.targets[0] === "order"
-                        ? "Save or discard the pending entry order before leaving this section. Cancel keeps editing."
-                        : "Save or discard this form's changes before leaving it. Cancel keeps editing."}
+                    {guard?.proposalNavigation
+                      ? "Save your changes before opening Wording to stage the selected suggestions."
+                      : guard?.issueNavigation
+                        ? "Save your changes before opening the editor for this issue."
+                        : guard?.targets[0] === "order"
+                          ? "Save or discard the pending entry order before leaving this section. Cancel keeps editing."
+                          : "Save or discard this form's changes before leaving it. Cancel keeps editing."}
                   </DialogDescription>
                 </DialogHeader>
                 {guard &&
@@ -4589,7 +4820,13 @@ export function CareerWorkspace({
                     </p>
                   )}
                 <DialogFooter>
-                  <Button variant="outline" onClick={() => setGuard(null)}>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      guard?.onCancel?.();
+                      setGuard(null);
+                    }}
+                  >
                     {guard?.issueNavigation ? "Keep editing" : "Cancel"}
                   </Button>
                   {!guard?.issueNavigation && (
