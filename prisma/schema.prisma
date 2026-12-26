@@ -32,6 +32,7 @@ model User {
   resumeDeletions ResumeDeletion[]
   versionImport   VersionImport?
   versionShares   VersionShare[]
+  reviewLinks     ReviewLink[]
 
   @@map("user")
 }
@@ -326,6 +327,34 @@ model VersionShare {
   @@unique([userId, collectionId, versionId])
   @@unique([userId, operationId])
   @@map("version_share")
+}
+
+// One review package shared with an agent: the exact JSON and, unless the review
+// is JSON-only, its PDF. The token opens both until `expiresAt`; revoking deletes
+// the row. `records` lists the sections and entries in the JSON, so permanently
+// deleting one also deletes the package.
+model ReviewLink {
+  id           String   @id
+  userId       String
+  token        String   @unique
+  operationId  String
+  resumeId     String
+  resumeName   String
+  revision     Int
+  records      String[]
+  review       String
+  reviewSha256 String
+  reviewBytes  Int
+  pdf          Bytes?
+  pdfSha256    String?
+  pdfBytes     Int?
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, operationId])
+  @@index([expiresAt])
+  @@map("review_link")
 }
 
 // One staged import per account: a Backup with versions or a guest workspace

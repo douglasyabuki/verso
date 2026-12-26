@@ -145,7 +145,8 @@ of each slot: shares of the current workspace stay live while it is kept as the
 previous workspace, and shares of a discarded older copy stop working. It points
 to Settings › Public PDFs, and the commit rechecks the share IDs as well.
 Rollback swaps the slots, so sharing status follows the collections; an imported
-copy never carries shares. Selecting the file already expresses the intent, so a
+copy never carries shares. Every replacement and rollback revokes all of the
+account's [review links](accounts-and-public-pdfs.md#review-links). Selecting the file already expresses the intent, so a
 replacement that discards an older retained workspace asks for no export
 decision; the review is the same as for a first replacement.
 
@@ -234,7 +235,7 @@ recovery separately.
 Instead of the workspace, guest and account owners then see **This workspace can't
 be opened** (`components/career/blocked-workspace.tsx`). It offers the stored data
 as a JSON download and **Delete workspace data** with the same hold confirmation
-and, for accounts, the disclosure that version shares and latest and
+and, for accounts, the disclosure that version shares, review links and latest and
 pinned public links stop working. The confirmation names the stored workspace ID, revision, and
 generation; `controller.deleteBlockedWorkspace` passes them to the same authoritative
 reset as Settings › Data (the guest IndexedDB transaction or the account

@@ -83,9 +83,19 @@ async function workspace(
 }
 
 const dialog = () =>
-  page.getByRole("dialog", { name: "Import review proposals" });
+  page.getByRole("dialog", { name: "Review with your AI", exact: true });
+const step = (name: string) =>
+  dialog()
+    .getByRole("navigation", { name: "Review steps" })
+    .getByRole("button", { name });
+const proposalFile = () =>
+  dialog().getByLabelText("Or choose the proposal file");
+const originalFile = () => dialog().getByLabelText("Original review JSON");
 const stage = () =>
   dialog().getByRole("button", { name: "Stage selected in Wording" });
+const tab = (name: string) => dialog().getByRole("tab", { name });
+const selectAll = (name: string | RegExp = "Select all") =>
+  dialog().getByRole("checkbox", { name, exact: name === "Select all" });
 const row = (name: RegExp) => dialog().getByRole("region", { name });
 const select = (name: RegExp) =>
   row(name).getByRole("checkbox", { name: "Select suggestion" });
@@ -110,11 +120,16 @@ async function upload(edits: unknown[], language?: string) {
     language,
     edits,
   });
-  await expect.element(dialog()).toBeVisible();
+  await step("Add the proposal").click();
   await userEvent.upload(
-    dialog().element().querySelector<HTMLInputElement>('input[type="file"]')!,
+    proposalFile(),
     new File([json], "proposal.json", { type: "application/json" }),
   );
+  // Suggestions outside Wording wait for the original review.
+  await expect
+    .element(dialog().getByText(/Proposal added|Review test ·/))
+    .toBeVisible();
+  await step("Review and stage").click();
 }
 
 it("reviews mixed rows locally, requires the exact language tag, and confirms each legacy override change", async () => {
@@ -140,11 +155,18 @@ it("reviews mixed rows locally, requires the exact language tag, and confirms ea
       reason: "Adds a dashboard.",
     },
   ]);
+  await expect.element(tab("Layout")).not.toBeInTheDocument();
+  await tab("Content & order").click();
   await expect
     .element(dialog().getByText("Manual recommendation"))
     .toBeVisible();
+  await expect.element(stage()).not.toBeInTheDocument();
+  await tab("Other").click();
   await expect.element(dialog().getByText("Invalid edit")).toBeVisible();
-  await expect.element(dialog().getByText("Unknown").first()).toBeVisible();
+  await expect
+    .element(dialog().getByRole("button", { name: /^Stage selected/ }))
+    .not.toBeInTheDocument();
+  await tab("Wording").click();
   await expect.element(select(/Achievement 1/)).toBeDisabled();
   await dialog()
     .getByRole("checkbox", {
@@ -158,13 +180,23 @@ it("reviews mixed rows locally, requires the exact language tag, and confirms ea
     .click();
   await expect.element(select(/Achievement 1/)).toBeEnabled();
   await expect.element(select(/Required headings.*Experience/)).toBeDisabled();
+  // Select all skips what still needs a confirmation.
+  await selectAll().click();
+  await expect.element(select(/Achievement 1/)).toBeChecked();
+  await expect
+    .element(dialog().getByText("1 of 2 selected · 1 needs confirmation"))
+    .toBeVisible();
+  await selectAll().click();
+  await expect.element(select(/Achievement 1/)).not.toBeChecked();
   await dialog()
     .getByRole("checkbox", { name: "Confirm removing this override" })
     .click();
   await expect.element(select(/Required headings.*Experience/)).toBeEnabled();
   await expect.element(stage()).toBeDisabled();
   await select(/Achievement 1/).click();
-  await select(/Required headings.*Experience/).click();
+  await expect.element(selectAll()).toHaveAttribute("aria-checked", "mixed");
+  await selectAll().click();
+  await expect.element(select(/Required headings.*Experience/)).toBeChecked();
   await stage().click();
   await expect.element(dialog()).not.toBeInTheDocument();
   const snapshot = controller.getSnapshot();
@@ -206,6 +238,9 @@ it("keeps legacy confirmation after an unrelated Save and clears it when the dis
     }),
   ).toBe(true);
   await controller.refresh();
+  const blocked = () =>
+    dialog().getByRole("button", { name: /^Can’t be staged now/ });
+  await blocked().click();
   await expect
     .element(row(/Achievement 1/).getByText("Stale", { exact: true }))
     .toBeVisible();
@@ -230,6 +265,7 @@ it("keeps legacy confirmation after an unrelated Save and clears it when the dis
     }),
   ).toBe(true);
   await controller.refresh();
+  await blocked().click();
   await expect
     .element(
       row(/Required headings.*Experience/).getByText("Stale", { exact: true }),
@@ -265,6 +301,9 @@ it("merges only a selected alternative into the same draft and protects locally 
   );
   const first = select(/Achievement 1/).nth(0);
   const second = select(/Achievement 1/).nth(1);
+  await dialog()
+    .getByRole("button", { name: "Can’t be staged now (1)" })
+    .click();
   await expect
     .element(dialog().getByText("Edited in your draft"))
     .toBeVisible();
@@ -272,6 +311,14 @@ it("merges only a selected alternative into the same draft and protects locally 
   await first.click();
   await second.click();
   await expect.element(first).not.toBeChecked();
+  // One choice per field already selects everything, so clear and reselect.
+  await expect.element(selectAll()).toBeChecked();
+  await selectAll().click();
+  await expect.element(second).not.toBeChecked();
+  await selectAll().click();
+  await expect.element(first).toBeChecked();
+  await expect.element(second).not.toBeChecked();
+  await second.click();
   await stage().click();
   await expect.element(dialog()).not.toBeInTheDocument();
   expect(controller.getSnapshot().draft).toMatchObject({
@@ -283,6 +330,29 @@ it("merges only a selected alternative into the same draft and protects locally 
       deployment_checks: "Automated deployment validation.",
     },
   });
+});
+
+it("shows the draft instead of inherited wording the draft already replaces", async () => {
+  const { controller, resume, document } = await workspace(wording);
+  const field = document.profile.fields[0].id;
+  controller.change({ ...resume.overrides, [field]: "Draft Alex Morgan" });
+  await openProposal();
+  await upload(
+    [
+      {
+        ...replacement,
+        target: { fieldId: field },
+        before: "Alex Morgan",
+        beforeSource: "inherited",
+        after: "Alex M.",
+      },
+    ],
+    "en-US",
+  );
+  const card = row(/Full name/);
+  await expect.element(card.getByText("Draft Alex Morgan")).toBeVisible();
+  await expect.element(card.getByText("Edited in your draft")).toBeVisible();
+  expect(card.element().textContent).not.toMatch(/Inherited|Current/);
 });
 
 it("keeps the dirty editor and selected proposals when Keep editing is chosen", async () => {
@@ -302,7 +372,7 @@ it("keeps the dirty editor and selected proposals when Keep editing is chosen", 
     .toBeVisible();
   await confirmation.getByRole("button", { name: "Keep editing" }).click();
   expect(controller.getSnapshot().draft).toEqual(before);
-  await page.getByRole("button", { name: "Return to review proposal" }).click();
+  await page.getByRole("button", { name: "Return to AI review" }).click();
   await expect.element(select(/Achievement 1/)).toBeChecked();
   await stage().click();
   await confirmation.getByRole("button", { name: "Save and go" }).click();
@@ -363,8 +433,6 @@ it("stages approved Content & order beside other draft edits and keeps the files
   ];
   await openProposal();
   await expect.element(dialog()).toBeVisible();
-  const inputs = () =>
-    dialog().element().querySelectorAll<HTMLInputElement>("input[type=file]");
   const file = (value: unknown, name: string) =>
     new File([JSON.stringify(value)], name, { type: "application/json" });
   const envelope = {
@@ -377,12 +445,16 @@ it("stages approved Content & order beside other draft edits and keeps the files
     selectionContextId: "context",
     edits,
   };
-  await userEvent.upload(inputs()[0], file(envelope, "proposal.json"));
+  await userEvent.upload(proposalFile(), file(envelope, "proposal.json"));
+  await expect.element(originalFile()).toBeVisible();
+  await dialog().getByRole("button", { name: "Review suggestions" }).click();
+  await tab("Content & order").click();
   await expect
     .element(dialog().getByText("Manual recommendation").first())
     .toBeVisible();
+  await dialog().getByRole("button", { name: "Add original JSON" }).click();
   await userEvent.upload(
-    inputs()[1],
+    originalFile(),
     file(
       { ...json, review: { ...json.review, selectionContextId: "other" } },
       "other.json",
@@ -391,14 +463,17 @@ it("stages approved Content & order beside other draft edits and keeps the files
   await expect
     .element(dialog().getByText(/different selection context ID/))
     .toBeVisible();
-  await userEvent.upload(inputs()[1], file(json, "original.json"));
+  await userEvent.upload(originalFile(), file(json, "original.json"));
+  await dialog()
+    .getByRole("button", { name: "Can’t be staged now (1)" })
+    .click();
   await expect
     .element(dialog().getByText("Does not match original review"))
     .toBeVisible();
 
   const stageContent = () =>
     dialog().getByRole("button", { name: "Stage selected in Content & order" });
-  const section = row(/order › Projects$/).first();
+  const section = row(/^Projects$/).first();
   const approve = section.getByRole("checkbox", { name: "Select suggestion" });
   const project = row(/› Release dashboard$/);
   await expect
@@ -411,7 +486,9 @@ it("stages approved Content & order beside other draft edits and keeps the files
   await expect.element(stageContent()).toBeDisabled();
   await approve.click();
   await select(/› PostgreSQL$/).click();
+  await tab("Wording").click();
   await select(/Achievement 1/).click();
+  await tab("Content & order").click();
   await expect.element(stageContent()).toBeEnabled();
 
   expect(
@@ -451,11 +528,12 @@ it("stages approved Content & order beside other draft edits and keeps the files
     selection,
   );
 
-  await page.getByRole("button", { name: "Return to review proposal" }).click();
-  await expect.element(select(/Achievement 1/)).toBeChecked();
+  await page.getByRole("button", { name: "Return to AI review" }).click();
   await expect
     .element(row(/› PostgreSQL$/).getByText("Edited in your draft"))
     .toBeVisible();
+  await tab("Wording").click();
+  await expect.element(select(/Achievement 1/)).toBeChecked();
   await stage().click();
   await page
     .getByRole("dialog", { name: "Unsaved form", exact: true })
@@ -465,7 +543,8 @@ it("stages approved Content & order beside other draft edits and keeps the files
   expect(controller.getSnapshot().draft?.values).toMatchObject({
     deployment_checks: replacement.after,
   });
-  await page.getByRole("button", { name: "Return to review proposal" }).click();
+  await page.getByRole("button", { name: "Return to AI review" }).click();
+  await tab("Content & order").click();
   await expect
     .element(row(/› PostgreSQL$/).getByText("Already applied"))
     .toBeVisible();
@@ -474,13 +553,14 @@ it("stages approved Content & order beside other draft edits and keeps the files
 async function uploadBoth(
   { controller, resume }: Awaited<ReturnType<typeof workspace>>,
   edits: unknown[],
+  shared: string[] = [],
 ) {
   const head = controller.getSnapshot().head!;
   const json = exportResumeReview(
     prepareResumeReview(head.document, resume.id, head.revision)!,
     head.revision,
     "test",
-    new Set(),
+    new Set(shared),
     false,
     true,
     "context",
@@ -494,14 +574,16 @@ async function uploadBoth(
     reviewId: "test",
     selectionContextId: "context",
     edits,
+    questions: ["Did the checks reduce failed releases?"],
   };
   await openProposal();
   await expect.element(dialog()).toBeVisible();
-  for (const [index, value] of [proposal, json].entries())
+  for (const [input, value] of [
+    [proposalFile, proposal],
+    [originalFile, json],
+  ] as const)
     await userEvent.upload(
-      dialog().element().querySelectorAll<HTMLInputElement>("input[type=file]")[
-        index
-      ],
+      input(),
       new File([JSON.stringify(value)], "review.json", {
         type: "application/json",
       }),
@@ -530,6 +612,9 @@ it("stages selected Layout controls beside other draft edits and opens the page-
     edit({ settingKey: "marginLeft", unit: "mm" }, 35, 25),
     edit({ settingKey: "marginTop", unit: "mm" }, resume.layout.marginTop, 12),
   ]);
+  await dialog()
+    .getByRole("button", { name: "Can’t be staged now (1)" })
+    .click();
   await expect
     .element(row(/Top margin/).getByText("Edited in your draft"))
     .toBeVisible();
@@ -602,9 +687,11 @@ it("confirms shared edits against every resume and asks again when the impact ch
       "Work",
     ),
   ]);
-  await select(/Destination$/).click();
+  await selectAll(/^Select all in .*Release dashboard/).click();
+  await expect.element(select(/Destination$/)).toBeChecked();
+  await expect.element(select(/Label$/)).toBeChecked();
   await expect.element(select(/Section heading$/)).toBeDisabled();
-  await select(/Label$/).click();
+  await expect.element(selectAll(/^Select all in .*Experience/)).toBeDisabled();
 
   const effects = (name: string) =>
     dialog().getByRole("region", { name, exact: true });
@@ -664,7 +751,10 @@ it("confirms shared edits against every resume and asks again when the impact ch
   ]);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => controller.isDirty()).toBe(false);
-  await page.getByRole("button", { name: "Return to review proposal" }).click();
+  await page.getByRole("button", { name: "Return to AI review" }).click();
+  await dialog()
+    .getByRole("button", { name: "Can’t be staged now (2)" })
+    .click();
   await expect
     .element(row(/Destination$/).getByText("Already applied"))
     .toBeVisible();
@@ -745,4 +835,128 @@ it("shows a new PDF blocker and withdraws edits to omitted, archived, and delete
     .element(dialog().getByText("This record was deleted.").first())
     .toBeVisible();
   await expect.element(stageCareer).toBeDisabled();
+});
+
+it("selects every Content & order change at once, and skips what an owner restores", async () => {
+  await page.viewport(1280, 900);
+  const opened = await workspace(content, (resume) => {
+    resume.selection.push({
+      sectionId: "projects",
+      hidden: true,
+      entryIds: ["private_project"],
+      fieldIds: ["private_project_title"],
+      achievementIds: ["private_project_detail"],
+      linkIds: [],
+    });
+  });
+  const { controller } = opened;
+  const edit = (operation: string, target: object, before: boolean) => ({
+    area: "Content & order",
+    operation,
+    target,
+    before,
+    after: !before,
+    reason: "Relevant.",
+  });
+  const move = {
+    area: "Content & order",
+    operation: "move",
+    target: { sectionId: "skills", entryId: "postgresql" },
+    before: { afterId: "typescript", beforeId: null },
+    after: { afterId: null },
+    reason: "Lead with it.",
+  };
+  const dashboard = { sectionId: "projects", entryId: "release_dashboard" };
+  await uploadBoth(
+    opened,
+    [
+      edit("include", { sectionId: "projects" }, false),
+      edit("include", dashboard, false),
+      edit(
+        "include",
+        { sectionId: "projects", entryId: "private_project" },
+        false,
+      ),
+      move,
+    ],
+    ["release_dashboard", "private_project"],
+  );
+  const stageContent = dialog().getByRole("button", {
+    name: "Stage selected in Content & order",
+  });
+  await expect
+    .element(dialog().getByRole("button", { name: /^Stage selected/ }))
+    .toBeVisible();
+  await selectAll().click();
+  await expect.element(selectAll()).toBeChecked();
+  await expect.element(dialog().getByText("3 of 3 selected")).toBeVisible();
+  await expect.element(select(/^Projects$/)).toBeChecked();
+  await expect.element(select(/› Release dashboard$/)).toBeChecked();
+  await expect.element(select(/› PostgreSQL$/)).toBeChecked();
+  await expect
+    .element(dialog().getByText("Satisfied by section approval"))
+    .toBeVisible();
+  await expect.element(stageContent).toBeEnabled();
+  await stageContent.click();
+  await expect.element(dialog()).not.toBeInTheDocument();
+  const values = controller.getSnapshot().draft!.values as typeof opened.resume;
+  expect(
+    values.selection.find(({ sectionId }) => sectionId === "projects"),
+  ).toMatchObject({
+    hidden: false,
+    entryIds: ["private_project", "release_dashboard"],
+  });
+  expect(
+    values.selection.find(({ sectionId }) => sectionId === "skills")?.entryIds,
+  ).toEqual(["postgresql", "typescript"]);
+});
+
+it("reports conflicts between suggestions selected together and shows the agent's questions", async () => {
+  await page.viewport(1280, 900);
+  const opened = await workspace(content);
+  const move = (after: object) => ({
+    area: "Content & order",
+    operation: "move",
+    target: { sectionId: "skills", entryId: "postgresql" },
+    before: { afterId: "typescript", beforeId: null },
+    after,
+    reason: "Lead with it.",
+  });
+  await uploadBoth(opened, [
+    move({ afterId: null }),
+    {
+      area: "Content & order",
+      operation: "exclude",
+      target: { sectionId: "skills", entryId: "postgresql" },
+      before: true,
+      after: false,
+      reason: "Not needed.",
+    },
+  ]);
+  await expect
+    .element(dialog().getByText(/will be left out of this resume/))
+    .toBeVisible();
+  const stageContent = dialog().getByRole("button", {
+    name: "Stage selected in Content & order",
+  });
+  await selectAll().click();
+  await expect
+    .element(
+      dialog().getByText("Some selected suggestions don’t work together"),
+    )
+    .toBeVisible();
+  await expect.element(stageContent).toBeDisabled();
+  await select(/› PostgreSQL$/)
+    .nth(1)
+    .click();
+  await expect.element(stageContent).toBeEnabled();
+
+  await tab("Content & order").click();
+  await userEvent.keyboard("{ArrowRight}{Enter}");
+  await expect
+    .element(dialog().getByText("Did the checks reduce failed releases?"))
+    .toBeVisible();
+  await expect.element(stageContent).not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowLeft}{Enter}");
+  await expect.element(select(/› PostgreSQL$/).nth(0)).toBeChecked();
 });

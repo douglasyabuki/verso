@@ -101,7 +101,8 @@ limitations. Keep it current when shipped behavior changes.
 - Render effective content with safe text encoding and verified language
   capabilities. Download and publish use saved PDF artifacts. The one exception is
   **Download draft PDF**, which saves the viewer's verified draft under an unsaved-draft
-  filename; publishing, sharing, and capture never use drafts. Saving, recovery,
+  filename; publishing, sharing, and capture never use drafts. Review links share one
+  confirmed saved review, expire, and never show later Saves. Saving, recovery,
   compilation, backup, and release status are distinct. Public PDFs require
   reviewed publication or explicit automatic-release opt-in. Preserve immutable
   releases, quotas, and uncached revocation behavior.

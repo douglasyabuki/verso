@@ -45,7 +45,7 @@ const releaseSelect = {
   createdAt: true,
 } as const;
 
-/** Read the owner's legacy links, version shares and usage.
+/** Read the owner's legacy links, version shares, active review links and usage.
  * @param db Transaction holding the owner lock, or the client for a plain read.
  * @param userId Session-derived owner.
  * @returns {Promise<ReleaseList>} Links with provenance and release metadata, and shares with their workspace slot; never PDF bytes.
@@ -78,6 +78,21 @@ export async function readReleaseList(
     where: { userId },
     orderBy: { createdAt: "asc" },
     include: { version: { select: { resumeId: true, capturedAt: true } } },
+  });
+  const reviewLinks = await db.reviewLink.findMany({
+    where: { userId, expiresAt: { gt: new Date() } },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      token: true,
+      resumeId: true,
+      resumeName: true,
+      revision: true,
+      pdfBytes: true,
+      reviewBytes: true,
+      createdAt: true,
+      expiresAt: true,
+    },
   });
   const summaries: PublicLinkSummary[] = links.map((link) => ({
     id: link.id,
@@ -118,6 +133,11 @@ export async function readReleaseList(
       capturedAt: share.version.capturedAt.toISOString(),
       slot: share.collectionId === active?.collectionId ? "active" : "previous",
       createdAt: share.createdAt.toISOString(),
+    })),
+    reviewLinks: reviewLinks.map((link) => ({
+      ...link,
+      createdAt: link.createdAt.toISOString(),
+      expiresAt: link.expiresAt.toISOString(),
     })),
     usage: {
       links: summaries.length,

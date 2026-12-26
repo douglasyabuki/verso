@@ -5,6 +5,7 @@ import { reviewInstructions } from "@/lib/career/review-instructions";
 import {
   buildProposalPatch,
   parseReviewProposal,
+  readPastedProposal,
   readReviewProposal,
   REVIEW_PROPOSAL_BYTES,
   reviewProposalRows,
@@ -393,3 +394,27 @@ it.each([true, false])(
     expect(prompt).toContain("shared-only evidence");
   },
 );
+
+it("reads pasted proposals with one code fence and rejects other text or oversized input", () => {
+  const json = JSON.stringify({
+    format: "verso.review-proposal",
+    schemaVersion: 1,
+    resumeId: "software_engineer",
+    language: "en-US",
+    baseRevision: 1,
+    reviewId: "test",
+    edits: [],
+    questions: ["Keep the ``` fence?\nYes."],
+  });
+  const read = (text: string) => readPastedProposal(text, "software_engineer");
+  for (const text of [
+    json,
+    `\n ${json} \n`,
+    `\`\`\`json\n${json}\n\`\`\``,
+    `\`\`\`\r\n${json}\r\n\`\`\`\n`,
+  ])
+    expect(read(text)).toMatchObject({ reviewId: "test" });
+  for (const text of [`Here it is:\n${json}`, `\`\`\`json\n${json}`, "{", ""])
+    expect(read(text)).toMatch(/not valid JSON/);
+  expect(read(" ".repeat(4 * 1024 * 1024 + 1))).toMatch(/4 MiB or less/);
+});

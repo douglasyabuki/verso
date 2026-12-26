@@ -7,8 +7,12 @@ import type {
   LinkAction,
   ReleaseAction,
   ReleaseRequestMetadata,
+  ReviewLinkRequest,
 } from "@/types-and-constants/releases";
-import { RELEASE_LIMITS } from "@/types-and-constants/releases";
+import {
+  RELEASE_LIMITS,
+  REVIEW_LINK_LIMITS,
+} from "@/types-and-constants/releases";
 
 /** Upload bodies carry one PDF plus small multipart metadata. */
 const MAX_UPLOAD_BYTES = RELEASE_LIMITS.pdfBytes + 64 * 1024;
@@ -30,6 +34,25 @@ export const releaseMetadataSchema: z.ZodType<ReleaseRequestMetadata> =
     automatic: z.boolean(),
     saveOperationId: z.uuid().optional(),
   });
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+
+/** Strict review link metadata; the server derives everything else from the files. */
+const reviewLinkSchema: z.ZodType<ReviewLinkRequest> = z.strictObject({
+  operationId: z.uuid(),
+  collectionId: z.uuid(),
+  workspaceId: opaqueId,
+  generation: count,
+  revision: count,
+  resumeId: opaqueId,
+  reviewSha256: digest,
+  pdf: z
+    .strictObject({
+      sha256: digest,
+      fingerprint: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    })
+    .optional(),
+});
 
 /** Strict link action schema. */
 export const linkActionSchema: z.ZodType<LinkAction> = z.discriminatedUnion(
@@ -110,6 +133,28 @@ export async function readBoundedBody(
   return bytes;
 }
 
+/** Read multipart fields after bounding the complete request.
+ * @param request Authenticated upload.
+ * @param maximum Byte limit including metadata and multipart overhead.
+ * @param message Action-specific size feedback.
+ * @returns {Promise<FormData>} Parsed fields; throws `payload_too_large` or `invalid`.
+ * @example const form = await readBoundedForm(request, limit, "Too large.")
+ */
+export async function readBoundedForm(
+  request: Request,
+  maximum: number,
+  message: string,
+): Promise<FormData> {
+  const body = new Blob([await readBoundedBody(request, maximum, message)]);
+  try {
+    return await new Response(body, {
+      headers: { "content-type": request.headers.get("content-type") ?? "" },
+    }).formData();
+  } catch {
+    throw new AccountStoreError("invalid", "The request is malformed.");
+  }
+}
+
 /** Parse one bounded multipart PDF with strict metadata.
  * @param request Authenticated upload.
  * @param schema Metadata validator.
@@ -124,15 +169,7 @@ export async function readPdfUpload<T>(
   maximum: number,
   message: string,
 ) {
-  const body = new Blob([await readBoundedBody(request, maximum, message)]);
-  let form: FormData;
-  try {
-    form = await new Response(body, {
-      headers: { "content-type": request.headers.get("content-type") ?? "" },
-    }).formData();
-  } catch {
-    throw new AccountStoreError("invalid", "The request is malformed.");
-  }
+  const form = await readBoundedForm(request, maximum, message);
   const keys = [...new Set(form.keys())].sort();
   const metadata = form.get("metadata");
   const pdf = form.get("pdf");
@@ -147,5 +184,41 @@ export async function readPdfUpload<T>(
   return {
     metadata: schema.parse(JSON.parse(metadata)),
     pdf: new Uint8Array(await pdf.arrayBuffer()),
+  };
+}
+
+/** Read one review package: strict JSON `metadata`, a `review` file, and an optional `pdf` file.
+ * The limit covers the whole request, so metadata cannot exceed it either.
+ * @param request Authenticated upload.
+ * @returns Parsed metadata and the original file bytes; throws typed errors for oversized or malformed input.
+ * @example const { metadata, files } = await readReviewLinkUpload(request)
+ */
+export async function readReviewLinkUpload(request: Request): Promise<{
+  metadata: ReviewLinkRequest;
+  files: { review: Uint8Array<ArrayBuffer>; pdf?: Uint8Array<ArrayBuffer> };
+}> {
+  const form = await readBoundedForm(
+    request,
+    REVIEW_LINK_LIMITS.requestBytes,
+    "These files are too large for a review link. Download them and attach them to your AI.",
+  );
+  const metadata = form.get("metadata");
+  const review = form.get("review");
+  const pdf = form.get("pdf");
+  if (
+    !["metadata,review", "metadata,pdf,review"].includes(
+      [...form.keys()].sort().join(","),
+    ) ||
+    typeof metadata !== "string" ||
+    !(review instanceof Blob) ||
+    (pdf !== null && !(pdf instanceof Blob))
+  )
+    throw new AccountStoreError("invalid", "The request is malformed.");
+  return {
+    metadata: reviewLinkSchema.parse(JSON.parse(metadata)),
+    files: {
+      review: new Uint8Array(await review.arrayBuffer()),
+      ...(pdf && { pdf: new Uint8Array(await pdf.arrayBuffer()) }),
+    },
   };
 }

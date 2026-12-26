@@ -2,8 +2,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
-import { ResumeReviewDialog } from "@/components/career/resume-review-dialog";
+import {
+  ReviewSendPanel,
+  ReviewSharePanel,
+} from "@/components/career/resume-review-panels";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useResumeReview } from "@/hooks/output/use-resume-review";
+import { useReleases } from "@/hooks/releases/use-releases";
+import type { AccountSession } from "@/stores/account/session";
 import { CareerController } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
 import {
@@ -12,13 +18,21 @@ import {
   type SavedPreview,
 } from "@/stores/output/live-preview";
 import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
+import type { ReviewLinkSummary } from "@/types-and-constants/releases";
 
 afterEach(async () => {
   await cleanup();
   vi.restoreAllMocks();
 });
 
-function harness() {
+const session: AccountSession = {
+  kind: "authenticated",
+  providers: { github: true, google: false },
+  sessionId: "session",
+  user: { id: "user", name: "Alex", email: "alex@example.test", image: null },
+};
+
+function harness({ account = false } = {}) {
   const { document, resume } = resumeReviewWorkspace();
   const controller = new CareerController();
   const head: CareerHead = {
@@ -26,6 +40,7 @@ function harness() {
     generation: 1,
     revision: 42,
     document,
+    ...(account && { collectionId: "collection" }),
   };
   const state = { ...controller.getSnapshot(), head };
   const listeners = new Set<() => void>();
@@ -39,13 +54,37 @@ function harness() {
   const preview = new LivePreview();
   const requests = vi.spyOn(preview, "requestReviewPdf");
   const onIssue = vi.fn();
+  const onSignIn = vi.fn();
   const screen = () => render(<Harness />);
   function Harness() {
-    const review = useResumeReview(controller, preview, false);
+    const releases = useReleases({ session: account ? session : undefined });
+    const review = useResumeReview(
+      controller,
+      preview,
+      account,
+      releases?.store,
+    );
     return (
       <>
         <button onClick={() => review.open(resume.id)}>Open review</button>
-        <ResumeReviewDialog review={review} onIssue={onIssue} />
+        {/* Both sharing steps at once; the workspace tests cover their order. */}
+        <Dialog open={review.view.kind !== "closed"}>
+          <DialogContent className="max-h-dvh overflow-y-auto">
+            <DialogTitle>Review with your AI</DialogTitle>
+            <ReviewSharePanel
+              review={review}
+              linkOption={account}
+              onRestart={() => review.open(resume.id)}
+            />
+            <ReviewSendPanel
+              review={review}
+              releases={releases}
+              onIssue={onIssue}
+              onSignIn={account ? undefined : onSignIn}
+              onRestart={() => review.open(resume.id)}
+            />
+          </DialogContent>
+        </Dialog>
       </>
     );
   }
@@ -53,10 +92,10 @@ function harness() {
     state.head = next;
     for (const listener of listeners) listener();
   }
-  return { head, screen, requests, onIssue, advance };
+  return { head, screen, requests, onIssue, onSignIn, advance };
 }
 
-it("keeps profile opt-in unchecked, previews and deselects shared entries, and offers the JSON-only clipboard fallback", async () => {
+it("includes profile information until it is cleared, previews and deselects shared entries, and offers the JSON-only clipboard fallback", async () => {
   const { screen, requests, onIssue } = harness();
   const target = {
     destination: "resume-wording/software_engineer",
@@ -85,7 +124,7 @@ it("keeps profile opt-in unchecked, previews and deselects shared entries, and o
   const profile = dialog.getByRole("checkbox", {
     name: "Include profile and contact information in JSON",
   });
-  await expect.element(profile).not.toBeChecked();
+  await expect.element(profile).toBeChecked();
   await expect
     .element(dialog.getByRole("button", { name: "Download JSON only" }))
     .toBeEnabled();
@@ -113,13 +152,14 @@ it("keeps profile opt-in unchecked, previews and deselects shared entries, and o
       }),
     )
     .not.toBeInTheDocument();
+  const shared = dialog.getByRole("button", {
+    name: "Profile and contact information",
+    exact: true,
+  });
   await profile.click();
-  await dialog
-    .getByRole("button", {
-      name: "Profile and contact information",
-      exact: true,
-    })
-    .click();
+  await expect.element(shared).not.toBeInTheDocument();
+  await profile.click();
+  await shared.click();
   await expect
     .element(dialog.getByText(/alex\.morgan@example\.org/))
     .toBeVisible();
@@ -208,9 +248,266 @@ it("aborts a preparing review on deletion and ignores a late result even after U
     template: "yabuki-reference@2.0.0",
   });
   await expect
-    .element(dialog.getByText("This review is no longer available"))
+    .element(dialog.getByText("This review is no longer available").first())
     .toBeVisible();
   await expect
     .element(dialog.getByRole("button", { name: /^Download/ }))
+    .not.toBeInTheDocument();
+});
+
+const ready: SavedPreview = {
+  url: "blob:ready",
+  key: "ready",
+  tag: {
+    resumeId: "software_engineer",
+    generation: 1,
+    fingerprint: "sha256:f",
+  },
+  bytes: new Uint8Array([37, 80, 68, 70]),
+  revision: 42,
+  kind: "saved",
+  fileName: "resume.pdf",
+  resumeName: "Software Engineer",
+  targetPages: 2,
+  trigger: "editor-open",
+  language: "en-US",
+  template: "yabuki-reference@2.0.0",
+};
+
+/** In-memory account server for review links. */
+function linkServer() {
+  let links: ReviewLinkSummary[] = [];
+  const server = {
+    creates: [] as FormData[],
+    offline: false,
+    /** Store the next create but lose its answer. */
+    loseAnswer: false,
+    end: () => {
+      links = [];
+    },
+  };
+  const receipts = new Map<string, string>();
+  vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    if (server.offline) throw new TypeError("network");
+    const list = () => ({
+      links: [],
+      shares: [],
+      reviewLinks: links,
+      usage: { links: 0, bytes: 0, shares: 0 },
+    });
+    if (init?.method === "DELETE") {
+      links = links.filter(({ id }) => !String(input).endsWith(id));
+      return Response.json(list());
+    }
+    if (init?.method !== "POST") return Response.json(list());
+    const form = init.body as FormData;
+    server.creates.push(form);
+    const { operationId } = JSON.parse(form.get("metadata") as string);
+    const replayed = receipts.has(operationId);
+    if (!replayed) {
+      const id = `link${server.creates.length}`;
+      receipts.set(operationId, id);
+      links = [
+        ...links,
+        {
+          id,
+          token: `token-${id}`,
+          resumeId: "software_engineer",
+          resumeName: "Software Engineer",
+          revision: 42,
+          pdfBytes: form.has("pdf") ? 4 : null,
+          reviewBytes: 10,
+          createdAt: "2026-12-26T00:00:00.000Z",
+          expiresAt: "2026-12-27T00:00:00.000Z",
+        },
+      ];
+    }
+    if (server.loseAnswer) {
+      server.loseAnswer = false;
+      throw new TypeError("network");
+    }
+    const id = receipts.get(operationId)!;
+    return Response.json({
+      list: list(),
+      linkId: links.some((link) => link.id === id) ? id : null,
+      replayed,
+    });
+  });
+  return server;
+}
+
+async function openAccountReview() {
+  const test = harness({ account: true });
+  test.requests.mockResolvedValue(ready);
+  const server = linkServer();
+  const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await test.screen();
+  await page.getByRole("button", { name: "Open review" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review with your AI",
+    exact: true,
+  });
+  const confirmation = page.getByRole("alertdialog", {
+    name: "Create a review link?",
+  });
+  return {
+    ...test,
+    server,
+    copied,
+    dialog,
+    confirmation,
+    copy: dialog.getByRole("button", { name: "Copy prompt with review link" }),
+    create: confirmation.getByRole("button", {
+      name: "Create link and copy prompt",
+    }),
+  };
+}
+
+it("offers guests every file action and explains that a review link needs sign-in", async () => {
+  const { screen, requests, onSignIn } = harness();
+  requests.mockResolvedValue(ready);
+  const request = vi.spyOn(window, "fetch");
+  await screen();
+  await page.getByRole("button", { name: "Open review" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review with your AI",
+    exact: true,
+  });
+  for (const name of [
+    "Download PDF",
+    "Download JSON",
+    "Copy review instructions",
+  ])
+    await expect.element(dialog.getByRole("button", { name })).toBeEnabled();
+  await expect
+    .element(dialog.getByRole("button", { name: /review link/ }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(
+      dialog.getByText(/does not move the resumes saved in this browser/),
+    )
+    .toBeVisible();
+  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+  expect(onSignIn).toHaveBeenCalledOnce();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("sends nothing before confirmation, then reuses the link until the choices change", async () => {
+  const { server, copied, dialog, confirmation, copy, create } =
+    await openAccountReview();
+  await dialog
+    .getByRole("button", { name: /Additional Career details/ })
+    .click();
+  await dialog.getByRole("button", { name: /Projects · 0 selected/ }).click();
+  await dialog
+    .getByRole("checkbox", { name: "Release dashboard", exact: true })
+    .click();
+  await copy.click();
+  await expect.element(confirmation).toHaveTextContent(/24 hours/);
+  await expect
+    .element(confirmation)
+    .toHaveTextContent(/alex\.morgan@example\.org/);
+  await expect.element(confirmation).toHaveTextContent(/Release dashboard/);
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(confirmation).not.toBeInTheDocument();
+  expect(server.creates).toHaveLength(0);
+  expect(copied).not.toHaveBeenCalled();
+
+  await copy.click();
+  await create.click();
+  await expect.element(dialog.getByText(/Prompt copied/)).toBeVisible();
+  const prompt = copied.mock.calls[0][0];
+  expect(prompt).toContain(`${location.origin}/review/token-link1/review.json`);
+  expect(prompt).toContain(`${location.origin}/review/token-link1/resume.pdf`);
+  const shared = await (server.creates[0].get("review") as Blob).text();
+  expect(prompt).toContain(JSON.parse(shared).review.selectionContextId);
+
+  await copy.click();
+  await expect.poll(() => copied.mock.calls.length).toBe(2);
+  expect(copied.mock.calls[1][0]).toBe(prompt);
+  expect(server.creates).toHaveLength(1);
+
+  await dialog
+    .getByRole("checkbox", {
+      name: "Include profile and contact information in JSON",
+    })
+    .click();
+  await copy.click();
+  await expect.element(confirmation).toBeVisible();
+  expect(server.creates).toHaveLength(1);
+  await create.click();
+  await expect.poll(() => server.creates.length).toBe(2);
+  await expect
+    .element(dialog.getByRole("button", { name: "Revoke" }).nth(1))
+    .toBeVisible();
+});
+
+it("copies nothing when an earlier link ended or cannot be checked", async () => {
+  const { server, copied, dialog, confirmation, copy, create } =
+    await openAccountReview();
+  await copy.click();
+  await create.click();
+  await expect.poll(() => copied.mock.calls.length).toBe(1);
+
+  server.offline = true;
+  await copy.click();
+  await expect
+    .element(dialog.getByText("The review link could not be checked"))
+    .toBeVisible();
+  server.offline = false;
+  server.end();
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect
+    .element(confirmation.getByText("The review link ended"))
+    .toBeVisible();
+  expect(copied).toHaveBeenCalledTimes(1);
+  expect(server.creates).toHaveLength(1);
+  await create.click();
+  await expect.poll(() => copied.mock.calls.length).toBe(2);
+  expect(copied.mock.calls[1][0]).toContain("/review/token-link2");
+});
+
+it("checks an unanswered create, and asks again when its link ended meanwhile", async () => {
+  const { server, copied, confirmation, copy, create } =
+    await openAccountReview();
+  server.loseAnswer = true;
+  await copy.click();
+  await create.click();
+  await expect
+    .element(confirmation.getByText("The review link is unconfirmed"))
+    .toBeVisible();
+  server.end();
+  await confirmation.getByRole("button", { name: "Retry" }).click();
+  await expect
+    .element(confirmation.getByText("The review link ended"))
+    .toBeVisible();
+  expect(copied).not.toHaveBeenCalled();
+  const operation = (index: number) =>
+    JSON.parse(server.creates[index].get("metadata") as string).operationId;
+  expect(operation(1)).toBe(operation(0));
+  await create.click();
+  await expect.poll(() => copied.mock.calls.length).toBe(1);
+  expect(operation(2)).not.toBe(operation(0));
+});
+
+it("offers the prompt for manual copying and revokes the link", async () => {
+  const { copied, dialog, copy, create } = await openAccountReview();
+  copied.mockRejectedValue(new Error("blocked"));
+  await copy.click();
+  await create.click();
+  const prompt = dialog.getByRole("textbox", {
+    name: "Prompt with review link",
+  });
+  await expect.element(prompt).toBeVisible();
+  expect((prompt.element() as HTMLTextAreaElement).value).toContain(
+    "/review/token-link1",
+  );
+  await dialog.getByRole("button", { name: "Revoke" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Revoke this review link?" })
+    .getByRole("button", { name: "Revoke link" })
+    .click();
+  await expect
+    .element(dialog.getByRole("region", { name: "Active review links" }))
     .not.toBeInTheDocument();
 });

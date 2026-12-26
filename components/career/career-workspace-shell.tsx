@@ -12,6 +12,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { BrandLockup } from "@/components/brand/brand";
+import { AiMenu } from "@/components/career/ai-menu";
 import { contentLanguageName } from "@/components/career/career-fields";
 import { libraryDestinationKind } from "@/components/career/library-navigation";
 import {
@@ -95,6 +96,8 @@ type CareerNavigation = {
   navigate: CareerNavigationAction;
   /** Avatar menu for the rail or mobile sidebar footer. */
   accountMenu: (side: "right" | "top") => ReactNode;
+  /** Choose a resume to review with an outside AI. */
+  openAiReview: () => void;
   /** Close Settings through its guarded route handling. */
   closeSettings: () => void;
   addSection: () => void;
@@ -346,6 +349,7 @@ function CareerSidebar({
   destination,
   navigate,
   accountMenu,
+  openAiReview,
   closeSettings,
   addSection,
   addResume,
@@ -560,6 +564,13 @@ function CareerSidebar({
         {isMobile && (
           <div className="flex items-center gap-2">
             {accountMenu("top")}
+            <AiMenu
+              side="top"
+              onReview={() => {
+                setOpenMobile(false);
+                openAiReview();
+              }}
+            />
             <AppearanceToggle
               destination={destination}
               open={go}
@@ -579,6 +590,7 @@ export function CareerWorkspaceShell({
   destination,
   navigate,
   accountMenu,
+  openAiReview,
   closeSettings,
   addSection,
   addResume,
@@ -709,7 +721,12 @@ export function CareerWorkspaceShell({
         <WorkspaceShell
           sidebarOpen={layout.sidebar}
           onSidebarChange={(sidebar) => changeLayout({ sidebar })}
-          dataMenu={accountMenu("right")}
+          dataMenu={
+            <>
+              {accountMenu("right")}
+              <AiMenu side="right" onReview={openAiReview} />
+            </>
+          }
           railFooter={
             <AppearanceToggle
               destination={destination}
@@ -724,6 +741,7 @@ export function CareerWorkspaceShell({
               destination={destination}
               navigate={open}
               accountMenu={accountMenu}
+              openAiReview={openAiReview}
               closeSettings={closeSettings}
               addSection={addSection}
               addResume={addResume}

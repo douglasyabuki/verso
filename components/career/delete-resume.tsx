@@ -58,9 +58,12 @@ function inverseRule({ mode, review }: ResumeReviewState): string {
 export function DeleteResume({
   review: open,
   controller,
+  account = false,
 }: {
   review: ResumeReviewState | null;
   controller: CareerController;
+  /** Whether this workspace can have review links. */
+  account?: boolean;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   // Keep the closing dialog's text while it animates out.
@@ -125,6 +128,12 @@ export function DeleteResume({
                 />
               </div>
             )
+          )}
+          {account && impact && (
+            <p>
+              Active AI review links for this resume stop working. Undo does not
+              restore them.
+            </p>
           )}
           {!!impact?.kept.length && (
             <p>

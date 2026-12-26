@@ -207,9 +207,9 @@ Settings is a durable dialog over the mounted workspace, defaulting to Account,
 with Appearance, Data, Resume defaults, Content languages, and Public PDFs panels
 at `settings/<panel>`. Old `languages`/`backups`/`settings/editing-preview` links
 remain usable; the retired preview panel opens Account. Preserve the underlying
-destination, history metadata, focus/scroll, and drafts. The account menu (Account)
-and Appearance shortcut live in the utility rail; the sidebar footer's Settings
-entry opens Data. OAuth sign-in/sign-up stays in Settings, with shared guarded
+destination, history metadata, focus/scroll, and drafts. The account menu (Account),
+AI menu, and Appearance shortcut live in the utility rail, or in the sidebar footer
+on phones; the footer's Settings entry opens Data. OAuth sign-in/sign-up stays in Settings, with shared guarded
 sign-out.
 
 Device/data panels preserve career drafts. Resolve occupied drafts before language
@@ -536,8 +536,10 @@ committed preview. The version row's **Share PDF** opens a review of the stored
 bytes, and the server serves exactly those bytes at `/pdf/v/<token>`. The release
 store owns the share list and per-version operation IDs; rows read it through
 `useReleases`. **Download saved PDF** stays in the preview options menu. Legacy
-latest links are frozen and managed only in Settings › Public PDFs. See
-[version shares](accounts-and-public-pdfs.md#version-shares).
+latest links are frozen and managed only in Settings › Public PDFs. The review
+dialog's optional link shares its pinned saved PDF and JSON, never a draft. See
+[version shares](accounts-and-public-pdfs.md#version-shares) and
+[review links](accounts-and-public-pdfs.md#review-links).
 
 ### Resume deletion and history
 
@@ -738,6 +740,17 @@ resume, or a change in workspace identity invalidates the review. Download
 actions check the latest observed head again. Closing, refreshing, invalidation,
 and owner changes release pinned resources. Review files are independent of
 private versions and backup freshness.
+
+`components/career/ai-review-dialog.tsx` presents the review from sharing to
+staging. The workspace owns its flow: the resume, step, and whether the dialog is
+open or set aside for an editor. Files are prepared only while a sharing step is
+shown, so importing starts no PDF job. `useResumeReview` keeps the parsed JSON of
+up to 20 downloaded or linked reviews in memory after the dialog closes. A proposal
+uses one only when its workspace generation and every review ID match, and an owner
+change clears them. `hooks/review/use-proposal-import.ts` owns the imported
+proposal and its selections until the review is closed or replaced. Leaving asks
+for confirmation while suggestions can still be staged or pasted text is unread,
+and the workspace's `beforeunload` guard follows the same rule.
 
 `lib/career/content-selection.ts` owns the include, exclude, and reorder rules
 shared by the Content & order editor and imported proposals. Exported selection

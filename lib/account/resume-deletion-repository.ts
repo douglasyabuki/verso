@@ -7,6 +7,7 @@ import {
   expireDeletions,
   readResumeRecords,
 } from "@/lib/account/resume-bundles";
+import { endReviewLinks } from "@/lib/account/review-link-cleanup";
 import {
   AccountStoreError,
   json,
@@ -91,7 +92,8 @@ export async function reviewAccountResumeDeletion(
   }, TRANSACTION);
 }
 
-/** Store the next head and the resume lifetimes that fence delayed requests.
+/** Store the next head and the resume lifetimes that fence delayed requests,
+ * and end review links of anything it removes.
  * @param tx Transaction holding the owner lock.
  * @param userId Verified owner.
  * @param starts Current start revisions.
@@ -115,6 +117,7 @@ async function writeHead(
       resumeStarts: resumeStarts(starts, head.document, next),
     },
   });
+  await endReviewLinks(tx, userId, head.document, next.document);
 }
 
 /** Remove a reviewed resume with its versions, their shares and eligible links.
