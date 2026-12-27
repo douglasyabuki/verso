@@ -10,6 +10,7 @@ import {
   reviewReferences,
 } from "@/lib/career/resume-review";
 import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
+import { REVIEW_AREAS } from "@/types-and-constants/resume-review";
 
 it("projects only ordered saved content, explicit wording sources and the opted-in profile", () => {
   const { document, resume } = resumeReviewWorkspace();
@@ -70,6 +71,7 @@ it("projects only ordered saved content, explicit wording sources and the opted-
     false,
     true,
     "context",
+    REVIEW_AREAS,
   );
   expect(output.resume).toMatchObject({ revision: 42, language: "en-US" });
   expect(output.content.map(({ kind }) => kind)).toEqual([
@@ -121,6 +123,7 @@ it("projects only ordered saved content, explicit wording sources and the opted-
     true,
     true,
     "context",
+    REVIEW_AREAS,
   );
   expect(JSON.stringify(optedIn.profile)).toMatch(
     /Alex Morgan.*alex\.morgan.*CONTACT_LINK_SENTINEL/,
@@ -177,6 +180,7 @@ it("checks certification, entry and section references and removes deleted unsel
     false,
     true,
     "context",
+    REVIEW_AREAS,
   );
   expect(exported.content.at(-1)?.entries[0].evidence?.[0]).toMatchObject({
     entryId: certification.id,
@@ -232,6 +236,7 @@ it("keeps a heading blocker actionable without leaking raw link or contact value
     false,
     false,
     "context",
+    REVIEW_AREAS,
   );
   expect(output.review.pdfAvailable).toBe(false);
   expect(output.readinessIssues).toContainEqual({

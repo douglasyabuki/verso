@@ -308,7 +308,32 @@ const layoutReference = [
       section: "Keep section together",
     },
   },
+  {
+    key: "arrangements",
+    group: "Arrangement & page breaks",
+    label: "Arrangement",
+    scope: "section",
+    choicesBySection: true,
+    description:
+      "Sets which entry fields share a line. Every choice keeps all fields.",
+  },
 ];
+
+const arrangementChoices = {
+  experience: {
+    standard: "Standard",
+    "role-first": "Role first",
+    "company-first": "Company first",
+    compact: "Compact",
+  },
+  education: {
+    standard: "Standard",
+    "school-first": "School first",
+    "degree-first": "Degree first",
+    compact: "Compact",
+  },
+  skills: { standard: "Standard", "level-beside": "Level beside skill" },
+};
 
 /** Independent handoff sample, constructed before implementing the export projection. */
 export function reviewTrialJson(revision: number, pdfAvailable: boolean) {
@@ -337,7 +362,16 @@ export function reviewTrialJson(revision: number, pdfAvailable: boolean) {
       revision,
       template: resume.template,
     },
-    review: { id: "a7k3", pdfAvailable, profileIncluded: false },
+    review: {
+      id: "a7k3",
+      pdfAvailable,
+      profileIncluded: false,
+      areas: [
+        "Wording",
+        "Content & order",
+        ...(pdfAvailable ? ["Layout"] : []),
+      ],
+    },
     content: included.map(({ sectionId, kind, label, entries }) => ({
       sectionId,
       kind,
@@ -391,26 +425,35 @@ export function reviewTrialJson(revision: number, pdfAvailable: boolean) {
         ],
         links: [{ id: `${entryId}_link`, label: "Repository", url }],
       })),
-    layout: {
-      paper,
-      font,
-      fontSize,
-      lineHeight,
-      marginTop,
-      marginBottom,
-      marginLeft,
-      marginRight,
-      sectionGap,
-      entryGap,
-      targetPages,
-      dateFormat,
-      pageBreaks: included.map(({ sectionId, label }) => ({
-        sectionId,
-        label,
-        value: "automatic",
-      })),
-    },
-    layoutReference,
+    ...(pdfAvailable && {
+      layout: {
+        paper,
+        font,
+        fontSize,
+        lineHeight,
+        marginTop,
+        marginBottom,
+        marginLeft,
+        marginRight,
+        sectionGap,
+        entryGap,
+        targetPages,
+        dateFormat,
+        pageBreaks: included.map(({ sectionId, label }) => ({
+          sectionId,
+          label,
+          value: "automatic",
+        })),
+        arrangements: included.map(({ sectionId, kind, label }) => ({
+          sectionId,
+          label,
+          value: "standard",
+          choices: arrangementChoices[kind],
+          separateEntryIds: [],
+        })),
+      },
+      layoutReference,
+    }),
     readinessIssues: pdfAvailable
       ? []
       : [

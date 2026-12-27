@@ -177,10 +177,10 @@ test("exports the fictional resume for the external review trial", async ({
   );
   await writeFile(
     testInfo.outputPath("review-prompt-json-only.md"),
-    reviewInstructions(jsonOnly.json.resume, jsonOnly.json.review).replace(
-      "[Optional: paste the job posting here]",
-      reviewTrialPosting,
-    ),
+    reviewInstructions(jsonOnly.json.resume, jsonOnly.json.review, {
+      goal: { kind: "none" },
+      pages: null,
+    }).replace("[Optional: paste the job posting here]", reviewTrialPosting),
   );
   expect(jsonOnly.json.readinessIssues).toContainEqual({
     code: "missing-heading",
@@ -237,12 +237,20 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
     0,
   );
   const { json } = await downloadReviewJson(page, review);
+  await installPdfInspector(page);
+  const { pages } = await page.evaluate(
+    (base64) => window.careerPdf.inspectPdf(base64),
+    pdfFile.bytes.toString("base64"),
+  );
   await review
     .getByRole("button", { name: "Copy review instructions" })
     .click();
   await expect(review.getByText("Review instructions copied.")).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem("copied-text"))).toBe(
-    reviewInstructions(json.resume, json.review),
+    reviewInstructions(json.resume, json.review, {
+      goal: { kind: "none" },
+      pages: pages.length,
+    }),
   );
   await review.getByRole("button", { name: "Close", exact: true }).click();
   const experience = json.content.find(
@@ -259,7 +267,8 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
     resumeId: json.resume.id,
     language: json.resume.language,
     baseRevision: json.resume.revision,
-    reviewId: json.review.id,
+    // Reviews from before areas could be chosen stage Wording on their own.
+    reviewId: "a7k3",
     edits: [
       {
         area: "Wording",
@@ -329,7 +338,6 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(proposal)),
   });
-  // This proposal names no selection context, so its original is not recognized.
   await expect(dialog.getByLabel("Original review JSON")).toBeVisible();
   await dialog.getByRole("button", { name: "Review suggestions" }).click();
   await dialog.getByRole("button", { name: "Can’t be staged now (1)" }).click();
@@ -557,7 +565,7 @@ test("stages one mixed review proposal through Wording and Content & order into 
   };
   const proposal = {
     format: "verso.review-proposal",
-    schemaVersion: 1,
+    schemaVersion: 2,
     resumeId: json.resume.id,
     language: json.resume.language,
     baseRevision: json.resume.revision,
@@ -686,35 +694,67 @@ test("stages one mixed review proposal through Wording and Content & order into 
   );
 });
 
-test("stages Layout suggestions into the draft PDF and changes the saved download only after Save", async ({
+test("stages a layout-only review toward its page goal and changes the saved download only after Save", async ({
   page,
 }) => {
   test.setTimeout(120_000);
   const { document, resume } = resumeReviewWorkspace();
   resume.layout.paper = "a4";
+  const [northwind] = document.sections[0].entries;
+  for (let index = 0; index < 14; index++) {
+    const id = `extra_${index}`;
+    northwind.achievements.push({
+      id,
+      archived: false,
+      wording: {
+        "en-US": `Documented release step ${index + 1} and reviewed its failure reports with the platform team every week.`,
+      },
+    });
+    resume.selection[0].achievementIds.push(id);
+  }
   await capturePreviewPdfs(page);
   await seed(page, document, `resume-overview/${resume.id}`);
   const review = await openAiReview(page);
+  for (const area of ["Wording", "Content & order"])
+    await review.getByRole("checkbox", { name: area, exact: true }).uncheck();
+  await expect(review.getByText("Currently 2 pages")).toBeVisible({
+    timeout: 45_000,
+  });
+  await review.getByRole("radio", { name: "Maximum number of pages" }).click();
+  await review.getByRole("textbox", { name: "Maximum pages" }).fill("1");
   await openReviewStep(review, "Give it to your AI");
   const { json } = await downloadReviewJson(page, review);
+  expect(json.review.areas).toEqual(["Layout"]);
+  expect(JSON.stringify(json)).not.toMatch(/Alex Morgan|release step/);
   await review.getByRole("button", { name: "Close", exact: true }).click();
-  const edit = (settingKey: string, before: unknown, after: unknown) => ({
+  const edit = (
+    settingKey: string,
+    before: unknown,
+    after: unknown,
+    sectionId?: string,
+  ) => ({
     area: "Layout",
     operation: "setLayout",
-    target: { settingKey },
+    target: { settingKey, sectionId },
     before,
     after,
     reason: "Use the page better.",
   });
   const proposal = {
     format: "verso.review-proposal",
-    schemaVersion: 1,
+    schemaVersion: 2,
     resumeId: json.resume.id,
     language: json.resume.language,
     baseRevision: json.resume.revision,
     reviewId: json.review.id,
     selectionContextId: json.review.selectionContextId,
-    edits: [edit("paper", "a4", "letter"), edit("marginLeft", 35, 15)],
+    edits: [
+      edit("paper", "a4", "letter"),
+      edit("marginLeft", 35, 15),
+      edit("marginRight", 35, 15),
+      edit("fontSize", 12, 10),
+      edit("arrangements", "standard", "compact", "experience"),
+    ],
   };
   const dialog = await openProposalImport(page);
   await dialog
@@ -724,7 +764,7 @@ test("stages Layout suggestions into the draft PDF and changes the saved downloa
   const selectable = dialog.getByRole("checkbox", {
     name: "Select suggestion",
   });
-  await expect(selectable).toHaveCount(2);
+  await expect(selectable).toHaveCount(5);
   for (const checkbox of await selectable.all()) await checkbox.check();
   await dialog
     .getByRole("button", { name: "Stage selected in Layout" })
@@ -740,14 +780,15 @@ test("stages Layout suggestions into the draft PDF and changes the saved downloa
     page.getByRole("button", { name: "Update preview", exact: true }),
   ).toBeVisible();
   const geometry = ({
-    pages: [first],
+    pages: [first, ...rest],
   }: Awaited<ReturnType<typeof downloadSaved>>) => ({
+    pages: rest.length + 1,
     width: Math.round(first.width),
     // The body starts at the left margin; the name may be centered.
     left: Math.round(Math.min(...first.positions.map(({ left }) => left))),
   });
-  const a4 = { width: 595, left: 99 };
-  const letter = { width: 612, left: 43 };
+  const a4 = { pages: 2, width: 595, left: 99 };
+  const letter = { pages: 1, width: 612, left: 43 };
   expect((await inspectPreviews(page)).map(geometry)).toContainEqual(letter);
   // The displayed page has US Letter proportions.
   await expect
@@ -837,7 +878,7 @@ test("downloads a pinned review across a draft and a Save in another tab, then r
   const original = await downloadReviewJson(page, dialog);
   expect(original.name).toBe(firstPdf.name.replace(/\.pdf$/, ".json"));
   expect(original.name).toMatch(
-    new RegExp(`^verso-review-r${oldRevision}-[a-f0-9]{8}\\.json$`),
+    new RegExp(`^verso-review-r${oldRevision}-v2-[a-f0-9]{8}\\.json$`),
   );
   expect(original.json.resume.revision).toBe(oldRevision);
   await dialog

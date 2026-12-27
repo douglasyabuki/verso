@@ -346,8 +346,12 @@ review JSON and, unless the review is JSON-only, its PDF. It is optional; the
 ### What the server checks
 
 `lib/career/review-upload.ts` validates the JSON with a strict schema for the
-complete export: unknown keys and missing sections are rejected. The proposal
-importer's own parser must accept it too. The other checks run under the owner lock:
+complete export: unknown keys and missing sections are rejected. The parts must
+also match `review.areas`: for example, Layout needs a PDF, and a layout-only
+review cannot contain resume text, contact information, or unused details. It keeps
+the identities of printed records, because the server derives the
+[revocation](#lifecycle) records from the JSON. The proposal importer's own
+parser must accept it too. The other checks run under the owner lock:
 
 | Check                                                                                                                    | Reviewed revision is current | Older revision |
 | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------- | -------------- |

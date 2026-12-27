@@ -16,6 +16,7 @@ import {
 } from "@/lib/career/review-proposal";
 import { bilingualReviewWorkspace } from "@/tests/fixtures/resume-review";
 import type { CareerDocument, CareerEntry } from "@/types-and-constants/career";
+import { REVIEW_AREAS } from "@/types-and-constants/resume-review";
 
 type Workspace = ReturnType<typeof bilingualReviewWorkspace>;
 
@@ -54,7 +55,10 @@ function exported(
     true,
     true,
     "context",
+    REVIEW_AREAS,
   );
+  // Shared edits come only from reviews made before areas were recorded.
+  delete (json.review as Partial<typeof json.review>).areas;
   edit?.(json);
   const original = parseOriginalReview(JSON.stringify(json));
   if (typeof original === "string") throw new Error(original);

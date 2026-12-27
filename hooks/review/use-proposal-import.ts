@@ -12,6 +12,7 @@ import {
   reviewContentBatch,
 } from "@/lib/career/content-proposal";
 import {
+  isFocusedProposal,
   type OriginalReview,
   originalReviewMismatch,
   readOriginalReview,
@@ -80,9 +81,14 @@ const targetOf = ({ change, layout, career, target }: ProposalRow) =>
         ? `career/${career.id}/${career.property}`
         : `wording/${target?.row.id}`;
 
-/** Whether a proposal has edits that only the original review can verify. */
-const needsOriginal = ({ edits }: ReviewProposal) =>
-  edits.some((item) => "edit" in item && item.edit.area !== "Wording");
+/** Whether a proposal has edits that only the original review can verify.
+ * Reviews with chosen areas need it for every edit, to confirm the areas. */
+const needsOriginal = (proposal: ReviewProposal) =>
+  proposal.edits.some(
+    (item) =>
+      "edit" in item &&
+      (isFocusedProposal(proposal) || item.edit.area !== "Wording"),
+  );
 
 export type ProposalImport = ReturnType<typeof useProposalImport>;
 
@@ -448,6 +454,8 @@ export function useProposalImport({
     originalError: originalError || mismatch || "",
     /** Whether suggestions stay manual until the original review is chosen. */
     missingOriginal: Boolean(proposal && !original && needsOriginal(proposal)),
+    /** Whether even Wording suggestions need the original review. */
+    focused: Boolean(proposal && isFocusedProposal(proposal)),
     rows,
     batch,
     selected,

@@ -18,7 +18,7 @@ export async function openAiReview(page: Page) {
 export async function openReviewStep(
   dialog: Locator,
   name:
-    | "Choose what to share"
+    | "Set up the review"
     | "Give it to your AI"
     | "Add the proposal"
     | "Review and stage",

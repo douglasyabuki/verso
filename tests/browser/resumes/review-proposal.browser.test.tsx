@@ -3,6 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
+import { entryArrangements } from "@/lib/career/entry-layout";
 import { reviewRecordDeletion } from "@/lib/career/record-deletion";
 import {
   exportResumeReview,
@@ -16,6 +17,7 @@ import {
 } from "@/tests/fixtures/resume-review";
 import { deleteLocalDatabase } from "@/tests/support/browser/career";
 import type { CareerEntry } from "@/types-and-constants/career";
+import { REVIEW_AREAS } from "@/types-and-constants/resume-review";
 
 const controllers: CareerController[] = [];
 const initialUrl = window.location.href;
@@ -407,6 +409,7 @@ it("stages approved Content & order beside other draft edits and keeps the files
     false,
     true,
     "context",
+    REVIEW_AREAS,
   );
   const choice = {
     area: "Content & order",
@@ -564,6 +567,7 @@ async function uploadBoth(
     false,
     true,
     "context",
+    REVIEW_AREAS,
   );
   const proposal = {
     format: "verso.review-proposal",
@@ -643,6 +647,38 @@ it("stages selected Layout controls beside other draft edits and opens the page-
   await expect
     .poll(() => document.activeElement?.getAttribute("data-preview-field"))
     .toBe("pageBreaks/education");
+});
+
+it("stages a built-in arrangement and opens it for the section", async () => {
+  const opened = await workspace(layout);
+  const { controller } = opened;
+  const [preset] = entryArrangements("education").choices;
+  await uploadBoth(opened, [
+    {
+      area: "Layout",
+      operation: "setLayout",
+      target: { settingKey: "arrangements", sectionId: "education" },
+      before: "standard",
+      after: preset.id,
+      reason: "Save a line per entry.",
+    },
+  ]);
+  await expect
+    .element(row(/Arrangement/).getByText(preset.label, { exact: true }))
+    .toBeVisible();
+  await select(/Arrangement/).click();
+  await dialog()
+    .getByRole("button", { name: "Stage selected in Layout" })
+    .click();
+  await expect.element(dialog()).not.toBeInTheDocument();
+  expect(controller.getSnapshot().draft?.values).toMatchObject({
+    entryLayouts: {
+      sections: [{ sectionId: "education", rule: preset.rule }],
+    },
+  });
+  await expect
+    .poll(() => document.activeElement?.getAttribute("data-preview-field"))
+    .toBe("arrangements/education");
 });
 
 it("confirms shared edits against every resume and asks again when the impact changes", async () => {

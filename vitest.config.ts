@@ -13,6 +13,8 @@ export default defineConfig({
       "pdfjs-dist",
       "pdfjs-dist/web/pdf_viewer.mjs",
       "@base-ui/react/avatar",
+      "@base-ui/react/radio",
+      "@base-ui/react/radio-group",
       "@base-ui/react/switch",
       "fflate",
     ],

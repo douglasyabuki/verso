@@ -816,7 +816,7 @@ export function EntryArrangementFields({
           </FieldDescription>
         </Field>
       )}
-      <Field>
+      <Field data-preview-field={`arrangements/${section.id}`} tabIndex={-1}>
         <FieldLabel htmlFor={`${id}-arrangement`}>Arrangement</FieldLabel>
         <ToggleGroup
           multiple={false}

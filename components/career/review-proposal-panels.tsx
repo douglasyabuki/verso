@@ -98,9 +98,10 @@ export function ProposalAddPanel({
             }}
           />
           <FieldDescription id={`${prefix}-original-help`}>
-            Choose the review JSON you gave your AI. Verso needs it to check
-            Content &amp; order, Layout, and Career details suggestions. You can
-            review Wording suggestions without it.
+            Choose the review JSON you gave your AI.{" "}
+            {proposals.focused
+              ? "Verso needs it to check every suggestion against the areas you chose."
+              : "Verso needs it to check Content & order, Layout, and Career details suggestions. You can review Wording suggestions without it."}
           </FieldDescription>
         </Field>
       )}

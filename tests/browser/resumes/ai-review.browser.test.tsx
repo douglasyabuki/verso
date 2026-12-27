@@ -140,13 +140,13 @@ it("opens a picker from the AI button, lists the current resume first, and filte
   await dialog().getByRole("textbox", { name: "Find a resume" }).fill("copy 3");
   await expect.poll(() => list.getByRole("button").elements().length).toBe(1);
   await list.getByRole("button", { name: /Copy 3/ }).click();
-  await expect.element(heading("Choose what to share")).toHaveFocus();
+  await expect.element(heading("Set up the review")).toHaveFocus();
   await expect.element(dialog().getByText("How it works")).toBeVisible();
   await expect.element(step("Review and stage")).toBeDisabled();
   await button("Continue").click();
   await expect.element(heading("Give it to your AI")).toHaveFocus();
   await button("Back").click();
-  await expect.element(heading("Choose what to share")).toHaveFocus();
+  await expect.element(heading("Set up the review")).toHaveFocus();
 });
 
 it("offers the AI button in the phone sidebar and creates a first resume from the empty picker", async () => {
@@ -270,7 +270,7 @@ it("asks before another resume replaces the proposal and returns when the same o
   await discard().getByRole("button", { name: "Keep reviewing" }).click();
   await button(/^Copy 1/).click();
   await discard().getByRole("button", { name: "Discard and continue" }).click();
-  await expect.element(heading("Choose what to share")).toBeVisible();
+  await expect.element(heading("Set up the review")).toBeVisible();
   await expect.element(dialog().getByText(/^Copy 1 ·/)).toBeVisible();
   await expect.element(step("Review and stage")).toBeDisabled();
 });
@@ -302,4 +302,55 @@ it("keeps import usable after a shared record is deleted", async () => {
   await button("Start again").click();
   await expect.element(button("Download JSON only")).toBeVisible();
   await expect.element(step("Review and stage")).toBeEnabled();
+});
+
+it("asks for the original of a focused Wording proposal, then stages it", async () => {
+  const { controller, downloads } = await workspace();
+  await openMenu("Review with your AI");
+  await dialog()
+    .getByRole("checkbox", { name: "Content & order", exact: true })
+    .click();
+  await button("Continue").click();
+  await button("Download JSON only").click();
+  const file = downloads.mock.calls[0][0] as string;
+  const json = JSON.parse(file) as ResumeReviewExport;
+  expect(json.review.areas).toEqual(["Wording"]);
+  const text = JSON.stringify({
+    ...JSON.parse(proposal([wordingEdit, moveEdit], json)),
+    schemaVersion: 2,
+  });
+
+  // Another tab does not remember what this one handed over.
+  const other = text.replaceAll(json.review.selectionContextId, "other");
+  await add(other);
+  const originalFile = dialog().getByLabelText("Original review JSON");
+  await expect.element(originalFile).toBeVisible();
+  await userEvent.upload(
+    originalFile,
+    new File(
+      [file.replaceAll(json.review.selectionContextId, "other")],
+      "o.json",
+    ),
+  );
+  await expect.element(heading("Review and stage")).toHaveFocus();
+  await select().click();
+  await button("Stage selected in Wording").click();
+  await expect
+    .poll(() => controller.getSnapshot().draft?.values)
+    .toMatchObject({ deployment_checks: wordingEdit.after });
+
+  // The review continues with the same choices until it is closed.
+  await page.getByRole("button", { name: "Return to AI review" }).click();
+  await dialog().getByRole("tab", { name: "Content & order" }).click();
+  await expect.element(dialog().getByText("Outside this review")).toBeVisible();
+  await step("Set up the review").click();
+  const content = dialog().getByRole("checkbox", {
+    name: "Content & order",
+    exact: true,
+  });
+  await expect.element(content).not.toBeChecked();
+  await button("Close").click();
+  await expect.element(dialog()).not.toBeInTheDocument();
+  await openMenu("Review with your AI");
+  await expect.element(content).toBeChecked();
 });

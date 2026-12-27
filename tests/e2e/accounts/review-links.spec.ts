@@ -73,7 +73,7 @@ const anonymous = (url: string) => fetch(url, { credentials: "omit" });
 function rewriteProposal({ resume, review }: ResumeReviewExport) {
   return {
     format: "verso.review-proposal",
-    schemaVersion: 1,
+    schemaVersion: 2,
     resumeId: resume.id,
     language: resume.language,
     baseRevision: resume.revision,
@@ -272,4 +272,40 @@ test("shares only the JSON when the saved PDF needs attention, and expires every
     .click();
   await expect(confirmation).toBeVisible();
   await expect(confirmation.getByRole("alert")).toBeVisible();
+});
+
+test("shares a layout-only review by link without the resume's text or a role request", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await start(page);
+  const review = await openAiReview(page);
+  for (const area of ["Wording", "Content & order"])
+    await review.getByRole("checkbox", { name: area, exact: true }).uncheck();
+  await review.getByRole("radio", { name: "Keep current page count" }).click();
+  await openReviewStep(review, "Give it to your AI");
+  await review
+    .getByRole("button", { name: "Copy prompt with review link" })
+    .click({ timeout: 45_000 });
+  const confirmation = page.getByRole("alertdialog", {
+    name: "Create a review link?",
+  });
+  await expect(
+    confirmation.getByRole("definition").filter({ hasText: /^Layout$/ }),
+  ).toBeVisible();
+  await confirmation
+    .getByRole("button", { name: "Create link and copy prompt" })
+    .click();
+  await expect(review.getByText(/^Prompt copied\./)).toBeVisible({
+    timeout: 20_000,
+  });
+  const prompt = await copied(page);
+  expect(prompt).toContain("Use only these proposal operations: setLayout.");
+  expect(prompt).toMatch(/The saved PDF has \d+ pages?\./);
+  expect(prompt).not.toMatch(/job posting|target role/i);
+  const pageUrl = prompt.match(new RegExp(`${ORIGIN}/review/[\\w-]+`))![0];
+  const shared = await (await anonymous(`${pageUrl}/review.json`)).text();
+  expect(JSON.parse(shared).review.areas).toEqual(["Layout"]);
+  expect(shared).not.toMatch(/Alex Morgan|alex\.morgan|GitHub Actions/);
+  expect((await anonymous(`${pageUrl}/resume.pdf`)).status).toBe(200);
 });

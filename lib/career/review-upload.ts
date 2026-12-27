@@ -11,6 +11,7 @@ import { canonicalJson } from "@/lib/career/output";
 import {
   exportResumeReview,
   prepareResumeReview,
+  reviewsText,
 } from "@/lib/career/resume-review";
 import { reviewLayoutReference } from "@/lib/career/review-layout";
 import { richTextSchema } from "@/lib/career/wording";
@@ -20,7 +21,10 @@ import {
   SECTION_KINDS,
 } from "@/types-and-constants/career";
 import { DATE_FORMATS } from "@/types-and-constants/layout";
-import type { ResumeReviewExport } from "@/types-and-constants/resume-review";
+import {
+  type ResumeReviewExport,
+  REVIEW_AREAS,
+} from "@/types-and-constants/resume-review";
 
 const text = z.string().max(20_000);
 const url = z.string().max(4000);
@@ -94,6 +98,7 @@ const reviewUploadSchema: z.ZodType<ResumeReviewExport> = z.strictObject({
     selectionContextId: careerIdSchema,
     pdfAvailable: z.boolean(),
     profileIncluded: z.boolean(),
+    areas: z.array(z.enum(REVIEW_AREAS)).min(1),
   }),
   profile: z.strictObject({ fields, links }).optional(),
   summary: z.strictObject({ heading, wording }).optional(),
@@ -115,33 +120,46 @@ const reviewUploadSchema: z.ZodType<ResumeReviewExport> = z.strictObject({
       includedInResume: z.literal(false),
     }),
   ),
-  layout: z.strictObject({
-    paper,
-    font,
-    marginTop,
-    marginBottom,
-    marginLeft,
-    marginRight,
-    targetPages,
-    fontSize,
-    lineHeight,
-    sectionGap,
-    entryGap,
-    dateFormat: z.enum(DATE_FORMATS),
-    pageBreaks: z.array(
-      z.strictObject({
-        sectionId: careerIdSchema,
-        label: text,
-        value: z.enum(["automatic", "entries", "section"]),
-      }),
-    ),
-  }),
+  layout: z
+    .strictObject({
+      paper,
+      font,
+      marginTop,
+      marginBottom,
+      marginLeft,
+      marginRight,
+      targetPages,
+      fontSize,
+      lineHeight,
+      sectionGap,
+      entryGap,
+      dateFormat: z.enum(DATE_FORMATS),
+      pageBreaks: z.array(
+        z.strictObject({
+          sectionId: careerIdSchema,
+          label: text,
+          value: z.enum(["automatic", "entries", "section"]),
+        }),
+      ),
+      arrangements: z.array(
+        z.strictObject({
+          sectionId: careerIdSchema,
+          label: text,
+          value: careerIdSchema,
+          choices: z.record(careerIdSchema, text),
+          separateEntryIds: z.array(careerIdSchema),
+        }),
+      ),
+    })
+    .optional(),
   // The reference is fixed text, so only this release's own copy is accepted.
-  layoutReference: z.custom<ResumeReviewExport["layoutReference"]>(
-    (value) =>
-      Array.isArray(value) &&
-      canonicalJson(value) === canonicalJson(reviewLayoutReference),
-  ),
+  layoutReference: z
+    .custom<ResumeReviewExport["layoutReference"]>(
+      (value) =>
+        Array.isArray(value) &&
+        canonicalJson(value) === canonicalJson(reviewLayoutReference),
+    )
+    .optional(),
   readinessIssues: z.array(
     z.strictObject({
       code: z.enum([
@@ -160,6 +178,49 @@ const reviewUploadSchema: z.ZodType<ResumeReviewExport> = z.strictObject({
   ),
 });
 
+/** Check that a review shares what its areas need and nothing else. This holds at
+ * every revision, including older ones the server can no longer export again.
+ * @param review Structurally valid upload.
+ * @returns {boolean} False when areas repeat or are out of order, or when a part is missing or does not belong.
+ * @example scopedReview(parsed.data)
+ */
+function scopedReview({
+  review: { areas, pdfAvailable, profileIncluded },
+  profile,
+  summary,
+  content,
+  selection,
+  additionalCareerDetails,
+  layout,
+  layoutReference,
+}: ResumeReviewExport): boolean {
+  const listed = REVIEW_AREAS.filter((area) => areas.includes(area));
+  const visual = areas.includes("Layout");
+  const empty = (owner: { fields: unknown[]; links: unknown[] }) =>
+    !owner.fields.length && !owner.links.length;
+  return (
+    canonicalJson(listed) === canonicalJson(areas) &&
+    profileIncluded === !!profile &&
+    visual === !!layout &&
+    visual === !!layoutReference &&
+    (!visual || pdfAvailable) &&
+    (areas.includes("Content & order") ||
+      (!selection.states.length && !selection.orders.length)) &&
+    (reviewsText(areas) ||
+      (!profile &&
+        !summary &&
+        !additionalCareerDetails.length &&
+        content.every(({ entries }) =>
+          entries.every(
+            (entry) =>
+              empty(entry) &&
+              !entry.achievements.length &&
+              (entry.evidence ?? []).every(empty),
+          ),
+        )))
+  );
+}
+
 /** Validate the complete review JSON of a link upload.
  * @param json Uploaded text.
  * @returns {ResumeReviewExport | null} The export, or null when any part is missing, unknown or malformed.
@@ -173,10 +234,7 @@ export function parseReviewUpload(json: string): ResumeReviewExport | null {
     return null;
   }
   const parsed = reviewUploadSchema.safeParse(value);
-  return parsed.success &&
-    parsed.data.review.profileIncluded === !!parsed.data.profile
-    ? parsed.data
-    : null;
+  return parsed.success && scopedReview(parsed.data) ? parsed.data : null;
 }
 
 /** Check a review against the saved document it names by exporting it again.
@@ -193,7 +251,7 @@ export function sameReviewExport(
   const { resume, additionalCareerDetails } = review;
   const base = prepareResumeReview(document, resume.id, resume.revision);
   if (!base) return false;
-  const { id, profileIncluded, pdfAvailable, selectionContextId } =
+  const { id, profileIncluded, pdfAvailable, selectionContextId, areas } =
     review.review;
   const expected = exportResumeReview(
     base,
@@ -203,6 +261,7 @@ export function sameReviewExport(
     profileIncluded,
     pdfAvailable,
     selectionContextId,
+    areas,
   );
   const comparable = (value: ResumeReviewExport) =>
     canonicalJson(

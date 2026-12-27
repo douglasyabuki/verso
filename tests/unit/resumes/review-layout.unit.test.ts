@@ -28,6 +28,7 @@ it("describes exactly the controls exercised in the handoff and agrees with save
     ["entryGap", "Entry spacing"],
     ["dateFormat", "Date format"],
     ["pageBreaks", "Page breaks"],
+    ["arrangements", "Arrangement"],
   ]);
   expect(layout.pageBreaks.map(({ value }) => value)).toEqual([
     "entries",

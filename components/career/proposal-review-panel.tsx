@@ -276,7 +276,10 @@ export function ProposalReviewPanel({
       {available && proposals.missingOriginal && (
         <Alert role="note" className="flex flex-wrap items-center gap-2">
           <AlertDescription className="min-w-0 flex-1 basis-60">
-            Add the original review JSON to stage suggestions outside Wording.
+            Add the original review JSON to stage{" "}
+            {proposals.focused
+              ? "these suggestions."
+              : "suggestions outside Wording."}
           </AlertDescription>
           <Button variant="outline" size="sm" onClick={onAddOriginal}>
             Add original JSON
@@ -348,8 +351,9 @@ export function ProposalReviewPanel({
                   {id === "questions" ? (
                     <>
                       <p className="text-muted-foreground">
-                        Your AI needs these answers to improve its suggestions.
-                        Reply in your AI, then add its updated proposal.
+                        Your AI’s open questions and recommendations. Answer
+                        questions in your AI, then add its updated proposal.
+                        Make any Career details changes yourself.
                       </p>
                       <ul className="flex flex-col gap-2">
                         {proposal.questions?.map((question, index) => (

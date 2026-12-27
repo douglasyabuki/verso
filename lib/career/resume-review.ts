@@ -31,9 +31,11 @@ import type {
   ResumeReviewExport,
   ResumeReviewIssue,
   ReviewAdditionalEntry,
+  ReviewArea,
   ReviewEntry,
   ReviewEvidence,
   ReviewField,
+  ReviewLayout,
   ReviewLink,
   ReviewSection,
   ReviewSelection,
@@ -44,8 +46,9 @@ type Selection = CareerResume["selection"][number];
 
 type ReviewBase = Pick<
   ResumeReviewExport,
-  "profile" | "summary" | "content" | "layout"
+  "profile" | "summary" | "content"
 > & {
+  layout: ReviewLayout;
   /** All selection evidence; exports filter it to the disclosed records. */
   selection: ReviewSelection;
   resume: Omit<ResumeReviewExport["resume"], "revision">;
@@ -498,6 +501,39 @@ function disclosedIds(entry: ReviewEntry): string[] {
   ];
 }
 
+/** Keep the identity of an entry and its certifications without their text.
+ * @param entry Entry printed in the PDF.
+ * @returns {ReviewEntry} IDs and names, so deleting a printed record still ends the review.
+ * @example entryIdentity(review.content[0].entries[0])
+ */
+function entryIdentity({
+  entryId,
+  label,
+  ongoing,
+  evidence,
+}: ReviewEntry): ReviewEntry {
+  return {
+    entryId,
+    label,
+    ...(ongoing && { ongoing }),
+    fields: [],
+    achievements: [],
+    links: [],
+    ...(evidence && {
+      evidence: evidence.map((item) => ({ ...item, fields: [], links: [] })),
+    }),
+  };
+}
+
+/** Whether a review needs the resume's text, rather than only its Layout.
+ * @param areas Areas under review.
+ * @returns {boolean} False for a layout-only review.
+ * @example reviewsText(["Layout"]) // false
+ */
+export function reviewsText(areas: readonly ReviewArea[]): boolean {
+  return areas.some((area) => area !== "Layout");
+}
+
 const issueLabels: Record<ResumeOutputIssue["code"], string> = {
   "missing-resume": "Resume unavailable",
   "unverified-language": "PDF output is unavailable for this content language",
@@ -516,8 +552,9 @@ const issueLabels: Record<ResumeOutputIssue["code"], string> = {
  * @param profileIncluded Whether selected profile content may be included.
  * @param pdfAvailable Whether this session prepared verified saved PDF bytes.
  * @param selectionContextId Identifier issued for these exact shared records and profile choice.
+ * @param areas Areas under review, in listed order. A layout-only review leaves out resume text, profile content, and optional entries.
  * @returns {ResumeReviewExport} JSON-safe allowlisted projection for one saved resume.
- * @example exportResumeReview(base, 42, "a7k3", selected, false, true, contextId)
+ * @example exportResumeReview(base, 42, "v2-a7k3", selected, false, true, contextId, ["Wording"])
  */
 export function exportResumeReview(
   base: ReviewBase,
@@ -527,16 +564,25 @@ export function exportResumeReview(
   profileIncluded: boolean,
   pdfAvailable: boolean,
   selectionContextId: string,
+  areas: readonly ReviewArea[],
 ): ResumeReviewExport {
-  const profile = profileIncluded ? base.profile : undefined;
+  const text = reviewsText(areas);
+  const profile = profileIncluded && text ? base.profile : undefined;
+  const summary = text ? base.summary : undefined;
+  const content = text
+    ? base.content
+    : base.content.map((section) => ({
+        ...section,
+        entries: section.entries.map(entryIdentity),
+      }));
   const fields = new Map<string, string>();
   for (const value of [...(profile?.fields ?? []), ...(profile?.links ?? [])])
     fields.set(value.id, value.label);
-  if (base.summary) {
-    fields.set(base.summary.heading.id, "Summary heading");
-    fields.set(base.summary.wording.id, "Summary");
+  if (summary) {
+    fields.set(summary.heading.id, "Summary heading");
+    fields.set(summary.wording.id, "Summary");
   }
-  for (const section of base.content) {
+  for (const section of content) {
     fields.set(section.heading.id, `${section.label} heading`);
     for (const entry of section.entries) {
       for (const value of [
@@ -565,15 +611,15 @@ export function exportResumeReview(
       };
     },
   );
-  const additional = base.choices.filter(({ entryId }) =>
-    selected.has(entryId),
-  );
+  const additional = text
+    ? base.choices.filter(({ entryId }) => selected.has(entryId))
+    : [];
   const disclosed = new Set([
     ...[...(profile?.fields ?? []), ...(profile?.links ?? [])].map(
       ({ id }) => id,
     ),
-    ...(base.summary ? [base.summary.wording.id] : []),
-    ...base.content.flatMap(({ sectionId, entries }) => [
+    ...(summary ? [summary.wording.id] : []),
+    ...content.flatMap(({ sectionId, entries }) => [
       sectionId,
       ...entries.flatMap(disclosedIds),
     ]),
@@ -583,14 +629,24 @@ export function exportResumeReview(
     format: "verso.resume-review",
     schemaVersion: 1,
     resume: { ...base.resume, revision },
-    review: { id, selectionContextId, pdfAvailable, profileIncluded },
+    review: {
+      id,
+      selectionContextId,
+      pdfAvailable,
+      profileIncluded: Boolean(profile),
+      areas: [...areas],
+    },
     ...(profile && { profile }),
-    ...(base.summary && { summary: base.summary }),
-    content: base.content,
-    selection: shareSelection(base.selection, disclosed, profileIncluded),
+    ...(summary && { summary }),
+    content,
+    selection: areas.includes("Content & order")
+      ? shareSelection(base.selection, disclosed, profileIncluded)
+      : { states: [], orders: [] },
     additionalCareerDetails: additional,
-    layout: base.layout,
-    layoutReference: reviewLayoutReference,
+    ...(areas.includes("Layout") && {
+      layout: base.layout,
+      layoutReference: reviewLayoutReference,
+    }),
     readinessIssues,
   };
 }

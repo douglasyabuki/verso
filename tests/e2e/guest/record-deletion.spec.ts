@@ -5,6 +5,7 @@ import { installHarness } from "@/tests/support/e2e/career-harness";
 import {
   downloadReviewJson,
   openAiReview,
+  openReviewStep,
 } from "@/tests/support/e2e/pdf-actions";
 
 test("invalidates a prepared review after cross-tab deletion and keeps it invalid after Undo", async ({
@@ -28,12 +29,18 @@ test("invalidates a prepared review after cross-tab deletion and keeps it invali
   }, document);
   await page.goto(`/app/resume-overview/${resume.id}`);
   const review = await openAiReview(page);
-  await review
-    .getByRole("button", { name: /Additional Career details/ })
-    .click();
-  await review.getByRole("button", { name: /Projects · 0 selected/ }).click();
+  const showProjects = async () => {
+    await review
+      .getByRole("button", { name: /Additional Career details/ })
+      .click();
+    await review
+      .getByRole("button", { name: /Projects · \d+ selected/ })
+      .click();
+  };
+  await showProjects();
   const selected = review.getByRole("checkbox", { name: "Release dashboard" });
   await selected.check();
+  await openReviewStep(review, "Give it to your AI");
   await expect(
     review.getByRole("button", { name: "Download PDF", exact: true }),
   ).toBeEnabled({ timeout: 45_000 });
@@ -57,9 +64,13 @@ test("invalidates a prepared review after cross-tab deletion and keeps it invali
     await expect(
       review.getByText("Newer saved content available"),
     ).toBeVisible();
+    await openReviewStep(review, "Set up the review");
+    await showProjects();
+    await expect(selected).toBeChecked();
     await expect(
       review.getByRole("checkbox", { name: "Private finance tracker" }),
     ).toHaveCount(0);
+    await openReviewStep(review, "Give it to your AI");
     expect(
       (await downloadReviewJson(page, review)).json.additionalCareerDetails[0]
         .entryId,

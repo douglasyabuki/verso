@@ -2978,7 +2978,7 @@ export function CareerWorkspace({
       (next.step === "share" || next.step === "send") &&
       aiReview.view.kind === "closed"
     )
-      aiReview.open(next.resumeId);
+      aiReview.open(next.resumeId, next.id);
   };
   const changeAiFlow = (change: Partial<AiReviewFlow>) => {
     if (aiFlow) showAiFlow({ ...aiFlow, ...change });
@@ -3003,8 +3003,9 @@ export function CareerWorkspace({
       return;
     }
     const { resumeId, step } = leave;
+    const id = ++aiFlowId.current;
     setAiFlow({
-      id: ++aiFlowId.current,
+      id,
       resumeId,
       workspaceId: head.workspaceId,
       generation: head.generation,
@@ -3015,7 +3016,7 @@ export function CareerWorkspace({
       leaving: null,
     });
     if (resumeId && (step === "share" || step === "send"))
-      aiReview.open(resumeId);
+      aiReview.open(resumeId, id);
   };
   /** Open the picker, or one resume at a step. An unfinished proposal comes back first. */
   const openAiFlow = (resumeId: string | null, step: AiReviewStep) => {
@@ -3206,6 +3207,7 @@ export function CareerWorkspace({
             resume,
             values.data,
             baseline.data,
+            { original },
           ),
           confirmations,
         );
