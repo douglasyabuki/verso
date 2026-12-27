@@ -35,6 +35,23 @@ values and at least one complete provider pair. Leave account variables
 unset for guest-only hosting. A partial configuration may hide providers.
 Presence checks alone cannot verify credentials or database readiness.
 
+### Turn on the connector trial
+
+Leave `REVIEW_CONNECTOR_TRIAL` unset for normal hosting. Set it to `1` on an
+account-enabled target to test whether an AI app can connect to Verso, read a
+fictional resume review, and send suggestions back. Redeploy after changing it.
+
+1. Add `<BETTER_AUTH_URL>/api/mcp` as a custom connector in the AI app and
+   approve access while signed in to Verso.
+2. Ask the app to review your resume in Verso. It can read only the fictional
+   resume. Verso checks its proposal but keeps nothing.
+3. Remove the variable and redeploy when testing ends. The endpoint then
+   returns 404.
+
+Any Verso account holder who knows the address can connect while the trial is
+on. The account migrations create the empty OAuth tables even when it is off.
+See the [connector contract](../reference/accounts-and-public-pdfs.md#review-connector-trial).
+
 ### Register callbacks
 
 Create OAuth applications for the target environment. Register the exact

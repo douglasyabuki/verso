@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { entryRedirect } from "@/lib/account/entry-redirect";
-import { authPagePath, safeReturnPath } from "@/lib/account/return-path";
+import {
+  agentAuthorization,
+  authPagePath,
+  safeReturnPath,
+} from "@/lib/account/return-path";
 import {
   destinationFromUrl,
   destinationUrl,
@@ -93,5 +97,23 @@ describe("entry redirects", () => {
       location: "/app",
       permanent: true,
     });
+  });
+});
+
+describe("agent authorization", () => {
+  const signed = "client_id=https%3A%2F%2Fagent.test%2Fid&state=a&sig=s";
+
+  it("stays on the sign-in page even when a stale cookie remains", () => {
+    expect(entryRedirect(at(`/sign-in?${signed}`), true)).toBeNull();
+    expect(entryRedirect(at("/sign-in?client_id=x"), true)?.location).toBe(
+      "/app",
+    );
+  });
+
+  it("survives a provider error and a switch to sign-up", () => {
+    const request = agentAuthorization(`?${signed}&error=signup_disabled`);
+    expect(request).toBe(signed);
+    expect(authPagePath("sign-up", null, request)).toBe(`/sign-up?${signed}`);
+    expect(agentAuthorization("?next=%2Fapp")).toBeNull();
   });
 });

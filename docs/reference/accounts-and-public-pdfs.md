@@ -404,6 +404,39 @@ removed. Creation takes the same owner lock, so it cannot pass a deletion.
   `stores/releases/release-store.ts` keeps an unanswered request, including its
   files, so **Retry** sends the same bytes and operation ID.
 
+## Review connector trial
+
+An experiment for checking whether hosted AI apps can read a review and return a
+proposal through MCP. It serves only the fictional workspace in
+`lib/agent-review/` and never reads customer data. It has no quotas, stored
+reviews, expiry, or disconnect screen, so add those before serving real reviews.
+[Turn it on](../development/deployment.md#turn-on-the-connector-trial) with
+`REVIEW_CONNECTOR_TRIAL=1`.
+
+- **Switch:** `reviewConnectorEnabled()` in `lib/account/auth.ts` guards the
+  endpoint, OAuth discovery, consent data, and Better Auth plugins. When off,
+  `/api/mcp` and `/.well-known/*` return 404 and authentication has no
+  connector plugins.
+- **Authorization:** `/api/mcp` accepts OAuth access tokens issued for that exact
+  URL. AI apps identify themselves with an HTTPS client metadata document and
+  PKCE; dynamic registration stays off. A signed-in user approves
+  `review:read` and `review:propose` at `/connect`. `agentCaller`
+  (`lib/account/agent-access.ts`) rechecks the stored consent on every request, so
+  deleting it stops access before the token expires. Account deletion cascades to
+  consents and tokens.
+- **Tools:** `list_reviews`, `fetch_review`, and `submit_proposal`
+  (`lib/agent-review/mcp.ts`). A review is numbered parts: instructions, valid
+  JSON objects of at most 30,000 characters whose lists continue across parts, and
+  one image per page. Submitting runs the same
+  [scope checks](architecture.md#resume-review-exports) as import, reports each edit that cannot be
+  staged, and stores nothing.
+- **Fixed data:** the workspace, page images, and review IDs are checked in, so
+  every server instance serves the same review. The images come from Verso's own
+  PDF of that workspace; regenerate them if it changes.
+- **Evidence:** the isolated suite covers the client metadata Claude and ChatGPT
+  published on 2026-12-27, with their servers simulated. Connecting the hosted
+  apps, and whether their models see the page images, remain unverified.
+
 ## Release limits and verification boundaries
 
 `VERSION_SHARE_LIMIT` permits 10 shared versions per account across the active and

@@ -26,16 +26,33 @@ export function safeReturnPath(path: string | null | undefined): string {
   }
 }
 
+/** Read the signed agent authorization that sent the user to an auth page.
+ * The server verifies the signature; this only keeps the request intact.
+ * @param search Query string of the current page.
+ * @returns {string | null} The query without provider errors, or null for an ordinary sign-in.
+ * @example agentAuthorization("?client_id=…&sig=…&error=access_denied") // "client_id=…&sig=…"
+ */
+export function agentAuthorization(search: string): string | null {
+  const params = new URLSearchParams(search);
+  if (!params.has("sig") || !params.has("client_id")) return null;
+  params.delete("error");
+  params.delete("error_description");
+  return params.toString();
+}
+
 /** Build the sign-in or sign-up page URL that returns to an intended workspace destination.
  * @param mode Auth page to open.
  * @param next Intended destination; unsafe values fall back to `/app`.
+ * @param authorization Signed agent authorization to continue instead of `next`.
  * @returns {string} `/sign-in` or `/sign-up`, with `next` only when it differs from `/app`.
  * @example authPagePath("sign-in", "/app/resumes") // "/sign-in?next=%2Fapp%2Fresumes"
  */
 export function authPagePath(
   mode: "sign-in" | "sign-up",
   next?: string | null,
+  authorization?: string | null,
 ): string {
+  if (authorization) return `/${mode}?${authorization}`;
   const destination = safeReturnPath(next);
   return destination === workspaceBasePath
     ? `/${mode}`

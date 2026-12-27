@@ -54,6 +54,30 @@ it("writes a self-contained link prompt and keeps the attachment wording for fil
   expect(body(prompt)).toBe(body(files));
 });
 
+it("tells a connected agent to read every part and send the proposal back", () => {
+  const { resume, review: identity } = review(true);
+  const prompt = reviewInstructions(resume, identity, {
+    ...options,
+    connector: true,
+  });
+  expect(prompt).toContain("Call fetch_review for every remaining part");
+  expect(prompt).toContain("give no visual feedback");
+  expect(prompt).toContain("submit_proposal");
+  expect(prompt).toContain("If I give either one in this conversation");
+  expect(prompt).not.toMatch(
+    /attached (PDF|JSON)|attached verso|http|\[Optional|at the end of this prompt|Return a standalone/,
+  );
+  // The proposal rules and example are the same as in the other handoffs.
+  const rules = (text: string) =>
+    text.slice(
+      text.indexOf("**Wording proposals**"),
+      text.indexOf("**Target role and job posting**"),
+    );
+  expect(rules(prompt)).toBe(
+    rules(reviewInstructions(resume, identity, options)),
+  );
+});
+
 it("asks for the role without making it or a posting a requirement", () => {
   for (const pdfAvailable of [true, false]) {
     const { resume, review: identity } = review(pdfAvailable);

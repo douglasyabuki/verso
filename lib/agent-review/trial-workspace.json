@@ -1,0 +1,2007 @@
+{
+  "template": "yabuki-reference@2.0.0",
+  "languages": [
+    {
+      "tag": "en-US",
+      "active": true
+    }
+  ],
+  "profile": {
+    "id": "profile",
+    "fields": [
+      {
+        "id": "profile_fullName",
+        "key": "fullName",
+        "type": "text",
+        "fact": "",
+        "wording": {
+          "en-US": "Jordan Avery"
+        }
+      },
+      {
+        "id": "profile_email",
+        "key": "email",
+        "type": "email",
+        "fact": "jordan.avery@example.org",
+        "wording": {}
+      },
+      {
+        "id": "profile_phone",
+        "key": "phone",
+        "type": "phone",
+        "fact": "+1 503 555 0142",
+        "wording": {}
+      },
+      {
+        "id": "profile_city",
+        "key": "city",
+        "type": "text",
+        "fact": "",
+        "wording": {
+          "en-US": "Portland"
+        }
+      },
+      {
+        "id": "profile_country",
+        "key": "country",
+        "type": "text",
+        "fact": "",
+        "wording": {
+          "en-US": "United States"
+        }
+      }
+    ],
+    "links": []
+  },
+  "summary": {
+    "id": "summary",
+    "heading": {
+      "en-US": "About me"
+    },
+    "wording": {
+      "en-US": "Hard-working and passionate software engineer with many years of experience in different areas of web development. Skilled in building internal tools, improving slow systems and working together with people outside engineering. Looking for a challenging position where I can use my skills and continue to grow."
+    }
+  },
+  "sections": [
+    {
+      "kind": "experience",
+      "icon": "briefcase-business",
+      "id": "experience",
+      "name": "Experience",
+      "heading": {
+        "en-US": "Experience"
+      },
+      "archived": false,
+      "entries": [
+        {
+          "id": "northwind",
+          "name": "Senior Software Engineer",
+          "archived": false,
+          "fields": [
+            {
+              "id": "northwind_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Senior Software Engineer"
+              }
+            },
+            {
+              "id": "northwind_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Northwind Logistics"
+              }
+            },
+            {
+              "id": "northwind_location",
+              "key": "location",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Portland, OR"
+              }
+            },
+            {
+              "id": "northwind_start",
+              "key": "start",
+              "type": "date",
+              "fact": "2022-03",
+              "wording": {}
+            },
+            {
+              "id": "northwind_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "northwind_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Responsible for the design and development of a shipment tracking platform in TypeScript and PostgreSQL that is used by warehouse teams in 14 regional sites on a daily basis."
+              }
+            },
+            {
+              "id": "northwind_point_2",
+              "archived": false,
+              "wording": {
+                "en-US": "Reduced median tracking page load time from 3.8 to 1.2 seconds by adding indexes, removing repeated queries and caching carrier responses."
+              }
+            },
+            {
+              "id": "northwind_point_3",
+              "archived": false,
+              "wording": {
+                "en-US": "Helped with the migration of 46 scheduled jobs from a single server to a queue with retries, alerts and a dashboard for failed runs."
+              }
+            },
+            {
+              "id": "northwind_point_4",
+              "archived": false,
+              "wording": {
+                "en-US": "Led a group of four engineers through a six month plan to replace the legacy label printing service without interrupting any warehouse shift."
+              }
+            },
+            {
+              "id": "northwind_point_5",
+              "archived": false,
+              "wording": {
+                "en-US": "Worked on documentation and on-call guides, and ran monthly incident reviews with the operations and support teams."
+              }
+            },
+            {
+              "id": "northwind_point_6",
+              "archived": false,
+              "wording": {
+                "en-US": "Rebuilt the delivery exception screen with the warehouse leads, so staff could resolve common address problems without opening a support ticket."
+              }
+            },
+            {
+              "id": "northwind_point_7",
+              "archived": false,
+              "wording": {
+                "en-US": "Introduced contract tests between the tracking API and three carrier integrations, which caught 11 breaking changes before release in the first year."
+              }
+            }
+          ],
+          "links": []
+        },
+        {
+          "id": "bluefin",
+          "name": "Software Engineer",
+          "archived": false,
+          "fields": [
+            {
+              "id": "bluefin_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Software Engineer"
+              }
+            },
+            {
+              "id": "bluefin_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Bluefin Health"
+              }
+            },
+            {
+              "id": "bluefin_location",
+              "key": "location",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Seattle, WA"
+              }
+            },
+            {
+              "id": "bluefin_start",
+              "key": "start",
+              "type": "date",
+              "fact": "2019-06",
+              "wording": {}
+            },
+            {
+              "id": "bluefin_end",
+              "key": "end",
+              "type": "date",
+              "fact": "2022-02",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "bluefin_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Built the appointment scheduling flow in React and Node.js, which was used for around 90,000 bookings each month across 60 clinics."
+              }
+            },
+            {
+              "id": "bluefin_point_2",
+              "archived": false,
+              "wording": {
+                "en-US": "Was involved in improving accessibility of the patient portal, fixing keyboard navigation, focus order and form error messages on 32 screens."
+              }
+            },
+            {
+              "id": "bluefin_point_3",
+              "archived": false,
+              "wording": {
+                "en-US": "Created a reusable form library with validation and translations that was adopted by five product teams."
+              }
+            },
+            {
+              "id": "bluefin_point_4",
+              "archived": false,
+              "wording": {
+                "en-US": "Automated the export of billing reports, saving the finance team about 12 hours of manual work every week."
+              }
+            },
+            {
+              "id": "bluefin_point_5",
+              "archived": false,
+              "wording": {
+                "en-US": "Replaced a nightly appointment reminder script with a queue, which reduced missed reminders from about 300 to fewer than 20 each month."
+              }
+            },
+            {
+              "id": "bluefin_point_6",
+              "archived": false,
+              "wording": {
+                "en-US": "Mentored two junior engineers and took part in more than 40 technical interviews."
+              }
+            }
+          ],
+          "links": []
+        },
+        {
+          "id": "cedar",
+          "name": "Junior Web Developer",
+          "archived": false,
+          "fields": [
+            {
+              "id": "cedar_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Junior Web Developer"
+              }
+            },
+            {
+              "id": "cedar_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Cedar & Finch Studio"
+              }
+            },
+            {
+              "id": "cedar_location",
+              "key": "location",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Boise, ID"
+              }
+            },
+            {
+              "id": "cedar_start",
+              "key": "start",
+              "type": "date",
+              "fact": "2017-01",
+              "wording": {}
+            },
+            {
+              "id": "cedar_end",
+              "key": "end",
+              "type": "date",
+              "fact": "2019-05",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "cedar_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Developed and maintained 18 marketing and online store websites for local businesses using PHP, JavaScript and MySQL."
+              }
+            },
+            {
+              "id": "cedar_point_2",
+              "archived": false,
+              "wording": {
+                "en-US": "Set up automated backups and deployment scripts, which cut the average release from two hours to 15 minutes."
+              }
+            },
+            {
+              "id": "cedar_point_3",
+              "archived": false,
+              "wording": {
+                "en-US": "Improved the loading speed of the six busiest stores by compressing images and removing unused scripts."
+              }
+            },
+            {
+              "id": "cedar_point_4",
+              "archived": false,
+              "wording": {
+                "en-US": "Talked with clients to gather requirements, estimate work and explain technical choices in plain language."
+              }
+            },
+            {
+              "id": "cedar_point_5",
+              "archived": false,
+              "wording": {
+                "en-US": "Did various other tasks as needed, including email templates, image editing and hosting support."
+              }
+            }
+          ],
+          "links": []
+        },
+        {
+          "id": "repair_shop",
+          "name": "Support Technician",
+          "archived": false,
+          "fields": [
+            {
+              "id": "repair_shop_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Support Technician"
+              }
+            },
+            {
+              "id": "repair_shop_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Foothill Computer Repair"
+              }
+            },
+            {
+              "id": "repair_shop_location",
+              "key": "location",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Boise, ID"
+              }
+            },
+            {
+              "id": "repair_shop_start",
+              "key": "start",
+              "type": "date",
+              "fact": "2014-05",
+              "wording": {}
+            },
+            {
+              "id": "repair_shop_end",
+              "key": "end",
+              "type": "date",
+              "fact": "2015-08",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "repair_shop_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Repaired laptops and desktops and explained problems and prices to customers in simple terms."
+              }
+            },
+            {
+              "id": "repair_shop_point_2",
+              "archived": false,
+              "wording": {
+                "en-US": "Organized the parts inventory in a shared spreadsheet, which made reordering faster."
+              }
+            }
+          ],
+          "links": []
+        },
+        {
+          "id": "library",
+          "name": "IT Assistant",
+          "archived": false,
+          "fields": [
+            {
+              "id": "library_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "IT Assistant"
+              }
+            },
+            {
+              "id": "library_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Lakeside Public Library"
+              }
+            },
+            {
+              "id": "library_location",
+              "key": "location",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Boise, ID"
+              }
+            },
+            {
+              "id": "library_start",
+              "key": "start",
+              "type": "date",
+              "fact": "2015-09",
+              "wording": {}
+            },
+            {
+              "id": "library_end",
+              "key": "end",
+              "type": "date",
+              "fact": "2016-12",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "library_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Maintained 70 public computers and answered technical questions from visitors and staff."
+              }
+            },
+            {
+              "id": "library_point_2",
+              "archived": false,
+              "wording": {
+                "en-US": "Wrote short guides for printing, email and online job applications that are still handed out at the front desk."
+              }
+            }
+          ],
+          "links": []
+        }
+      ]
+    },
+    {
+      "kind": "projects",
+      "icon": "folder-kanban",
+      "id": "projects",
+      "name": "Projects",
+      "heading": {
+        "en-US": "Projects"
+      },
+      "archived": false,
+      "entries": [
+        {
+          "id": "trailmap",
+          "name": "Trailmap",
+          "archived": false,
+          "fields": [
+            {
+              "id": "trailmap_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Trailmap"
+              }
+            },
+            {
+              "id": "trailmap_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "trailmap_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "trailmap_start",
+              "key": "start",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "trailmap_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "trailmap_technologies",
+              "key": "technologies",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "TypeScript, MapLibre, PostGIS"
+              }
+            }
+          ],
+          "achievements": [
+            {
+              "id": "trailmap_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Built a hiking map that works offline and shows trail closures from public data for 210 parks."
+              }
+            },
+            {
+              "id": "trailmap_point_2",
+              "archived": false,
+              "wording": {
+                "en-US": "Reached 3,400 monthly visitors through word of mouth and local hiking groups."
+              }
+            }
+          ],
+          "links": [
+            {
+              "id": "trailmap_link",
+              "archived": false,
+              "url": "https://example.org/trailmap",
+              "label": {
+                "en-US": "Website"
+              }
+            }
+          ]
+        },
+        {
+          "id": "ledgerlite",
+          "name": "Ledgerlite",
+          "archived": false,
+          "fields": [
+            {
+              "id": "ledgerlite_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Ledgerlite"
+              }
+            },
+            {
+              "id": "ledgerlite_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "ledgerlite_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "ledgerlite_start",
+              "key": "start",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "ledgerlite_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "ledgerlite_technologies",
+              "key": "technologies",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "React, IndexedDB"
+              }
+            }
+          ],
+          "achievements": [
+            {
+              "id": "ledgerlite_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Created a private budget tracker that keeps all data in the browser and exports to CSV."
+              }
+            }
+          ],
+          "links": [
+            {
+              "id": "ledgerlite_link",
+              "archived": false,
+              "url": "https://example.org/ledgerlite",
+              "label": {
+                "en-US": "Website"
+              }
+            }
+          ]
+        },
+        {
+          "id": "queuewatch",
+          "name": "Queuewatch",
+          "archived": false,
+          "fields": [
+            {
+              "id": "queuewatch_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Queuewatch"
+              }
+            },
+            {
+              "id": "queuewatch_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "queuewatch_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "queuewatch_start",
+              "key": "start",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "queuewatch_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "queuewatch_technologies",
+              "key": "technologies",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Node.js, PostgreSQL, Grafana"
+              }
+            }
+          ],
+          "achievements": [
+            {
+              "id": "queuewatch_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Published an open source tool that reports slow, failed and stuck background jobs, with 640 stars on GitHub."
+              }
+            }
+          ],
+          "links": [
+            {
+              "id": "queuewatch_link",
+              "archived": false,
+              "url": "https://example.org/queuewatch",
+              "label": {
+                "en-US": "Website"
+              }
+            }
+          ]
+        },
+        {
+          "id": "recipebox",
+          "name": "Recipe Box",
+          "archived": false,
+          "fields": [
+            {
+              "id": "recipebox_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Recipe Box"
+              }
+            },
+            {
+              "id": "recipebox_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "recipebox_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "recipebox_start",
+              "key": "start",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "recipebox_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "recipebox_technologies",
+              "key": "technologies",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "PHP, MySQL"
+              }
+            }
+          ],
+          "achievements": [
+            {
+              "id": "recipebox_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Made a website to share family recipes."
+              }
+            }
+          ],
+          "links": [
+            {
+              "id": "recipebox_link",
+              "archived": false,
+              "url": "https://example.org/recipe-box",
+              "label": {
+                "en-US": "Website"
+              }
+            }
+          ]
+        },
+        {
+          "id": "shiftswap",
+          "name": "Shift Swap",
+          "archived": false,
+          "fields": [
+            {
+              "id": "shiftswap_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Shift Swap"
+              }
+            },
+            {
+              "id": "shiftswap_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "shiftswap_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "shiftswap_start",
+              "key": "start",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "shiftswap_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "shiftswap_technologies",
+              "key": "technologies",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Next.js, Prisma, PostgreSQL"
+              }
+            }
+          ],
+          "achievements": [
+            {
+              "id": "shiftswap_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Built a scheduling app that lets volunteers trade shifts, with email reminders and a printable weekly calendar."
+              }
+            },
+            {
+              "id": "shiftswap_point_2",
+              "archived": false,
+              "wording": {
+                "en-US": "Used by two food banks with around 85 volunteers."
+              }
+            }
+          ],
+          "links": [
+            {
+              "id": "shiftswap_link",
+              "archived": false,
+              "url": "https://example.org/shift-swap",
+              "label": {
+                "en-US": "Website"
+              }
+            }
+          ]
+        },
+        {
+          "id": "typeahead",
+          "name": "Tiny Typeahead",
+          "archived": false,
+          "fields": [
+            {
+              "id": "typeahead_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Tiny Typeahead"
+              }
+            },
+            {
+              "id": "typeahead_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "typeahead_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "typeahead_start",
+              "key": "start",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "typeahead_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "typeahead_technologies",
+              "key": "technologies",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "TypeScript, Web Components"
+              }
+            }
+          ],
+          "achievements": [
+            {
+              "id": "typeahead_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Released a dependency free search box with full keyboard support in under 4 KB."
+              }
+            }
+          ],
+          "links": [
+            {
+              "id": "typeahead_link",
+              "archived": false,
+              "url": "https://example.org/tiny-typeahead",
+              "label": {
+                "en-US": "Website"
+              }
+            }
+          ]
+        },
+        {
+          "id": "busboard",
+          "name": "Bus Board",
+          "archived": false,
+          "fields": [
+            {
+              "id": "busboard_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Bus Board"
+              }
+            },
+            {
+              "id": "busboard_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "busboard_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "busboard_start",
+              "key": "start",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "busboard_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "busboard_technologies",
+              "key": "technologies",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Svelte, Node.js, GTFS"
+              }
+            }
+          ],
+          "achievements": [
+            {
+              "id": "busboard_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Built a departure display for three neighborhood cafes using live transit data."
+              }
+            },
+            {
+              "id": "busboard_point_2",
+              "archived": false,
+              "wording": {
+                "en-US": "Handled missing and late data by showing the last known times with a clear warning."
+              }
+            }
+          ],
+          "links": [
+            {
+              "id": "busboard_link",
+              "archived": false,
+              "url": "https://example.org/bus-board",
+              "label": {
+                "en-US": "Website"
+              }
+            }
+          ]
+        },
+        {
+          "id": "seedlog",
+          "name": "Seed Log",
+          "archived": false,
+          "fields": [
+            {
+              "id": "seedlog_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Seed Log"
+              }
+            },
+            {
+              "id": "seedlog_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "seedlog_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "seedlog_start",
+              "key": "start",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "seedlog_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "seedlog_technologies",
+              "key": "technologies",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "React, SQLite"
+              }
+            }
+          ],
+          "achievements": [
+            {
+              "id": "seedlog_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Made a planting journal with reminders and photos for a community garden of 45 members."
+              }
+            }
+          ],
+          "links": [
+            {
+              "id": "seedlog_link",
+              "archived": false,
+              "url": "https://example.org/seed-log",
+              "label": {
+                "en-US": "Website"
+              }
+            }
+          ]
+        },
+        {
+          "id": "formkit",
+          "name": "Accessible Form Patterns",
+          "archived": false,
+          "fields": [
+            {
+              "id": "formkit_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Accessible Form Patterns"
+              }
+            },
+            {
+              "id": "formkit_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "formkit_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "formkit_start",
+              "key": "start",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "formkit_end",
+              "key": "end",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "formkit_technologies",
+              "key": "technologies",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "HTML, ARIA, Playwright"
+              }
+            }
+          ],
+          "achievements": [
+            {
+              "id": "formkit_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Documented 24 tested form patterns with notes for keyboard and screen reader users."
+              }
+            }
+          ],
+          "links": [
+            {
+              "id": "formkit_link",
+              "archived": false,
+              "url": "https://example.org/form-patterns",
+              "label": {
+                "en-US": "Website"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "education",
+      "icon": "graduation-cap",
+      "id": "education",
+      "name": "Education",
+      "heading": {
+        "en-US": "Education"
+      },
+      "archived": false,
+      "entries": [
+        {
+          "id": "boise_state",
+          "name": "Treasure Valley University",
+          "archived": false,
+          "fields": [
+            {
+              "id": "boise_state_degree",
+              "key": "degree",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Bachelor of Science"
+              }
+            },
+            {
+              "id": "boise_state_institution",
+              "key": "institution",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Treasure Valley University"
+              }
+            },
+            {
+              "id": "boise_state_location",
+              "key": "location",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Boise, ID"
+              }
+            },
+            {
+              "id": "boise_state_start",
+              "key": "start",
+              "type": "date",
+              "fact": "2012-08",
+              "wording": {}
+            },
+            {
+              "id": "boise_state_end",
+              "key": "end",
+              "type": "date",
+              "fact": "2016-05",
+              "wording": {}
+            },
+            {
+              "id": "boise_state_fieldOfStudy",
+              "key": "fieldOfStudy",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Computer Science"
+              }
+            }
+          ],
+          "achievements": [],
+          "links": []
+        },
+        {
+          "id": "community",
+          "name": "Snake River Community College",
+          "archived": false,
+          "fields": [
+            {
+              "id": "community_degree",
+              "key": "degree",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Associate degree"
+              }
+            },
+            {
+              "id": "community_institution",
+              "key": "institution",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Snake River Community College"
+              }
+            },
+            {
+              "id": "community_location",
+              "key": "location",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Boise, ID"
+              }
+            },
+            {
+              "id": "community_start",
+              "key": "start",
+              "type": "date",
+              "fact": "2010-08",
+              "wording": {}
+            },
+            {
+              "id": "community_end",
+              "key": "end",
+              "type": "date",
+              "fact": "2012-05",
+              "wording": {}
+            },
+            {
+              "id": "community_fieldOfStudy",
+              "key": "fieldOfStudy",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Graphic Design"
+              }
+            }
+          ],
+          "achievements": [],
+          "links": []
+        }
+      ]
+    },
+    {
+      "kind": "skills",
+      "icon": "code-2",
+      "id": "skills",
+      "name": "Skills",
+      "heading": {
+        "en-US": "Skills"
+      },
+      "archived": false,
+      "entries": [
+        {
+          "id": "languages_skill",
+          "name": "Languages",
+          "archived": false,
+          "fields": [
+            {
+              "id": "languages_skill_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Languages"
+              }
+            },
+            {
+              "id": "languages_skill_level",
+              "key": "level",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "languages_skill_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "TypeScript, JavaScript, SQL, PHP, Python, HTML, CSS"
+              }
+            }
+          ],
+          "links": []
+        },
+        {
+          "id": "backend_skill",
+          "name": "Backend and data",
+          "archived": false,
+          "fields": [
+            {
+              "id": "backend_skill_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Backend and data"
+              }
+            },
+            {
+              "id": "backend_skill_level",
+              "key": "level",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "backend_skill_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Node.js, PostgreSQL, PostGIS, Redis, REST APIs, message queues"
+              }
+            }
+          ],
+          "links": []
+        },
+        {
+          "id": "frontend_skill",
+          "name": "Frontend",
+          "archived": false,
+          "fields": [
+            {
+              "id": "frontend_skill_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Frontend"
+              }
+            },
+            {
+              "id": "frontend_skill_level",
+              "key": "level",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "frontend_skill_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "React, Next.js, accessibility, design systems, internationalization"
+              }
+            }
+          ],
+          "links": []
+        },
+        {
+          "id": "tools_skill",
+          "name": "Tools",
+          "archived": false,
+          "fields": [
+            {
+              "id": "tools_skill_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Tools"
+              }
+            },
+            {
+              "id": "tools_skill_level",
+              "key": "level",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "tools_skill_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Docker, GitHub Actions, Grafana, Playwright, Vitest, Terraform"
+              }
+            }
+          ],
+          "links": []
+        },
+        {
+          "id": "other_skill",
+          "name": "Other",
+          "archived": false,
+          "fields": [
+            {
+              "id": "other_skill_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Other"
+              }
+            },
+            {
+              "id": "other_skill_level",
+              "key": "level",
+              "type": "text",
+              "fact": "",
+              "wording": {}
+            }
+          ],
+          "achievements": [
+            {
+              "id": "other_skill_point_1",
+              "archived": false,
+              "wording": {
+                "en-US": "Microsoft Office, email, typing, teamwork"
+              }
+            }
+          ],
+          "links": []
+        }
+      ]
+    },
+    {
+      "kind": "certifications",
+      "icon": "award",
+      "id": "certifications",
+      "name": "Certifications",
+      "heading": {
+        "en-US": "Certifications"
+      },
+      "archived": false,
+      "entries": [
+        {
+          "id": "cloud_cert",
+          "name": "Cloud Developer Associate",
+          "archived": false,
+          "fields": [
+            {
+              "id": "cloud_cert_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Cloud Developer Associate"
+              }
+            },
+            {
+              "id": "cloud_cert_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Example Cloud Institute"
+              }
+            },
+            {
+              "id": "cloud_cert_credential",
+              "key": "credential",
+              "type": "credential",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "cloud_cert_issued",
+              "key": "issued",
+              "type": "date",
+              "fact": "2023-10",
+              "wording": {}
+            },
+            {
+              "id": "cloud_cert_expires",
+              "key": "expires",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "cloud_cert_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "cloud_cert_score",
+              "key": "score",
+              "type": "credential",
+              "fact": "",
+              "wording": {}
+            }
+          ],
+          "achievements": [],
+          "links": []
+        },
+        {
+          "id": "access_cert",
+          "name": "Web Accessibility Specialist",
+          "archived": false,
+          "fields": [
+            {
+              "id": "access_cert_title",
+              "key": "title",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Web Accessibility Specialist"
+              }
+            },
+            {
+              "id": "access_cert_organization",
+              "key": "organization",
+              "type": "text",
+              "fact": "",
+              "wording": {
+                "en-US": "Example Accessibility Council"
+              }
+            },
+            {
+              "id": "access_cert_credential",
+              "key": "credential",
+              "type": "credential",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "access_cert_issued",
+              "key": "issued",
+              "type": "date",
+              "fact": "2021-04",
+              "wording": {}
+            },
+            {
+              "id": "access_cert_expires",
+              "key": "expires",
+              "type": "date",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "access_cert_url",
+              "key": "url",
+              "type": "url",
+              "fact": "",
+              "wording": {}
+            },
+            {
+              "id": "access_cert_score",
+              "key": "score",
+              "type": "credential",
+              "fact": "",
+              "wording": {}
+            }
+          ],
+          "achievements": [],
+          "links": []
+        }
+      ]
+    }
+  ],
+  "resumes": [
+    {
+      "id": "software_engineer",
+      "name": "Software Engineer",
+      "color": "indigo",
+      "language": "en-US",
+      "template": "yabuki-reference@2.0.0",
+      "selection": [
+        {
+          "sectionId": "experience",
+          "entryIds": [
+            "northwind",
+            "bluefin",
+            "cedar",
+            "repair_shop",
+            "library"
+          ],
+          "achievementIds": [
+            "northwind_point_1",
+            "northwind_point_2",
+            "northwind_point_3",
+            "northwind_point_4",
+            "northwind_point_5",
+            "northwind_point_6",
+            "northwind_point_7",
+            "bluefin_point_1",
+            "bluefin_point_2",
+            "bluefin_point_3",
+            "bluefin_point_4",
+            "bluefin_point_5",
+            "bluefin_point_6",
+            "cedar_point_1",
+            "cedar_point_2",
+            "cedar_point_3",
+            "cedar_point_4",
+            "cedar_point_5",
+            "repair_shop_point_1",
+            "repair_shop_point_2",
+            "library_point_1",
+            "library_point_2"
+          ],
+          "fieldIds": [
+            "northwind_title",
+            "northwind_organization",
+            "northwind_location",
+            "northwind_start",
+            "northwind_end",
+            "bluefin_title",
+            "bluefin_organization",
+            "bluefin_location",
+            "bluefin_start",
+            "bluefin_end",
+            "cedar_title",
+            "cedar_organization",
+            "cedar_location",
+            "cedar_start",
+            "cedar_end",
+            "repair_shop_title",
+            "repair_shop_organization",
+            "repair_shop_location",
+            "repair_shop_start",
+            "repair_shop_end",
+            "library_title",
+            "library_organization",
+            "library_location",
+            "library_start",
+            "library_end"
+          ],
+          "linkIds": []
+        },
+        {
+          "sectionId": "education",
+          "entryIds": ["boise_state", "community"],
+          "achievementIds": [],
+          "fieldIds": [
+            "boise_state_degree",
+            "boise_state_institution",
+            "boise_state_location",
+            "boise_state_start",
+            "boise_state_end",
+            "boise_state_fieldOfStudy",
+            "community_degree",
+            "community_institution",
+            "community_location",
+            "community_start",
+            "community_end",
+            "community_fieldOfStudy"
+          ],
+          "linkIds": []
+        },
+        {
+          "sectionId": "certifications",
+          "entryIds": ["cloud_cert"],
+          "achievementIds": [],
+          "fieldIds": [
+            "cloud_cert_title",
+            "cloud_cert_organization",
+            "cloud_cert_credential",
+            "cloud_cert_issued",
+            "cloud_cert_expires",
+            "cloud_cert_url",
+            "cloud_cert_score"
+          ],
+          "linkIds": []
+        },
+        {
+          "sectionId": "skills",
+          "entryIds": [
+            "languages_skill",
+            "backend_skill",
+            "frontend_skill",
+            "tools_skill",
+            "other_skill"
+          ],
+          "achievementIds": [
+            "languages_skill_point_1",
+            "backend_skill_point_1",
+            "frontend_skill_point_1",
+            "tools_skill_point_1",
+            "other_skill_point_1"
+          ],
+          "fieldIds": [
+            "languages_skill_title",
+            "languages_skill_level",
+            "backend_skill_title",
+            "backend_skill_level",
+            "frontend_skill_title",
+            "frontend_skill_level",
+            "tools_skill_title",
+            "tools_skill_level",
+            "other_skill_title",
+            "other_skill_level"
+          ],
+          "linkIds": []
+        },
+        {
+          "sectionId": "projects",
+          "entryIds": [
+            "trailmap",
+            "ledgerlite",
+            "queuewatch",
+            "recipebox",
+            "shiftswap",
+            "typeahead",
+            "busboard",
+            "seedlog"
+          ],
+          "achievementIds": [
+            "trailmap_point_1",
+            "trailmap_point_2",
+            "ledgerlite_point_1",
+            "queuewatch_point_1",
+            "recipebox_point_1",
+            "shiftswap_point_1",
+            "shiftswap_point_2",
+            "typeahead_point_1",
+            "busboard_point_1",
+            "busboard_point_2",
+            "seedlog_point_1"
+          ],
+          "fieldIds": [
+            "trailmap_title",
+            "trailmap_organization",
+            "trailmap_url",
+            "trailmap_start",
+            "trailmap_end",
+            "trailmap_technologies",
+            "ledgerlite_title",
+            "ledgerlite_organization",
+            "ledgerlite_url",
+            "ledgerlite_start",
+            "ledgerlite_end",
+            "ledgerlite_technologies",
+            "queuewatch_title",
+            "queuewatch_organization",
+            "queuewatch_url",
+            "queuewatch_start",
+            "queuewatch_end",
+            "queuewatch_technologies",
+            "recipebox_title",
+            "recipebox_organization",
+            "recipebox_url",
+            "recipebox_start",
+            "recipebox_end",
+            "recipebox_technologies",
+            "shiftswap_title",
+            "shiftswap_organization",
+            "shiftswap_url",
+            "shiftswap_start",
+            "shiftswap_end",
+            "shiftswap_technologies",
+            "typeahead_title",
+            "typeahead_organization",
+            "typeahead_url",
+            "typeahead_start",
+            "typeahead_end",
+            "typeahead_technologies",
+            "busboard_title",
+            "busboard_organization",
+            "busboard_url",
+            "busboard_start",
+            "busboard_end",
+            "busboard_technologies",
+            "seedlog_title",
+            "seedlog_organization",
+            "seedlog_url",
+            "seedlog_start",
+            "seedlog_end",
+            "seedlog_technologies"
+          ],
+          "linkIds": [
+            "trailmap_link",
+            "ledgerlite_link",
+            "queuewatch_link",
+            "recipebox_link",
+            "shiftswap_link",
+            "typeahead_link",
+            "busboard_link",
+            "seedlog_link"
+          ]
+        }
+      ],
+      "profileSelection": [
+        "profile_email",
+        "profile_phone",
+        "profile_city",
+        "profile_country"
+      ],
+      "summaryIncluded": true,
+      "overrides": {},
+      "layout": {
+        "fontSize": 11.5,
+        "marginTop": 18,
+        "marginBottom": 25.4,
+        "lineHeight": 1.35,
+        "sectionGap": 7,
+        "targetPages": 3,
+        "marginLeft": 26,
+        "marginRight": 26,
+        "nameSize": "template-default",
+        "nameWeight": "regular",
+        "headerAlignment": "center",
+        "nameContactGap": "template-default",
+        "headerGap": "template-default",
+        "contactIcons": "on",
+        "sectionSize": "template-default",
+        "sectionWeight": "black",
+        "sectionCasing": "uppercase",
+        "sectionBelow": "template-default",
+        "sectionDivider": "on",
+        "dividerThickness": "template-default",
+        "entryTitleSize": "template-default",
+        "entryTitleWeight": "bold",
+        "entrySubtitleSize": "template-default",
+        "entrySubtitleWeight": "bold",
+        "headingSubtitleGap": "template-default",
+        "beforeDetailsGap": "template-default",
+        "entryGap": 9,
+        "paragraphGap": "template-default",
+        "bulletMarker": "disc",
+        "bulletIndent": "template-default",
+        "bulletTextGap": "template-default",
+        "bulletGap": "template-default",
+        "listAbove": "template-default",
+        "listBelow": "template-default",
+        "headingColor": "template-default",
+        "bodyColor": "template-default",
+        "secondaryColor": "template-default",
+        "linkColor": "template-default",
+        "iconColor": "template-default",
+        "dividerColor": "template-default",
+        "pageNumbering": "hidden",
+        "pageNumberAlignment": "center",
+        "pageNumberFormat": "page-x",
+        "paper": "letter",
+        "font": "inter",
+        "contactRows": "auto",
+        "contactRowSizes": [],
+        "contactRowGap": 0,
+        "contactSeparator": "space",
+        "contactLocation": "separate",
+        "dateFormat": "year-first",
+        "showDateDay": "on",
+        "defaults": {
+          "fontSize": 10,
+          "marginTop": 18,
+          "marginBottom": 25.4,
+          "lineHeight": 1.2,
+          "sectionGap": 4,
+          "targetPages": 3,
+          "marginLeft": 25,
+          "marginRight": 25,
+          "nameSize": "template-default",
+          "nameWeight": "regular",
+          "headerAlignment": "center",
+          "nameContactGap": "template-default",
+          "headerGap": "template-default",
+          "contactIcons": "on",
+          "sectionSize": "template-default",
+          "sectionWeight": "black",
+          "sectionCasing": "uppercase",
+          "sectionBelow": "template-default",
+          "sectionDivider": "on",
+          "dividerThickness": "template-default",
+          "entryTitleSize": "template-default",
+          "entryTitleWeight": "bold",
+          "entrySubtitleSize": "template-default",
+          "entrySubtitleWeight": "bold",
+          "headingSubtitleGap": "template-default",
+          "beforeDetailsGap": "template-default",
+          "entryGap": "template-default",
+          "paragraphGap": "template-default",
+          "bulletMarker": "disc",
+          "bulletIndent": "template-default",
+          "bulletTextGap": "template-default",
+          "bulletGap": "template-default",
+          "listAbove": "template-default",
+          "listBelow": "template-default",
+          "headingColor": "template-default",
+          "bodyColor": "template-default",
+          "secondaryColor": "template-default",
+          "linkColor": "template-default",
+          "iconColor": "template-default",
+          "dividerColor": "template-default",
+          "pageNumbering": "hidden",
+          "pageNumberAlignment": "center",
+          "pageNumberFormat": "page-x",
+          "paper": "a4",
+          "font": "inter",
+          "contactRows": "auto",
+          "contactRowSizes": [],
+          "contactRowGap": 0,
+          "contactSeparator": "space",
+          "contactLocation": "separate",
+          "dateFormat": "year-first",
+          "showDateDay": "on"
+        }
+      }
+    }
+  ],
+  "presets": [],
+  "defaults": {
+    "fontSize": 10,
+    "marginTop": 18,
+    "marginBottom": 25.4,
+    "lineHeight": 1.2,
+    "sectionGap": 4,
+    "targetPages": 3,
+    "marginLeft": 25,
+    "marginRight": 25,
+    "nameSize": "template-default",
+    "nameWeight": "regular",
+    "headerAlignment": "center",
+    "nameContactGap": "template-default",
+    "headerGap": "template-default",
+    "contactIcons": "on",
+    "sectionSize": "template-default",
+    "sectionWeight": "black",
+    "sectionCasing": "uppercase",
+    "sectionBelow": "template-default",
+    "sectionDivider": "on",
+    "dividerThickness": "template-default",
+    "entryTitleSize": "template-default",
+    "entryTitleWeight": "bold",
+    "entrySubtitleSize": "template-default",
+    "entrySubtitleWeight": "bold",
+    "headingSubtitleGap": "template-default",
+    "beforeDetailsGap": "template-default",
+    "entryGap": "template-default",
+    "paragraphGap": "template-default",
+    "bulletMarker": "disc",
+    "bulletIndent": "template-default",
+    "bulletTextGap": "template-default",
+    "bulletGap": "template-default",
+    "listAbove": "template-default",
+    "listBelow": "template-default",
+    "headingColor": "template-default",
+    "bodyColor": "template-default",
+    "secondaryColor": "template-default",
+    "linkColor": "template-default",
+    "iconColor": "template-default",
+    "dividerColor": "template-default",
+    "pageNumbering": "hidden",
+    "pageNumberAlignment": "center",
+    "pageNumberFormat": "page-x",
+    "paper": "a4",
+    "font": "inter",
+    "contactRows": "auto",
+    "contactRowSizes": [],
+    "contactRowGap": 0,
+    "contactSeparator": "space",
+    "contactLocation": "separate",
+    "dateFormat": "year-first",
+    "showDateDay": "on"
+  }
+}

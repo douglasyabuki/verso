@@ -1,9 +1,18 @@
 import "server-only";
 
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { mcp } from "@better-auth/mcp";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
+import { jwt } from "better-auth/plugins";
 
 import { getPrisma } from "@/lib/account/prisma";
+import {
+  REVIEW_CONNECTOR_PATH,
+  REVIEW_CONSENT_PATH,
+  REVIEW_SCOPES,
+} from "@/types-and-constants/agent-review";
 
 type Provider = "github" | "google";
 
@@ -36,6 +45,49 @@ export function accountProviders(): Record<Provider, boolean> {
 export function accountsEnabled(): boolean {
   const providers = accountProviders();
   return providers.github || providers.google;
+}
+
+/** Report whether agents can connect to the fictional trial reviews.
+ * Never enable the trial with customer data: it has no quotas, expiry, or
+ * disconnect screen.
+ * @returns {boolean} True when accounts are configured and the trial is switched on.
+ * @example if (!reviewConnectorEnabled()) return notFound()
+ */
+export function reviewConnectorEnabled(): boolean {
+  return accountsEnabled() && process.env.REVIEW_CONNECTOR_TRIAL === "1";
+}
+
+/** Name the MCP endpoint that connector access tokens are issued for.
+ * @returns {string} Absolute URL on the configured application origin.
+ * @example reviewConnectorUrl() // "https://verso.example/api/mcp"
+ */
+export function reviewConnectorUrl(): string {
+  return new URL(REVIEW_CONNECTOR_PATH, process.env.BETTER_AUTH_URL).href;
+}
+
+/** Configure agent authorization for the review connector.
+ * Agents identify themselves with a hosted metadata document (CIMD). Anonymous
+ * registration stays off, and signed-in users cannot create OAuth clients.
+ * @returns Better Auth plugins, or none while the connector is disabled.
+ * @example betterAuth({ plugins: connectorPlugins() })
+ */
+function connectorPlugins(): BetterAuthOptions["plugins"] {
+  if (!reviewConnectorEnabled()) return [];
+  const scopes = [...Object.keys(REVIEW_SCOPES), "offline_access"];
+  return [
+    jwt({ disableSettingJwtHeader: true }),
+    mcp({
+      loginPage: "/sign-in",
+      consentPage: REVIEW_CONSENT_PATH,
+      resource: reviewConnectorUrl(),
+      // Listed explicitly because an unset list is seeded as null, which
+      // Prisma rejects for PostgreSQL arrays.
+      resources: [{ identifier: reviewConnectorUrl(), allowedScopes: scopes }],
+      scopes,
+      clientPrivileges: () => false,
+    }),
+    cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+  ];
 }
 
 /** Build the auth options from the environment without opening connections.
@@ -85,6 +137,9 @@ export function authOptions(): BetterAuthOptions {
         updateUserInfoOnLink: false,
       },
     },
+    // Sessions stay in cookies; only the connector token endpoint issues tokens.
+    disabledPaths: ["/token"],
+    plugins: connectorPlugins(),
     logger: { disabled: true },
   };
 }
