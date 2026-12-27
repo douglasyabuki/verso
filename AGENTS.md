@@ -10,122 +10,114 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # Working in Verso
 
-Verso is a career-information and resume editor with explicit Saves, guest
-IndexedDB storage, optional PostgreSQL accounts, and browser-generated PDFs.
-Read [README.md](README.md) for setup, configuration, commands, and user-visible
-limitations. Keep it current when shipped behavior changes.
+Verso edits shared career information and tailored resumes with explicit
+Saves, guest IndexedDB, optional PostgreSQL accounts, and browser PDFs.
 
-## Instruction scope and references
+Read applicable nested `AGENTS.md` files before editing. The closest takes
+precedence within its subtree. Keep [CLAUDE.md](CLAUDE.md) importing this
+file and preserve both generated Next.js blocks verbatim. New product scope
+requires user direction.
 
-- Read applicable nested `AGENTS.md` files before editing a directory. Root
-  instructions apply repository-wide; closer instructions specialize their subtree.
-  `CLAUDE.md` imports this file; preserve that integration.
-- Keep root instructions actionable and global. Put directory-specific rules in
-  nested instructions and detailed technical contracts in permanent `docs/`
-  references. Do not make maintained guidance depend on temporary plans or reports.
-- Consult [architecture](docs/architecture.md) for state ownership, resume semantics,
-  navigation, output, and capacity; [Save and recovery](docs/recovery-files.md) for
-  transactions, portable data, cleanup, and replacement; and
-  [accounts and public PDFs](docs/accounts-and-public-pdfs.md) for session security,
-  synchronization, and publication. Preserve these contracts when changing behavior.
-- Consult [compiler maintenance](docs/compilation-proof.md) for the pinned bundle
-  and [brand identity](docs/brand-identity.md) for application presentation.
-  Historical observations are not current acceptance evidence.
+## Choose task guidance
 
-## Toolchain and skills
+Read only relevant guidance. Check [user guides](README.md#user-guides)
+for shipped behavior. Load applicable skills from `.agents/skills/`.
 
-- Use npm and `package-lock.json`; Node is pinned by `.nvmrc` to 24.22.1
-  (`engines`: 24.x from that patch). Preserve selected dependencies: Next.js 16.4.6,
-  React 19.3, Tailwind 4, and Prisma 7.10.1. Check the manifest, lockfile, and
-  installed declarations before using examples or changing versions.
-- Follow the generated Next.js guidance above before framework changes. If bundled
-  guides are absent, use official documentation for the installed release.
-  Preserve `next.config.ts` settings and both generated instruction blocks.
-- Project skills live in `.agents/skills/`. Load `nextjs-oauth-persistence` for
-  auth/protected-data/persistence work, and `prisma-orm-setup` for Prisma setup or
-  connection repair. Use version-appropriate Prisma references; do not upgrade
-  this application to a new major as part of setup or repair.
-- Load `vitest-testing` when choosing or authoring regression checks,
-  `react-state-performance` for state/rendering investigations, `dnd-kit` for
-  sorting, `resume-latex` for PDF/template/compiler work, and `shadcn` for that UI
-  system. Load specialized Prisma migration/adapter skills only when applicable.
-- Skill references may describe newer library releases. Installed versions and
-  declarations take precedence. Skills are excluded from automatic formatting
-  and linting; preserve local customizations and validate their references when edited.
+| Task                               | Read                                                                                                   | Load                                                                             |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| Installation, database, hosting    | [Setup](docs/development/setup.md), [deployment](docs/development/deployment.md)                       | `prisma-orm-setup` for Prisma setup/repair, specialized skills as needed         |
+| State, navigation, sorting         | [Architecture](docs/reference/architecture.md), [resumes](docs/guides/resumes.md)                      | `react-state-performance` for state/render investigations, `dnd-kit` for sorting |
+| UI and branding                    | [Brand identity](docs/reference/brand-identity.md)                                                     | `shadcn` for shadcn work                                                         |
+| Saves, storage, recovery           | [Transactions](docs/reference/recovery-files.md), [workspace guide](docs/guides/workspace-and-data.md) | `nextjs-oauth-persistence`                                                       |
+| Auth, protected data, sharing      | [Accounts](docs/reference/accounts-and-public-pdfs.md), [sharing](docs/guides/versions-and-sharing.md) | `nextjs-oauth-persistence`                                                       |
+| PDF, template, compiler            | [Compiler](docs/reference/compilation-proof.md), [tool safeguards](tools/AGENTS.md)                    | `resume-latex`                                                                   |
+| Choose or author regression checks | [Testing](docs/development/testing.md), [test conventions](tests/AGENTS.md)                            | `vitest-testing`                                                                 |
+
+Use npm (`npm ci`, `npm run dev`) and `package-lock.json`. Use Node 24.22.1
+from `.nvmrc` (24.x from that patch). Preserve Next.js 16.4.6, React 19.3,
+Tailwind 4, Prisma 7.10.1, and `next.config.ts` settings. Check the manifest,
+lockfile, and installed declarations before using newer skill examples or
+changing versions. No Prisma major upgrades during setup or repair.
+If bundled Next.js guides are missing, use official docs for this release.
 
 ## Architecture boundaries
 
-- Root `app/` owns routes/layouts (`@/*` resolves from the repository root).
-  `app/page.tsx` mounts `AccountRoot`, which selects the owner and mounts the active
-  career workspace. Keep server credentials, auth, and database clients server-only;
-  add client boundaries only where interaction requires them.
-- Keep pure domain rules in `lib/`, observable state and persistence in `stores/`,
-  interaction hooks in `hooks/`, presentation in `components/`, and React workflow
-  coordination in `contexts/`. Shared contracts/defaults belong in
-  `types-and-constants/`; external-library declarations belong in `types/`.
-  Repository scripts, the browser compiler, and the hash-locked renderer sources
-  live in `tools/`, grouped by domain.
-  Follow nested instructions for local conventions and documentation requirements.
-- Active schema-2 rules live in `lib/career/`; `stores/career/controller.ts` owns
-  committed state, independent form/order drafts, recovery, and bounded history.
-  Reuse presentation without mounting retired schema-1 providers. Retained
-  `lib/resume/`, `stores/workspace/`, and old contexts are not active architecture.
-- Preserve one writable state owner. Do not copy store snapshots into contexts or
-  hooks, or introduce a global store solely to persist component-local state.
+- Root `app/` owns routes/layouts, with `@/*` relative to the repository root.
+  `app/page.tsx` renders Welcome. `app/app/[[...scope]]/page.tsx` mounts
+  `AccountRoot` at `/app` and below to select the owner and mount `CareerWorkspace`.
+- Keep pure rules in `lib/`, state and persistence in `stores/`, interaction
+  in `hooks/`, presentation in `components/`, and coordination in `contexts/`.
+  Use `types-and-constants/` for shared contracts/defaults, `types/` for
+  external declarations, and `tools/` for scripts. Limit client boundaries to interaction.
+- Use `lib/career/` for schema 2. `stores/career/controller.ts` owns committed
+  content, independent form/order drafts, recovery, and bounded history.
+  Keep one writable owner. Never mirror snapshots in contexts or hooks
+  or globalize local state just for persistence.
+  Reuse presentation without reviving `lib/resume/`, `stores/workspace/`, or old providers.
 
-## Data integrity and security
+## Safeguards
 
-- Keep drafts and recovery separate from committed content, history, and saved PDF
-  inputs. Draft preview uses the active form version and is labeled unsaved.
-  Explicit Save validates and commits one scope atomically; failures retain drafts.
-  Incomplete valid content may be saved independently of PDF readiness.
-- Recheck generation and scope baselines at commit; unrelated edits must not conflict.
-  Prepare immutable requests and stable operation IDs before dispatch. Retry the
-  same request; unknown outcomes require receipt checks or reconciliation, never
-  blind replay. Cross-tab notifications do not replace authoritative transactions.
-- Preserve resolved-version recovery cleanup (never removing a newer stored
-  version) and protected receipts. Never expire
-  unresolved drafts, truncate recovery, or silently fall back to another storage
-  mechanism. Tab-only commits require an explicit choice and visible disclosure.
-- Replacement/rollback must atomically adopt content and preserve one previous
-  workspace, rechecking the reviewed revision. Keep recovery separate and invalidate
-  stale Saves/previews. Do not implement whole-document replacement as an edit scope.
-- Only workspace schema 2, recovery format 1, and the current complete template/layout
-  model are supported. Reject unsupported imports without writes; do not add schema-1
-  conversion, silent reseeding, resets, or automatic storage clearing. The only
-  clearing is the confirmed Delete workspace data operation and its scoped cleanup
-  of that deleted workspace; keep it a dedicated operation, never a replacement.
-- Keep guest/account data isolated. Derive private ownership from the verified
-  server session on every request. Account Save success requires server acknowledgment;
-  typing remains local recovery. Preserve session/origin checks and atomic receipts.
-- Render effective content with safe text encoding and verified language
-  capabilities. Download and publish use saved PDF artifacts. The one exception is
-  **Download draft PDF**, which saves the viewer's verified draft under an unsaved-draft
-  filename; publishing, sharing, and capture never use drafts. Review links share one
-  confirmed saved review, expire, and never show later Saves. Saving, recovery,
-  compilation, backup, and release status are distinct. Public PDFs require
-  reviewed publication or explicit automatic-release opt-in. Preserve immutable
-  releases, quotas, and uncached revocation behavior.
+- Keep drafts and recovery separate from committed content, history, and
+  saved PDF inputs. Explicit Save validates and commits one scope atomically.
+  Retain failed drafts. Allow valid incomplete Saves before PDF readiness.
+- Recheck generation and scope baselines at commit. Unrelated edits must not
+  conflict. Cross-tab notices never replace transactions. Prepare immutable
+  requests with stable IDs before dispatch. Check receipts or reconcile
+  unknown outcomes before retrying the exact request. Never replay blindly.
+- Clean only resolved draft versions and older versions of the same ID.
+  Protect pending, uncertain, unacknowledged, and recovery-linked receipts.
+  Never expire unresolved drafts, truncate recovery,
+  or silently change storage. Tab-only Saves require explicit choice and disclosure.
+- Replacement and rollback atomically recheck the reviewed revision, preserve
+  one previous workspace with its versions, keep recovery separate, and
+  invalidate stale Saves and previews. Never replace through an edit scope.
+  Reserve workspace clearing for confirmed **Delete workspace data** and
+  cleanup scoped to the deleted workspace. Keep account deletion separate.
+- Require workspace schema 2, recovery format 1, and the current complete
+  template/layout. Reject unsupported data without writes, conversion,
+  automatic clearing, reset, or reseeding.
+- Isolate guest and account data. Keep credentials, auth, and database clients server-only.
+  Authorize private access from the verified session on every request.
+  Preserve origin and session binding, owner locks, and atomic receipts.
+  Account Saves need server acknowledgment. Typing remains local recovery.
+- Encode effective text safely and enforce supported characters. Label
+  previews of the active draft unsaved. Only **Download draft PDF** may
+  export the verified displayed draft under its unsaved filename. Keep
+  saved download and version capture on committed output.
+- Share only a reviewed stored version PDF. Keep legacy links frozen and
+  automatic publishing disabled. AI review links pin one confirmed saved
+  review and expire. Preserve quotas, immutable artifacts, and uncached
+  revocation. Keep Save, recovery, PDF, backup, and sharing status distinct.
 
-## Validation and maintenance
+## Validation
 
-- Use the smallest check that verifies the changed contract. Add meaningful behavior
-  coverage rather than implementation-shaped assertions. Run non-watch tests and
-  confirm intended file/test counts; report failures, skips, and blocked checks.
-- For TypeScript changes run `npm run typecheck` (generates Prisma and Next route
-  types), lint changed code, and check formatting. Build for framework, bundling,
-  server/client, or deployment changes. Use the README's focused test commands.
-- Test database correctness against isolated infrastructure, never shared/production
-  data. Mocked APIs and seeded sessions do not prove live OAuth or PostgreSQL locking.
-  Browser transactional claims need real-browser verification; visual/PDF acceptance
-  remains separate from automated checks.
-- For tooling changes run `npm run format:check`, `npm run lint`,
-  `npm run typecheck`, and `npm test`. Production measurements use
-  `npm run test:measure` separately. Do not claim measurements or acceptance not run.
-- Documentation-only changes need formatting, link/path/configuration checks, and
-  diff review rather than the application suite. Keep README behavior accurate,
-  technical contracts in their authoritative reference, and local links valid.
-  New product scope requires user direction.
+- Use the smallest meaningful behavior check. Run non-watch tests and verify
+  file/test counts. Report failures, skips, and blocked checks.
+- For TypeScript run `npm run typecheck`, lint changed code, and check formatting.
+  Run `npm run build` for framework, bundling, server/client, or deployment changes.
+- For tooling run `npm run format:check`, `npm run lint`, `npm run typecheck`,
+  and `npm test`. Run production measurements separately with `npm run test:measure`.
+- Use isolated databases only. Verify browser transactions in real browsers.
+  Seeded sessions and mocks cannot prove live OAuth or PostgreSQL locking.
+  Report actual measurements and visual/PDF acceptance separately from historical evidence.
+- For documentation-only changes follow the [documentation checks](docs/AGENTS.md#validate-the-change).
+
+## Maintain documentation by audience
+
+Check each change for documentation impact. Correct inaccurate guidance and
+update every affected category in the same change. Read [docs/AGENTS.md](docs/AGENTS.md)
+before creating, editing, moving, or removing documentation, including the README.
+
+- Update `docs/guides/` for changes to shipped workflows, actions, defaults,
+  limitations, privacy, or data safety.
+- Update `docs/development/` for changes to prerequisites, configuration,
+  commands, or procedures for development, testing, or deployment.
+- Update `docs/reference/` for changes to architecture, ownership, contracts,
+  security, persistence, compatibility, or maintenance requirements.
+- Update [README.md](README.md) only when its overview, highlights, quick start,
+  essential limitations, or navigation need revision.
+- Update root `AGENTS.md` for repository-wide requirements, nested files for
+  local conventions, and affected skills for changes to task guidance or references.
 
 <!-- BEGIN:nextjs-agent-feedback -->
 

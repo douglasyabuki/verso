@@ -1,6 +1,6 @@
 # Verso brand identity
 
-Verso is a quiet bilingual editing studio. Graphite provides structure; teal identifies primary actions, selection, and focus. The app identity never changes the typography or colors of exported resumes.
+Verso uses an English interface for multilingual resume editing. Graphite provides structure; teal identifies primary actions, selection, and focus. The app identity never changes the typography or colors of exported resumes.
 
 ## Palette roles
 
@@ -22,9 +22,9 @@ Use semantic Tailwind tokens from `app/globals.css`, such as `bg-card`, `text-mu
 
 ## Typography and spacing
 
-Geist Sans is self-hosted through `next/font` in `app/layout.tsx`, with Latin and Latin Extended subsets for English and Portuguese. Use weight 500 for page and section headings and navigation emphasis. Page headings are 32px on desktop and 28px below 768px, section headings 20px, body and editable text 16px, controls 14px, and metadata 12�13px. Geist Mono remains for source and diagnostics.
+Geist Sans is self-hosted through `next/font` in `app/layout.tsx`, with Latin preloaded and Latin Extended available on demand. Use weight 500 for page and section headings and navigation emphasis. Page headings are 32px on desktop and 28px below 768px, section headings 20px, body and editable text 16px, controls 14px, and metadata 12–13px. Geist Mono loads on demand for code and diagnostic labels.
 
-Use a 4px spacing scale. Overview pages use 32�40px desktop padding, 24px on tablets, and 16px on phones. Editing screens use 16�24px padding and compact section spacing. Controls have 6px radii; cards and dialogs have 10px radii. Overlays use restrained shadows; cards use fine rules.
+Use a 4px spacing scale. Overview pages use 32–40px desktop padding, 24px on tablets, and 16px on phones. Editing screens use 16–24px padding and compact section spacing. Controls have 6px radii; cards and dialogs have 10px radii. Overlays use restrained shadows; cards use fine rules.
 
 ## Logo
 

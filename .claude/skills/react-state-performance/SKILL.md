@@ -18,8 +18,9 @@ Report measured gains separately from hypotheses. If no bottleneck is establishe
 
 ## Verso editing boundary
 
-Explicit form Save/Cancel is an accepted product
-choice, not evidence of a performance fix. Measure typing, draft selection/reorder,
-committed saves, recovery writes, and PDF work separately. Unsaved drafts must not
-feed compilation or committed workspace subscriptions. Existing provider topology
-is reusable, not a compatibility requirement; retain one committed state owner.
+Keep explicit Save/Cancel. Measure typing, selection and reorder, committed
+Saves, recovery writes, and PDF work separately against the
+[measurement budgets](../../../docs/reference/architecture.md#capacity-and-measurement).
+Eligible drafts feed [labeled preview](../../../docs/reference/architecture.md#readiness-and-output)
+without changing saved output or committed content. Keep one committed
+state owner. Retained provider topology is optional.

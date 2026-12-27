@@ -4,8 +4,8 @@ The active application uses workspace schema 2 and template
 `yabuki-reference@2.0.0`. Earlier schema/template descriptions and dated results
 below are historical observations, not current acceptance claims. The
 [architecture reference](architecture.md#readiness-and-output) describes active
-output and preview ownership; the [README](../README.md#getting-started) covers
-editor setup.
+output and preview ownership; see [development setup](../development/setup.md)
+for editor prerequisites and [testing](../development/testing.md) for application checks.
 
 ## Independent compiler proof
 
@@ -27,10 +27,11 @@ editor with fictional content, but cannot reproduce that comparison alone.
 
 ## Multiscript release gate
 
-The Part 1 guest-only handoff passed its desktop Chromium gates on 2026-12-03.
-The integration release reruns those renderer gates and adds guest and account
-storage, reviewed and automatic publication (retired at the legacy release
-cutover), and the Han pack memory scenarios.
+Run the desktop Chromium renderer checks and the guest and account journeys,
+including private version capture, shared PDF bytes across renderer changes,
+and the Han pack memory scenarios. See the [current capture gate](#version-capture-gate).
+The guest-only handoff passed on 2026-12-03. The subsequent integration
+results include reviewed and automatic publication, both since retired.
 The Verso DVI exporter writes the PDFs. The shipped reader remains PDF.js 5.5.207
 with the hash-pinned worker patch. Mobile emulation checks the responsive editor,
 preview controls, and download. Native mobile selection and clipboard behavior
@@ -64,9 +65,9 @@ but peaked at 550–791 MiB, over the 384 MiB cap. XeTeX's Unicode tables alone 
 
 ### Shipped reader
 
-No published `pdfjs-dist` contains the two text-content changes of
+At the time of the reader comparison, published `pdfjs-dist` builds lacked two text-content changes from
 [mozilla/pdf.js `4dfe24f`](https://github.com/mozilla/pdf.js/commit/4dfe24fc43232a9b808d301f60764688c5631eeb)
-(6.5.438 is the latest release; `4dfe24f` reports 7.0.0). The application ships
+(6.5.438 was then the latest release, and `4dfe24f` reports 7.0.0). The application ships
 `pdfjs-dist` 5.5.207 with a patched worker instead:
 
 - `tools/compiler-proof/pdfjs-worker.patch.json` holds five exact replacements: the
@@ -148,7 +149,7 @@ Candidate results are from 2026-12-01 and are historical.
 | Font tools         | fontTools 4.69.1, Brotli 1.2.1, Google Brotli 1.2.0 JavaScript decoder                                                                              |
 | Readers            | Shipped: PDF.js 5.5.207 with the patched worker above. Diagnostic: PDF.js `4dfe24f` and stock 5.5.207. PyMuPDF 2.0 / MuPDF 1.28.5                   |
 | Output locale data | CLDR 48 likely scripts and directions, Unicode 17 uppercase mappings (`types-and-constants/output-locales.ts`)                                      |
-| Browsers           | Chromium 158.0.8127.18, Firefox 159.0, WebKit 27.2 (Playwright 1.65.0)                                                                              |
+| Proof browsers     | Chromium 158.0.8127.18, Firefox 159.0, WebKit 27.2 (Playwright 1.65.0)                                                                              |
 | Native TeX         | TeX Live 2026, tlmgr 80687: xetex 77973, luahbtex 78020, dvipdfmx 78413, babel 81049, fontspec 79934, luaotfload 74324, hyperref 80959, latex 80868 |
 
 `renderer/assets.lock.json` holds every served asset's SHA-256. The runners and
@@ -170,6 +171,27 @@ The locale, casing, and line-break tables derive from these pinned inputs.
 | Unicode 17 pictographs    | `2cb2bb9455cda83e8481541ecf5b6dfda66a3bb89efa3fa7c5297eccf607b72b` | [emoji-data](https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-data.txt)                                                        |
 | Unicode 17 break tests    | `e69884e0dde6a8724873f885d68c52dc14518abf9ae4ca9e2283b8773db3b752` | [LineBreakTest](https://www.unicode.org/Public/17.0.0/ucd/auxiliary/LineBreakTest.txt)                                              |
 
+### Update locked renderer assets
+
+For ordinary installation use [asset setup](../development/setup.md#install-and-prepare-assets).
+Never change a lock to bypass a verification failure. For an intentional
+renderer or bundled source change (including `lib/output/template.ts`),
+prepare compiler assets and use Playwright Chromium and the Python tools
+[below](#reproduce). If the prepared layout engine or packs need rebuilding,
+run `node tools/compiler-proof/multiscript/packs.mjs` first. Run these steps in order.
+
+```sh
+node tools/compiler-proof/multiscript/packs.mjs lock
+node tools/compiler-proof/multiscript/packs.mjs archive
+npm run renderer:build
+```
+
+Review the changes and run the affected release gates. Commit
+`tools/compiler-proof/renderer/assets.lock.json` together with the Git LFS
+archive `tools/compiler-proof/multiscript/renderer-cache.tar.gz` and its pin
+`tools/compiler-proof/multiscript/cache.lock.json`. The archive step checks
+the prepared files against the new lock before writing the archive and pin.
+
 ### Reproduce
 
 Requires `npm run compiler:prepare`, the Playwright browsers, and a Python with
@@ -179,14 +201,12 @@ select it. esbuild 0.27.2 comes from the existing lockfile.
 The renderer build and gate scripts live in `tools/compiler-proof/multiscript/`.
 The shipped renderer sources in `tools/compiler-proof/renderer/` are hash-locked;
 the SwiftLaTeX compiler, its preparation, and the PDF.js worker patch stay at the
-`tools/compiler-proof/` root. [Tool conventions](../tools/AGENTS.md) cover headers,
+`tools/compiler-proof/` root. [Tool conventions](../../tools/AGENTS.md) cover headers,
 outputs, and the renderer lock.
 
 ```sh
 node tools/compiler-proof/multiscript/readers.mjs   # diagnostic 4dfe24f build
 node tools/compiler-proof/multiscript/unicode.mjs   # line-break data (Unicode upgrades only)
-node tools/compiler-proof/multiscript/packs.mjs     # engine, format, font packs
-node tools/compiler-proof/multiscript/packs.mjs archive   # deployment cache archive and pin
 node tools/compiler-proof/multiscript/fixture-gate.mjs verso chromium     # or firefox, webkit
 node tools/compiler-proof/multiscript/contract.mjs all chromium
 node tools/compiler-proof/multiscript/contract.mjs entryRows chromium
@@ -208,11 +228,8 @@ npm run renderer:build                              # publish to public/renderer
 ```
 
 For the native candidates, set `VERSO_PROOF_TEXLIVE` to the `bin` directory of a TeX
-Live 2026 tree with the packages above. After a reviewed asset change, including any
-change to `renderer/*.mjs` or `lib/output/template.ts`, run
-`node tools/compiler-proof/multiscript/packs.mjs lock`, then `packs.mjs archive` and
-commit the Git LFS archive and its pin with the renderer lock. Run browser checks one at a
-time; they share the clipboard.
+Live 2026 tree with the packages above. Run browser checks one at a time
+because they share the clipboard.
 
 The weight gate uses PyMuPDF and fontTools to inspect embedded Latin and CJK
 faces and check Arabic
@@ -328,9 +345,7 @@ entries, with the overflow report), a section that moves, and Page X of Y.
   archive's size and SHA-256 against `multiscript/cache.lock.json` and checks
   that the pin matches `renderer/assets.lock.json` before unpacking the files.
   Run `git lfs pull` for a local checkout or enable Git LFS in the Vercel project's
-  Git settings. After each lock change, run `packs.mjs`, then `packs.mjs archive`.
-  The archive command writes the deterministic archive and its pin next to the
-  script so they can be committed with the renderer lock.
+  Git settings. See [asset maintenance](#update-locked-renderer-assets) for lock changes.
 - **Worker.** `lib/career/preview.worker.ts` owns one `Renderer`
   (`renderer/client.mjs`) loaded from same-origin `/renderer/`. Every download and
   Cache Storage read is hash-checked against the served manifest. The workers and
@@ -347,7 +362,7 @@ entries, with the overflow report), a section that moves, and Page X of Y.
   `stores/output/renderer-compiler.ts`.
 - **One resolution.** `lib/career/render-input.ts` produces the typed input
   (`types-and-constants/renderer.ts`) for readiness, draft and saved previews,
-  comparison panes, saved download, and the server's publication check. See
+  comparison panes, saved download, and the server's version capture check. See
   [readiness and output](architecture.md#readiness-and-output).
 - **Template `yabuki-reference@2.0.0`.** The renderer's template changes (upright,
   one-weight-heavier Arabic and CJK emphasis; no `-1.5ex` correction under Arabic and
@@ -359,7 +374,8 @@ entries, with the overflow report), a section that moves, and Page X of Y.
   the template, the renderer version and core asset hashes, and the decoded font
   content hashes of the selected packs (`lib/career/output.ts`). The worker uses
   the manifest it verified and the
-  server uses the lock, so a stale tab or deployment cannot publish.
+  server uses the lock. A mismatched fingerprint blocks a new version capture.
+  Existing shares serve the original stored PDF.
 
 `multiscript/app.mjs` exercises this path outside the UI. It builds fictional
 workspaces with the application's model in en-US, pt-BR, es-ES, fr-FR, ru-RU, ar-SA,
@@ -373,7 +389,8 @@ heading block it with the right field target.
 
 ### Integration verification
 
-The December 4 integration used Chromium 158.0.8127.18 and the shipped PDF.js
+The December 4 integration results below are historical, including tests of
+legacy publishing. That integration used Chromium 158.0.8127.18 and the shipped PDF.js
 worker. The final renderer checks used the integration asset lock. Evidence is
 under `.cache/compiler-proof/multiscript/`.
 
@@ -499,7 +516,7 @@ account variable empty:
    PDF.js worker is served, and `/app` responds.
 
 Current deployments restore the prepared cache from the Git LFS archive during
-`npm run build`. See [deployment setup](../README.md#deployment).
+`npm run build`. See [deployment setup](../development/deployment.md).
 
 ### Desktop Chromium integration follow-up
 
@@ -509,7 +526,7 @@ Nine featured spellings supplement the CLDR tags. The keyboard journey checks th
 featured order, name and tag search, `de-CH`, custom private-use and grandfathered
 tags, case-insensitive duplicates, reactivation, Save, reload, and Cancel.
 [CLDR 48.0.0 locale list](https://raw.githubusercontent.com/unicode-org/cldr-json/48.0.0/cldr-json/cldr-core/availableLocales.json)
-and [bundled license](../types-and-constants/cldr-content-locales.LICENSE).
+and [bundled license](../../types-and-constants/cldr-content-locales.LICENSE).
 
 The alternate build uses the same application, compiler core, and non-Arabic font
 packs as the baseline. The Arabic pack comes from
@@ -528,6 +545,8 @@ pack is 19,565 bytes compressed and 35,144 bytes decoded.
 | Variable TTF    | `3fae4d7239d1faa55b234bda8091019a5251ff79df40d5e29367d84bed2a8138` | `5cd16acbf8ac54bba94c19a396df3342d04b22ad2c91a27e2cababa74333112e` |
 | Compressed pack | `5bab25cedbd39cb01f6ef66387926db408f1b93e24bf2ccd9ffbdc2232175bdf` | `e545f61864279948db223ba111b5de4dd517ed10c2529f1c9aa616c233e03c6c` |
 | Decoded pack    | `780daeb10ef05d1756eef32fab535f48edcbdb2b8000635aaeef4e8f460b898f` | `dee8c6ec78654cd05ca29486e34bb4c7631e9cc7b0b40d8ad3f0adf8ac0ccd31` |
+
+#### Historical publication checks
 
 On 2026-12-05, the two production builds shared one isolated account database.
 Both downloads carried artifact revision 1 and the same logical text, profile
@@ -554,8 +573,8 @@ The earlier renderer-only specimen uses a different layout and still renders
 21 pages. The automatic and reviewed UI uploads both reached the authenticated
 release route and returned `413 payload_too_large`. Each attempt showed the
 4 MiB limit, kept the release count at one, and left the latest URL serving the
-exact compact PDF. If the UI rejects an upload before sending it, the test
-checks the route directly with the oversized download and release metadata.
+exact compact PDF. If the UI rejected an upload before sending it, the test
+checked the route directly with the oversized download and release metadata.
 
 The alternate build serves the 2.012 pack committed in `tests/fixtures/renderer/`,
 so the test needs neither Python nor the upstream download. It rejects a fixture
@@ -568,7 +587,9 @@ The legacy release cutover retired automatic and reviewed publication, so the
 account publication spec that produced the observations above no longer exists;
 they remain historical evidence only.
 
-`npm run test:e2e:renderer` is now the version-capture renderer gate
+#### Version capture gate
+
+`npm run test:e2e:renderer` is the version-capture renderer gate
 (`tests/e2e/accounts/renderer-gate.spec.ts`, tag `@renderer-gate`). Its Playwright
 configuration starts the account database and baseline build, then
 `tools/compiler-proof/multiscript/alternate-app.mjs` builds a second production
@@ -652,6 +673,8 @@ outside the release gates.
 `API:`, because the colon's code also carried the separator. Latin that touches a
 right-to-left run used to be outlined beside the run with no text span.
 
+### Supported text
+
 Supported text is Latin and Cyrillic with tested accents and stress, modern Arabic
 letters with vowels and shadda, Arabic-Indic digits, regional Han in Unified
 Ideographs and Extension A, kana, Hangul, and tested punctuation. The manifest
@@ -733,6 +756,13 @@ Acrobat and Apple Preview were not tested.
 
 ## Inputs and template adaptation
 
+The following sections document the independent XeTeX proof and earlier
+template revisions. Their measurements, source limits, and compatibility
+observations apply to those builds. For the editor use the
+[multiscript release gate](#multiscript-release-gate) and the current
+[renderer contract](#renderer-contract). The preparation and redistribution
+requirements still apply.
+
 Private English and Portuguese LaTeX projects and their PDFs were used as source
 and visual references during local development. Their content is not committed
 or embedded as starter data. Both references have three
@@ -781,7 +811,7 @@ Both reference outputs were rechecked in all three available browsers afterward.
 ## Template color settings
 
 The structured renderer supports heading and body color presets using the already
-bundled `xcolor` and `hyperref` packages. The initial document format uses
+bundled `xcolor` and `hyperref` packages. The initial document format used
 `yabuki-reference@1.0.0` with template-default colors and scoped layout overrides.
 
 Template identity is stored in `manifest.json`, outside `resources.bundle`.
@@ -859,7 +889,7 @@ Firefox ran under the same self-only CSP and network-free package resolver.
 The WebAssembly proof passed in these installed browsers; mobile browsers and
 assistive technologies have not been evaluated.
 
-The editor uses 120 seconds for initialization and 30 seconds for compilation.
+The editor at the time used 120 seconds for initialization and 30 seconds for compilation.
 These deliberately exceed the measured local maxima to allow
 slower hardware and first downloads. They are not validated universal limits.
 Timeout terminates both workers; retry creates fresh instances. At most one job
@@ -901,7 +931,7 @@ The supplied template readme credits Rover Resume by Subidit; its Overleaf page
 identifies CC BY 4.0. The source readme, attribution, and changes are retained
 with source exports.
 For deployment, preserve the generated `/compiler/SOURCE.txt` and license notices;
-see [deployment setup](../README.md#deployment). Historical local observations below
+see [deployment setup](../development/deployment.md). Historical local observations below
 do not establish hosted acceptance.
 
 After changing fonts, packages, worker patches, or the template, regenerate the
@@ -923,7 +953,7 @@ The supplied reference header and Showcase pages were rendered with PDF.js and
 visually inspected. Browser compilation and generated bilingual PDF acceptance
 are delegated to the owner; historical checks above do not verify the current renderer.
 
-The initial document format is schema 1 with template `yabuki-reference@1.0.2`.
+That document format was schema 1 with template `yabuki-reference@1.0.2`.
 Profile output follows each resume's ordered contact references. Adjacent emitted
 city and country fields share a location item in their chosen order. Internal
 organizational names never appear in generated resume content. Browser compilation
@@ -964,9 +994,9 @@ bytes, and a 13,764,920-byte compressed bundle, SHA-256
 Browser access was unavailable for this change, so rendered-PDF and editor visual
 acceptance remain unverified. No automated tests were added or run.
 
-## Active career appearance template
+## Historical career appearance template
 
-The active career renderer uses `yabuki-reference@1.0.3`, including complete
+The earlier career renderer used `yabuki-reference@1.0.3`, including complete
 appearance settings, contact rows/separators/icons, subtitle roles, section
 casing, and committed spacing. Earlier development template/layout data is
 unsupported without conversion. Appearance validation lives independently of the
@@ -989,8 +1019,8 @@ establish those checks for the current renderer.
 The pinned Font Awesome 5 XeTeX helper exposes alternate icons through starred
 commands. City/country contacts use `\faMapMarker*`; `\faMapMarkerAlt` is not
 defined by that package. No font/package changes are needed for this correction.
-The template remains `yabuki-reference@1.0.3`; this repairs its intended location
-icon behavior without changing the workspace format or requiring another reset.
+The correction kept `yabuki-reference@1.0.3` and repaired the location icon
+without changing that workspace format.
 
 The English sample's reported status-1 failure was reproduced in the bundled
 XeTeX WASM engine outside a browser, with an undefined-control-sequence error at

@@ -8,7 +8,7 @@
  * Prerequisites: a completed `npm run build` in the repository (the copy reuses
  * its prepared `public/` assets), DATABASE_URL and the account test variables in
  * the environment, and `tests/fixtures/renderer/arabic-2.012.*` matching the
- * hashes in docs/compilation-proof.md.
+ * hashes in docs/reference/compilation-proof.md.
  * Writes: `<os tmpdir>/verso-alternate-renderer/`.
  */
 import { execFile, spawn } from "node:child_process";
@@ -44,7 +44,7 @@ const projectInputs = [
   "types-and-constants",
 ];
 
-/** The 2.012 pack hashes recorded in docs/compilation-proof.md. */
+/** The 2.012 pack hashes recorded in docs/reference/compilation-proof.md. */
 const arabic2012 = {
   sha256: "e545f61864279948db223ba111b5de4dd517ed10c2529f1c9aa616c233e03c6c",
   fontSha256:
@@ -67,7 +67,7 @@ async function arabicFixture() {
     digest(font) !== entry.fontSha256
   )
     throw new Error(
-      `${fixtures}/arabic-2.012.font.br does not match the 2.012 hashes in docs/compilation-proof.md; regenerate it with "node tools/compiler-proof/multiscript/packs.mjs arabic-2.012"`,
+      `${fixtures}/arabic-2.012.font.br does not match the 2.012 hashes in docs/reference/compilation-proof.md; regenerate it with "node tools/compiler-proof/multiscript/packs.mjs arabic-2.012"`,
     );
   const { path: packPath, sha256, bytes, fontBytes, fontSha256 } = entry;
   return {

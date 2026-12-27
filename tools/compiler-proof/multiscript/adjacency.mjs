@@ -7,7 +7,7 @@
  * or "fixed" for the upstream 4dfe24f build), and "subpixel". A mouse
  * reports whole device pixels, so drags press and release on whole pixels inside
  * the aimed glyph. "subpixel" keeps the exact fractional aim, which reproduces
- * Chromium's floored drag start (see docs/compilation-proof.md).
+ * Chromium's floored drag start (see docs/reference/compilation-proof.md).
  *
  * Usage: node tools/compiler-proof/multiscript/adjacency.mjs [fixture|all] [shipped|stock|fixed] [subpixel]
  *

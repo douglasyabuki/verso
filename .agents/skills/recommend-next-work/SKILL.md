@@ -13,19 +13,22 @@ Evaluate work against Verso's core journey from a shared career record to tailor
 resumes:
 
 Maintain career information → tailor a resume → save edits → preview and resolve
-PDF issues → download or publish
+PDF issues → download or capture a version → optionally share its PDF
 
 Use the project references below for durable rules about drafts, committed changes,
-recovery, backups, PDF generation, and publication. Verify current behavior against
+recovery, backups, PDF generation, and sharing. Verify current behavior against
 the checkout before relying on a documented capability or limitation.
 
 ## Inspect in order
 
 1. **Establish what ships.** Read [AGENTS.md](../../../AGENTS.md),
-   [README.md](../../../README.md), [architecture](../../../docs/architecture.md),
-   and [package.json](../../../package.json). Identify active routes, state owners,
-   capabilities, and relevant verification commands. Follow applicable nested
-   repository instructions.
+   the [user guides](../../../README.md#user-guides) for the workflows under
+   review, [architecture](../../../docs/reference/architecture.md), and
+   [package.json](../../../package.json). Identify active routes and state
+   owners. Follow applicable nested instructions. Use the
+   [testing guide](../../../docs/development/testing.md) and
+   [feature map](../../../tests/AGENTS.md#choosing-tests) to locate verification
+   commands within the read-only scope.
 2. **Shared career record.** Trace how users find, edit, archive, and restore
    career information. Check navigation, labels, empty states, feedback, and
    actions that take more steps than users would expect.
@@ -33,16 +36,18 @@ the checkout before relying on a documented capability or limitation.
    ordering, wording overrides, and layout. Check for repetitive work, hard-to-find
    controls, and places where users can lose track of the active resume or what an
    edit affects.
-4. **Save and recovery.** Read [Save and recovery](../../../docs/recovery-files.md).
+4. **Save and recovery.** Read [Save and recovery](../../../docs/reference/recovery-files.md).
    Start with [the career controller](../../../stores/career/controller.ts), then
    read its relevant callers and tests. Trace what Save and Cancel communicate
    and what changes they commit or discard. Check unsaved changes, draft recovery,
    and Undo/Redo.
 5. **PDF preview and output.** Follow saved content through preview, issue
-   resolution, refresh, and download. Consult
-   [compiler maintenance](../../../docs/compilation-proof.md) for compiler questions
-   and [accounts and public PDFs](../../../docs/accounts-and-public-pdfs.md) when
-   account behavior or publication affects a candidate.
+   resolution, refresh, download, and [version sharing](../../../docs/guides/versions-and-sharing.md).
+   Distinguish [AI review links](../../../docs/guides/resume-review.md#use-a-review-link)
+   from captured PDF shares. Legacy publishing is retired. Consult
+   [compiler maintenance](../../../docs/reference/compilation-proof.md) for compiler questions
+   and [accounts and public PDFs](../../../docs/reference/accounts-and-public-pdfs.md) when
+   account behavior or sharing affects a candidate.
 6. **Structure behind the workflows.** Look for components with loosely related
    responsibilities, repeated UI or interaction logic, domain rules in presentation,
    and file organization that obscures feature ownership. Trace actual imports

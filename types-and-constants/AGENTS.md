@@ -1,9 +1,9 @@
 # Shared types and constants
 
-- Fixed locales and schema-derived contracts below describe retained schema-1 modules. Active schema-2 contracts live in `career.ts`, derived from `lib/career/model.ts`: one language per resume, extensible canonical language tags, explicit output capabilities, and separately owned drafts/recovery. Do not encode a mandatory locale pair or deferred review relationships in new contracts. Root AGENTS.md defines portable formats and safety boundaries.
+- Fixed locales and schema-derived contracts below describe retained schema-1 modules. Active schema-2 contracts live in `career.ts`, derived from `lib/career/model.ts`: one language per resume, extensible canonical language tags, explicit output capabilities, and separately owned drafts/recovery. Do not encode a mandatory locale pair or deferred review relationships in new contracts. Check [portable format requirements](../docs/reference/recovery-files.md#unsupported-formats) before changing validated contracts.
 
 - Group files by cohesive responsibility, keeping related types and constants together. Add a file only for a distinct responsibility with real consumers; do not create files for individual nested document types.
-- `languages.ts` owns the ordered locales, locale type, language names, and flag mappings. Keep it independent of resume contracts.
+- Retained `languages.ts` owns the ordered locales, locale type, language names, and flag mappings. Keep it independent of resume contracts.
 - `resume.ts` owns schema-derived document and wording contracts, localized field descriptors, document updates, and resume colors. Keep nested document types together here.
 - `section-icons.ts` owns the active shared icon ID catalog, labels, and fixed kind defaults, independently of retired schema-1 types. `sections.ts` owns retained section kinds, entry terminology, and career section labels. `output.ts` owns template settings, defaults and labels, compilation results, and output layout contracts.
 - `review.ts` owns issues, review items, categories, filters, and return context. `navigation.ts` owns destinations, tabs/pages, focus targets, issue navigation, and career editor context.

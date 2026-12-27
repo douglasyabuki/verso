@@ -25,6 +25,13 @@ Database tests must use isolated test infrastructure and separate accounts. Neve
 
 ## Run and report
 
-Use targeted non-watch project commands and confirm that the intended files/tests executed. Tests are organized by runner, then feature under `tests/unit/`, `tests/db/`, `tests/browser/`, and `tests/e2e/{guest,accounts}/`, with shared harnesses in `tests/support/`. Give each rule one primary layer; add integration coverage only for a distinct boundary, and avoid cosmetic assertions or repeated editor permutations. This application provides `npm run test:unit`, `npm run test:browser` (real Chromium), `npm run test:e2e -- <file>` (production Chromium), and `npm run test:related -- <source files>` (the Vitest tests whose imports reach those files); `tests/AGENTS.md` maps source areas to test folders. `npm test` runs unit, database (`test:db`, isolated PGlite), browser, guest E2E, and account E2E suites sequentially. Use `test:e2e:all` and `test:e2e:accounts:all` for the optional Chromium/Firefox/WebKit matrix; `npm run test:measure` runs `tests/measurements/` separately. Installed harness versions are Vitest 4.1.12 and vitest-browser-react 2.2.0; recheck the manifest and declarations before applying newer reference examples. List discovery when a filter unexpectedly finds nothing; collection alone is not execution.
+Use targeted non-watch commands from [testing](../../../docs/development/testing.md)
+and follow [test conventions and the feature map](../../../tests/AGENTS.md).
+Give each rule one primary layer and add integration checks for distinct boundaries.
+Keep regression tests and waits within 120,000 ms. Separate production server
+startup and optional measurements from test timeouts. Confirm the intended
+files and tests executed. List discovery when a filter finds nothing. Collection
+alone is not execution. Check installed versions and declarations before applying
+examples from newer releases.
 
 Run types for changed TypeScript; Vitest transformation does not prove compiler correctness. Run a production build when framework/server boundaries need it; the supplied E2E runner already builds. Keep screenshots, traces, coverage, and reports out of commits. Review snapshots deliberately. Do not weaken assertions, add skips, or add retries to hide a failure. Report passed/failed/skipped counts and blocked infrastructure accurately. Trivial or documentation-only edits need proportionate checks rather than new tests.
