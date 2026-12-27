@@ -219,14 +219,18 @@ export class AccountSessionStore {
   /** Start provider sign-in or sign-up, returning to a validated workspace path.
    * @param provider Configured provider.
    * @param returnPath Intended workspace path and query.
-   * @param options `signUp` creates an account when none exists; `errorPath` (same-origin) receives provider errors and defaults to the return path.
+   * @param options `signUp` creates an account when none exists; `errorPath` (same-origin) receives provider errors and defaults to the return path; `authorization` is a signed agent authorization the server continues after sign-in.
    * @returns Error text, or null while the browser navigates to the provider.
    * @example await store.signIn("github", "/app/resumes", { errorPath: "/sign-in" })
    */
   async signIn(
     provider: keyof AccountProviders,
     returnPath: string,
-    options: { signUp?: boolean; errorPath?: string } = {},
+    options: {
+      signUp?: boolean;
+      errorPath?: string;
+      authorization?: string | null;
+    } = {},
   ): Promise<string | null> {
     if (!this.client) return "Sign-in is not available.";
     const callbackURL = withoutAuthErrors(safeReturnPath(returnPath));
@@ -240,6 +244,9 @@ export class AccountSessionStore {
         callbackURL,
         errorCallbackURL,
         ...(options.signUp ? { requestSignUp: true } : {}),
+        ...(options.authorization
+          ? { oauth_query: options.authorization }
+          : {}),
       })
       .catch(() => null);
     if (!result || result.error)
