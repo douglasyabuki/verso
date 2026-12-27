@@ -92,7 +92,7 @@ it("validates v1 envelopes, full language tags, and bounded display metadata", (
   ).toMatch(/valid identity/);
   expect(
     parseReviewProposal(
-      file([edit], { schemaVersion: 2 }),
+      file([edit], { schemaVersion: 3 }),
       "software_engineer",
     ),
   ).toMatch(/unsupported/);
@@ -378,7 +378,9 @@ it.each([true, false])(
         selectionContextId: "context",
         pdfAvailable,
         profileIncluded: false,
+        areas: ["Wording", "Content & order"],
       },
+      { goal: { kind: "none" }, pages: 1 },
     );
     const example = prompt.split("```json\n").at(-1)!.split("\n```")[0];
     const proposal = parseReviewProposal(example, resume.id);

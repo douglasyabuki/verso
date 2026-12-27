@@ -9,7 +9,10 @@ import {
   type ContentChange,
   contentProposalRows,
 } from "@/lib/career/content-proposal";
-import type { OriginalReview } from "@/lib/career/content-review";
+import {
+  isFocusedProposal,
+  type OriginalReview,
+} from "@/lib/career/content-review";
 import {
   type LayoutChange,
   layoutProposalRows,
@@ -59,17 +62,23 @@ const areas = [
   "Layout",
 ] as const;
 
-const envelope = z.strictObject({
-  format: z.literal("verso.review-proposal"),
-  schemaVersion: z.literal(1),
-  resumeId: careerIdSchema,
-  language: careerLanguageSchema.optional(),
-  baseRevision: z.int().nonnegative(),
-  reviewId: careerIdSchema,
-  selectionContextId: careerIdSchema.optional(),
-  edits: z.array(z.unknown()).max(EDIT_LIMIT),
-  questions: z.array(careerTextSchema).optional(),
-});
+const envelope = z
+  .strictObject({
+    format: z.literal("verso.review-proposal"),
+    schemaVersion: z.literal([1, 2]),
+    resumeId: careerIdSchema,
+    language: careerLanguageSchema.optional(),
+    baseRevision: z.int().nonnegative(),
+    reviewId: careerIdSchema,
+    selectionContextId: careerIdSchema.optional(),
+    edits: z.array(z.unknown()).max(EDIT_LIMIT),
+    questions: z.array(careerTextSchema).optional(),
+  })
+  .refine(
+    ({ schemaVersion, language, selectionContextId }) =>
+      schemaVersion === 1 ||
+      (language !== undefined && selectionContextId !== undefined),
+  );
 const scalar = z.union([careerTextSchema, z.number(), z.boolean(), z.null()]);
 const manualValue = z.union([
   richTextSchema,
@@ -123,7 +132,9 @@ export type ProposalRow = {
     | "mismatch"
     | "stale"
     | "applied"
-    | "local";
+    | "local"
+    /** The area was not part of the review. */
+    | "outside";
   message?: string;
   edit?: ProposalEdit;
   target?: Target;
@@ -187,7 +198,7 @@ export function readPastedProposal(
   return parseReviewProposal(fenced ? fenced[2] : text, resumeId);
 }
 
-/** Parse a standalone v1 proposal, keeping bounded row errors beside valid edits.
+/** Parse a standalone proposal, keeping bounded row errors beside valid edits.
  * @param json Local file text.
  * @param resumeId Resume chosen in the editor.
  * @returns The parsed proposal or an envelope error that blocks the entire file.
@@ -217,7 +228,8 @@ export function parseReviewProposal(
     "format" in value &&
     value.format === "verso.review-proposal" &&
     "schemaVersion" in value &&
-    value.schemaVersion !== 1
+    value.schemaVersion !== 1 &&
+    value.schemaVersion !== 2
   )
     return "This review proposal version is unsupported.";
   const result = envelope.safeParse(value);
@@ -288,10 +300,14 @@ export function reviewProposalRows(
 ): ProposalRow[] {
   const original = content?.original ?? null;
   const open = content?.open;
+  const focused = isFocusedProposal(proposal);
+  const covers = (area: string) =>
+    !focused || original?.review.areas?.some((item) => item === area);
   const editsFor = (area: (typeof areas)[number], operation?: string) =>
     proposal.edits.flatMap((item, index) =>
       "edit" in item &&
       item.edit.area === area &&
+      covers(area) &&
       (!operation || item.edit.operation === operation)
         ? [{ index, edit: item.edit }]
         : [],
@@ -406,6 +422,24 @@ export function reviewProposalRows(
         status: "manual",
         message: "Unsupported area or operation.",
       };
+    if (focused && !covers(area)) {
+      const [status, message] =
+        area === "Career details"
+          ? ([
+              "manual",
+              "This review covers one resume. If the correction is right, make it in Career details.",
+            ] as const)
+          : original
+            ? ([
+                "outside",
+                `This review did not include ${area}. Start a new review to get suggestions for it.`,
+              ] as const)
+            : ([
+                "manual",
+                "Add the matching Original review JSON to stage this suggestion.",
+              ] as const);
+      return { index, edit, location: hint, status, message };
+    }
     const verifiedRow = verifiedRows.get(index);
     if (verifiedRow) return verifiedRow;
     if (

@@ -46,7 +46,11 @@ import type {
   ReviewLinkRequest,
   ReviewLinkResponse,
 } from "@/types-and-constants/releases";
-import type { ResumeReviewExport } from "@/types-and-constants/resume-review";
+import {
+  type ResumeReviewExport,
+  REVIEW_AREAS,
+  type ReviewArea,
+} from "@/types-and-constants/resume-review";
 import { defaultSectionIcons } from "@/types-and-constants/section-icons";
 
 vi.mock("next/server", async (original) => ({
@@ -114,6 +118,9 @@ async function reviewPackage(
     selected = [] as string[],
     bytes = pdf("review") as Uint8Array<ArrayBuffer> | null,
     edit = (() => {}) as (review: ResumeReviewExport) => void,
+    areas = REVIEW_AREAS.filter(
+      (area) => bytes !== null || area !== "Layout",
+    ) as readonly ReviewArea[],
   } = {},
 ) {
   const resumeId = "software_engineer";
@@ -126,6 +133,7 @@ async function reviewPackage(
       false,
       bytes !== null,
       randomUUID(),
+      areas,
     ),
   );
   edit(json);
@@ -634,4 +642,36 @@ it("ends every link on replacement, rollback, reset and account deletion", async
   const last = await share(leaving);
   await database.prisma.user.delete({ where: { id: leaving.id } });
   expect(await statuses(last.link.token)).toEqual([404, 404, 404]);
+});
+
+it("shares a layout-only review, rejects a widened scope, and still ends it when a printed entry is deleted", async () => {
+  const account = await owner();
+  const areas = ["Layout"] as const;
+  const { link } = await share(account, { areas });
+  const { json } = await visit(link.token);
+  const served = await json.text();
+  expect(served).not.toMatch(/Alex Morgan|GitHub Actions|Release dashboard/);
+  expect(JSON.parse(served).review.areas).toEqual(areas);
+
+  const attempt = async (edit: (review: ResumeReviewExport) => void) => {
+    const { request, files } = await reviewPackage(account, { areas, edit });
+    return createReviewLink(account.id, request, files);
+  };
+  await expect(
+    attempt((review) => {
+      review.review.areas = ["Wording", "Layout"];
+    }),
+  ).rejects.toMatchObject({ code: "conflict" });
+  await expect(
+    attempt((review) => {
+      review.content[0].entries[0].fields.push({
+        id: "northwind_title",
+        label: "Title",
+        fact: "Software Engineer",
+      });
+    }),
+  ).rejects.toMatchObject({ code: "invalid" });
+
+  await deleteEntry(account.id, "northwind");
+  expect(await statuses(link.token)).toEqual([404, 404, 404]);
 });

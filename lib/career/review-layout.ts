@@ -1,4 +1,8 @@
-import { sectionKeep } from "@/lib/career/entry-layout";
+import {
+  arrangementChoices,
+  sectionArrangement,
+  sectionKeep,
+} from "@/lib/career/entry-layout";
 import type { CareerResume } from "@/types-and-constants/career";
 import {
   DATE_FORMAT_LABEL,
@@ -105,12 +109,21 @@ export const reviewLayoutReference: readonly ReviewLayoutControl[] = [
     scope: "section",
     choices: PAGE_BREAK_LABELS,
   },
+  {
+    key: "arrangements",
+    group: "Arrangement & page breaks",
+    label: "Arrangement",
+    description:
+      "Sets which entry fields share a line. Every choice keeps all fields. Use a value from the section's choices in layout.arrangements. A custom arrangement can only be changed by hand, and entries in separateEntryIds keep their own.",
+    scope: "section",
+    choicesBySection: true,
+  },
 ];
 
 /** Project current values for the focused review controls.
  * @param layout Saved resume layout.
  * @param sections Reviewed sections in resume order.
- * @returns {ReviewLayout} Allowlisted settings and effective page breaks for reviewed sections.
+ * @returns {ReviewLayout} Allowlisted settings, with page breaks and arrangements for reviewed sections.
  * @example reviewLayout(resume.layout, review.content)
  */
 export function reviewLayout(
@@ -148,6 +161,17 @@ export function reviewLayout(
       sectionId,
       label,
       value: sectionKeep(layout.entryLayouts, sectionId) ?? "automatic",
+    })),
+    arrangements: sections.map(({ sectionId, kind, label, entries }) => ({
+      sectionId,
+      label,
+      value: sectionArrangement(layout.entryLayouts, sectionId, kind),
+      choices: arrangementChoices(kind),
+      separateEntryIds: entries.flatMap(({ entryId }) =>
+        layout.entryLayouts?.entries.some((item) => item.entryId === entryId)
+          ? [entryId]
+          : [],
+      ),
     })),
   };
 }

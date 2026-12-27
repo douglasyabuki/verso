@@ -27,7 +27,11 @@ import type {
   ReviewSelection,
   ReviewSelectionState,
 } from "@/types-and-constants/resume-review";
-import { REVIEW_SELECTION_LISTS } from "@/types-and-constants/resume-review";
+import {
+  FOCUSED_REVIEW_PREFIX,
+  REVIEW_AREAS,
+  REVIEW_SELECTION_LISTS,
+} from "@/types-and-constants/resume-review";
 
 export const ORIGINAL_REVIEW_BYTES = 16 * 1024 * 1024;
 
@@ -87,6 +91,8 @@ const originalSchema = z.object({
   review: z.object({
     id: careerIdSchema,
     selectionContextId: careerIdSchema,
+    // Reviews from before areas could be chosen omit them.
+    areas: z.array(z.enum(REVIEW_AREAS)).min(1).optional(),
   }),
   selection: reviewSelectionSchema,
   profile: z.object({ fields: recordsSchema, links: recordsSchema }).optional(),
@@ -111,6 +117,9 @@ const originalSchema = z.object({
       pageBreaks: z
         .array(z.object({ sectionId: careerIdSchema, value: z.string() }))
         .optional(),
+      arrangements: z
+        .array(z.object({ sectionId: careerIdSchema, value: z.string() }))
+        .optional(),
     })
     .optional(),
   layoutReference: z.array(z.object({ key: z.string() })).optional(),
@@ -131,7 +140,7 @@ export type OriginalReview = Pick<
 > & {
   states: Map<string, ReviewSelectionState>;
   orders: Map<string, string[]>;
-  /** Exported values of the Layout reference controls, with page breaks by section. */
+  /** Exported values of the Layout reference controls, with page breaks and arrangements by section. */
   layout: Map<string, unknown>;
   /** Shared facts, wording, and link destinations by record ID. */
   details: Map<string, OriginalDetails>;
@@ -297,7 +306,7 @@ function originalDetails(
 
 /** Index the exported values of the controls in the export's Layout reference.
  * @param review Parsed export content.
- * @returns {Map<string, unknown>} Values by setting key, with page breaks keyed by section.
+ * @returns {Map<string, unknown>} Values by setting key, with page breaks and arrangements keyed by section.
  * @example originalLayout(parsed.data).get("marginTop")
  */
 function originalLayout({
@@ -306,8 +315,8 @@ function originalLayout({
 }: z.infer<typeof originalSchema>): Map<string, unknown> {
   const values = new Map<string, unknown>();
   for (const { key } of layoutReference ?? [])
-    if (key === "pageBreaks")
-      for (const { sectionId, value } of layout?.pageBreaks ?? [])
+    if (key === "pageBreaks" || key === "arrangements")
+      for (const { sectionId, value } of layout?.[key] ?? [])
         values.set(layoutKey(key, sectionId), value);
     else if (layout && Object.hasOwn(layout, key)) values.set(key, layout[key]);
   return values;
@@ -382,6 +391,19 @@ export function stateKey(
   return `${targetId(target)}/${target.property ?? ""}`;
 }
 
+/** Whether a proposal answers a review that records its areas. Either sign is
+ * enough, because an agent can write the earlier version out of habit.
+ * @param proposal Parsed proposal envelope.
+ * @returns {boolean} True when staging needs the original review; false for proposals from before areas could be chosen.
+ * @example isFocusedProposal({ schemaVersion: 2, reviewId: "v2-1f0c9a77" }) // true
+ */
+export function isFocusedProposal({
+  schemaVersion,
+  reviewId,
+}: Pick<ReviewProposal, "schemaVersion" | "reviewId">): boolean {
+  return schemaVersion === 2 || reviewId.startsWith(FOCUSED_REVIEW_PREFIX);
+}
+
 /** Check that a proposal was written from one exact export.
  * @param proposal Parsed proposal envelope.
  * @param original Evidence from the original review JSON.
@@ -405,6 +427,8 @@ export function originalReviewMismatch(
             : proposal.selectionContextId !== review.selectionContextId
               ? "selection context ID"
               : null;
+  if (!mismatch && isFocusedProposal(proposal) && !review.areas)
+    return "The original review does not say which areas it covers. Choose the review JSON you gave your AI.";
   return (
     mismatch &&
     `The original review and proposal have a different ${mismatch}. Choose the files from the same review.`

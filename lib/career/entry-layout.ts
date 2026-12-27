@@ -613,25 +613,100 @@ export function setSectionKeep(
   sectionId: string,
   keep: EntryKeep | undefined,
 ): EntryLayoutsDraft | undefined {
+  return changeSection(layouts, sectionId, (item) => {
+    if (keep) item.keep = keep;
+    else delete item.keep;
+  });
+}
+
+/** Edit one section's stored settings, pruning the item when it becomes empty.
+ * @param layouts Current resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @param change Mutates an independent copy of the section item.
+ * @returns {EntryLayoutsDraft | undefined} An independent next extension, or undefined when nothing remains to store.
+ * @example changeSection(layouts, "work", (item) => { item.keep = "entries"; })
+ */
+function changeSection(
+  layouts: EntryLayoutsDraft | undefined,
+  sectionId: string,
+  change: (item: EntryLayoutsDraft["sections"][number]) => void,
+): EntryLayoutsDraft | undefined {
   const next: EntryLayoutsDraft = layouts
     ? structuredClone(layouts)
     : { version: 1, sections: [], entries: [] };
   const index = next.sections.findIndex((item) => item.sectionId === sectionId);
-  const changed = {
+  const changed: EntryLayoutsDraft["sections"][number] = {
     ...(next.sections[index] ?? {
       sectionId,
-      rule: "standard" as const,
-      defaults: "standard" as const,
+      rule: "standard",
+      defaults: "standard",
     }),
   };
-  if (keep) changed.keep = keep;
-  else delete changed.keep;
+  change(changed);
   const empty = emptySectionItem(changed);
   if (index >= 0) {
     if (empty) next.sections.splice(index, 1);
     else next.sections[index] = changed;
   } else if (!empty) next.sections.push(changed);
   return nonemptyEntryLayouts(next);
+}
+
+/** Label the arrangements a section kind offers without arranging fields by hand.
+ * @param kind Career section kind.
+ * @returns {Record<string, string>} Labels by preset ID, starting with Standard.
+ * @example arrangementChoices("skills") // { standard: "Standard", "level-beside": "Level beside skill" }
+ */
+export function arrangementChoices(kind: Kind): Record<string, string> {
+  return Object.fromEntries([
+    ["standard", "Standard"],
+    ...entryArrangements(kind).choices.map(({ id, label }) => [id, label]),
+  ]);
+}
+
+/** Name the arrangement a section uses, ignoring entries arranged separately.
+ * @param layouts Resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @param kind Career section kind.
+ * @returns {string} `standard`, a preset ID, or `custom` for lines arranged by hand.
+ * @example sectionArrangement(resume.layout.entryLayouts, "work", "experience") // "compact"
+ */
+export function sectionArrangement(
+  layouts: EntryLayoutsDraft | undefined,
+  sectionId: string,
+  kind: Kind,
+): string {
+  const rule = effectiveEntryRule(layouts, sectionId);
+  if (rule === "standard") return rule;
+  return (
+    entryArrangements(kind).choices.find((choice) =>
+      sameEntryRule(choice.rule, rule),
+    )?.id ?? "custom"
+  );
+}
+
+/** Apply a preset to a section, keeping its other settings and separately arranged entries.
+ * @param layouts Current resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @param kind Career section kind.
+ * @param choice `standard` or a preset ID the kind offers.
+ * @returns {EntryLayouts | undefined} An independent next extension, or undefined when nothing remains to store. An unknown preset changes nothing.
+ * @example setSectionArrangement(layouts, "work", "experience", "compact")
+ */
+export function setSectionArrangement(
+  layouts: EntryLayouts | undefined,
+  sectionId: string,
+  kind: Kind,
+  choice: string,
+): EntryLayouts | undefined {
+  const rule =
+    choice === "standard"
+      ? choice
+      : entryArrangements(kind).choices.find(({ id }) => id === choice)?.rule;
+  if (!rule) return layouts;
+  // Only the rule changes, so validated input stays validated.
+  return changeSection(layouts, sectionId, (item) => {
+    item.rule = rule;
+  }) as EntryLayouts | undefined;
 }
 
 /** Set or clear one field color, pruning records that become empty.

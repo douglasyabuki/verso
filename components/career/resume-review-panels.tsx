@@ -2,7 +2,7 @@
 
 import { cn } from "cn";
 import { Copy, Download, Link2, LoaderCircle, LogIn } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -28,21 +28,35 @@ import {
   DisclosureLabel,
   disclosureTriggerClassName,
 } from "@/components/ui/disclosure";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { useResumeReview } from "@/hooks/output/use-resume-review";
 import type { Releases } from "@/hooks/releases/use-releases";
+import { reviewsText } from "@/lib/career/resume-review";
 import type { RichText } from "@/lib/career/wording";
 import type { ResumeOutputTarget } from "@/types-and-constants/career";
 import {
   REVIEW_LINK_LIMITS,
   type ReviewLinkSummary,
 } from "@/types-and-constants/releases";
-import type {
-  ReviewAdditionalEntry,
-  ReviewEntry,
-  ReviewField,
-  ReviewLink,
+import {
+  REVIEW_AREAS,
+  type ReviewAdditionalEntry,
+  type ReviewArea,
+  type ReviewEntry,
+  type ReviewField,
+  type ReviewLink,
+  type ReviewPageGoal,
 } from "@/types-and-constants/resume-review";
 
 type Review = ReturnType<typeof useResumeReview>;
@@ -131,13 +145,27 @@ function SharedFields({
 }
 
 function SharedEntry({ entry }: { entry: ReviewEntry }) {
+  const evidence = entry.evidence ?? [];
+  if (
+    [entry, ...evidence].every(
+      ({ fields, links }) => !fields.length && !links.length,
+    ) &&
+    !entry.achievements.length
+  )
+    return (
+      <p className="text-sm text-muted-foreground">
+        Names only
+        {evidence.length > 0 &&
+          ` · ${evidence.map(({ label }) => label).join(" · ")}`}
+      </p>
+    );
   return (
     <div className="flex flex-col gap-2">
       <SharedFields
         fields={[...entry.fields, ...entry.achievements]}
         links={entry.links}
       />
-      {entry.evidence?.map((evidence) => (
+      {evidence.map((evidence) => (
         <div key={evidence.attachmentId} className="flex flex-col gap-1">
           <p className="text-sm font-medium">{evidence.label}</p>
           <SharedFields fields={evidence.fields} links={evidence.links} />
@@ -160,8 +188,9 @@ function SharingPreview({
   return (
     <SharedDisclosure label="What you’re sharing">
       <p className="text-sm text-muted-foreground">
-        JSON includes the saved content below, its wording sources, and the
-        reviewed Layout settings.
+        {reviewsText(json.review.areas)
+          ? `JSON includes the saved content below${json.layout ? ", its wording sources, and the reviewed Layout settings" : " and its wording sources"}.`
+          : "JSON includes the section and entry names below and the reviewed Layout settings. It leaves out the rest of the text."}
       </p>
       {json.profile && (
         <SharedDisclosure label="Profile and contact information">
@@ -328,6 +357,8 @@ function ReviewLinkConfirmation({
               {json.resume.name || "Untitled resume"} · saved revision{" "}
               {view.revision}
             </dd>
+            <dt className="text-muted-foreground">Review areas</dt>
+            <dd>{json.review.areas.join(", ")}</dd>
             <dt className="text-muted-foreground">Files</dt>
             <dd>{pdf ? "Saved PDF and review JSON" : "Review JSON only"}</dd>
             {pdf && (
@@ -495,18 +526,231 @@ function CopyFeedback({
   );
 }
 
+const setupIssues = {
+  areas: "Choose at least one area.",
+  pdf: "Layout needs the saved PDF. Prepare it or choose another area.",
+  goal: "Enter a whole number of 1 or more pages.",
+};
+
+/** Explain a missing PDF, what it means for the chosen areas, and how to fix it. */
+function ReviewPdfNotice({
+  review,
+  view,
+  onIssue,
+}: {
+  review: Review;
+  view: ActiveView;
+  onIssue: (target: ResumeOutputTarget) => void;
+}) {
+  if (view.waiting || (view.pdf !== "blocked" && view.pdf !== "failed"))
+    return null;
+  const issue = view.issues.find(({ target }) => target)?.target;
+  const blocked = view.pdf === "blocked";
+  return (
+    <Alert variant="attention">
+      <AlertTitle>
+        {blocked
+          ? "The saved PDF needs attention"
+          : "The saved PDF could not be prepared"}
+      </AlertTitle>
+      <AlertDescription>
+        {blocked &&
+          `${view.issues[0]?.message ?? "Fix the PDF readiness issues to prepare the saved PDF."} `}
+        {view.setupIssue === "pdf"
+          ? setupIssues.pdf
+          : view.requested.has("Layout")
+            ? "Layout can’t be reviewed without the PDF. The other areas continue with the JSON only."
+            : "You can continue with the JSON only."}
+      </AlertDescription>
+      {blocked ? (
+        issue && (
+          <Button
+            className="justify-self-start"
+            size="xs"
+            variant="outline"
+            onClick={() => onIssue(issue)}
+          >
+            Go to issue
+          </Button>
+        )
+      ) : (
+        <Button
+          className="justify-self-start"
+          size="xs"
+          variant="outline"
+          onClick={review.retry}
+        >
+          Retry PDF
+        </Button>
+      )}
+    </Alert>
+  );
+}
+
+const areaDescriptions: Record<ReviewArea, string> = {
+  Wording: "Clarity, grammar, and impact of the text.",
+  "Content & order": "What to include or leave out, and in what order.",
+  Layout: "Spacing, typography, arrangements, and page breaks.",
+};
+
+/** Choose the parts of the resume the AI may suggest changes to. */
+function ReviewAreas({ review, view }: { review: Review; view: ActiveView }) {
+  const id = useId();
+  const { areas } = view.json.review;
+  const invalid = view.setupIssue === "areas";
+  return (
+    <FieldSet className="gap-3">
+      <FieldLegend variant="label">What should your AI review?</FieldLegend>
+      <FieldGroup data-slot="checkbox-group" className="gap-3">
+        {REVIEW_AREAS.map((area, index) => {
+          const unavailable =
+            area === "Layout" &&
+            (view.pdf === "blocked" || view.pdf === "failed");
+          return (
+            <Field
+              key={area}
+              orientation="horizontal"
+              data-disabled={unavailable || undefined}
+              data-invalid={invalid || undefined}
+            >
+              <Checkbox
+                id={`${id}-${index}`}
+                disabled={unavailable}
+                aria-invalid={invalid || undefined}
+                aria-describedby={`${id}-${index}-description${invalid ? ` ${id}-error` : ""}`}
+                checked={areas.includes(area)}
+                onCheckedChange={(checked) => review.chooseArea(area, checked)}
+              />
+              <FieldContent>
+                <FieldLabel htmlFor={`${id}-${index}`}>{area}</FieldLabel>
+                <FieldDescription id={`${id}-${index}-description`}>
+                  {unavailable
+                    ? "Needs the saved PDF."
+                    : areaDescriptions[area]}
+                </FieldDescription>
+              </FieldContent>
+            </Field>
+          );
+        })}
+      </FieldGroup>
+      {invalid && (
+        <p id={`${id}-error`} role="alert" className="text-sm text-destructive">
+          {setupIssues.areas}
+        </p>
+      )}
+    </FieldSet>
+  );
+}
+
+/** Choose how many pages the AI should aim for. */
+function PageGoal({ review, view }: { review: Review; view: ActiveView }) {
+  const id = useId();
+  const { goal, pages } = view;
+  // Keeps what was typed while it is not a valid number.
+  const [text, setText] = useState(
+    goal.kind === "max" && goal.pages >= 1 ? String(goal.pages) : "",
+  );
+  const invalid = view.setupIssue === "goal";
+  const setMaximum = (value: string) => {
+    setText(value);
+    review.chooseGoal({
+      kind: "max",
+      pages: /^\d+$/.test(value.trim()) ? Number(value) : Number.NaN,
+    });
+  };
+  const options = [
+    { kind: "none", label: "No page limit" },
+    {
+      kind: "keep",
+      label: "Keep current page count",
+      hint:
+        pages !== null &&
+        `Currently ${pages} ${pages === 1 ? "page" : "pages"}`,
+    },
+    { kind: "max", label: "Maximum number of pages" },
+  ] as const;
+  return (
+    <FieldSet className="gap-3">
+      <FieldLegend variant="label" id={`${id}-legend`}>
+        Page count goal
+      </FieldLegend>
+      <FieldDescription id={`${id}-description`}>
+        A goal for your AI, not a guarantee. It doesn’t change your Layout
+        settings or page warning threshold.
+      </FieldDescription>
+      <RadioGroup
+        aria-labelledby={`${id}-legend`}
+        aria-describedby={`${id}-description`}
+        value={goal.kind}
+        onValueChange={(kind: ReviewPageGoal["kind"]) => {
+          if (kind === "max") setMaximum(String(pages ?? 1));
+          else review.chooseGoal({ kind });
+        }}
+      >
+        {options.map((option) => (
+          <Field key={option.kind} orientation="horizontal">
+            <RadioGroupItem
+              id={`${id}-${option.kind}`}
+              value={option.kind}
+              aria-describedby={
+                "hint" in option && option.hint ? `${id}-hint` : undefined
+              }
+            />
+            <FieldContent>
+              <FieldLabel htmlFor={`${id}-${option.kind}`}>
+                {option.label}
+              </FieldLabel>
+              {"hint" in option && option.hint && (
+                <FieldDescription id={`${id}-hint`}>
+                  {option.hint}
+                </FieldDescription>
+              )}
+            </FieldContent>
+          </Field>
+        ))}
+      </RadioGroup>
+      {goal.kind === "max" && (
+        <Field className="ps-6" data-invalid={invalid || undefined}>
+          <FieldLabel htmlFor={`${id}-pages`}>Maximum pages</FieldLabel>
+          <Input
+            id={`${id}-pages`}
+            className="max-w-24"
+            inputMode="numeric"
+            autoComplete="off"
+            value={text}
+            aria-invalid={invalid || undefined}
+            aria-describedby={invalid ? `${id}-pages-error` : undefined}
+            onChange={(event) => setMaximum(event.target.value)}
+          />
+          {invalid && (
+            <p
+              id={`${id}-pages-error`}
+              role="alert"
+              className="text-sm text-destructive"
+            >
+              {setupIssues.goal}
+            </p>
+          )}
+        </Field>
+      )}
+    </FieldSet>
+  );
+}
+
 function ReviewFiles({
   review,
   releases,
   view,
   onIssue,
   onSignIn,
+  onChangeSetup,
 }: {
   review: Review;
   releases: Releases | null;
   view: ActiveView;
   onIssue: (target: ResumeOutputTarget) => void;
   onSignIn?: () => void;
+  onChangeSetup: () => void;
 }) {
   const [clipboard, setClipboard] = useState<Copied | null>(null);
   const feedback = clipboard?.source === view.instructions ? clipboard : null;
@@ -528,46 +772,29 @@ function ReviewFiles({
     const result = await (create ? review.createLink() : review.copyLink());
     if (result) await write(result.prompt, result.link);
   };
-  const { step } = view;
+  const { step, json } = view;
   const preparing = view.pdf === "preparing" || view.waiting;
   const ready = view.pdf === "ready";
-  const issue = view.issues.find(({ target }) => target)?.target;
+  const usable = !preparing && !view.setupIssue;
+  const roleHint = reviewsText(json.review.areas)
+    ? " Adding your target role or the job posting is optional but recommended."
+    : "";
   return (
     <>
-      {view.pdf === "blocked" && !view.waiting && (
-        <Alert variant="attention">
-          <AlertTitle>The saved PDF needs attention</AlertTitle>
-          <AlertDescription>
-            {view.issues[0]?.message ??
-              "Fix the PDF readiness issues to prepare the saved PDF."}
-          </AlertDescription>
-          {issue && (
-            <Button
-              className="justify-self-start"
-              size="xs"
-              variant="outline"
-              onClick={() => onIssue(issue)}
-            >
-              Go to issue
-            </Button>
-          )}
-        </Alert>
-      )}
-      {view.pdf === "failed" && !view.waiting && (
-        <Alert variant="attention">
-          <AlertTitle>The saved PDF could not be prepared</AlertTitle>
-          <AlertDescription>
-            Retry the reviewed revision or continue with the JSON only.
-          </AlertDescription>
-          <Button
-            className="justify-self-start"
-            size="xs"
-            variant="outline"
-            onClick={review.retry}
-          >
-            Retry PDF
-          </Button>
-        </Alert>
+      <ReviewPdfNotice review={review} view={view} onIssue={onIssue} />
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/50 px-4 py-2">
+        <p>
+          <span className="font-medium">Review areas:</span>{" "}
+          {json.review.areas.join(", ") || "None"}
+        </p>
+        <Button size="xs" variant="outline" onClick={onChangeSetup}>
+          Change review areas
+        </Button>
+      </div>
+      {!preparing && view.setupIssue && view.setupIssue !== "pdf" && (
+        <p role="alert" className="text-sm text-destructive">
+          {setupIssues[view.setupIssue]}
+        </p>
       )}
       {preparing ? (
         <p
@@ -583,39 +810,42 @@ function ReviewFiles({
             : "Preparing saved PDF…"}
         </p>
       ) : (
-        <section
-          aria-labelledby="review-files-heading"
-          className="flex flex-col gap-3 rounded-xl border p-4"
-        >
-          <h3 id="review-files-heading" className="font-medium">
-            Share files yourself
-          </h3>
-          <p className="text-muted-foreground">
-            {ready
-              ? "Attach both files to your AI and paste the instructions. Adding your target role or the job posting is optional but recommended."
-              : "Attach the JSON to your AI and paste the instructions. Adding your target role or the job posting is optional but recommended."}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {ready && (
-              <Button onClick={() => review.download("pdf")}>
+        usable && (
+          <section
+            aria-labelledby="review-files-heading"
+            className="flex flex-col gap-3 rounded-xl border p-4"
+          >
+            <h3 id="review-files-heading" className="font-medium">
+              Share files yourself
+            </h3>
+            <p className="text-muted-foreground">
+              {ready
+                ? "Attach both files to your AI and paste the instructions."
+                : "Attach the JSON to your AI and paste the instructions."}
+              {roleHint}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {ready && (
+                <Button onClick={() => review.download("pdf")}>
+                  <Download data-icon="inline-start" />
+                  Download PDF
+                </Button>
+              )}
+              <Button
+                variant={ready ? "outline" : "default"}
+                onClick={() => review.download("json")}
+              >
                 <Download data-icon="inline-start" />
-                Download PDF
+                {ready ? "Download JSON" : "Download JSON only"}
               </Button>
-            )}
-            <Button
-              variant={ready ? "outline" : "default"}
-              onClick={() => review.download("json")}
-            >
-              <Download data-icon="inline-start" />
-              {ready ? "Download JSON" : "Download JSON only"}
-            </Button>
-            <Button variant="outline" onClick={() => void copy()}>
-              <Copy data-icon="inline-start" />
-              Copy review instructions
-            </Button>
-          </div>
-          {feedback && !feedback.link && <CopyFeedback feedback={feedback} />}
-        </section>
+              <Button variant="outline" onClick={() => void copy()}>
+                <Copy data-icon="inline-start" />
+                Copy review instructions
+              </Button>
+            </div>
+            {feedback && !feedback.link && <CopyFeedback feedback={feedback} />}
+          </section>
+        )
       )}
       {!releases && onSignIn && (
         <section
@@ -644,12 +874,11 @@ function ReviewFiles({
           <h3 id="review-link-heading" className="font-medium">
             Use a review link
           </h3>
-          {!preparing && (
+          {usable && (
             <>
               <p className="text-muted-foreground">
                 Copy one prompt with a link to{" "}
-                {ready ? "both files" : "the JSON"}. Adding your target role or
-                the job posting is optional but recommended. Your AI must be
+                {ready ? "both files" : "the JSON"}.{roleHint} Your AI must be
                 able to open web addresses. The link expires after{" "}
                 {REVIEW_LINK_LIMITS.hours} hours.
               </p>
@@ -694,7 +923,7 @@ function ReviewFiles({
           />
         </section>
       )}
-      {!preparing && (
+      {usable && (
         <p className="text-muted-foreground">
           You can close this dialog and come back with the proposal. Verso
           remembers a review after you download its JSON or create its link,
@@ -779,17 +1008,23 @@ function ReviewState({
   );
 }
 
-/** Explain the whole review, then choose what the files include. */
+/** Explain the whole review, then choose its areas and what the files include. */
 export function ReviewSharePanel({
   review,
   linkOption,
+  onIssue,
   onRestart,
 }: {
   review: Review;
   /** Whether this deployment offers review links at all. */
   linkOption: boolean;
+  onIssue: (target: ResumeOutputTarget) => void;
   onRestart: () => void;
 }) {
+  const layoutOnly =
+    review.view.kind === "review" &&
+    review.view.requested.size === 1 &&
+    review.view.requested.has("Layout");
   return (
     <>
       <section
@@ -801,13 +1036,14 @@ export function ReviewSharePanel({
         </h3>
         <ol className="flex list-decimal flex-col gap-1 ps-5">
           <li>
-            Choose what to share. Verso prepares a PDF and a JSON file from your
-            saved resume.
+            Choose what to review and share. Verso prepares a PDF and a JSON
+            file from your saved resume.
           </li>
           <li>
-            Give them to your AI with the prompt. Adding your target role or the
-            job posting is optional but recommended. Your AI returns its
-            suggestions as a JSON proposal.
+            Give them to your AI with the prompt.
+            {!layoutOnly &&
+              " Adding your target role or the job posting is optional but recommended."}{" "}
+            Your AI returns its suggestions as a JSON proposal.
           </li>
           <li>
             Add the proposal here and choose which suggestions to stage. Nothing
@@ -822,27 +1058,39 @@ export function ReviewSharePanel({
       <ReviewState review={review} onRestart={onRestart}>
         {(view) => (
           <>
+            <ReviewPdfNotice review={review} view={view} onIssue={onIssue} />
+            <ReviewAreas review={review} view={view} />
+            {view.json.review.areas.includes("Layout") && (
+              <PageGoal review={review} view={view} />
+            )}
+            <h3 className="font-medium">What to share</h3>
             <p className="text-muted-foreground">
               Saved revision {view.revision}. Your unsaved changes are not
               included.
             </p>
-            <AdditionalDetails review={review} view={view} />
-            <Field orientation="horizontal">
-              <Checkbox
-                id="review-include-profile"
-                checked={view.json.review.profileIncluded}
-                onCheckedChange={review.includeProfile}
-              />
-              <FieldLabel htmlFor="review-include-profile">
-                Include profile and contact information in JSON
-              </FieldLabel>
-            </Field>
+            {reviewsText(view.json.review.areas) && (
+              <>
+                <AdditionalDetails review={review} view={view} />
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id="review-include-profile"
+                    checked={view.includeProfile}
+                    onCheckedChange={review.includeProfile}
+                  />
+                  <FieldLabel htmlFor="review-include-profile">
+                    Include profile and contact information in JSON
+                  </FieldLabel>
+                </Field>
+              </>
+            )}
             <p className="text-muted-foreground">
               The PDF includes the contact information printed on this saved
               resume. Free text and project links may also contain identifying
               information.
             </p>
-            <SharingPreview review={review} view={view} />
+            {view.json.review.areas.length > 0 && (
+              <SharingPreview review={review} view={view} />
+            )}
           </>
         )}
       </ReviewState>
@@ -856,6 +1104,7 @@ export function ReviewSendPanel({
   releases = null,
   onIssue,
   onSignIn,
+  onChangeSetup,
   onRestart,
 }: {
   review: Review;
@@ -864,6 +1113,8 @@ export function ReviewSendPanel({
   onIssue: (target: ResumeOutputTarget) => void;
   /** Open sign-in for guests; omitted when accounts are unavailable. */
   onSignIn?: () => void;
+  /** Return to the review areas and sharing choices. */
+  onChangeSetup: () => void;
   onRestart: () => void;
 }) {
   return (
@@ -876,6 +1127,7 @@ export function ReviewSendPanel({
           view={view}
           onIssue={onIssue}
           onSignIn={onSignIn}
+          onChangeSetup={onChangeSetup}
         />
       )}
     </ReviewState>

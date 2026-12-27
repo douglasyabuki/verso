@@ -13,6 +13,7 @@ import {
 } from "@/lib/career/review-proposal";
 import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
 import type { CareerResume } from "@/types-and-constants/career";
+import { REVIEW_AREAS } from "@/types-and-constants/resume-review";
 
 type Workspace = ReturnType<typeof resumeReviewWorkspace>;
 
@@ -38,6 +39,7 @@ function exported({ document, resume }: Workspace) {
         false,
         true,
         "context",
+        REVIEW_AREAS,
       ),
     ),
   );

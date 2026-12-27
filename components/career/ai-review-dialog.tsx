@@ -111,8 +111,9 @@ const steps: readonly {
 }[] = [
   {
     id: "share",
-    label: "Choose what to share",
-    description: "Check what your AI will receive. Nothing leaves Verso yet.",
+    label: "Set up the review",
+    description:
+      "Choose what your AI reviews and what it receives. Nothing leaves Verso yet.",
   },
   {
     id: "send",
@@ -324,7 +325,7 @@ export function AiReviewDialog({
   const close = () => leave({ kind: "close" });
   const restart = () =>
     review.view.kind === "invalid" && review.view.reason === "records-deleted"
-      ? review.open(flow!.resumeId!)
+      ? review.open(flow!.resumeId!, flow!.id)
       : leave({
           kind: "switch",
           resumeId:
@@ -356,10 +357,18 @@ export function AiReviewDialog({
       <ReviewSharePanel
         review={review}
         linkOption={Boolean(releases || onSignIn)}
+        onIssue={onIssue}
         onRestart={restart}
       />
     );
-    next = <Button onClick={() => go("send")}>Continue</Button>;
+    next = (
+      <Button
+        disabled={review.view.kind === "review" && !!review.view.setupIssue}
+        onClick={() => go("send")}
+      >
+        Continue
+      </Button>
+    );
   } else if (step === "send") {
     panel = (
       <ReviewSendPanel
@@ -367,6 +376,7 @@ export function AiReviewDialog({
         releases={releases}
         onIssue={onIssue}
         onSignIn={onSignIn}
+        onChangeSetup={() => go("share")}
         onRestart={restart}
       />
     );

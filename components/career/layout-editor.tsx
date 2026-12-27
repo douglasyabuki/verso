@@ -127,6 +127,9 @@ export function LayoutResetButton({
   );
 }
 
+/** Focus targets that name one section of the arrangement controls. */
+const sectionFocus = /^(?:pageBreaks|arrangements)\/(.+)$/;
+
 /** Split a label's trailing unit, such as "Left margin (mm)", so the unit can sit in the input. */
 function splitUnit(label: string, fallback?: string) {
   const match = /^(.*?)\s*\(([^)]+)\)$/.exec(label);
@@ -183,7 +186,7 @@ export function LayoutFields({
     const group = layoutGroups.find(
       (group) =>
         focusField !== undefined &&
-        (focusField.startsWith("pageBreaks/")
+        (sectionFocus.test(focusField)
           ? group.name === ARRANGEMENT_GROUP
           : groupKeys(group).includes(focusField)),
     );
@@ -857,11 +860,7 @@ export function LayoutFields({
                         changeLayout({ entryLayouts: value })
                       }
                       onDraggingChange={entries.onDraggingChange}
-                      focusSectionId={
-                        focusField?.startsWith("pageBreaks/")
-                          ? focusField.slice("pageBreaks/".length)
-                          : undefined
-                      }
+                      focusSectionId={focusField?.match(sectionFocus)?.[1]}
                     />
                   ) : (
                     <p className="text-xs text-muted-foreground">

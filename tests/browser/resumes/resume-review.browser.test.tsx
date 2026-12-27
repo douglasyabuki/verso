@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
@@ -57,6 +58,7 @@ function harness({ account = false } = {}) {
   const onSignIn = vi.fn();
   const screen = () => render(<Harness />);
   function Harness() {
+    const [flow, setFlow] = useState(1);
     const releases = useReleases({ session: account ? session : undefined });
     const review = useResumeReview(
       controller,
@@ -66,22 +68,28 @@ function harness({ account = false } = {}) {
     );
     return (
       <>
-        <button onClick={() => review.open(resume.id)}>Open review</button>
+        <button onClick={() => review.open(resume.id, flow)}>
+          Open review
+        </button>
         {/* Both sharing steps at once; the workspace tests cover their order. */}
         <Dialog open={review.view.kind !== "closed"}>
           <DialogContent className="max-h-dvh overflow-y-auto">
             <DialogTitle>Review with your AI</DialogTitle>
+            <button onClick={review.close}>Set aside</button>
+            <button onClick={() => setFlow(flow + 1)}>New review</button>
             <ReviewSharePanel
               review={review}
               linkOption={account}
-              onRestart={() => review.open(resume.id)}
+              onIssue={onIssue}
+              onRestart={() => review.open(resume.id, flow)}
             />
             <ReviewSendPanel
               review={review}
               releases={releases}
               onIssue={onIssue}
               onSignIn={account ? undefined : onSignIn}
-              onRestart={() => review.open(resume.id)}
+              onChangeSetup={() => {}}
+              onRestart={() => review.open(resume.id, flow)}
             />
           </DialogContent>
         </Dialog>
@@ -174,7 +182,7 @@ it("includes profile information until it is cleared, previews and deselects sha
   expect((instructions.element() as HTMLTextAreaElement).value).toContain(
     "Do not claim to have inspected a PDF.",
   );
-  await dialog.getByRole("button", { name: "Go to issue" }).click();
+  await dialog.getByRole("button", { name: "Go to issue" }).first().click();
   expect(onIssue).toHaveBeenCalledWith(target);
 });
 
@@ -510,4 +518,179 @@ it("offers the prompt for manual copying and revokes the link", async () => {
   await expect
     .element(dialog.getByRole("region", { name: "Active review links" }))
     .not.toBeInTheDocument();
+});
+
+/** A two-page document small enough to count without the compiler. */
+const twoPages = new TextEncoder().encode(
+  `%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 9 9]>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R>>endobj
+4 0 obj<</Type/Page/Parent 2 0 R>>endobj
+trailer<</Root 1 0 R/Size 5>>
+%%EOF`,
+);
+
+async function openReview(test: ReturnType<typeof harness>) {
+  const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await test.screen();
+  await page.getByRole("button", { name: "Open review" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review with your AI",
+    exact: true,
+  });
+  const instructions = dialog.getByRole("button", {
+    name: "Copy review instructions",
+  });
+  return {
+    dialog,
+    instructions,
+    area: (name: string) => dialog.getByRole("checkbox", { name, exact: true }),
+    goal: (name: string) => dialog.getByRole("radio", { name }),
+    maximum: dialog.getByRole("textbox", { name: "Maximum pages" }),
+    prompt: async () => {
+      const calls = copied.mock.calls.length;
+      await instructions.click();
+      await expect.poll(() => copied.mock.calls.length).toBe(calls + 1);
+      return copied.mock.calls.at(-1)![0];
+    },
+  };
+}
+
+const contextOf = (prompt: string) =>
+  prompt.match(/"selectionContextId": "([^"]+)"/)![1];
+
+it("adapts the prompt to the chosen areas and page goal and hands nothing over while they are incomplete", async () => {
+  const test = harness();
+  test.requests.mockResolvedValue({ ...ready, bytes: twoPages });
+  const { dialog, instructions, area, goal, maximum, prompt } =
+    await openReview(test);
+  for (const name of ["Wording", "Content & order", "Layout"])
+    await expect.element(area(name)).toBeChecked();
+  await expect.element(goal("No page limit")).toBeChecked();
+  await expect.element(dialog.getByText("Currently 2 pages")).toBeVisible();
+  const first = await prompt();
+  expect(first).toContain("The saved PDF has 2 pages. I have no page limit.");
+
+  await goal("Maximum number of pages").click();
+  await expect.element(maximum).toHaveValue("2");
+  await maximum.fill("14");
+  const limited = await prompt();
+  expect(limited).toContain("Aim for at most 14 pages.");
+  expect(contextOf(limited)).toBe(contextOf(first));
+  for (const invalid of ["", "0", "1.5"]) {
+    await maximum.fill(invalid);
+    await expect.element(maximum).toHaveAttribute("aria-invalid", "true");
+    await expect.element(instructions).not.toBeInTheDocument();
+  }
+
+  // The goal applies only while Layout is reviewed.
+  await area("Layout").click();
+  await expect.element(maximum).not.toBeInTheDocument();
+  const text = await prompt();
+  expect(contextOf(text)).not.toBe(contextOf(first));
+  expect(text).not.toContain("**Page count**");
+
+  await area("Wording").click();
+  await area("Content & order").click();
+  await expect
+    .element(dialog.getByText("Choose at least one area.").first())
+    .toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: /^(Download|Copy)/ }))
+    .not.toBeInTheDocument();
+
+  await area("Layout").click();
+  await maximum.fill("1");
+  await expect
+    .element(dialog.getByRole("checkbox", { name: /Include profile/ }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(dialog.getByRole("button", { name: /Additional Career details/ }))
+    .not.toBeInTheDocument();
+  const layout = await prompt();
+  expect(layout).toContain("Aim for at most 1 page.");
+  expect(layout).not.toMatch(/job posting|target role/i);
+});
+
+it("needs the PDF for Layout, continues without it, and restores Layout after a retry", async () => {
+  const test = harness();
+  test.requests.mockRejectedValueOnce(new Error("compiler unavailable"));
+  test.requests.mockRejectedValueOnce(new Error("compiler unavailable"));
+  test.requests.mockResolvedValue(ready);
+  const { dialog, instructions, area, prompt } = await openReview(test);
+  const retry = dialog.getByRole("button", { name: "Retry PDF" }).first();
+  await expect.element(area("Layout")).toBeDisabled();
+  await expect.element(area("Layout")).not.toBeChecked();
+  expect(await prompt()).toContain(
+    "Use only these proposal operations: customize, useCareerWording, include, exclude, move.",
+  );
+
+  await area("Wording").click();
+  await area("Content & order").click();
+  await expect.element(instructions).not.toBeInTheDocument();
+  await expect
+    .element(dialog.getByText(/Layout needs the saved PDF/).first())
+    .toBeVisible();
+  await retry.click();
+  await expect.poll(() => test.requests.mock.calls.length).toBe(2);
+  await expect.element(retry).toBeVisible();
+  await expect.element(instructions).not.toBeInTheDocument();
+  await retry.click();
+  await expect.element(area("Layout")).toBeChecked();
+  // This PDF cannot be counted, which must not stop the review.
+  expect(await prompt()).toContain("Count the pages of the saved PDF");
+});
+
+it("keeps areas, goal and sharing choices when the review is set aside, and resets them for a new one", async () => {
+  const test = harness();
+  test.requests.mockResolvedValue(ready);
+  const { dialog, area, goal } = await openReview(test);
+  const profile = dialog.getByRole("checkbox", { name: /Include profile/ });
+  const details = dialog.getByRole("button", {
+    name: /Additional Career details/,
+  });
+  await area("Wording").click();
+  await goal("Keep current page count").click();
+  await profile.click();
+  await details.click();
+  await dialog
+    .getByRole("button", { name: "Select all in Projects", exact: true })
+    .click();
+  const reopen = async () => {
+    await dialog.getByRole("button", { name: "Set aside" }).click();
+    await page.getByRole("button", { name: "Open review" }).click();
+  };
+  await reopen();
+  await expect.element(area("Wording")).not.toBeChecked();
+  await expect.element(goal("Keep current page count")).toBeChecked();
+  await expect.element(profile).not.toBeChecked();
+  await expect.element(details).toHaveTextContent(/[1-9]\d* selected/);
+
+  await dialog.getByRole("button", { name: "New review" }).click();
+  await reopen();
+  await expect.element(area("Wording")).toBeChecked();
+  await expect.element(goal("No page limit")).toBeChecked();
+  await expect.element(profile).toBeChecked();
+  await expect.element(details).toHaveTextContent(/· 0 selected/);
+});
+
+it("reuses a link when only the goal changes and asks again when the areas do", async () => {
+  const { server, copied, dialog, confirmation, copy, create } =
+    await openAccountReview();
+  await copy.click();
+  await expect
+    .element(confirmation)
+    .toHaveTextContent(/Wording, Content & order, Layout/);
+  await create.click();
+  await expect.poll(() => copied.mock.calls.length).toBe(1);
+  await dialog.getByRole("radio", { name: "Keep current page count" }).click();
+  await copy.click();
+  await expect.poll(() => copied.mock.calls.length).toBe(2);
+  expect(copied.mock.calls[1][0]).toContain("/review/token-link1");
+  expect(copied.mock.calls[1][0]).toContain("without going over");
+  await dialog.getByRole("checkbox", { name: "Wording", exact: true }).click();
+  await copy.click();
+  await expect.element(confirmation).toBeVisible();
+  expect(server.creates).toHaveLength(1);
 });

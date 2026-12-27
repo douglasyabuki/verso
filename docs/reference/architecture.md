@@ -735,6 +735,19 @@ worker and can reuse saved bytes with a matching rendering fingerprint. Pinned
 results never become the editor preview. A newer Save changes the freshness
 notice while **Refresh** adopts the new head.
 
+`exportResumeReview` takes the review areas and includes only what they need,
+recording them in `review.areas`. `useResumeReview` derives the effective areas by
+dropping Layout while the PDF is blocked or failed, and issues a new
+`selectionContextId` whenever the effective areas, shared records, or profile
+choice change. Every handoff rechecks the choices, because step navigation can
+bypass **Continue**. The page goal and page count appear only in the prompt, so
+changing the goal keeps the same files and link. An unreadable page count does not
+stop the review.
+
+Areas, goal, and sharing choices belong to the workspace's flow ID and workspace
+generation. They survive `close()` while the dialog is set aside for staging, and
+a new flow starts from the defaults. They are never persisted.
+
 The review observes committed changes synchronously and tracks the Career
 details section and entry IDs it shares, including certifications printed under
 Languages. Observed deletion of any referenced record, removal of the reviewed
@@ -754,6 +767,14 @@ proposal and its selections until the review is closed or replaced. Leaving asks
 for confirmation while suggestions can still be staged or pasted text is unread,
 and the workspace's `beforeunload` guard follows the same rule.
 
+New reviews use IDs that start with `v2-` and ask for proposal version 2.
+`isFocusedProposal` treats either sign as focused, because an agent can write
+version 1 out of habit. `reviewProposalRows` checks a focused edit's area against
+the original export before any other check, and staging runs the same classifier
+again. Without the original, every focused edit stays manual. Career details
+edits always do. Version 1 proposals with older IDs keep their previous
+behavior.
+
 `lib/career/content-selection.ts` owns the include, exclude, and reorder rules
 shared by the Content & order editor and imported proposals. Exported selection
 states and orders pass through the same sharing choices as the content.
@@ -766,6 +787,10 @@ to the existing draft. Only an explicit Save commits it.
 `lib/career/layout-proposal.ts` compares settings through the export's value
 projection and patches only the selected controls. Page breaks go through the
 same setter as the editor, which keeps a section's local arrangement.
+Arrangements offer only the presets of `entryArrangements(kind)`, which place
+every built-in field. `setSectionArrangement` changes one section's rule and keeps
+its page breaks, field appearance, and separately arranged entries. A `custom`
+arrangement stays manual so hand-built work is never overwritten.
 `lib/career/career-proposal.ts` maps a shared record to its existing Save scope.
 `lib/career/career-impact.ts` resolves every resume in three in-memory states,
 the saved workspace, the current draft, and the draft merged with the selected

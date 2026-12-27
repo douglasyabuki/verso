@@ -14,12 +14,14 @@ import {
   reviewRecords,
   reviewRecordsExist,
   reviewReferences,
+  reviewsText,
 } from "@/lib/career/resume-review";
 import { reviewInstructions } from "@/lib/career/review-instructions";
 import type { ReviewProposal } from "@/lib/career/review-proposal";
 import { wordingText } from "@/lib/career/wording";
 import { errorMessage } from "@/lib/error-message";
 import { downloadFile } from "@/lib/output/files";
+import { readPageCount } from "@/lib/output/page-count";
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
 import {
@@ -33,11 +35,22 @@ import {
   RELEASE_ROUTES,
   type ReviewLinkSummary,
 } from "@/types-and-constants/releases";
-import type { ReviewAdditionalEntry } from "@/types-and-constants/resume-review";
+import {
+  FOCUSED_REVIEW_PREFIX,
+  REVIEW_AREAS,
+  type ReviewAdditionalEntry,
+  type ReviewArea,
+  type ReviewPageGoal,
+} from "@/types-and-constants/resume-review";
 
 type Pdf =
   | { kind: "preparing" }
-  | { kind: "ready"; output: SavedPreview }
+  | {
+      kind: "ready";
+      output: SavedPreview;
+      /** Null when the pages could not be counted; the review continues. */
+      pages: number | null;
+    }
   | { kind: "blocked"; issues: ResumeOutputIssue[] }
   | { kind: "failed" };
 
@@ -51,28 +64,57 @@ export type ReviewLinkStep = {
   unconfirmed?: boolean;
 };
 
-type Pinned = {
+/** Why the current choices cannot be handed over. */
+export type ReviewSetupIssue =
+  /** No area is chosen. */
+  | "areas"
+  /** Only Layout is chosen, and it needs a PDF that could not be prepared. */
+  | "pdf"
+  /** The maximum number of pages is not a whole number of 1 or more. */
+  | "goal";
+
+/** Choices one ongoing review keeps while its files are prepared again. */
+type ReviewPreferences = {
+  /** Review flow and workspace lifetime these choices belong to. */
+  key: string;
+  /** Requested areas; Layout stays remembered while its PDF is unavailable. */
+  areas: ReadonlySet<ReviewArea>;
+  goal: ReviewPageGoal;
+  selected: ReadonlySet<string>;
+  includeProfile: boolean;
+};
+
+type PinnedSource = {
   /** Link created for the package named by `key`, and the current step. */
   link: { key: string; id: string } | null;
   step: ReviewLinkStep;
   id: string;
-  /** Reissued whenever the shared records or profile choice change. */
-  contextId: string;
   head: CareerHead;
   base: NonNullable<ReturnType<typeof prepareResumeReview>>;
   choices: ReviewAdditionalEntry[];
-  selected: Set<string>;
-  references: ReturnType<typeof reviewReferences>;
-  includeProfile: boolean;
+  /** Replaced as a whole; also held by the hook for the next preparation. */
+  preferences: ReviewPreferences;
   abort: AbortController;
   pdf: Pdf;
+};
+
+/** Everything derived from the pinned content, choices and PDF outcome. */
+type ReviewFiles = {
+  /** Effective areas and shared records that `contextId` stands for. */
+  signature: string;
+  /** Reissued whenever the effective areas, shared records or profile change. */
+  contextId: string;
+  references: ReturnType<typeof reviewReferences>;
   json: ReturnType<typeof exportResumeReview>;
   instructions: string;
 };
 
+type Pinned = PinnedSource & ReviewFiles;
+
 type ReviewSession = {
   owner: CareerController;
   resumeId: string;
+  flowId: number;
   observed: CareerHead | null;
   offline: boolean;
   waiting: boolean;
@@ -104,6 +146,14 @@ type ReviewView =
       offline: boolean;
       choices: ReviewAdditionalEntry[];
       selected: ReadonlySet<string>;
+      includeProfile: boolean;
+      /** Chosen areas, including Layout while its PDF is unavailable. */
+      requested: ReadonlySet<ReviewArea>;
+      goal: ReviewPageGoal;
+      /** Pages of the saved PDF once counted. */
+      pages: number | null;
+      /** Why these choices cannot be handed over, if anything is wrong. */
+      setupIssue: ReviewSetupIssue | null;
       json: Pinned["json"];
       instructions: string;
       pdf: "preparing" | "ready" | "failed" | "blocked";
@@ -128,6 +178,83 @@ const LINK_ENDED = {
  */
 function packageKey(pin: Pinned) {
   return `${pin.contextId}/${pin.pdf.kind}`;
+}
+
+/** Drop Layout from the chosen areas when there is no PDF to judge it by.
+ * @param pin Choices and PDF outcome.
+ * @returns {ReviewArea[]} Areas the files and prompt cover, in fixed order.
+ * @example effectiveAreas(pin)
+ */
+function effectiveAreas({ preferences, pdf }: PinnedSource): ReviewArea[] {
+  const visual = pdf.kind !== "blocked" && pdf.kind !== "failed";
+  return REVIEW_AREAS.filter(
+    (area) => preferences.areas.has(area) && (area !== "Layout" || visual),
+  );
+}
+
+/** Explain why the chosen areas and page goal cannot be handed over.
+ * @param pin Choices and PDF outcome.
+ * @returns {ReviewSetupIssue | null} First problem, or null when the choices are complete.
+ * @example setupIssue(pin)
+ */
+function setupIssue(pin: PinnedSource): ReviewSetupIssue | null {
+  const { areas, goal } = pin.preferences;
+  if (!areas.size) return "areas";
+  const effective = effectiveAreas(pin);
+  if (!effective.length) return "pdf";
+  return effective.includes("Layout") &&
+    goal.kind === "max" &&
+    !(Number.isSafeInteger(goal.pages) && goal.pages >= 1)
+    ? "goal"
+    : null;
+}
+
+/** Derive the JSON and prompt from the pinned content and current choices.
+ * @param pin Pinned review projection, choices and PDF outcome.
+ * @param previous Files being replaced; their context ID is kept while they share the same records.
+ * @returns {ReviewFiles} Matching JSON, instructions and referenced records.
+ * @example deriveFiles(pin, pin)
+ */
+function deriveFiles(pin: PinnedSource, previous?: ReviewFiles): ReviewFiles {
+  const { base, pdf, head, preferences } = pin;
+  const areas = effectiveAreas(pin);
+  const text = reviewsText(areas);
+  const selected = text ? preferences.selected : new Set<string>();
+  const profile = text && preferences.includeProfile;
+  const signature = JSON.stringify([areas, [...selected].sort(), profile]);
+  const contextId =
+    previous?.signature === signature
+      ? previous.contextId
+      : crypto.randomUUID();
+  const json = exportResumeReview(
+    pdf.kind === "blocked" ? { ...base, issues: pdf.issues } : base,
+    head.revision,
+    pin.id,
+    selected,
+    profile,
+    pdf.kind === "ready",
+    contextId,
+    areas,
+  );
+  return {
+    signature,
+    contextId,
+    references: reviewReferences(base, selected),
+    json,
+    instructions: reviewInstructions(json.resume, json.review, {
+      goal: preferences.goal,
+      pages: pageCount(pdf),
+    }),
+  };
+}
+
+/** Read the counted pages of a prepared PDF.
+ * @param pdf PDF outcome.
+ * @returns {number | null} Page count, or null while unknown.
+ * @example pageCount(pin.pdf)
+ */
+function pageCount(pdf: Pdf) {
+  return pdf.kind === "ready" ? pdf.pages : null;
 }
 
 /** List the profile text the saved PDF prints.
@@ -205,7 +332,7 @@ function offlineAccount(state: CareerState, account: boolean) {
  * @param preview Shared PDF coordinator.
  * @param account Whether this workspace can have remote changes.
  * @param releases Owner's link store; null for guests, who cannot create links.
- * @returns Review view and operations for opening, updating, downloading and closing it.
+ * @returns Review view and operations for opening, choosing areas and content, downloading and closing it. Every handoff refuses incomplete choices.
  * @example const review = useResumeReview(controller, coordinator, signedIn)
  */
 export function useResumeReview(
@@ -223,11 +350,13 @@ export function useResumeReview(
   const setView = (view: ReviewView) => setState({ owner: controller, view });
   const current = useRef<ReviewSession | null>(null);
   const shared = useRef<SharedReview[]>([]);
+  const preferences = useRef<ReviewPreferences | null>(null);
   useLayoutEffect(
     () => () => {
       current.current?.dispose();
       current.current = null;
       shared.current = [];
+      preferences.current = null;
     },
     [controller],
   );
@@ -248,7 +377,12 @@ export function useResumeReview(
       waiting: session.waiting,
       offline: session.offline,
       choices: pin.choices,
-      selected: pin.selected,
+      selected: pin.preferences.selected,
+      includeProfile: pin.preferences.includeProfile,
+      requested: pin.preferences.areas,
+      goal: pin.preferences.goal,
+      pages: pageCount(pin.pdf),
+      setupIssue: setupIssue(pin),
       json: pin.json,
       instructions: pin.instructions,
       pdf: pin.pdf.kind,
@@ -262,7 +396,7 @@ export function useResumeReview(
   /** Decide whether the pinned files can be uploaded.
    * @param session Current review.
    * @param pin Its pinned files.
-   * @returns {boolean} False for guests, while offline, saving, or preparing the PDF.
+   * @returns {boolean} False for guests, incomplete choices, and while offline, saving, or preparing the PDF.
    * @example linkable(session, pin)
    */
   function linkable(session: ReviewSession, pin: Pinned) {
@@ -271,7 +405,8 @@ export function useResumeReview(
       pin.head.collectionId &&
       !session.offline &&
       !session.waiting &&
-      pin.pdf.kind !== "preparing",
+      pin.pdf.kind !== "preparing" &&
+      !setupIssue(pin),
     );
   }
 
@@ -285,9 +420,15 @@ export function useResumeReview(
     const url = (path: string) =>
       new URL(path, window.location.origin).toString();
     return reviewInstructions(pin.json.resume, pin.json.review, {
-      page: url(RELEASE_ROUTES.review(token)),
-      json: url(RELEASE_ROUTES.reviewJson(token)),
-      ...(pdfBytes !== null && { pdf: url(RELEASE_ROUTES.reviewPdf(token)) }),
+      goal: pin.preferences.goal,
+      pages: pageCount(pin.pdf),
+      links: {
+        page: url(RELEASE_ROUTES.review(token)),
+        json: url(RELEASE_ROUTES.reviewJson(token)),
+        ...(pdfBytes !== null && {
+          pdf: url(RELEASE_ROUTES.reviewPdf(token)),
+        }),
+      },
     });
   }
 
@@ -372,26 +513,61 @@ export function useResumeReview(
     setView({ kind: "invalid", reason });
   }
 
-  /** Rebuild only the JSON and instructions as sharing options or PDF status change.
-   * @param pin Pinned review projection and options.
-   * @returns {void} Updates the matching JSON artifact and instructions.
+  /** Rebuild only the JSON and instructions as choices or PDF status change.
+   * @param pin Pinned review projection and choices.
+   * @returns {void} Updates the matching JSON artifact, references and instructions.
    * @example updateExport(pin)
    */
   function updateExport(pin: Pinned) {
-    const base =
-      pin.pdf.kind === "blocked"
-        ? { ...pin.base, issues: pin.pdf.issues }
-        : pin.base;
-    pin.json = exportResumeReview(
-      base,
-      pin.head.revision,
-      pin.id,
-      pin.selected,
-      pin.includeProfile,
-      pin.pdf.kind === "ready",
-      pin.contextId,
+    Object.assign(pin, deriveFiles(pin, pin));
+  }
+
+  /** Change preferences of the open review and rebuild its files.
+   * @param change Replaced preferences.
+   * @returns {void} Keeps the change for the rest of this review flow.
+   * @example choose({ includeProfile: false })
+   */
+  function choose(change: Partial<Omit<ReviewPreferences, "key">>) {
+    const pin = checkedPin();
+    const session = current.current;
+    if (!pin || !session) return;
+    pin.preferences = { ...pin.preferences, ...change };
+    preferences.current = pin.preferences;
+    updateExport(pin);
+    show(session);
+  }
+
+  /** Forget unused details that were deleted while the review did not share them.
+   * @param pin Review that remains valid for this head.
+   * @param head Latest observed committed head.
+   * @returns {void} Updates the available choices and the remembered selection.
+   * @example keepAvailable(pin, head)
+   */
+  function keepAvailable(pin: Pinned, head: CareerHead) {
+    pin.choices = availableReviewEntries(
+      pin.base,
+      reviewRecords(head.document),
     );
-    pin.instructions = reviewInstructions(pin.json.resume, pin.json.review);
+    const available = new Set(pin.choices.map(({ entryId }) => entryId));
+    const selected = [...pin.preferences.selected].filter((id) =>
+      available.has(id),
+    );
+    if (selected.length === pin.preferences.selected.size) return;
+    pin.preferences = { ...pin.preferences, selected: new Set(selected) };
+    preferences.current = pin.preferences;
+  }
+
+  /** Decide whether files and instructions can leave Verso right now.
+   * @param pin Pinned review.
+   * @returns {boolean} False while saving, preparing the PDF, or with incomplete choices.
+   * @example handoffReady(pin)
+   */
+  function handoffReady(pin: Pinned) {
+    return (
+      !current.current?.waiting &&
+      pin.pdf.kind !== "preparing" &&
+      !setupIssue(pin)
+    );
   }
 
   /** Start compilation against the pinned head and reject obsolete completions.
@@ -402,6 +578,7 @@ export function useResumeReview(
    */
   function preparePdf(session: ReviewSession, pin: Pinned) {
     pin.pdf = { kind: "preparing" };
+    updateExport(pin);
     show(session);
     void preview
       .requestReviewPdf(
@@ -411,7 +588,11 @@ export function useResumeReview(
         pin.abort.signal,
       )
       .then(
-        (output): Pdf => ({ kind: "ready", output }),
+        async (output): Promise<Pdf> => ({
+          kind: "ready",
+          output,
+          pages: await readPageCount(output.bytes).catch(() => null),
+        }),
         (error: unknown): Pdf =>
           error instanceof ReviewPdfBlocked
             ? { kind: "blocked", issues: error.issues }
@@ -449,41 +630,32 @@ export function useResumeReview(
       head.revision,
     );
     if (!base) return invalidate("resume-deleted");
-    const previous = session.pinned;
-    previous?.abort.abort();
-    const id = crypto.randomUUID().slice(0, 8);
-    const contextId = crypto.randomUUID();
-    const selected = new Set(
-      base.choices.flatMap(({ entryId }) =>
-        previous?.selected.has(entryId) ? [entryId] : [],
+    session.pinned?.abort.abort();
+    const key = `${session.flowId}/${head.workspaceId}/${head.generation}`;
+    const kept = preferences.current?.key === key ? preferences.current : null;
+    preferences.current = {
+      key,
+      areas: kept?.areas ?? new Set(REVIEW_AREAS),
+      goal: kept?.goal ?? { kind: "none" },
+      selected: new Set(
+        base.choices.flatMap(({ entryId }) =>
+          kept?.selected.has(entryId) ? [entryId] : [],
+        ),
       ),
-    );
-    const includeProfile = previous?.includeProfile ?? true;
-    const json = exportResumeReview(
-      base,
-      head.revision,
-      id,
-      selected,
-      includeProfile,
-      false,
-      contextId,
-    );
-    const pin: Pinned = {
+      includeProfile: kept?.includeProfile ?? true,
+    };
+    const source: PinnedSource = {
       link: null,
       step: { kind: "idle" },
-      id,
-      contextId,
+      id: `${FOCUSED_REVIEW_PREFIX}${crypto.randomUUID().slice(0, 8)}`,
       head,
       base,
       choices: base.choices,
-      selected,
-      includeProfile,
-      references: reviewReferences(base, selected),
+      preferences: preferences.current,
       abort: new AbortController(),
       pdf: { kind: "preparing" },
-      json,
-      instructions: reviewInstructions(json.resume, json.review),
     };
+    const pin: Pinned = { ...source, ...deriveFiles(source) };
     session.pinned = pin;
     session.waiting = false;
     preparePdf(session, pin);
@@ -507,10 +679,7 @@ export function useResumeReview(
       const invalid = invalidReason(session.pinned, head, session.resumeId);
       if (invalid) return invalidate(invalid);
       if (head)
-        session.pinned.choices = availableReviewEntries(
-          session.pinned.base,
-          reviewRecords(head.document),
-        );
+        keepAvailable(session.pinned, head);
     }
     if (session.waiting && !saving) {
       if (head) capture(session, head);
@@ -538,13 +707,15 @@ export function useResumeReview(
 
   return {
     view,
-    open(resumeId: string) {
+    /** Prepare files; the same flow keeps its areas, goal and sharing choices. */
+    open(resumeId: string, flowId: number) {
       current.current?.dispose();
       const sync = () => observe(session);
       const disconnect = controller.subscribe(sync);
       const session: ReviewSession = {
         owner: controller,
         resumeId,
+        flowId,
         observed: null,
         offline: false,
         waiting: true,
@@ -673,29 +844,28 @@ export function useResumeReview(
           reviewRecords(session.observed.document),
         ).map(({ entryId }) => entryId),
       );
-      const selected = new Set(pin.selected);
+      const selected = new Set(pin.preferences.selected);
       for (const id of ids) {
         if (include && eligible.has(id)) selected.add(id);
         if (!include) selected.delete(id);
       }
-      if (
-        selected.size !== pin.selected.size ||
-        [...selected].some((id) => !pin.selected.has(id))
-      )
-        pin.contextId = crypto.randomUUID();
-      pin.selected = selected;
-      pin.references = reviewReferences(pin.base, selected);
-      updateExport(pin);
-      show(session);
+      choose({ selected });
     },
     includeProfile(include: boolean) {
+      choose({ includeProfile: include });
+    },
+    /** Add or remove one review area. */
+    chooseArea(area: ReviewArea, include: boolean) {
       const pin = checkedPin();
-      const session = current.current;
-      if (!pin || !session) return;
-      if (pin.includeProfile !== include) pin.contextId = crypto.randomUUID();
-      pin.includeProfile = include;
-      updateExport(pin);
-      show(session);
+      if (!pin) return;
+      const areas = new Set(pin.preferences.areas);
+      if (include) areas.add(area);
+      else areas.delete(area);
+      choose({ areas });
+    },
+    /** Change the page goal, which only the prompt states. */
+    chooseGoal(goal: ReviewPageGoal) {
+      choose({ goal });
     },
     retry() {
       const pin = checkedPin();
@@ -705,8 +875,7 @@ export function useResumeReview(
     },
     download(part: "pdf" | "json") {
       const pin = checkedPin();
-      if (!pin || current.current?.waiting || pin.pdf.kind === "preparing")
-        return;
+      if (!pin || !handoffReady(pin)) return;
       const stem = `verso-review-r${pin.head.revision}-${pin.id}`;
       if (part === "json") {
         downloadFile(
@@ -738,9 +907,7 @@ export function useResumeReview(
     },
     instructions() {
       const pin = checkedPin();
-      return pin && !current.current?.waiting && pin.pdf.kind !== "preparing"
-        ? pin.instructions
-        : null;
+      return pin && handoffReady(pin) ? pin.instructions : null;
     },
   };
 }

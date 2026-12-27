@@ -21,6 +21,7 @@ import {
   reviewProposalRows,
 } from "@/lib/career/review-proposal";
 import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
+import { REVIEW_AREAS } from "@/types-and-constants/resume-review";
 
 type Workspace = ReturnType<typeof resumeReviewWorkspace>;
 
@@ -69,6 +70,7 @@ function exported(
     profile,
     true,
     "context",
+    REVIEW_AREAS,
   );
 }
 
@@ -526,10 +528,11 @@ it.each([true, false])(
   (pdfAvailable) => {
     const workspace = orderedProjects();
     const source = exported(workspace);
-    const prompt = reviewInstructions(source.resume, {
-      ...source.review,
-      pdfAvailable,
-    });
+    const prompt = reviewInstructions(
+      source.resume,
+      { ...source.review, pdfAvailable },
+      { goal: { kind: "none" }, pages: null },
+    );
     const [opening, rest] = prompt.split("**Content & order proposals**");
     expect(opening).toMatch(
       pdfAvailable ? /what a recruiter sees/ : /could not be generated/,

@@ -1,8 +1,11 @@
 import type { OriginalReview } from "@/lib/career/content-review";
 import {
+  arrangementChoices,
   type EntryKeep,
   entryLayoutsDraftSchema,
+  sectionArrangement,
   sectionKeep,
+  setSectionArrangement,
   setSectionKeep,
 } from "@/lib/career/entry-layout";
 import { previewResumeScope, resumeLayoutSchema } from "@/lib/career/model";
@@ -12,6 +15,7 @@ import type {
   CareerDocument,
   CareerDraft,
   CareerResume,
+  CareerSection,
 } from "@/types-and-constants/career";
 import { dateAppearanceDefaults } from "@/types-and-constants/layout";
 import type {
@@ -22,7 +26,7 @@ import type {
 /** One verified setting change. */
 export type LayoutChange = {
   key: keyof ReviewLayout;
-  /** Section owning a page-break setting. */
+  /** Section owning a page-break or arrangement setting. */
   sectionId?: string;
   value: string | number;
 };
@@ -40,42 +44,68 @@ export function layoutKey(key: string, sectionId?: string): string {
 /** Read one control with the export's value projection, including from an unfinished draft.
  * @param values Saved layout or raw draft values.
  * @param key Setting key from the Layout reference.
- * @param sectionId Section for page breaks.
+ * @param section Section for page breaks and arrangements.
  * @returns {unknown} The stored value, `automatic` or the default date format for an absent setting, or undefined when a draft cannot be read.
- * @example layoutValue(resume.layout, "pageBreaks", "projects") // "automatic"
+ * @example layoutValue(resume.layout, "pageBreaks", projects) // "automatic"
  */
 function layoutValue(
   values: unknown,
   key: keyof ReviewLayout,
-  sectionId = "",
+  section?: Pick<CareerSection, "id" | "kind">,
 ): unknown {
   if (!values || typeof values !== "object") return undefined;
   const layout = values as Record<string, unknown>;
-  if (key === "pageBreaks") {
+  if (key === "pageBreaks" || key === "arrangements") {
     const parsed = entryLayoutsDraftSchema
       .optional()
       .safeParse(layout.entryLayouts);
-    return parsed.success
-      ? (sectionKeep(parsed.data, sectionId) ?? "automatic")
-      : undefined;
+    if (!parsed.success || !section) return undefined;
+    return key === "arrangements"
+      ? sectionArrangement(parsed.data, section.id, section.kind)
+      : (sectionKeep(parsed.data, section.id) ?? "automatic");
   }
   return key === "dateFormat"
     ? (layout.dateFormat ?? dateAppearanceDefaults.dateFormat)
     : layout[key];
 }
 
+/** List a control's choices with their labels.
+ * @param control Reference entry for the setting.
+ * @param kind Section kind, for choices that depend on it.
+ * @returns {Readonly<Record<string, string>> | undefined} Labels by value, or undefined for a number control or an unavailable section.
+ * @example controlChoices(paperControl) // { a4: "A4", letter: "US Letter" }
+ */
+function controlChoices(
+  control: ReviewLayoutControl,
+  kind?: CareerSection["kind"],
+): Readonly<Record<string, string>> | undefined {
+  if ("choices" in control) return control.choices;
+  return "choicesBySection" in control && kind
+    ? arrangementChoices(kind)
+    : undefined;
+}
+
 /** Describe a control's value as the Layout editor names it.
  * @param control Reference entry for the setting.
  * @param value Exported, saved, draft, or proposed value.
+ * @param kind Section kind, for choices that depend on it.
  * @returns {string} Choice label, Auto, or the number with its unit; unfinished draft text is shown as typed.
  * @example layoutText(marginControl, 20) // "20 mm"
  */
-function layoutText(control: ReviewLayoutControl, value: unknown): string {
+function layoutText(
+  control: ReviewLayoutControl,
+  value: unknown,
+  kind?: CareerSection["kind"],
+): string {
   if (value === undefined || value === "") return "Blank";
-  if ("choices" in control)
-    return Object.hasOwn(control.choices, String(value))
-      ? control.choices[String(value)]
-      : String(value);
+  if (!("unit" in control)) {
+    const choices = controlChoices(control, kind) ?? {};
+    return Object.hasOwn(choices, String(value))
+      ? choices[String(value)]
+      : value === "custom"
+        ? "Custom"
+        : String(value);
+  }
   if (control.auto && value === control.auto.value) return control.auto.label;
   return `${String(value)} ${control.unit}`;
 }
@@ -83,22 +113,29 @@ function layoutText(control: ReviewLayoutControl, value: unknown): string {
 /** Validate a proposed value with the Layout editor's schema.
  * @param control Reference entry for the setting.
  * @param value Proposed value.
+ * @param kind Section kind, for choices that depend on it.
  * @returns {string | null} An explanation of the accepted values, or null when the value is valid.
  * @example layoutValueIssue(marginControl, 60) // "Use a number from 10 to 35 mm."
  */
 function layoutValueIssue(
   control: ReviewLayoutControl,
   value: ProposalEdit["after"],
+  kind?: CareerSection["kind"],
 ): string | null {
-  const valid =
-    control.key === "pageBreaks"
-      ? "choices" in control &&
-        typeof value === "string" &&
-        Object.hasOwn(control.choices, value)
-      : resumeLayoutSchema.shape[control.key].safeParse(value).success;
-  if (valid) return null;
-  if ("choices" in control)
-    return `Use one of these values: ${Object.keys(control.choices).join(", ")}.`;
+  if (!("unit" in control)) {
+    const choices = controlChoices(control, kind);
+    // A deleted section has no choices to check; the caller reports it as stale.
+    return !choices ||
+      (typeof value === "string" && Object.hasOwn(choices, value))
+      ? null
+      : `Use one of these values: ${Object.keys(choices).join(", ")}.`;
+  }
+  if (
+    control.key !== "pageBreaks" &&
+    control.key !== "arrangements" &&
+    resumeLayoutSchema.shape[control.key].safeParse(value).success
+  )
+    return null;
   return `Use a number from ${control.min} to ${control.max} ${control.unit}${control.auto ? `, or ${control.auto.value} for ${control.auto.label}` : ""}.`;
 }
 
@@ -174,14 +211,16 @@ export function layoutProposalRows(
     if (Object.values(otherIds).some((value) => value !== undefined))
       return result(
         "malformed",
-        "Identify a Layout control by its setting key, and by its section for page breaks.",
+        "Identify a Layout control by its setting key, and by its section for page breaks and arrangements.",
         place,
       );
     if (perSection !== (sectionId !== undefined))
       return result(
         "malformed",
         perSection
-          ? "Page breaks need a section ID."
+          ? key === "arrangements"
+            ? "An arrangement needs a section ID."
+            : "Page breaks need a section ID."
           : "This control applies to the whole resume. Leave the section ID out.",
         place,
       );
@@ -194,20 +233,20 @@ export function layoutProposalRows(
           : `${label} does not use a unit.`,
         place,
       );
-    const issue = layoutValueIssue(control, after);
+    const issue = layoutValueIssue(control, after, section?.kind);
     if (issue) return result("malformed", issue, place);
     const evidence = original.layout.get(layoutKey(key, sectionId));
     if (evidence === undefined)
       return result(
         "manual",
         perSection
-          ? "The original review does not include this section’s page-break value."
+          ? `The original review does not include this section’s ${key === "arrangements" ? "arrangement" : "page-break value"}.`
           : "The original review does not include this control’s value.",
         place,
       );
     const quote = {
-      original: layoutText(control, evidence),
-      proposed: layoutText(control, after),
+      original: layoutText(control, evidence, section?.kind),
+      proposed: layoutText(control, after, section?.kind),
     };
     if (before !== evidence)
       return result(
@@ -220,10 +259,16 @@ export function layoutProposalRows(
         ...place,
         selection: quote,
       });
-    const saved = layoutValue(resume.layout, key, sectionId);
+    if (evidence === "custom" && key === "arrangements")
+      return result(
+        "manual",
+        "This section is arranged by hand. Choose another arrangement in Layout if you want to replace it.",
+        { ...place, selection: quote },
+      );
+    const saved = layoutValue(resume.layout, key, section);
     const local = draft && {
-      baseline: layoutValue(draft.baseline, key, sectionId),
-      value: layoutValue(draft.values, key, sectionId),
+      baseline: layoutValue(draft.baseline, key, section),
+      value: layoutValue(draft.values, key, section),
     };
     const values: Partial<ProposalRow> = {
       ...place,
@@ -234,9 +279,11 @@ export function layoutProposalRows(
       },
       selection: {
         ...quote,
-        saved: layoutText(control, saved),
+        saved: layoutText(control, saved, section?.kind),
         ...(local &&
-          local.value !== saved && { draft: layoutText(control, local.value) }),
+          local.value !== saved && {
+            draft: layoutText(control, local.value, section?.kind),
+          }),
       },
     };
     if (saved === after)
@@ -249,16 +296,25 @@ export function layoutProposalRows(
         "This control has a local Layout edit. Review it in the editor.",
         values,
       );
+    const printed = resume.selection.find(
+      (item) => item.sectionId === sectionId && !item.hidden,
+    );
+    const separate =
+      key === "arrangements" &&
+      resume.layout.entryLayouts?.entries.some(
+        (item) =>
+          item.sectionId === sectionId &&
+          printed?.entryIds.includes(item.entryId),
+      );
     return result(
       "eligible",
       key === "targetPages"
         ? "The page warning threshold changes warnings only. The PDF stays the same."
-        : perSection &&
-            !resume.selection.some(
-              (item) => item.sectionId === sectionId && !item.hidden,
-            )
+        : perSection && !printed
           ? "This section is not in the resume, so the PDF stays the same until you include it."
-          : undefined,
+          : separate
+            ? "Entries arranged separately keep their own arrangement."
+            : undefined,
       values,
     );
   });
@@ -291,11 +347,21 @@ export function buildLayoutPatch(
     if (sectionId === undefined) next = { ...next, [key]: value };
     else {
       const { entryLayouts, ...rest } = next;
-      const changed = setSectionKeep(
-        entryLayouts,
-        sectionId,
-        value === "automatic" ? undefined : (value as EntryKeep),
-      );
+      const section = document.sections.find(({ id }) => id === sectionId);
+      if (!section) return null;
+      const changed =
+        key === "arrangements"
+          ? setSectionArrangement(
+              entryLayouts,
+              sectionId,
+              section.kind,
+              String(value),
+            )
+          : setSectionKeep(
+              entryLayouts,
+              sectionId,
+              value === "automatic" ? undefined : (value as EntryKeep),
+            );
       next = { ...rest, ...(changed && { entryLayouts: changed }) };
     }
   }

@@ -6,6 +6,18 @@ import type {
   ResumeOutputIssue,
 } from "@/types-and-constants/career";
 
+/** Areas one resume review can cover, in the order Verso lists them. */
+export const REVIEW_AREAS = ["Wording", "Content & order", "Layout"] as const;
+export type ReviewArea = (typeof REVIEW_AREAS)[number];
+
+/** Starts the ID of every review that records its areas. Earlier IDs are eight
+ * hexadecimal characters, so the prefix also identifies a mislabeled proposal. */
+export const FOCUSED_REVIEW_PREFIX = "v2-";
+
+/** What a Layout review aims for; it never changes saved settings. */
+export type ReviewPageGoal =
+  { kind: "none" } | { kind: "keep" } | { kind: "max"; pages: number };
+
 export type ReviewWording = {
   id: string;
   label: string;
@@ -119,6 +131,16 @@ export type ReviewLayout = Pick<
     label: string;
     value: "automatic" | "entries" | "section";
   }[];
+  arrangements: {
+    sectionId: string;
+    label: string;
+    /** `standard`, a preset ID, or `custom` for lines arranged by hand. */
+    value: string;
+    /** Values a proposal may use in this section, with their labels. */
+    choices: Record<string, string>;
+    /** Included entries with their own arrangement, which a section change skips. */
+    separateEntryIds: string[];
+  }[];
 };
 
 export type ReviewLayoutControl = {
@@ -135,6 +157,8 @@ export type ReviewLayoutControl = {
       auto?: { value: string; label: string; description: string };
     }
   | { choices: Readonly<Record<string, string>>; scope?: "section" }
+  /** Choices depend on the section kind and are listed with its value. */
+  | { choicesBySection: true; scope: "section" }
 );
 
 export type ResumeReviewIssue = {
@@ -156,6 +180,8 @@ export type ResumeReviewExport = {
     selectionContextId: string;
     pdfAvailable: boolean;
     profileIncluded: boolean;
+    /** What the customer asked to have reviewed. */
+    areas: ReviewArea[];
   };
   profile?: { fields: ReviewField[]; links: ReviewLink[] };
   summary?: {
@@ -165,7 +191,8 @@ export type ResumeReviewExport = {
   content: ReviewSection[];
   selection: ReviewSelection;
   additionalCareerDetails: ReviewAdditionalEntry[];
-  layout: ReviewLayout;
-  layoutReference: readonly ReviewLayoutControl[];
+  /** Present only when the review covers Layout. */
+  layout?: ReviewLayout;
+  layoutReference?: readonly ReviewLayoutControl[];
   readinessIssues: ResumeReviewIssue[];
 };

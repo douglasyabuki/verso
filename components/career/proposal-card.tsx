@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   Check,
   CircleAlert,
+  CircleSlash,
   ClipboardList,
   FileX2,
   Minus,
@@ -40,6 +41,11 @@ const statuses = {
     label: "Invalid edit",
     icon: CircleAlert,
     variant: "destructive",
+  },
+  outside: {
+    label: "Outside this review",
+    icon: CircleSlash,
+    variant: "outline",
   },
   mismatch: {
     label: "Does not match original review",
