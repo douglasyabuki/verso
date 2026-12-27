@@ -7,6 +7,14 @@ description: Implement or review OAuth, server sessions, protected data access, 
 
 Inspect the destination's manifest, lockfile, installed Next.js guides, auth library, schema, environment loading, and deployment runtime. Read the relevant local Next.js authentication, environment-variable, route-handler, and data-mutation guides before writing framework code. If Cache Components are enabled, read their authentication guidance too.
 
+For Verso, follow [account and sharing contracts](../../../docs/reference/accounts-and-public-pdfs.md),
+[Save and recovery](../../../docs/reference/recovery-files.md), and
+[account configuration](../../../docs/development/deployment.md#account-configuration).
+Preserve verified session ownership, guest isolation, and server acknowledgment.
+Keep new public PDF shares tied to stored versions and review links to a single
+confirmed review. Never reactivate legacy publishing. Use the
+[isolated database harness](../../../docs/development/testing.md#database-isolation).
+
 ## OAuth and sessions
 
 - Prefer the selected auth library's supported OAuth/session integration over handwritten protocol flows. Better Auth was used in the source; preserve another library when already chosen. Verify the exact adapter/import/schema APIs for the installed release.

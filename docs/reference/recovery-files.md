@@ -196,7 +196,7 @@ writes. The dialog then shows the updated workspace and requires a fresh hold.
 Guests delete in one IndexedDB transaction over every `verso-local` store. It
 clears `previous`, `drafts`, `operations`, and `resolved-draft/*` keys, keeps
 `device-settings-v1`, and installs the fresh head. Accounts follow the
-[account deletion contract](accounts-and-public-pdfs.md#workspace-data-deletion).
+[account workspace deletion contract](accounts-and-public-pdfs.md#workspace-data-deletion).
 
 Stale work is fenced in four ways:
 
@@ -492,6 +492,11 @@ cannot show, malformed values, foreign owners, and a second map for one entry;
 it applies to resume layouts, reusable rules, and recovery drafts
 alike. Comparisons treat hex case-insensitively without rewriting draft bytes.
 
+Field weights use the same field keys and extension version.
+Section maps are `weights` and `defaultWeights`. The optional `entryWeights`
+array identifies entries by section and entry ID independently of line
+arrangements. See [layout inheritance and resets](architecture.md#layout-and-library-interactions).
+
 Page breaks also share the extension's version. A section item may hold `keep`
 and frozen `defaultKeep`, each `entries` or `section`; absence is Automatic, so
 older files load unchanged without a write. Unknown values are rejected on
@@ -515,15 +520,15 @@ cleared, so the group can restore them after Save and reload. Backups containing
 opt-ins require a build that understands these values.
 
 Version-1 reusable `entryRules` in presets and workspace defaults carry kind,
-source label, rule, and optional section `colors`, `keep`, and `linkAppearance`.
+source label, rule, and optional section `colors`, `weights`, `keep`, and `linkAppearance`.
 Capture includes Standard sections with any of those saved values. Loading binds each rule to the active section with the
 same kind and name, or else to the only active section of its kind (custom
 sections bind by name only). Rules without a unique destination are skipped and
-named before loading. Loading freezes the bound rules, colors, page breaks, and
-link settings as `defaults`, `defaultColors`, `defaultKeep`, and
+named before loading. Loading freezes the bound rules, colors, weights, page breaks, and
+link settings as `defaults`, `defaultColors`, `defaultWeights`, `defaultKeep`, and
 `defaultLinkAppearance`. Uncovered sections use Automatic page breaks and Off / Stacked
 links. Older rules without link settings also apply Off / Stacked. Separately
-arranged entries and entry colors stay intact. Duplication independently copies
+arranged entries, entry colors, and entry weights stay intact. Duplication independently copies
 both bound defaults and overrides.
 
 Layout contains paper/font identities, bounded typography/margins/spacing/colors,
@@ -627,6 +632,7 @@ to it from the checkbox if validation needs attention. Reopening the draft or
 the saved entry restores that choice. Toggling it off reveals the retained date.
 The resume label is saved and recovered independently in its Wording scope.
 
-Library and resume layout survive the one
-previous workspace and rollback; device preferences and compiler/PDF bytes do not
-enter either portable format.
+Library and resume layout survive replacement in the previous workspace
+and return on rollback. Device preferences and compiler assets stay out of
+portable files. Only a [backup with versions](#backup-with-versions) includes
+stored version PDFs.

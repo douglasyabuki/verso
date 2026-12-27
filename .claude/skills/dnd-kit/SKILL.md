@@ -9,7 +9,7 @@ Retain its modern API checks and interaction-specific configuration, not its cal
 
 ## Check the installed API first
 
-Reviewed against installed `@dnd-kit/react` and `@dnd-kit/dom` **0.5.1**, React **19.3.0**, and Next.js **16.4.2**. Recheck the manifest, lockfile, and installed declarations before changing drag code. Do not upgrade dependencies incidentally.
+Use the installed `@dnd-kit/react` and `@dnd-kit/dom` **0.5.1**, React **19.3.0**, and the [project toolchain](../../../docs/development/setup.md#prerequisites). Recheck the manifest, lockfile, and installed declarations before changing drag code. Do not upgrade dependencies incidentally.
 
 - Start at the [React quickstart](https://dndkit.com/react/quickstart/), [useSortable](https://dndkit.com/react/hooks/use-sortable/), and [sortable state management](https://dndkit.com/react/guides/sortable-state-management/). Installed `react/index.d.ts`, `react/sortable.d.ts`, `dom/index.d.ts`, and `dom/sortable.d.ts` take precedence over examples marked Latest.
 - Use `DragDropProvider` and React hooks from `@dnd-kit/react`; `useSortable` and `isSortable` from `@dnd-kit/react/sortable`. Modern sensors/plugins from `@dnd-kit/dom` are compatible. Do not mix legacy `DndContext`, `SortableContext`, `useSensors`, or `active/over` events into this implementation.
@@ -29,7 +29,7 @@ not constraints on active commit timing or data structures.
 - Sort only within the same list. Excluded resume entries and achievements are selection controls, not sortable destinations. Keep registration IDs and rendered indexes consistent with each sortable group; use separate group identities for sections, entries, and achievements.
 - Render excluded items without a sortable hook rather than registering them with `disabled: true`: in 0.5.1 the optimistic sorting plugin enumerates every registered sortable droppable, including disabled ones, when constructing its group order.
 - When search/archive filters hide entries, reorder visible IDs among their original slots. Hidden IDs retain their positions. Dragging and move buttons must call the same pure operation.
-- Preserve the active source through feedback. Keep preview state transient; apply a valid completed drop once to the owning form draft. Persist and add a workspace undo step only on explicit form Save; Cancel restores selection/order together. No persistence on hover or drop. If using default optimistic sorting, do not layer React-owned speculative reordering on top of it.
+- Preserve the active source through feedback. Keep preview state transient; apply a valid completed drop once to the owning form draft. Commit and add a workspace undo step only on explicit Save. Cancel restores selection/order together. Hover and drop never commit. Preserve [draft recovery](../../../docs/reference/recovery-files.md#save-and-recovery-protocol) after a completed change. If using default optimistic sorting, do not layer React-owned speculative reordering on top of it.
 - Cancel/no-op drops and invalid destinations must not edit. Cancel when navigating, changing visible membership, undoing/redoing, or replacing the workspace. Reject deferred commits against stale document identity; avoid nested-source teardown updates during insertion effects.
 - Keep handles separate from inputs, rich text, checkboxes, links, and other buttons. Keep touch scrolling available outside handles. Retain labeled move-up/down alternatives, focus restoration, instructions, and position announcements.
 

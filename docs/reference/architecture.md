@@ -1,10 +1,10 @@
 # Architecture and behavior contracts
 
 This reference describes the active application and the constraints changes must
-preserve. Code paths in backticks are relative to the repository root. Setup and
-commands live in the [README](../README.md); transaction and portable-data details
-live in [Save and recovery](recovery-files.md); account security and publication
-live in [Accounts and public PDFs](accounts-and-public-pdfs.md).
+preserve. Code paths in backticks are relative to the repository root. See [setup](../development/setup.md) and [testing](../development/testing.md)
+for commands, [Save and recovery](recovery-files.md) for transactions and
+portable data, and [Accounts and public PDFs](accounts-and-public-pdfs.md)
+for security and sharing.
 
 ## Ownership and composition
 
@@ -34,10 +34,10 @@ New workspaces contain empty Experience, Projects, Education, Skills, and
 Certifications sections. Never reseed existing content. Career details owns shared
 facts and reusable wording; resumes independently select/order content and override
 display wording. Selecting an entry that is not yet in a resume's `entryIds` adds
-its fields and its
-non-archived achievements and links to the draft, after existing choices and in
-career order. An entry that was excluded and is selected again keeps its earlier
-detail choices. Shared edits do not overwrite overrides; Use career wording
+its fields and non-archived achievements and links after existing choices in
+career order. For Languages, select details and links explicitly as described
+under [readiness and output](#readiness-and-output). Reselecting an excluded
+entry keeps its earlier detail choices. Shared edits do not overwrite overrides; Use career wording
 removes an override. Summaries and achievements/details use rich prose; headings,
 names, facts, short values, and link labels use plain controls.
 
@@ -61,15 +61,15 @@ and visibility. Removing an existing selection is allowed.
 
 Confirmed career record deletion uses the schema-2 cascade in
 `lib/career/record-deletion.ts`. It removes references in resume selections,
-visibility choices, wording overrides, bound layouts and their frozen resets,
-and created-section provenance. Entry deletion preserves its section's order
-and field defaults for surviving entries. Deleting a certification removes
+visibility choices, wording overrides, and bound layouts including their frozen resets.
+Entry deletion preserves the relative order of surviving entries. Deleting a certification removes
 all Language attachments to it, including detached ones. Deleting a language
 removes only its own attachments and keeps the shared certifications. A review
 compares the resolved content from `lib/career/render-input.ts` before readiness
 can block renderer input, and reports output, readiness, and removed settings.
-Published versions remain available. A deleted built-in can be re-added with a
-fresh identity. Ordinary Saves cannot remove or retype shared identities.
+Private versions and shared PDFs remain available. Deletion ends
+[review links](accounts-and-public-pdfs.md#review-links) containing the record.
+A deleted built-in can be re-added with a fresh identity. Ordinary Saves cannot remove or retype shared identities.
 
 Custom section icons are validated shared metadata from
 `types-and-constants/section-icons.ts`; new custom sections use `file-text`, while
@@ -98,7 +98,8 @@ absence means Automatic. `lib/career/link-icons.ts` matches exact registrable
 domains and their subdomains (plus `scholar.google.<tld>`), otherwise the generic
 chain icon. The editor and the PDF header share one glyph/codepoint table. Profile
 links render with the contact details (icons follow **Contact icons** and the icon
-color). Entry links render beneath their entry as clickable labels without icons.
+color). Entry links render beneath their entry as clickable labels.
+Icons are optional and off by default.
 A blank label prints the URL. Entry URLs are added through the link list. A saved
 `url` (Website) field stays editable and selectable. When a selected Website and a
 selected entry link share a destination (`sameDestination`: only scheme/host case,
@@ -209,8 +210,8 @@ at `settings/<panel>`. Old `languages`/`backups`/`settings/editing-preview` link
 remain usable; the retired preview panel opens Account. Preserve the underlying
 destination, history metadata, focus/scroll, and drafts. The account menu (Account),
 AI menu, and Appearance shortcut live in the utility rail, or in the sidebar footer
-on phones; the footer's Settings entry opens Data. OAuth sign-in/sign-up stays in Settings, with shared guarded
-sign-out.
+on phones; the footer's Settings entry opens Data. Settings opens the sign-in and sign-up pages with a validated return path.
+Reauthentication after expiry stays in Account. Preserve guarded sign-out.
 
 Device/data panels preserve career drafts. Resolve occupied drafts before language
 or workspace-default forms; guard dirty Settings-form departure, closure, and
@@ -335,8 +336,9 @@ unchanged. Stacked keeps the gap without using it. The editor parses the
 extension with the draft schema, which accepts unfinished current gap text, so
 the group count, the field reset, and **Reset group** keep working while the
 other arrangements stay editable; Save, preview, and import require a number from
-the shared `LINK_GAP` bounds. Draft previews project the unsaved Layout values,
-while download, PDF comparison, and version capture resolve the committed values.
+the shared `LINK_GAP` bounds. Draft previews project the unsaved Layout values.
+Saved downloads, PDF comparison, and version capture resolve committed
+values. The [draft download](#readiness-and-output) reuses the verified preview.
 
 Content & order owns profile inclusion and sequence. Layout owns positional contact
 row sizes, name and contact alignment, icons, separators, spacing, and optional
@@ -627,7 +629,7 @@ entry's saved end date stays out of resume output while it is current.
 The attachment name always comes from the shared certification. The shared
 output resolver applies detail choices before collecting text and links for
 readiness, then applies the same order, date formatting, and destination
-deduplication in draft preview, saved PDFs, PDF comparison, and publication.
+deduplication in draft preview, saved PDFs, PDF comparison, and version capture.
 Standalone Certifications uses its own field and link selections. Wording
 keeps the shared override and link-label IDs and marks a row included when a
 visible occurrence uses it. The Compare resumes content view shows detail
@@ -641,7 +643,7 @@ in a separate LTR run. Both use the field's style and color. Custom rows measure
 both runs and the space between them when allocating width.
 
 Wording lists **Required headings** first: the heading of every visible section and,
-when the summary prose shows, the summary heading (Career details › Summary has a
+when the summary prose shows, the summary heading (Career details › Summary has an
 optional plain heading per language). The rows show their wording source. Typing
 creates a resume override, and **Use career wording** removes it. The summary
 heading reserves `@summary-heading`, and section headings use their existing
@@ -662,9 +664,9 @@ SHA-256 of canonical JSON describing the resolved input (without its revision), 
 template, the renderer's version and core asset hashes, and the selected font
 packs' hashes. The browser worker computes it from the assets it actually loaded;
 the server computes it from `tools/compiler-proof/renderer/assets.lock.json`. Equal
-fingerprints mean equal output. It keys preview reuse, upload verification,
-automatic attempts, and latest-release deduplication; the PDF bytes have their own
-hash. Selected archived content remains rendered.
+fingerprints mean equal output. It keys preview reuse and verifies version captures and current-revision
+review uploads. The PDF bytes have their own hash. Sharing a stored version
+serves those bytes without recompiling. Selected archived content remains rendered.
 
 The workspace preview coordinator tracks committed and draft versions synchronously
 and exposes PDF status to the pane separately from the editor. Layout, Wording, and
@@ -726,7 +728,7 @@ and 30 seconds for rendering.
 
 ## Resume review exports
 
-An open [resume review](resume-review.md) holds one immutable committed head in
+An open [resume review](../guides/resume-review.md) holds one immutable committed head in
 the browser. The optional picker and the JSON use an allowlisted projection of
 that head. The saved preview coordinator schedules a pinned PDF job on the same
 worker and can reuse saved bytes with a matching rendering fingerprint. Pinned

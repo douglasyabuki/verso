@@ -2,28 +2,28 @@
 
 This reference owns the account and release security, persistence, and resource
 contracts. Code paths in backticks are relative to the repository root.
-See the [README](../README.md#configuration) for setup and
+See the [deployment guide](../development/deployment.md#account-configuration) for setup and
 [Save and recovery](recovery-files.md#save-and-recovery-protocol) for shared commit rules.
 
 Guests and configured accounts use the same multiscript renderer for previews
 and saved PDF downloads. Configured accounts can share a stored version PDF
 through a public link; legacy release links keep serving but accept no new
 PDFs. The isolated account suite uses seeded sessions to check version sharing,
-replay, legacy links and full-size previews and downloads. See the
-[integration results](compilation-proof.md#desktop-chromium-integration-follow-up).
+replay, legacy links, previews, and downloads. See the separate
+[version capture gate](compilation-proof.md#version-capture-gate) for renderer changes.
 Live hosted OAuth and the hosted rollout remain unverified.
 
 ## Account storage and sessions
 
 - Stack: Better Auth 1.7.x with its Prisma adapter; Prisma ORM 7.10.x using the `prisma-client` generator (gitignored output), `@prisma/adapter-pg` with `pg`, and `prisma.config.ts` loading env through `@next/env`. Preserve the installed versions; a major upgrade requires a separate compatibility review.
 - Hosting: Prisma Postgres through the Vercel Marketplace. Local development defaults to Docker PostgreSQL; `dev:prisma` uses the configured hosted PostgreSQL URL. Automated database tests (`tests/db/`) and account E2E (`tools/database/accounts-e2e.mjs`) apply the checked-in migrations to isolated in-process PGlite servers; never point tests at shared or hosted data. PGlite serializes connections, so real concurrent row locking remains an owner check against an isolated Postgres database.
-- `getPrisma()` and `getAuth()` are lazy, `server-only` singletons. Building without account env must succeed and keep the app guest-only. Accounts activate only when `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, and at least one provider's `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` or `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are present. See [configuration and deployment](../README.md#configuration) for environment settings.
+- `getPrisma()` and `getAuth()` are lazy, `server-only` singletons. Building without account env must succeed and keep the app guest-only. Use the [account configuration](../development/deployment.md#account-configuration) checks in `lib/account/auth.ts`.
 - Sessions are database-backed with the cookie cache disabled, so expiry and revocation apply on the next request. Google/GitHub sign-ins automatically link only when resolved emails match and both incoming and existing local emails are verified. Keep trustedProviders empty and requireLocalEmailVerified enabled; preserve the existing profile and workspace. Different-email sign-ins remain separate accounts. No password auth. Display safe OAuth callback errors (`lib/account/auth-feedback.ts`) on the auth pages and in Settings › Account without exposing provider descriptions.
 - Account data uses Node-runtime Route Handlers, not Server Actions, so retries and uncertainty receive explicit status codes. Each handler derives `userId` from the verified session using `request.headers`, requires a same-origin `Origin` on mutations, binds the request to the client's session ID to reject writes from a previous session, rejects unknown body fields, and responds `no-store`. With Cache Components enabled, the workspace page stays a static client shell; any server component that reads the session sits behind `<Suspense>`.
 - Server storage keeps one schema-2 snapshot per account plus one previous workspace and an operation-receipt table. Saves lock the user row, return a matching receipt unchanged, reject reused IDs with different fingerprints, and apply `lib/career/commit.ts` scope checks so unrelated changes never conflict.
 - Workspace transfers are bounded by the 4-MiB workspace ceiling without chunking. Request bodies above that ceiling plus 64 KiB are rejected as `payload_too_large`. A Save request containing values and baselines can exceed that request limit even for a valid workspace; reject it while retaining recovery.
 - Client ownership: `components/account/account-root.tsx` resolves the session (`stores/account/session.ts`) and mounts `CareerWorkspace` keyed by `account:<userId>:<sessionId>` or `guest`, so an owner change disposes the controller, its storage, and in-flight requests. `stores/career/account-backend.ts` implements `CareerBackend`, reusing `CareerStorage` against `verso-account-<userId>` for drafts, pending requests, and cleanup intents; device preferences stay in `verso-local`. Expired sessions keep the owner mounted. Server modules live in `lib/account/`; the shared Save decision lives in `lib/career/commit.ts` for both guest and server commits.
-- Database statement regression bounds, including the database session lookup (2 reads) (`tests/db/accounts/operation-counts.db.test.ts`): load 3, freshness check 3 (unchanged or changed), first load 7, Save 7 (2 writes), the day's first Save 11 (receipt, resume deletion, and review link cleanup inside its transaction), replayed retry 5 reads. Reads never write. Treat these as regression bounds; one request is not one billable operation. New account traffic must justify its database operation cost and update the operation-count regression coverage.
+- [Operation-count tests](../../tests/db/accounts/operation-counts.db.test.ts) include session lookup. Load takes at most four statements. An unchanged freshness check costs at most a load and neither check writes. An ordinary Save takes at most eight statements including two writes. A Save with daily cleanup takes at most eleven. Replay performs no writes. These are regression bounds, not billing units. Justify new traffic and update the coverage.
 - Sync (`stores/career/account-sync.ts`, constants `ACCOUNT_SYNC` in `types-and-constants/account.ts`) is cost-bounded remote freshness, not live collaboration. A freshness check is a conditional `GET /api/account/workspace?workspaceId=&revision=&generation=` that returns identity only when unchanged. Focus, visibility, reconnect, and input-after-idle request a check at most once per 60 s; a visible, active tab checks every 5 minutes; periodic checks stop after 15 minutes without input or while hidden, and an invalid session pauses sync until an acknowledged Save. Tabs of one owner share the last check time over BroadcastChannel and a Web Lock keeps one check in flight per browser. An acknowledged Save or check caches the head in the account database (`heads/account`); other tabs apply that cache on a `saved`/`checked` notice without a server read. Changes made on another device appear within 5 minutes while a tab is visible and active, or at the next focus/reconnect at least 60 s after the last check.
 - Receipt pruning (30 days / 1,000) runs inside at most one Save transaction per account per 24 hours (`operationsPrunedAt`), never on reads. A pruned Save receipt reports `unknown` and requires comparison, never blind replay.
 - Pending account Saves are resolved without resending: on open and on reconnect, each draft carrying a prepared operation ID is looked up once through `GET /api/account/workspace/operations/<id>`; a receipt whose hash matches the request fingerprint is recorded and acknowledged locally, and an unknown outcome stays pending behind an explicit **Retry save** (same operation ID). Nothing is requested when nothing is pending. If the server is unreachable at open, the last cached head opens with an "Offline · showing last synced revision" status; server scope checks remain authoritative on retry.
@@ -59,7 +59,7 @@ markers under `career-record/` survive full-receipt pruning and fence delayed
 copies after Undo has restored the target. The original Delete marker also
 authenticates the eligible inverse. Undo and Redo recheck its applicability and
 update only the workspace document. These operations keep public links and
-published versions independent of the editable records, but permanently deleting a
+captured versions independent of the editable records, but permanently deleting a
 section or entry revokes every [review link](#review-links) that contains it. Workspace and account
 data deletion still remove their own receipts and public links.
 
@@ -77,8 +77,8 @@ data deletion still remove their own receipts and public links.
   - deletes the owner's public links and releases, review links, both private version
     collections (and with them every version share), retained resume deletions, the previous workspace and every
     receipt;
-  - installs a fresh document under a new workspace ID (revision and generation
-    - 1);
+  - installs a fresh document under a new workspace ID (increment both revision
+    and generation by one);
   - records one `reset` receipt.
 
   It never touches the user, sessions, provider links, verification rows, other
@@ -118,7 +118,7 @@ data deletion still remove their own receipts and public links.
   rejected Save. Their stale recovery for the deleted workspace is cleared at that
   reconciliation, including recovery imported there before it. Offline devices
   clean up only when they reconnect.
-- **Release store**: `ReleaseStore.reset()` forgets prepared uploads and reloads
+- **Release store**: `ReleaseStore.reset()` forgets prepared shares and reviews and reloads
   the empty list.
 - **Statement bounds**: the regression bounds in
   `tests/db/accounts/operation-counts.db.test.ts` are 11 writes and at most 16
@@ -269,9 +269,9 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   Repeat visits, owners, and automated requests that retrieve the PDF each
   count. HEAD requests and requests that find no PDF do not count. The route serves the stored bytes
   unchanged as inline `resume.pdf` with `no-store`, nosniff, noindex and
-  no-referrer, and shares the common 404. Capture dates, history and
-  resume names never leave the account, and filename settings never change the
-  served name. The count is available only in the
+  no-referrer, and shares the common 404. The response exposes no separate capture history, titles or notes.
+  The PDF itself, including its embedded metadata, is public. Filename
+  settings never change the served name. The count is available only in the
   owner's release list. Existing links start at zero on rollout. Revoking a
   share deletes its counter along with its URL.
 - Replacement keeps shares with their collection: the outgoing pair becomes the
@@ -301,8 +301,7 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   consumed automatic authorization on its Save receipt, replays that receipt
   (different hash → `operation_mismatch`). Saves no longer authorize automatic
   uploads; a stale tab's `automaticResumeId` is accepted and ignored.
-- Owners may revoke a release that is not its link's latest, delete revoked
-  releases, and revoke a whole link. `set-latest`, automatic-release toggles and
+- Owners may revoke or delete a non-latest release and revoke a whole link. `set-latest`, automatic-release toggles and
   restoring a revoked release return `conflict`.
 - Settings › Public PDFs (`components/account/releases-panel.tsx`) marks each
   link with its provenance (`legacyProvenance` in `lib/career/resume-deletion.ts`):
@@ -320,7 +319,7 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
 
 A review link gives an agent one package from **Review with your AI**: the exact
 review JSON and, unless the review is JSON-only, its PDF. It is optional; the
-[file workflow](resume-review.md#share-files-yourself) needs no server storage.
+[file workflow](../guides/resume-review.md#share-files-yourself) needs no server storage.
 
 - **Storage:** `review_link` holds a 256-bit base64url `token`, the creating
   `operationId`, the resume and revision, the JSON text, the PDF, their sizes and
@@ -411,9 +410,6 @@ Unlisted URLs are bearer access, not authentication. Keep career data, backups,
 recovery, and credentials out of public artifacts and metadata except the intended
 resume output. A failed share must leave existing shares and links unchanged.
 
-The database tests apply checked-in migrations to isolated PGlite by default.
-To verify real PostgreSQL locking, run the release and workspace repository tests
-with `VERSO_TEST_POSTGRES_URL` pointing to a disposable `verso_test_…` database on
-`127.0.0.1`. The tests create a test schema and use a separate connection to hold
-the owner lock while both requests wait. Account E2E seeds authenticated sessions.
-Hosted provider callbacks and hosted release access require separate verification.
+Use the [isolated database checks](../development/testing.md#database-isolation)
+to verify owner locking. Seeded sessions leave hosted provider callbacks and
+hosted access to shared PDFs and review links for separate verification.

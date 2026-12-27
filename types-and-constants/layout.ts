@@ -15,7 +15,7 @@ export const CONTACT_ITEM_GAP_LABEL = "Between contact items (pt)";
 export const LINK_GAP_LABEL = "Between links (pt)";
 /** Side-by-side link gap. The minimum is the lowest gap whose labels stay
  * distinct and whose hit areas stay separate in every font at 10 and 12 pt
- * (see docs/compilation-proof.md). Auto, stored as absence, uses one space. */
+ * (see docs/reference/compilation-proof.md). Auto, stored as absence, uses one space. */
 export const LINK_GAP = {
   min: 1.5,
   max: 24,

@@ -25,6 +25,13 @@ Database tests must use isolated test infrastructure and separate accounts. Neve
 
 ## Run and report
 
-Use targeted non-watch project commands and confirm that the intended files/tests executed. This application provides `npm run test:unit`, `npm run test:browser` (real Chromium), and `npm run test:e2e -- <file>` (production Chromium/Firefox/WebKit). `npm test` runs those suites sequentially; `npm run test:measure` collects production measurements separately. Installed harness versions are Vitest 4.1.0 and vitest-browser-react 2.2.0; recheck the manifest and declarations before applying newer reference examples. List discovery when a filter unexpectedly finds nothing; collection alone is not execution.
+Use targeted non-watch commands from [testing](../../../docs/development/testing.md)
+and follow [test conventions and the feature map](../../../tests/AGENTS.md).
+Give each rule one primary layer and add integration checks for distinct boundaries.
+Keep regression tests and waits within 120,000 ms. Separate production server
+startup and optional measurements from test timeouts. Confirm the intended
+files and tests executed. List discovery when a filter finds nothing. Collection
+alone is not execution. Check installed versions and declarations before applying
+examples from newer releases.
 
 Run types for changed TypeScript; Vitest transformation does not prove compiler correctness. Run a production build when framework/server boundaries need it; the supplied E2E runner already builds. Keep screenshots, traces, coverage, and reports out of commits. Review snapshots deliberately. Do not weaken assertions, add skips, or add retries to hide a failure. Report passed/failed/skipped counts and blocked infrastructure accurately. Trivial or documentation-only edits need proportionate checks rather than new tests.

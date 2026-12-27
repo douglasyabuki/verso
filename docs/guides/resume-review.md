@@ -16,6 +16,10 @@ steps:
 Guests can do all of this except create a review link, which needs an account.
 Verso never sends the files or the job posting to an AI service itself.
 
+A review link shares saved review JSON and an optional matching PDF for
+24 hours. To send only the PDF of an application, use a
+[public version link](versions-and-sharing.md#share-one-pdf) instead.
+
 ## Choose what to share
 
 Select individual unused Career details or use **Select all** in a section.
@@ -73,8 +77,13 @@ Revoke a link under **Active review links** in the dialog or in Settings › Pub
 PDFs. A link also ends when any section or entry in its JSON, or its resume, is
 permanently deleted, and when the workspace is replaced, rolled back or deleted.
 Undo does not bring it back. Copies an agent already fetched cannot be recalled.
-The technical contract is in
-[review links](accounts-and-public-pdfs.md#review-links).
+
+Each account can have 10 active review links. The PDF and JSON together
+must fit within 4 MiB. For larger packages or an AI that cannot fetch URLs,
+[attach the files](#share-files-yourself). Hosted agent access remains
+unverified. Expired files become inaccessible immediately. Storage cleanup
+runs during later account activity. See the
+[review link contract](../reference/accounts-and-public-pdfs.md#review-links).
 
 ### Come back with the proposal
 
@@ -185,7 +194,8 @@ again before staging:
 
 Each inclusion lists the entries it adds with their fields, achievements, links,
 attachments, and attachment details. Re-including a section restores the choices
-it kept, and including an entry for the first time selects its active details.
+it kept, and including an entry for the first time selects its active details
+except for [explicit Languages choices](resumes.md#choose-what-prints).
 This list comes from your current workspace, so it can name records you did not
 share. A selected exclusion that removes something from it is marked there. If
 the list changes, select the inclusion again to approve it. **Select all** approves
@@ -270,8 +280,8 @@ review.
 
 The handoff trial uses a fictional software engineer, Alex Morgan, and a
 fictional Developer Productivity posting. The workspace and independent sample
-JSON are defined in [the trial fixture](../tests/fixtures/resume-review.ts).
-The [guest PDF spec](../tests/e2e/guest/pdf.spec.ts) downloads the specimen
+JSON are defined in [the trial fixture](../../tests/fixtures/resume-review.ts).
+The [guest PDF spec](../../tests/e2e/guest/pdf.spec.ts) downloads the specimen
 through Verso's saved-PDF action and checks its extracted text before writing
 the matching sample JSON and the JSON-only specimen to the test output.
 
@@ -311,7 +321,7 @@ settings. All nine matched the original review and could be selected, and the
 Wording edit was staged and saved. It asked for measured results instead of
 inventing them. The link was on a loopback address, so this does not show that
 hosted agents can fetch a deployed link. The
-[account review-link spec](../tests/e2e/accounts/review-links.spec.ts) covers both
+[account review-link spec](../../tests/e2e/accounts/review-links.spec.ts) covers both
 handoffs, the unchanged files after a newer Save, expiry and revocation.
 
 ## Review instructions
