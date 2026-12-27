@@ -16,7 +16,11 @@ import {
   CardHeader,
 } from "@/components/ui/card";
 import { authErrorMessage } from "@/lib/account/auth-feedback";
-import { authPagePath, safeReturnPath } from "@/lib/account/return-path";
+import {
+  agentAuthorization,
+  authPagePath,
+  safeReturnPath,
+} from "@/lib/account/return-path";
 import {
   type AccountProviders,
   AccountSessionStore,
@@ -55,6 +59,7 @@ export function AuthScreen({ mode }: { mode: "sign-in" | "sign-up" }) {
   );
   const params = new URLSearchParams(search);
   const next = safeReturnPath(params.get("next"));
+  const authorization = agentAuthorization(search);
   const signingUp = mode === "sign-up";
   const [store] = useState(() => new AccountSessionStore());
   const [providers, setProviders] = useState<AccountProviders | null>(null);
@@ -85,7 +90,8 @@ export function AuthScreen({ mode }: { mode: "sign-in" | "sign-up" }) {
     setFailure("");
     const result = await store.signIn(provider, next, {
       signUp: signingUp,
-      errorPath: authPagePath(mode, next),
+      errorPath: authPagePath(mode, next, authorization),
+      authorization,
     });
     if (result) {
       setFailure(result);
@@ -114,9 +120,11 @@ export function AuthScreen({ mode }: { mode: "sign-in" | "sign-up" }) {
               {signingUp ? "Create your Verso account" : "Welcome back"}
             </h1>
             <CardDescription>
-              {signingUp
-                ? "Keep your career record and resumes in an account you can open on any device."
-                : "Sign in with the method you connected to your Verso account."}
+              {authorization
+                ? "Sign in to choose whether your AI agent can use resume reviews you share."
+                : signingUp
+                  ? "Keep your career record and resumes in an account you can open on any device."
+                  : "Sign in with the method you connected to your Verso account."}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -204,7 +212,7 @@ export function AuthScreen({ mode }: { mode: "sign-in" | "sign-up" }) {
                       {" "}
                       <Link
                         className="text-primary underline underline-offset-4"
-                        href={authPagePath("sign-up", next)}
+                        href={authPagePath("sign-up", next, authorization)}
                       >
                         Create an account
                       </Link>
@@ -231,18 +239,27 @@ export function AuthScreen({ mode }: { mode: "sign-in" | "sign-up" }) {
               {signingUp ? "Already have an account?" : "New to Verso?"}{" "}
               <Link
                 className="text-primary underline underline-offset-4"
-                href={authPagePath(signingUp ? "sign-in" : "sign-up", next)}
+                href={authPagePath(
+                  signingUp ? "sign-in" : "sign-up",
+                  next,
+                  authorization,
+                )}
               >
                 {signingUp ? "Sign in" : "Create an account"}
               </Link>
             </p>
-            <Link
-              href={next}
-              className={buttonVariants({ variant: "link", className: "px-0" })}
-            >
-              <UserRound data-icon="inline-start" aria-hidden="true" />
-              Continue as guest
-            </Link>
+            {!authorization && (
+              <Link
+                href={next}
+                className={buttonVariants({
+                  variant: "link",
+                  className: "px-0",
+                })}
+              >
+                <UserRound data-icon="inline-start" aria-hidden="true" />
+                Continue as guest
+              </Link>
+            )}
           </CardFooter>
         </Card>
       </main>

@@ -1,4 +1,4 @@
-import { safeReturnPath } from "@/lib/account/return-path";
+import { agentAuthorization, safeReturnPath } from "@/lib/account/return-path";
 import { destinationUrl, parseDestination } from "@/lib/career/navigation";
 
 /** Decide where an entry-page request should go before rendering, without any database read.
@@ -22,8 +22,10 @@ export function entryRedirect(
     }
     return hasSessionCookie ? { location: "/app", permanent: false } : null;
   }
+  // An agent authorization asks for a sign-in even when a stale cookie remains.
   if (
     hasSessionCookie &&
+    !agentAuthorization(url.search) &&
     (url.pathname === "/sign-in" || url.pathname === "/sign-up")
   )
     return {
