@@ -95,7 +95,7 @@ export function resumeQuickActions(
     },
     {
       key: "review-with-ai",
-      label: "Review with your AI…",
+      label: "Review with your AI",
       icon: Sparkles,
       onSelect: () => actions.reviewWithAi(resume),
     },

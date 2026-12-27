@@ -9,6 +9,10 @@ import {
   readResumeRecords,
 } from "@/lib/account/resume-bundles";
 import {
+  endReviewLinks,
+  purgeReviewLinks,
+} from "@/lib/account/review-link-cleanup";
+import {
   commitScopeRequest,
   type CommittedHead,
   replaceHead,
@@ -293,6 +297,7 @@ export async function commitAccountSave(
         ...(prune ? { operationsPrunedAt: now } : {}),
       },
     });
+    await endReviewLinks(tx, userId, head.document, next.document);
     // Automatic publication ended at the legacy cutover, so a Save authorizes no upload.
     await tx.accountOperation.create({
       data: {
@@ -309,6 +314,7 @@ export async function commitAccountSave(
     if (prune) {
       await pruneOperations(tx, userId, now);
       await expireDeletions(tx, userId, now);
+      await purgeReviewLinks(tx, now);
     }
     return {
       workspaceId: next.workspaceId,
@@ -424,6 +430,8 @@ export async function replaceAccountWorkspace(
       await tx.resumeVersion.deleteMany({ where });
       await tx.versionReceipt.deleteMany({ where });
     }
+    // Review links belong to the outgoing workspace and never follow it.
+    await tx.reviewLink.deleteMany({ where: { userId } });
     // Deletion history ends with its generation. Releases stored without a
     // collection can still be attributed while their generation is active.
     await discardDeletions(tx, userId);
@@ -615,8 +623,8 @@ export function resetRequestHash(
 }
 
 /** Permanently delete the reviewed workspace's data and adopt a fresh schema-2 workspace in one transaction.
- * Removes committed content, the previous workspace, every receipt, and every public link
- * with its releases; keeps the user, sessions, and sign-in methods. Serialized with Saves,
+ * Removes committed content, the previous workspace, every receipt, every review link, and
+ * every public link with its releases; keeps the user, sessions, and sign-in methods. Serialized with Saves,
  * replacements, releases, and cancellation under the owner lock.
  * @param userId Session-derived owner.
  * @param request Stable operation ID and the reviewed identity the user confirmed.
@@ -675,6 +683,7 @@ export async function resetAccountWorkspace(
     // contract independent of that cascade.
     await tx.publicLink.deleteMany({ where: { userId } });
     await tx.publicRelease.deleteMany({ where: { userId } });
+    await tx.reviewLink.deleteMany({ where: { userId } });
     await tx.accountPreviousWorkspace.deleteMany({ where: { userId } });
     await tx.accountOperation.deleteMany({ where: { userId } });
     await tx.accountWorkspace.update({
@@ -890,6 +899,7 @@ export async function commitAccountRecordOperation(
       where: { userId },
       data: { document: json(next.document), revision: next.revision },
     });
+    await endReviewLinks(tx, userId, head.document, next.document);
     const receipt = {
       userId,
       kind: request.kind,

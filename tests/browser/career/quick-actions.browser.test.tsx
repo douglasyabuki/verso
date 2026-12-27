@@ -294,7 +294,7 @@ describe("Quick actions", () => {
       await expect
         .element(
           page.getByRole("menuitem", {
-            name: "Review with your AI…",
+            name: "Review with your AI",
             exact: true,
           }),
         )
@@ -318,7 +318,7 @@ describe("Quick actions", () => {
     await assertUnavailable();
     await main.getByRole("button", actions).click();
     await page
-      .getByRole("menuitem", { name: "Review with your AI…", exact: true })
+      .getByRole("menuitem", { name: "Review with your AI", exact: true })
       .click();
     const aiReview = page.getByRole("dialog", {
       name: "Review with your AI",

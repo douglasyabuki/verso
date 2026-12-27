@@ -127,6 +127,52 @@ export function reviewReferences(
   ];
 }
 
+/** Collect the records one finished export contains.
+ * @param review Export whose content and additional details are shared.
+ * @returns {RecordReference[]} Every section, entry, and attached certification in the JSON.
+ * @example exportedReferences(JSON.parse(reviewText))
+ */
+export function exportedReferences(
+  review: Pick<ResumeReviewExport, "content" | "additionalCareerDetails">,
+): RecordReference[] {
+  return [
+    ...review.content.flatMap(({ sectionId, entries }) =>
+      entryReferences(sectionId, entries),
+    ),
+    ...review.additionalCareerDetails.flatMap((entry) =>
+      entryReferences(entry.sectionId, [entry]),
+    ),
+  ];
+}
+
+/** Name one record for comparison across saved documents.
+ * @param reference Section, or an entry in its owning section.
+ * @returns {string} `section` or `section/entry`; IDs never contain a slash.
+ * @example recordKey({ sectionId: "projects", entryId: "dashboard" }) // "projects/dashboard"
+ */
+export function recordKey({ sectionId, entryId }: RecordReference): string {
+  return entryId === undefined ? sectionId : `${sectionId}/${entryId}`;
+}
+
+/** Find sections and entries that one commit permanently removes.
+ * @param before Saved document.
+ * @param after Document being committed.
+ * @returns {string[]} Record keys present before and absent after; archiving removes nothing.
+ * @example removedRecords(head.document, next.document)
+ */
+export function removedRecords(
+  before: CareerDocument,
+  after: CareerDocument,
+): string[] {
+  const keys = (document: CareerDocument) =>
+    document.sections.flatMap(({ id: sectionId, entries }) => [
+      recordKey({ sectionId }),
+      ...entries.map(({ id: entryId }) => recordKey({ sectionId, entryId })),
+    ]);
+  const kept = new Set(keys(after));
+  return keys(before).filter((key) => !kept.has(key));
+}
+
 /** Filter the pinned picker against the latest observed committed identities.
  * @param base Pinned sharing projection.
  * @param records Latest observed section and entry index.

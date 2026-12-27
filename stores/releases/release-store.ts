@@ -1,3 +1,4 @@
+import { sha256Hex } from "@/lib/career/output";
 import {
   ACCOUNT_SESSION_HEADER,
   type AccountErrorCode,
@@ -5,6 +6,9 @@ import {
 import {
   RELEASE_ROUTES,
   type ReleaseList,
+  REVIEW_LINK_LIMITS,
+  type ReviewLinkRequest,
+  type ReviewLinkResponse,
   type ShareVersionResponse,
 } from "@/types-and-constants/releases";
 import type { VersionMetadata } from "@/types-and-constants/versions";
@@ -29,6 +33,13 @@ export class ReleaseError extends Error {
     this.name = "ReleaseError";
   }
 }
+
+/** One review package to share: its saved identity and the exact files. */
+export type ReviewLinkPackage = {
+  scope: Omit<ReviewLinkRequest, "operationId" | "reviewSha256" | "pdf">;
+  review: string;
+  pdf?: { bytes: Uint8Array; fingerprint: string };
+};
 
 export type ReleaseStoreOptions = {
   fetch?: typeof fetch;
@@ -59,6 +70,8 @@ export class ReleaseStore {
   private abort = new AbortController();
   private pendingLoad: Promise<ReleaseList> | null = null;
   private prepared = new Map<string, string>();
+  /** Unanswered review uploads, kept whole so a retry sends the same request. */
+  private preparedReviews = new Map<string, FormData>();
   private readonly fetcher: typeof fetch;
   private readonly createId: () => string;
 
@@ -247,6 +260,92 @@ export class ReleaseStore {
     );
   }
 
+  /** Share one review package. A retry with the same key resends the same request
+   * until the server answers, so a lost response is checked, never replayed blindly.
+   * @param key Identity of this exact package.
+   * @param content Saved identity and files; ignored while a request for the key is unanswered.
+   * @returns {Promise<ReviewLinkResponse>} Created or replayed link; `linkId` is null when it has expired or been revoked since.
+   * @example await store.createReviewLink(key, { scope, review, pdf })
+   */
+  async createReviewLink(
+    key: string,
+    content: ReviewLinkPackage,
+  ): Promise<ReviewLinkResponse> {
+    try {
+      const result = await this.run(
+        "review-link",
+        async () => {
+          let body = this.preparedReviews.get(key);
+          if (!body) {
+            body = await this.reviewUpload(content);
+            this.preparedReviews.set(key, body);
+          }
+          return this.request<ReviewLinkResponse>(RELEASE_ROUTES.reviewLinks, {
+            method: "POST",
+            body,
+          });
+        },
+        (response) => response.list,
+      );
+      this.preparedReviews.delete(key);
+      return result;
+    } catch (error) {
+      if (!(error instanceof ReleaseError && error.code === "offline"))
+        this.preparedReviews.delete(key);
+      throw error;
+    }
+  }
+
+  private async reviewUpload({
+    scope,
+    review,
+    pdf,
+  }: ReviewLinkPackage): Promise<FormData> {
+    const text = new TextEncoder().encode(review);
+    if (
+      text.byteLength + (pdf?.bytes.byteLength ?? 0) >
+      REVIEW_LINK_LIMITS.packageBytes
+    )
+      throw new ReleaseError(
+        "payload_too_large",
+        "These files are too large for a review link. Download them and attach them to your AI.",
+      );
+    const request: ReviewLinkRequest = {
+      ...scope,
+      operationId: this.createId(),
+      reviewSha256: await sha256Hex(text),
+      ...(pdf && {
+        pdf: {
+          sha256: await sha256Hex(pdf.bytes),
+          fingerprint: pdf.fingerprint,
+        },
+      }),
+    };
+    const form = new FormData();
+    form.set("metadata", JSON.stringify(request));
+    // A string field would have its line breaks rewritten in transit.
+    form.set("review", new Blob([text]), "review.json");
+    if (pdf)
+      form.set("pdf", new Blob([new Uint8Array(pdf.bytes)]), "resume.pdf");
+    return form;
+  }
+
+  /** Revoke one review link; its page and files stop working for good.
+   * @param linkId Link identity.
+   * @returns {Promise<ReleaseList>} Updated list.
+   * @example await store.revokeReviewLink(link.id)
+   */
+  revokeReviewLink(linkId: string): Promise<ReleaseList> {
+    return this.run(
+      linkId,
+      () =>
+        this.request<ReleaseList>(RELEASE_ROUTES.reviewLink(linkId), {
+          method: "DELETE",
+        }),
+      (list) => list,
+    );
+  }
+
   /** Revoke a link, deleting it with its releases.
    * @param linkId Link identity.
    * @returns {Promise<ReleaseList>} Updated list.
@@ -306,6 +405,7 @@ export class ReleaseStore {
     this.start();
     this.pendingLoad = null;
     this.prepared.clear();
+    this.preparedReviews.clear();
     this.publish({ list: null, busy: null, loading: false, error: null });
     await this.load().catch(() => {});
   }

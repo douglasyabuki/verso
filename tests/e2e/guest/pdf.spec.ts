@@ -29,6 +29,8 @@ import {
   inspectLatestPreview,
   inspectPreviews,
   openAiReview,
+  openProposalImport,
+  openReviewStep,
   pdfLinkLayout,
 } from "@/tests/support/e2e/pdf-actions";
 import type { CareerDocument } from "@/types-and-constants/career";
@@ -92,17 +94,26 @@ async function seed(
   return revision;
 }
 
-async function downloadSaved(page: Page, specimenPath?: string) {
+async function downloadPdf(
+  page: Page,
+  action: Parameters<typeof chooseSavedPdfAction>[1],
+  specimenPath?: string,
+) {
   const downloaded = page.waitForEvent("download", { timeout: 110_000 });
-  await chooseSavedPdfAction(page, "Download saved PDF");
+  await chooseSavedPdfAction(page, action);
   const file = await downloaded;
   if (specimenPath) await file.saveAs(specimenPath);
   const bytes = await readFile((await file.path())!);
   await installPdfInspector(page);
-  return page.evaluate(
+  const pdf = await page.evaluate(
     (base64) => window.careerPdf.inspectPdf(base64),
     bytes.toString("base64"),
   );
+  return { name: file.suggestedFilename(), pdf };
+}
+
+async function downloadSaved(page: Page, specimenPath?: string) {
+  return (await downloadPdf(page, "Download saved PDF", specimenPath)).pdf;
 }
 
 function textColor(
@@ -156,6 +167,7 @@ test("exports the fictional resume for the external review trial", async ({
     JSON.stringify(reviewTrialJson(blockedRevision, false), null, 2),
   );
   const review = await openAiReview(page);
+  await openReviewStep(review, "Give it to your AI");
   await expect(review.getByText("The saved PDF needs attention")).toBeVisible();
   const jsonOnly = await downloadReviewJson(page, review, "Download JSON only");
   expect(jsonOnly.json.review.pdfAvailable).toBe(false);
@@ -166,7 +178,7 @@ test("exports the fictional resume for the external review trial", async ({
   await writeFile(
     testInfo.outputPath("review-prompt-json-only.md"),
     reviewInstructions(jsonOnly.json.resume, jsonOnly.json.review).replace(
-      "[Paste the job posting here]",
+      "[Optional: paste the job posting here]",
       reviewTrialPosting,
     ),
   );
@@ -190,9 +202,26 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
   const draftName = "Alex A. Morgan";
   const original = "Automated deployment checks with GitHub Actions.";
   const rewrite = "Used GitHub Actions to automate deployment checks.";
+  const accountRequests: string[] = [];
+  page.on("request", (request) => {
+    if (/\/review\/|\/api\/account\//.test(request.url()))
+      accountRequests.push(request.url());
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) =>
+          sessionStorage.setItem("copied-text", text),
+      },
+    });
+  });
   await capturePreviewPdfs(page);
   await seed(page, document, `resume-overview/${resume.id}`);
-  const review = await openAiReview(page);
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Review with your AI" }).click();
+  const review = page.getByRole("dialog", { name: "Review with your AI" });
+  await review.getByRole("button", { name: /Software Engineer/ }).click();
   await review
     .getByRole("button", { name: /Additional Career details/ })
     .click();
@@ -200,7 +229,21 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
   await review
     .getByRole("checkbox", { name: "Release dashboard", exact: true })
     .check();
+  await review.getByRole("button", { name: "Continue" }).click();
+  // Guests get the complete file handoff and never an account-only link.
+  const pdfFile = await downloadReviewFile(page, review, "Download PDF");
+  expect(pdfFile.bytes.subarray(0, 5).toString()).toBe("%PDF-");
+  await expect(review.getByRole("button", { name: /review link/ })).toHaveCount(
+    0,
+  );
   const { json } = await downloadReviewJson(page, review);
+  await review
+    .getByRole("button", { name: "Copy review instructions" })
+    .click();
+  await expect(review.getByText("Review instructions copied.")).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("copied-text"))).toBe(
+    reviewInstructions(json.resume, json.review),
+  );
   await review.getByRole("button", { name: "Close", exact: true }).click();
   const experience = json.content.find(
     ({ sectionId }) => sectionId === "experience",
@@ -280,20 +323,22 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
   await name.getByRole("button", { name: "Customize", exact: true }).click();
   await name.getByRole("textbox").fill(draftName);
 
-  await page.locator("button[data-resume-actions]").click();
-  await page
-    .getByRole("menuitem", { name: "Import review proposals", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Import review proposals" });
-  await dialog.getByLabel("Review proposal JSON").setInputFiles({
+  const dialog = await openProposalImport(page);
+  await dialog.getByLabel("Or choose the proposal file").setInputFiles({
     name: "proposal.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(proposal)),
   });
+  // This proposal names no selection context, so its original is not recognized.
+  await expect(dialog.getByLabel("Original review JSON")).toBeVisible();
+  await dialog.getByRole("button", { name: "Review suggestions" }).click();
+  await dialog.getByRole("button", { name: "Can’t be staged now (1)" }).click();
   await expect(
     dialog.getByText("The saved wording source changed."),
   ).toBeVisible();
+  await dialog.getByRole("tab", { name: "Content & order" }).click();
   await expect(dialog.getByText("Manual recommendation")).toBeVisible();
+  await dialog.getByRole("tab", { name: "Wording" }).click();
   const selectable = dialog.getByRole("checkbox", {
     name: "Select suggestion",
   });
@@ -335,6 +380,121 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
   expect(reloadedText).toContain(rewrite);
   expect(reloadedText).toContain(draftName);
   expect(reloadedText).not.toContain("Release dashboard");
+  expect(accountRequests).toEqual([]);
+});
+
+test("downloads the draft PDF with a staged suggestion separately from the saved PDF, and only while it is current", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { document, resume } = resumeReviewWorkspace();
+  const original = "Automated deployment checks with GitHub Actions.";
+  const rewrite = "Used GitHub Actions to automate deployment checks.";
+  const revision = await seed(page, document, `resume-overview/${resume.id}`);
+  const proposal = {
+    format: "verso.review-proposal",
+    schemaVersion: 1,
+    resumeId: resume.id,
+    language: resume.language,
+    baseRevision: revision,
+    reviewId: "a7k3",
+    edits: [
+      {
+        area: "Wording",
+        operation: "customize",
+        target: {
+          sectionId: "experience",
+          entryId: "northwind",
+          fieldId: "deployment_checks",
+        },
+        before: original,
+        beforeSource: "custom",
+        after: rewrite,
+        reason: "Emphasize workflow automation.",
+      },
+    ],
+  };
+  const dialog = await openProposalImport(page);
+  await dialog.getByLabel("Or choose the proposal file").setInputFiles({
+    name: "proposal.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(proposal)),
+  });
+  await dialog.getByRole("checkbox", { name: "Select suggestion" }).check();
+  await dialog
+    .getByRole("button", { name: "Stage selected in Wording" })
+    .click();
+  await expect(dialog).toBeHidden();
+
+  const output = page.getByRole("region", { name: "Resume PDF output" });
+  const status = output.getByRole("status").first();
+  const form = page.getByRole("region", { name: "Editing form" });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+  const ready = () =>
+    expect(
+      output.getByText("Draft PDF · Unsaved", { exact: true }),
+    ).toBeVisible({ timeout: 45_000 });
+  const textOf = ({ pages }: Awaited<ReturnType<typeof downloadSaved>>) =>
+    pages.map(({ text }) => text).join("\n");
+  const expectDraftDisabled = async () => {
+    await output.getByRole("button", { name: "PDF preview options" }).click();
+    await expect(
+      page.getByRole("menuitem", { name: /^Download draft PDF/ }),
+    ).toBeDisabled();
+    await page.keyboard.press("Escape");
+  };
+
+  await ready();
+  const draft = await downloadPdf(page, "Download draft PDF");
+  expect(draft.name).toBe("verso-unsaved-draft.pdf");
+  expect(draft.pdf.info).toMatchObject({
+    Subject: expect.stringMatching(/^Verso unsaved draft/),
+  });
+  expect(textOf(draft.pdf)).toContain(rewrite);
+  expect(textOf(draft.pdf)).not.toContain(original);
+
+  const saved = await downloadPdf(page, "Download saved PDF");
+  expect(saved.name).toMatch(/^Alex-Morgan-.+\.pdf$/);
+  expect(textOf(saved.pdf)).toContain(original);
+  expect(textOf(saved.pdf)).not.toContain(rewrite);
+  await expect(save).toBeEnabled();
+
+  // Hangul needs a font pack that has not loaded yet; fail its download.
+  let failing = true;
+  await page.route("**/renderer/packs/kr.font.br", (route) =>
+    failing ? route.fulfill({ status: 503, body: "" }) : route.continue(),
+  );
+  const name = form.getByRole("group", {
+    name: "Profile · Full name",
+    exact: true,
+  });
+  await name.getByRole("button", { name: "Customize", exact: true }).click();
+  await name.getByRole("textbox").fill("김민준 Alex");
+  // Typing holds the refresh, so the previous draft stays on screen.
+  await expect(status).toContainText("Showing previous draft");
+  await expectDraftDisabled();
+  await expect(status).toContainText("Out of date · Draft PDF · Unsaved", {
+    timeout: 45_000,
+  });
+  await expect(
+    output.getByRole("region", { name: "PDF document pages" }),
+  ).toContainText("Alex Morgan");
+  await expectDraftDisabled();
+
+  failing = false;
+  await output.getByRole("button", { name: "Retry", exact: true }).click();
+  await ready();
+  const retried = textOf((await downloadPdf(page, "Download draft PDF")).pdf);
+  expect(retried).toContain("김민준");
+  expect(retried).toContain(rewrite);
+
+  await save.click();
+  await expect(
+    form.getByText("No unsaved changes", { exact: true }),
+  ).toBeVisible();
+  const committed = textOf(await downloadSaved(page));
+  expect(committed).toContain("김민준");
+  expect(committed).toContain(rewrite);
 });
 
 test("stages one mixed review proposal through Wording and Content & order into only the reviewed resume", async ({
@@ -377,6 +537,7 @@ test("stages one mixed review proposal through Wording and Content & order into 
   await review
     .getByRole("checkbox", { name: "Release dashboard", exact: true })
     .check();
+  await openReviewStep(review, "Give it to your AI");
   const { json } = await downloadReviewJson(page, review);
   await review.getByRole("button", { name: "Close", exact: true }).click();
   // The export withholds the retained project and the list order it would reveal.
@@ -432,20 +593,13 @@ test("stages one mixed review proposal through Wording and Content & order into 
     ],
   };
 
-  await page.locator("button[data-resume-actions]").click();
-  await page
-    .getByRole("menuitem", { name: "Import review proposals", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Import review proposals" });
-  for (const [label, value] of [
-    ["Review proposal JSON", proposal],
-    ["Original review JSON", json],
-  ] as const)
-    await dialog.getByLabel(label).setInputFiles({
-      name: "review.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(value)),
-    });
+  const dialog = await openProposalImport(page);
+  // This tab still knows the review JSON it downloaded.
+  await dialog.getByLabel("Or choose the proposal file").setInputFiles({
+    name: "review.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(proposal)),
+  });
   const select = (name: RegExp) =>
     dialog
       .getByRole("region", { name })
@@ -477,20 +631,24 @@ test("stages one mixed review proposal through Wording and Content & order into 
   expect(beforeWording).not.toContain(rewrite);
   await saveChanges();
 
-  await page.getByRole("button", { name: "Return to review proposal" }).click();
+  await page.getByRole("button", { name: "Return to AI review" }).click();
   await expect(
     dialog
       .getByRole("region", { name: /Achievement 1/ })
       .getByText("Already applied"),
   ).toBeVisible();
-  const section = dialog.getByRole("region", { name: /order › Projects$/ });
+  await dialog.getByRole("tab", { name: "Content & order" }).click();
+  const section = dialog.getByRole("region", { name: /^Projects$/ });
   await expect(
     section.getByText("Private finance tracker", { exact: true }).first(),
   ).toBeVisible();
   await expect(section.getByText(/Private detail sentinel/)).toBeVisible();
-  await select(/order › Projects$/).check();
-  await select(/› Release dashboard$/).check();
-  await select(/› Harbor Systems$/).check();
+  await dialog
+    .getByRole("checkbox", { name: "Select all", exact: true })
+    .check();
+  await expect(select(/^Projects$/)).toBeChecked();
+  await expect(select(/› Release dashboard$/)).toBeChecked();
+  await expect(select(/› Harbor Systems$/)).toBeChecked();
   await dialog
     .getByRole("button", { name: "Stage selected in Content & order" })
     .click();
@@ -537,6 +695,7 @@ test("stages Layout suggestions into the draft PDF and changes the saved downloa
   await capturePreviewPdfs(page);
   await seed(page, document, `resume-overview/${resume.id}`);
   const review = await openAiReview(page);
+  await openReviewStep(review, "Give it to your AI");
   const { json } = await downloadReviewJson(page, review);
   await review.getByRole("button", { name: "Close", exact: true }).click();
   const edit = (settingKey: string, before: unknown, after: unknown) => ({
@@ -557,20 +716,11 @@ test("stages Layout suggestions into the draft PDF and changes the saved downloa
     selectionContextId: json.review.selectionContextId,
     edits: [edit("paper", "a4", "letter"), edit("marginLeft", 35, 15)],
   };
-  await page.locator("button[data-resume-actions]").click();
-  await page
-    .getByRole("menuitem", { name: "Import review proposals", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Import review proposals" });
-  for (const [label, value] of [
-    ["Review proposal JSON", proposal],
-    ["Original review JSON", json],
-  ] as const)
-    await dialog.getByLabel(label).setInputFiles({
-      name: "review.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(value)),
-    });
+  const dialog = await openProposalImport(page);
+  await dialog
+    .getByLabel("Paste the proposal")
+    .fill("```json\n" + JSON.stringify(proposal, null, 2) + "\n```");
+  await dialog.getByRole("button", { name: "Review suggestions" }).click();
   const selectable = dialog.getByRole("checkbox", {
     name: "Select suggestion",
   });
@@ -661,6 +811,7 @@ test("downloads a pinned review across a draft and a Save in another tab, then r
   await expect(
     dialog.getByText(/https:\/\/example\.org\/release-dashboard/),
   ).toBeVisible();
+  await openReviewStep(dialog, "Give it to your AI");
   await expect(
     dialog.getByRole("button", { name: "Download PDF", exact: true }),
   ).toBeEnabled({ timeout: 45_000 });
@@ -704,13 +855,18 @@ test("downloads a pinned review across a draft and a Save in another tab, then r
   );
   await writeFile(
     testInfo.outputPath("review-prompt.md"),
-    instructions!.replace("[Paste the job posting here]", reviewTrialPosting),
+    instructions!.replace(
+      "[Optional: paste the job posting here]",
+      reviewTrialPosting,
+    ),
   );
   expect(
     original.json.additionalCareerDetails.map(({ entryId }) => entryId),
   ).toEqual(["release_dashboard", "deployment_monitor"]);
+  expect(original.json.review.profileIncluded).toBe(true);
+  expect(JSON.stringify(original.json.profile)).toContain("Alex Morgan");
   expect(JSON.stringify(original.json)).not.toMatch(
-    /Alex Morgan|UNSAVED_NAME_SENTINEL|Developer Productivity Engineer|Private finance/,
+    /UNSAVED_NAME_SENTINEL|Developer Productivity Engineer|Private finance/,
   );
   await installPdfInspector(page);
   const inspect = async (bytes: Buffer) =>

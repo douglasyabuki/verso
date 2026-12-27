@@ -42,7 +42,7 @@ const linkCount = (count: number) =>
 
 /** Explain which version shares stay live in the previous slot and which stop working.
  * @param review The open replacement or restore review.
- * @returns Account sharing notes, or nothing when no version is shared.
+ * @returns Account sharing notes, or nothing for a guest workspace.
  * @example <ShareNotes review={review} />
  */
 function ShareNotes({ review }: { review: WorkspaceReplacement }) {
@@ -52,7 +52,8 @@ function ShareNotes({ review }: { review: WorkspaceReplacement }) {
     review.kind !== "restore" && review.collections.previous
       ? (shares?.previous.length ?? 0)
       : 0;
-  if (!live && !expiring) return null;
+  // Guest reviews carry no share lists, and guests have no review links.
+  if (!shares) return null;
   return (
     <div className="flex flex-col gap-2 text-sm">
       {expiring > 0 && (
@@ -68,6 +69,7 @@ function ShareNotes({ review }: { review: WorkspaceReplacement }) {
           workspace. Stop sharing in Settings › Public PDFs.
         </p>
       )}
+      <p>Active AI review links from the current workspace stop working.</p>
     </div>
   );
 }

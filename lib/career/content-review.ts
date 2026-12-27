@@ -38,6 +38,25 @@ const targetSchema = z.strictObject({
   property: z.enum(EVIDENCE_DETAIL_KEYS).optional(),
 });
 const listSchema = z.enum(REVIEW_SELECTION_LISTS);
+/** Selection evidence of one export; both import and link uploads validate it. */
+export const reviewSelectionSchema = z.object({
+  states: z.array(
+    z.strictObject({
+      target: targetSchema,
+      list: listSchema.optional(),
+      selected: z.boolean(),
+      retained: z.boolean().optional(),
+    }),
+  ),
+  orders: z.array(
+    z.strictObject({
+      list: listSchema,
+      sectionId: careerIdSchema.optional(),
+      entryId: careerIdSchema.optional(),
+      ids: z.array(careerIdSchema),
+    }),
+  ),
+});
 // Older exports can omit any of these properties; an omission stays manual.
 const recordSchema = z.object({
   id: wordingOverrideKeySchema,
@@ -69,24 +88,7 @@ const originalSchema = z.object({
     id: careerIdSchema,
     selectionContextId: careerIdSchema,
   }),
-  selection: z.object({
-    states: z.array(
-      z.strictObject({
-        target: targetSchema,
-        list: listSchema.optional(),
-        selected: z.boolean(),
-        retained: z.boolean().optional(),
-      }),
-    ),
-    orders: z.array(
-      z.strictObject({
-        list: listSchema,
-        sectionId: careerIdSchema.optional(),
-        entryId: careerIdSchema.optional(),
-        ids: z.array(careerIdSchema),
-      }),
-    ),
-  }),
+  selection: reviewSelectionSchema,
   profile: z.object({ fields: recordsSchema, links: recordsSchema }).optional(),
   summary: z
     .object({
@@ -205,7 +207,7 @@ export function targetId(target: {
 /** Keep only selection evidence covered by the user's sharing choices.
  * @param selection Complete evidence for the reviewed resume.
  * @param disclosed Record IDs present elsewhere in the export.
- * @param profileIncluded Whether the user opted in to profile and contact information.
+ * @param profileIncluded Whether the user shares profile and contact information.
  * @returns {ReviewSelection} Disclosed states and lists whose every selected ID is disclosed.
  * @example shareSelection(base.selection, disclosedIds, false)
  */

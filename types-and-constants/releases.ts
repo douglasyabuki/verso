@@ -14,6 +14,18 @@ export const RELEASE_LIMITS = {
 /** Active version shares per account, across the active and previous workspaces. */
 export const VERSION_SHARE_LIMIT = 10;
 
+/** Bounds of private review packages shared with an agent through a link. */
+export const REVIEW_LINK_LIMITS = {
+  /** Active links per account. */
+  links: 10,
+  /** How long a link and its files can be opened. */
+  hours: 24,
+  /** PDF and JSON together; also keeps each response below the hosting limit. */
+  packageBytes: 4 * 1024 * 1024,
+  /** Complete multipart request with metadata, below Vercel's default 4.5 MB. */
+  requestBytes: 4 * 1024 * 1024 + 64 * 1024,
+} as const;
+
 /** Message for legacy publication and latest-pointer changes after the cutover. */
 export const LEGACY_RELEASES_FROZEN =
   "Publishing to legacy public links has ended. Share a version from the resume's Overview instead. Existing links keep serving their current PDFs until you revoke them.";
@@ -24,6 +36,14 @@ export const RELEASE_ROUTES = {
   shares: "/api/account/versions/shares",
   share: (shareId: string) =>
     `/api/account/versions/shares/${encodeURIComponent(shareId)}`,
+  reviewLinks: "/api/account/review-links",
+  reviewLink: (linkId: string) =>
+    `/api/account/review-links/${encodeURIComponent(linkId)}`,
+  review: (token: string) => `/review/${encodeURIComponent(token)}`,
+  reviewJson: (token: string) =>
+    `/review/${encodeURIComponent(token)}/review.json`,
+  reviewPdf: (token: string) =>
+    `/review/${encodeURIComponent(token)}/resume.pdf`,
   shared: (token: string) => `/pdf/v/${encodeURIComponent(token)}`,
   link: (linkId: string) =>
     `/api/account/releases/links/${encodeURIComponent(linkId)}`,
@@ -112,10 +132,48 @@ export type VersionShareSummary = {
   createdAt: string;
 };
 
+/** One active review link. Its files never change; it ends at `expiresAt` or on revocation. */
+export type ReviewLinkSummary = {
+  id: string;
+  token: string;
+  resumeId: string;
+  /** Resume name in the shared JSON. */
+  resumeName: string;
+  revision: number;
+  /** Null for a JSON-only review. */
+  pdfBytes: number | null;
+  reviewBytes: number;
+  createdAt: string;
+  expiresAt: string;
+};
+
+/** Identity and digests of one review package. The files travel beside it. */
+export type ReviewLinkRequest = {
+  operationId: string;
+  collectionId: string;
+  workspaceId: string;
+  generation: number;
+  revision: number;
+  resumeId: string;
+  reviewSha256: string;
+  /** Present together, and only when the review includes a PDF. */
+  pdf?: { sha256: string; fingerprint: string };
+};
+
+/** Outcome of one create request. `linkId` is null when the link this request
+ * created has expired or been revoked; sharing again needs a new request. */
+export type ReviewLinkResponse = {
+  list: ReleaseList;
+  linkId: string | null;
+  replayed: boolean;
+};
+
 /** All of an owner's public URLs plus quota usage. */
 export type ReleaseList = {
   links: PublicLinkSummary[];
   shares: VersionShareSummary[];
+  /** Links the server considers unexpired, oldest first. */
+  reviewLinks: ReviewLinkSummary[];
   usage: { links: number; bytes: number; shares: number };
 };
 

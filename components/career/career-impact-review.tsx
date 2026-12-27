@@ -168,7 +168,7 @@ export function CareerImpactReview({
   return (
     <section
       aria-labelledby={`${id}-heading`}
-      className="flex min-w-0 flex-col gap-4 rounded-lg border p-3 text-sm wrap-anywhere"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border bg-muted/50 p-4 text-sm wrap-anywhere"
     >
       <div>
         <h3 id={`${id}-heading`} className="font-medium">

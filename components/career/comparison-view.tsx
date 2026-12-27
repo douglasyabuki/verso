@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 
+import { MarkedWording } from "@/components/career/marked-wording";
 import type { ComparisonReading } from "@/components/career/pdf-comparison";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { AnimatedListItem } from "@/components/ui/animated-list";
@@ -192,8 +193,6 @@ function ComparisonCard({
   const showInclusion =
     row.changes.includes("inclusion") ||
     row.cells.every((cell) => cell.included === false);
-  const markClassName =
-    "bg-background text-foreground underline decoration-muted-foreground underline-offset-2";
   return (
     <AnimatedListItem itemId={row.id} data-list-id={row.id} surface="plain">
       <Card size="sm" role="group" aria-labelledby={id}>
@@ -269,20 +268,11 @@ function ComparisonCard({
                   lang={item.language}
                   className="text-base wrap-anywhere whitespace-pre-wrap"
                 >
-                  {segments ? (
-                    segments[side].map(({ text, changed }, index) =>
-                      changed ? (
-                        <mark key={index} className={markClassName}>
-                          {text}
-                        </mark>
-                      ) : (
-                        text
-                      ),
-                    )
-                  ) : wordingChanged ? (
-                    <mark className={markClassName}>
-                      {row.cells[side].value}
-                    </mark>
+                  {wordingChanged ? (
+                    <MarkedWording
+                      value={row.cells[side].value}
+                      parts={segments?.[side]}
+                    />
                   ) : (
                     row.cells[side].value
                   )}

@@ -23,6 +23,7 @@ export function DeleteCareerRecord({
   pending,
   busy,
   notice,
+  account = false,
   onCancel,
   onArchive,
   onDelete,
@@ -34,6 +35,8 @@ export function DeleteCareerRecord({
   pending: boolean;
   busy: boolean;
   notice: string;
+  /** Whether this workspace can have review links. */
+  account?: boolean;
   onCancel: () => void;
   onArchive: () => void;
   onDelete: () => void;
@@ -106,6 +109,12 @@ export function DeleteCareerRecord({
                     ))}
                   </ul>
                 </div>
+              )}
+              {account && (
+                <p>
+                  Active AI review links that include this {label} stop working.
+                  Undo does not restore them.
+                </p>
               )}
               {attempt && !attempt.request.undo && (
                 <p role="status">

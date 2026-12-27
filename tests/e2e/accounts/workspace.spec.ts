@@ -16,6 +16,7 @@ import {
   downloadReviewFile,
   downloadReviewJson,
   openAiReview,
+  openReviewStep,
 } from "@/tests/support/e2e/pdf-actions";
 setupAccountTests();
 
@@ -36,6 +37,7 @@ test("exports acknowledged account review files offline and invalidates after re
   await page.goto(`/app/resume-overview/${resume.id}`);
   await expect(status(page, "Saved to account · revision 1")).toBeVisible();
   const dialog = await openAiReview(page);
+  await openReviewStep(dialog, "Give it to your AI");
   await expect(
     dialog.getByRole("button", { name: "Download PDF", exact: true }),
   ).toBeEnabled({ timeout: 45_000 });

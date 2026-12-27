@@ -173,26 +173,36 @@ resumes, customize each resume, and generate PDFs in the browser.
   resumes on narrow screens. Each PDF keeps its reading position while you check
   **Content**. Appearance presets, duplication, and a fictional sample
   workspace help reuse existing setups.
-- **Review with your AI…** in a resume's actions prepares a saved PDF, a
-  matching JSON review file, and copyable instructions. Choose any unused
-  Career details you want to share and review their wording and links first.
-  JSON omits profile and contact information by default. Attach the files to
-  your AI with the job posting, then apply its suggestions in Verso. Explicitly
-  **Refresh** to review a newer Save. Permanent deletion of an included record
-  clears the open review once this device observes the deletion. Account
-  downloads can use locally available saved files while offline. If the PDF
-  cannot be prepared, use the JSON-only instructions.
-- **Import review proposals** opens an agent's standalone proposal JSON locally.
-  Guests and signed-in users can compare saved and proposed wording and stage
-  selected Wording edits alongside unrelated edits already in the draft. Add the
-  **Original review JSON** to stage verified inclusions, exclusions, and moves in
-  Content & order, settings in Layout, and edits to existing shared wording,
-  facts, and link destinations in Career details. Each inclusion lists the
-  entries and details it will add. Shared edits show every affected resume and
-  need your confirmation. Stage one editor at a time, check **Draft PDF ·
-  Unsaved** for resume edits, and choose **Save** to keep the changes. **Return
-  to review proposal** reopens the remaining suggestions.
-  [Resume review](docs/resume-review.md#import-review-proposals)
+- **AI** › **Review with your AI** in the left rail (at the bottom of the sidebar
+  on phones), or in a resume's actions, walks through getting suggestions from an
+  AI you already use. Choose what to share, hand it over with the copied prompt
+  and an optional target role or job posting, add the JSON proposal your AI
+  returns, and choose which suggestions to stage. Suggestions are grouped in tabs
+  by editor, each with its own **Select all**. Nothing changes until you **Save**
+  in each editor.
+  - **Sharing:** Verso prepares a PDF and a matching JSON file from saved content.
+    JSON includes profile and contact information unless you clear that option,
+    and you choose any unused Career details to add. If the PDF cannot be
+    prepared, share the JSON only. **Refresh** adopts a newer Save. Permanent deletion of an included
+    record ends the open review once this device observes it.
+  - **Files or link:** anyone can download the files and copy the instructions.
+    Signed-in users can instead confirm a review link and copy one prompt with its
+    addresses. Anyone with the link can open those exact files for 24 hours or
+    until you revoke it, here or in Settings › Public PDFs. Later Saves never
+    change them. A link ends early when a Career record it contains or its resume
+    is deleted, or when the workspace is replaced or deleted, and Undo does not
+    bring it back. An account can have 10 active links.
+    [Review links](docs/resume-review.md#use-a-review-link)
+  - **Proposal:** paste the JSON or choose the file (**Import review proposals** in
+    a resume's actions goes straight there). Verso remembers the reviews shared
+    from the current tab. After a reload, choose the original review JSON to stage
+    suggestions outside Wording.
+  - **Staging:** compare each suggestion and stage it in Wording, Content & order,
+    Layout, or Career details beside unrelated edits in the draft. Each inclusion
+    lists what it will add, and shared edits show every affected resume and need
+    your confirmation. **Return to AI review** reopens the remaining suggestions,
+    and closing asks before discarding them.
+    [Resume review](docs/resume-review.md#review-and-stage)
 - A resume's **Layout** opens on its settings, starting with **Page & margins**;
   the PDF preview (the **PDF preview** tab on phones) shows the result.
   **Layout presets** in the Layout header opens a dialog: choose a preset to
@@ -257,12 +267,14 @@ resumes, customize each resume, and generate PDFs in the browser.
   generated. On mobile, select **PDF preview** to see the draft. The preview title
   is labelled **Live** or **Manual**; turn **Live preview** off in the preview's
   **PDF preview options** (…) menu to update only with **Update preview**. The
-  choice applies to this browser.
+  choice applies to this browser. **Download draft PDF** in the same menu saves the
+  displayed draft as `verso-unsaved-draft.pdf`, for example to
+  [check its layout with your AI](docs/resume-review.md#check-the-draft-pdf-with-your-ai).
 - Each resume has a **PDF filename** in **Edit properties**. **Automatic** joins the
   saved full name in the resume's language and the resume name, such as
   `Douglas-Yabuki-Resume.pdf`. **Custom** keeps the name you enter; `.pdf` is added
-  for you. The Overview shows the saved filename, which every download of the
-  current resume uses. Copies of a resume keep its filename settings. In Manual
+  for you. The Overview shows the saved filename, which every saved download
+  of the current resume uses. Copies of a resume keep its filename settings. In Manual
   preview, saving only a new filename briefly disables **Download saved PDF
   directly** while Verso checks whether the PDF can be reused.
 - A product presentation at `/` with Sign in, Sign up, Continue as guest, and
@@ -324,7 +336,7 @@ resumes, customize each resume, and generate PDFs in the browser.
   account storage and cross-device freshness checks. Sign-up is explicit; Settings ›
   Account shows which providers are connected, connects or disconnects them (keeping
   at least one), and permanently deletes the account. Settings › Public PDFs lists
-  shared versions and legacy public links. Legacy links keep serving their current
+  shared versions, active review links and legacy public links. Legacy links keep serving their current
   PDFs, but publishing to them and automatic publishing have ended; each shows
   whether its PDFs belong to the current workspace, the previous one, a mix, or
   cannot be verified, and can be revoked or deleted. Shares from the current
@@ -336,7 +348,10 @@ operations. The preview labels unsaved PDFs **Draft PDF · Unsaved** and keeps t
 last readable version visible while updating; if an update fails, that version is
 marked **Out of date** with the error and a **Retry** button. **Download saved PDF**
 in the preview's **PDF preview options** (…) menu prepares the committed PDF on
-demand. Incomplete content can be saved. The preview’s
+demand. **Download draft PDF** is available while the status reads **Draft PDF ·
+Unsaved** or **Draft matches saved PDF**. Otherwise the menu says what to do
+first, such as **Update preview** or **Retry**. Drafts in Career details have no
+draft PDF. Incomplete content can be saved. The preview’s
 **Issues** list links to fields that need attention for Save or PDF generation.
 
 ## Technology
@@ -431,7 +446,8 @@ configure the variables above for the exact deployment origin and select
 **`npm run vercel-build`**: it prepares compiler assets, publishes the locked
 renderer assets, generates Prisma Client,
 applies checked-in migrations, and builds Next.js. Ordinary `build` never migrates.
-Public PDFs use the same account database and need no additional credentials.
+Public PDFs and review links use the same account database and need no additional
+credentials or scheduled jobs.
 
 The build image needs Node 24.x within the manifest's range, Python 3.10+ with
 `lzma`, and outbound HTTPS. Enable Git LFS in the Vercel project's **Settings → Git**
@@ -560,12 +576,18 @@ concurrent PostgreSQL row locking remain separate acceptance checks.
   Another signed-in device stops saving to the deleted workspace and clears its
   local recovery for it when it next reconnects. Offline devices keep it until then.
 - Deleting an account is permanent: its workspace, previous workspace, connected
-  sign-in methods, sessions, version shares and public PDF links are removed.
+  sign-in methods, sessions, version shares, review links and public PDF links are
+  removed.
   Download a backup first. In Settings › Account, press and hold the deletion
   confirmation button for two seconds.
 - Public PDF links allow anyone holding the URL to download the shared PDF.
   Stopping a share or revoking a legacy link cannot retrieve copies already
   downloaded. Legacy links cannot receive new PDFs; share a version instead.
+- Review links are for agents that can fetch web addresses. Some hosted agents
+  cannot, and fetching by hosted agents has not been verified; attach the files
+  instead. Links cannot carry a PDF and JSON larger than 4 MiB together. Copies an
+  agent already fetched cannot be recalled. Expired files stop being available
+  immediately and are deleted from storage during later account activity.
 - Automated checks and historical compiler observations do not establish hosted
   OAuth/deployment acceptance, current visual/PDF acceptance, or physical-device behavior.
 

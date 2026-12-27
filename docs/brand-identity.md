@@ -40,7 +40,7 @@ Exported assets live in `public/brand/`: horizontal and standalone versions for 
 
 ## Workspace components
 
-The 56px utility rail remains separate from the 256px navigation sidebar at widths of 768px and above. The account menu and Appearance shortcut follow the [navigation contract](architecture.md#editing-history-and-navigation), including narrow-screen access. Selected navigation receives a teal-tinted surface, medium text, and a slim teal marker.
+The 56px utility rail remains separate from the 256px navigation sidebar at widths of 768px and above. The account menu, AI menu, and Appearance shortcut follow the [navigation contract](architecture.md#editing-history-and-navigation), including narrow-screen access. Selected navigation receives a teal-tinted surface, medium text, and a slim teal marker.
 
 Header control groups wrap without a horizontal header scroller. Save/recovery feedback remains a separate visible region below the header. Follow the [active architecture](architecture.md) for control ownership and behavior rather than the retained schema-1 header composition.
 

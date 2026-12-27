@@ -171,6 +171,22 @@ export async function readReviewProposal(
   }
 }
 
+/** Read one pasted proposal, accepting a single Markdown code fence around it.
+ * @param text Text pasted from the agent's reply.
+ * @param resumeId Resume chosen in the editor.
+ * @returns {ReviewProposal | string} The parsed proposal or a user-facing error.
+ * @example readPastedProposal("```json\n{…}\n```", "software_engineer")
+ */
+export function readPastedProposal(
+  text: string,
+  resumeId: string,
+): ReviewProposal | string {
+  if (new TextEncoder().encode(text).length > REVIEW_PROPOSAL_BYTES)
+    return "Paste a review proposal of 4 MiB or less.";
+  const fenced = /^(`{3,})[^\n`]*\n([\s\S]*)\n\1$/.exec(text.trim());
+  return parseReviewProposal(fenced ? fenced[2] : text, resumeId);
+}
+
 /** Parse a standalone v1 proposal, keeping bounded row errors beside valid edits.
  * @param json Local file text.
  * @param resumeId Resume chosen in the editor.
@@ -185,7 +201,7 @@ export function parseReviewProposal(
   try {
     value = JSON.parse(json);
   } catch {
-    return "Choose a valid JSON file.";
+    return "This is not valid JSON. Add only the proposal, without other text.";
   }
   if (
     value &&

@@ -26,11 +26,19 @@ import { AccountMenu } from "@/components/account/account-menu";
 import {
   AccountPanel,
   GuestImport,
+  openAuthPage,
   readGuestPackage,
   SignOutConfirmation,
 } from "@/components/account/account-panel";
 import { ReleasesPanel } from "@/components/account/releases-panel";
 import { BrandLoading } from "@/components/brand/brand-loading";
+import {
+  AiReviewDialog,
+  type AiReviewFlow,
+  type AiReviewLeave,
+  type AiReviewStep,
+  type ProposalStatus,
+} from "@/components/career/ai-review-dialog";
 import { BlockedWorkspace } from "@/components/career/blocked-workspace";
 import {
   careerEntryLabel,
@@ -65,7 +73,6 @@ import {
 } from "@/components/career/quick-actions";
 import { RecoveryList } from "@/components/career/recovery-list";
 import { ResumeComparison } from "@/components/career/resume-comparison";
-import { ResumeReviewDialog } from "@/components/career/resume-review-dialog";
 import {
   ResumeVersions,
   VersionSummary,
@@ -81,10 +88,6 @@ import {
   ResumeViewTabs,
   ResumeWordingEditor,
 } from "@/components/career/resume-workspace";
-import {
-  type ProposalSelection,
-  ReviewProposalDialog,
-} from "@/components/career/review-proposal-dialog";
 import { SettingsDialog } from "@/components/career/settings-dialog";
 import { SettingsSection } from "@/components/career/settings-section";
 import {
@@ -155,6 +158,7 @@ import { useLivePreview } from "@/hooks/output/use-live-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
 import { useResumeReview } from "@/hooks/output/use-resume-review";
 import { useReleases } from "@/hooks/releases/use-releases";
+import type { ProposalSelection } from "@/hooks/review/use-proposal-import";
 import { reviewCareerImpact } from "@/lib/career/career-impact";
 import { archiveBarrier, sameScope } from "@/lib/career/commit";
 import { draftConflict } from "@/lib/career/conflict";
@@ -203,6 +207,8 @@ import {
 } from "@/lib/career/record-deletion";
 import { matchesDraftVersion, recoveryForScope } from "@/lib/career/recovery";
 import { oversizedRecovery, recoveryFiles } from "@/lib/career/recovery-export";
+import { removedResumes } from "@/lib/career/resume-deletion";
+import { removedRecords } from "@/lib/career/resume-review";
 import {
   profileContactLabels,
   removeEntryChoices,
@@ -987,12 +993,14 @@ export function CareerWorkspace({
     proposalNavigation?: string;
     onCancel?: () => void;
   } | null>(null);
-  const [proposalTarget, setProposalTarget] = useState<{
-    resumeId: string;
-    workspaceId: string;
-    generation: number;
-  } | null>(null);
-  const [proposalPaused, setProposalPaused] = useState(false);
+  const [aiFlow, setAiFlow] = useState<AiReviewFlow | null>(null);
+  const aiFlowId = useRef(0);
+  // What closing the review would discard, reported by its dialog.
+  const proposalStatus = useRef<ProposalStatus>({
+    loaded: false,
+    pending: 0,
+    unread: false,
+  });
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalNotice, setProposalNotice] = useState("");
   // A new object shows the preview pane so a staged Layout can be inspected.
@@ -1281,7 +1289,9 @@ export function CareerWorkspace({
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (
         controller.hasUnsavedChanges() ||
-        controller.getSnapshot().sessionCommits > 0
+        controller.getSnapshot().sessionCommits > 0 ||
+        proposalStatus.current.pending > 0 ||
+        proposalStatus.current.unread
       )
         event.preventDefault();
     };
@@ -1439,7 +1449,23 @@ export function CareerWorkspace({
     controller,
     preview.coordinator,
     accountMode,
+    accountMode ? releaseStore : null,
   );
+  // Permanent deletion ends the review links that contain the deleted records.
+  const listedDocument = useRef(documentValue);
+  useEffect(() => {
+    const before = listedDocument.current;
+    listedDocument.current = documentValue;
+    if (
+      before &&
+      documentValue &&
+      before !== documentValue &&
+      releaseStore?.getSnapshot().list?.reviewLinks.length &&
+      (removedRecords(before, documentValue).length ||
+        removedResumes(before, documentValue).length)
+    )
+      void releaseStore.load({ supersede: true }).catch(() => {});
+  }, [releaseStore, documentValue]);
   const previewResume =
     activeResume ??
     documentValue?.resumes.find((resume) => resume.id === preview.selected) ??
@@ -2931,10 +2957,10 @@ export function CareerWorkspace({
     state.saveStatus.kind === "failed" &&
     state.saveStatus.reason === "uncertain";
   const proposalResume =
-    proposalTarget &&
-    proposalTarget.generation === state.head?.generation &&
-    proposalTarget.workspaceId === state.head.workspaceId
-      ? documentValue.resumes.find(({ id }) => id === proposalTarget.resumeId)
+    aiFlow &&
+    aiFlow.generation === state.head?.generation &&
+    aiFlow.workspaceId === state.head.workspaceId
+      ? documentValue.resumes.find(({ id }) => id === aiFlow.resumeId)
       : undefined;
   const proposalDraft =
     state.draft?.scope === `resume-wording/${proposalResume?.id}`
@@ -2942,26 +2968,82 @@ export function CareerWorkspace({
       : null;
   const proposalOverrides =
     careerDocumentSchema.shape.resumes.element.shape.overrides;
-  const closeProposal = () => {
+  /** Show a flow state, preparing files only while a sharing step is on screen. */
+  const showAiFlow = (next: AiReviewFlow) => {
+    setAiFlow(next);
+    if (!next.open) aiReview.close();
+    else if (
+      next.resumeId &&
+      !next.picking &&
+      (next.step === "share" || next.step === "send") &&
+      aiReview.view.kind === "closed"
+    )
+      aiReview.open(next.resumeId);
+  };
+  const changeAiFlow = (change: Partial<AiReviewFlow>) => {
+    if (aiFlow) showAiFlow({ ...aiFlow, ...change });
+  };
+  /** Discard the current review and its proposal, then close or start another. */
+  const leaveAiFlow = (leave: AiReviewLeave) => {
     proposalJob.current?.abort();
-    setProposalTarget(null);
-    setProposalPaused(false);
     setProposalBusy(false);
     setProposalNotice("");
-  };
-  const openProposal = (resumeId: string) => {
+    aiReview.close();
     const head = controller.getSnapshot().head;
-    if (!head) return;
-    if (proposalTarget?.resumeId === resumeId && proposalResume) {
-      setProposalPaused(false);
+    if (leave.kind === "close" || !head) {
+      setAiFlow(
+        aiFlow && {
+          ...aiFlow,
+          id: ++aiFlowId.current,
+          open: false,
+          ended: true,
+          leaving: null,
+        },
+      );
       return;
     }
-    closeProposal();
-    setProposalTarget({
+    const { resumeId, step } = leave;
+    setAiFlow({
+      id: ++aiFlowId.current,
       resumeId,
       workspaceId: head.workspaceId,
       generation: head.generation,
+      step,
+      open: true,
+      ended: false,
+      picking: resumeId === null,
+      leaving: null,
     });
+    if (resumeId && (step === "share" || step === "send"))
+      aiReview.open(resumeId);
+  };
+  /** Open the picker, or one resume at a step. An unfinished proposal comes back first. */
+  const openAiFlow = (resumeId: string | null, step: AiReviewStep) => {
+    if (proposalBusy) return;
+    const { loaded, pending, unread } = proposalStatus.current;
+    if (aiFlow && !aiFlow.ended) {
+      if (resumeId === null) {
+        changeAiFlow({ open: true, picking: true });
+        return;
+      }
+      if (aiFlow.resumeId === resumeId && proposalResume) {
+        changeAiFlow({
+          open: true,
+          picking: false,
+          step: loaded ? "review" : step,
+        });
+        return;
+      }
+      if (pending || unread) {
+        changeAiFlow({
+          open: true,
+          picking: false,
+          leaving: { kind: "switch", resumeId, step },
+        });
+        return;
+      }
+    }
+    leaveAiFlow({ kind: "switch", resumeId, step });
   };
   const stageProposal = ({
     editor,
@@ -2974,7 +3056,8 @@ export function CareerWorkspace({
     approvals,
     onStaged,
   }: ProposalSelection) => {
-    if (!proposalTarget || proposalBusy) return;
+    if (!aiFlow || proposalBusy) return;
+    const flow = aiFlow;
     const job = new AbortController();
     proposalJob.current = job;
     const career = rows[0]?.career;
@@ -2987,13 +3070,11 @@ export function CareerWorkspace({
             layout: ["Layout", "resume-layout"],
           }[editor];
     const scope =
-      editor === "career"
-        ? career!.scope
-        : `${editorScope}/${proposalTarget.resumeId}`;
+      editor === "career" ? career!.scope : `${editorScope}/${flow.resumeId}`;
     const finish = (notice: string, paused = false) => {
       if (job.signal.aborted) return;
       setProposalNotice(notice);
-      setProposalPaused(paused);
+      showAiFlow({ ...flow, open: !paused });
       setProposalBusy(false);
     };
     const apply = async () => {
@@ -3010,12 +3091,12 @@ export function CareerWorkspace({
       const current = controller.getSnapshot();
       const head = current.head;
       const resume = head?.document.resumes.find(
-        ({ id }) => id === proposalTarget.resumeId,
+        ({ id }) => id === flow.resumeId,
       );
       if (
         !head ||
-        head.workspaceId !== proposalTarget.workspaceId ||
-        head.generation !== proposalTarget.generation ||
+        head.workspaceId !== flow.workspaceId ||
+        head.generation !== flow.generation ||
         !resume ||
         resume.id !== proposal.resumeId ||
         resume.language !== language ||
@@ -3185,7 +3266,7 @@ export function CareerWorkspace({
     setProposalNotice("");
     const targets = controller.navigationTargets(scope);
     const leavingDirty = targets.some((target) => controller.isDirty(target));
-    if (leavingDirty) setProposalPaused(true);
+    if (leavingDirty) showAiFlow({ ...flow, open: false });
     resolveTargets(
       targets,
       () =>
@@ -3691,36 +3772,44 @@ export function CareerWorkspace({
         unconfirmed={unconfirmedAccountWork}
         exportRecovery={exportRecovery}
       />
-      <ResumeReviewDialog
+      <AiReviewDialog
+        flow={aiFlow}
+        statusRef={proposalStatus}
+        onFlow={changeAiFlow}
+        onLeave={leaveAiFlow}
+        onClosed={() => setAiFlow((flow) => (flow?.ended ? null : flow))}
         review={aiReview}
+        releases={accountMode ? releases : null}
+        onSignIn={
+          account?.session.kind === "guest"
+            ? () => openAuthPage("sign-in")
+            : undefined
+        }
         onIssue={(target) => {
-          aiReview.close();
+          changeAiFlow({ open: false });
           openOutputIssue(target);
         }}
+        onCreateResume={() => {
+          leaveAiFlow({ kind: "close" });
+          addResume();
+        }}
+        busy={proposalBusy}
+        notice={proposalNotice}
+        onStage={stageProposal}
+        document={documentValue}
+        resume={proposalResume}
+        currentResumeId={activeResume?.id}
+        draft={proposalOverrides.safeParse(proposalDraft?.values).data}
+        baseline={proposalOverrides.safeParse(proposalDraft?.baseline).data}
+        openDraft={state.draft}
+        revision={state.head!.revision}
       />
-      {proposalTarget && (
-        <ReviewProposalDialog
-          key={JSON.stringify(proposalTarget)}
-          open={!proposalPaused}
-          busy={proposalBusy}
-          notice={proposalNotice}
-          onClose={closeProposal}
-          onStage={stageProposal}
-          document={documentValue}
-          resumeId={proposalTarget.resumeId}
-          resume={proposalResume}
-          draft={proposalOverrides.safeParse(proposalDraft?.values).data}
-          baseline={proposalOverrides.safeParse(proposalDraft?.baseline).data}
-          openDraft={state.draft}
-          revision={state.head!.revision}
-        />
-      )}
 
       <ResumeManager
         document={documentValue}
         saving={state.saving}
-        reviewWithAi={aiReview.open}
-        importReviewProposals={openProposal}
+        reviewWithAi={(id) => openAiFlow(id, "share")}
+        importReviewProposals={(id) => openAiFlow(id, "add")}
         useLayoutForBlankResumes={(resume) => reviewLayoutAsDefaults(resume.id)}
         getDocument={() => controller.getSnapshot().head!.document}
         getResume={(id) =>
@@ -3766,6 +3855,7 @@ export function CareerWorkspace({
                 side={side}
               />
             )}
+            openAiReview={() => openAiFlow(null, "share")}
             closeSettings={closeSettings}
             resumeActions={resumeActions}
             careerActions={careerActions}
@@ -3885,12 +3975,12 @@ export function CareerWorkspace({
                   editing={destination === `resume-details/${activeResume.id}`}
                 />
               )}
-              {proposalPaused && proposalTarget && !proposalBusy && (
+              {aiFlow && !aiFlow.open && !aiFlow.ended && !proposalBusy && (
                 <Button
                   variant="outline"
-                  onClick={() => setProposalPaused(false)}
+                  onClick={() => changeAiFlow({ open: true })}
                 >
-                  Return to review proposal
+                  Return to AI review
                 </Button>
               )}
               {destination === "presets" && (
@@ -4973,7 +5063,11 @@ export function CareerWorkspace({
                 </DialogFooter>
               </DialogContent>
             </Dialog>
-            <DeleteResume review={state.resumeReview} controller={controller} />
+            <DeleteResume
+              review={state.resumeReview}
+              controller={controller}
+              account={accountMode}
+            />
             {state.recordDeletion && recordRecoveryClosed && (
               <Button
                 variant="outline"
@@ -4985,6 +5079,7 @@ export function CareerWorkspace({
             )}
             {deleteTarget && (
               <DeleteCareerRecord
+                account={accountMode}
                 label={deleteLabel}
                 impact={deleteReview?.impact}
                 attempt={deleteReview?.attempt}

@@ -7,19 +7,22 @@ import {
   recordSharedVersionView,
 } from "@/lib/account/version-share-repository";
 
-const HEADERS = {
+/** Headers of every anonymous response: never cached, indexed or referred. */
+export const PUBLIC_HEADERS = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
   "X-Robots-Tag": "noindex, nofollow",
   "Referrer-Policy": "no-referrer",
 };
 
-const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+/** Shape of an unguessable 256-bit link token. */
+export const PUBLIC_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
-const text = (status: number, body: string | null) =>
+/** Plain anonymous status response. */
+export const publicText = (status: number, body: string | null) =>
   new Response(body, {
     status,
-    headers: { ...HEADERS, "Content-Type": "text/plain; charset=utf-8" },
+    headers: { ...PUBLIC_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
   });
 
 /** Serve one public PDF. Unknown, revoked, deleted, and malformed URLs share one
@@ -40,20 +43,20 @@ async function servePdf(
   } | null>,
   headOnly = false,
 ): Promise<Response> {
-  const notFound = () => text(404, headOnly ? null : "Not found.");
+  const notFound = () => publicText(404, headOnly ? null : "Not found.");
   if (!accountsEnabled() || !valid) return notFound();
   let found: Awaited<ReturnType<typeof read>>;
   try {
     found = await read();
   } catch {
-    return text(503, headOnly ? null : "Temporarily unavailable.");
+    return publicText(503, headOnly ? null : "Temporarily unavailable.");
   }
   if (!found) return notFound();
   return new Response(
     headOnly ? null : new Blob([Uint8Array.from(found.pdf)]),
     {
       headers: {
-        ...HEADERS,
+        ...PUBLIC_HEADERS,
         "Content-Type": "application/pdf",
         "Content-Length": String(found.pdf.byteLength),
         "Content-Disposition": `inline; filename="${found.fileName}"; filename*=UTF-8''${encodeURIComponent(found.fileName)}`,
@@ -74,7 +77,7 @@ export function servePublicPdf(
   number?: string,
 ): Promise<Response> {
   return servePdf(
-    TOKEN.test(token) &&
+    PUBLIC_TOKEN.test(token) &&
       (number === undefined || /^[1-9]\d{0,8}$/.test(number)),
     () =>
       readPublicPdf(token, number === undefined ? undefined : Number(number)),
@@ -95,7 +98,7 @@ export function serveSharedVersionPdf(
   const read =
     method === "GET" ? recordSharedVersionView : readSharedVersionPdf;
   return servePdf(
-    TOKEN.test(token),
+    PUBLIC_TOKEN.test(token),
     async () => {
       const shared = await read(token);
       return shared && { ...shared, fileName: "resume.pdf" };

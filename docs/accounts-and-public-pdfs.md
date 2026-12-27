@@ -23,7 +23,7 @@ Live hosted OAuth and the hosted rollout remain unverified.
 - Server storage keeps one schema-2 snapshot per account plus one previous workspace and an operation-receipt table. Saves lock the user row, return a matching receipt unchanged, reject reused IDs with different fingerprints, and apply `lib/career/commit.ts` scope checks so unrelated changes never conflict.
 - Workspace transfers are bounded by the 4-MiB workspace ceiling without chunking. Request bodies above that ceiling plus 64 KiB are rejected as `payload_too_large`. A Save request containing values and baselines can exceed that request limit even for a valid workspace; reject it while retaining recovery.
 - Client ownership: `components/account/account-root.tsx` resolves the session (`stores/account/session.ts`) and mounts `CareerWorkspace` keyed by `account:<userId>:<sessionId>` or `guest`, so an owner change disposes the controller, its storage, and in-flight requests. `stores/career/account-backend.ts` implements `CareerBackend`, reusing `CareerStorage` against `verso-account-<userId>` for drafts, pending requests, and cleanup intents; device preferences stay in `verso-local`. Expired sessions keep the owner mounted. Server modules live in `lib/account/`; the shared Save decision lives in `lib/career/commit.ts` for both guest and server commits.
-- Database statement regression bounds, including the database session lookup (2 reads) (`tests/db/accounts/operation-counts.db.test.ts`): load 3, freshness check 3 (unchanged or changed), first load 7, Save 7 (2 writes), the day's first Save 9 (receipt pruning inside its transaction), replayed retry 5 reads. Reads never write. Treat these as regression bounds; one request is not one billable operation. New account traffic must justify its database operation cost and update the operation-count regression coverage.
+- Database statement regression bounds, including the database session lookup (2 reads) (`tests/db/accounts/operation-counts.db.test.ts`): load 3, freshness check 3 (unchanged or changed), first load 7, Save 7 (2 writes), the day's first Save 11 (receipt, resume deletion, and review link cleanup inside its transaction), replayed retry 5 reads. Reads never write. Treat these as regression bounds; one request is not one billable operation. New account traffic must justify its database operation cost and update the operation-count regression coverage.
 - Sync (`stores/career/account-sync.ts`, constants `ACCOUNT_SYNC` in `types-and-constants/account.ts`) is cost-bounded remote freshness, not live collaboration. A freshness check is a conditional `GET /api/account/workspace?workspaceId=&revision=&generation=` that returns identity only when unchanged. Focus, visibility, reconnect, and input-after-idle request a check at most once per 60 s; a visible, active tab checks every 5 minutes; periodic checks stop after 15 minutes without input or while hidden, and an invalid session pauses sync until an acknowledged Save. Tabs of one owner share the last check time over BroadcastChannel and a Web Lock keeps one check in flight per browser. An acknowledged Save or check caches the head in the account database (`heads/account`); other tabs apply that cache on a `saved`/`checked` notice without a server read. Changes made on another device appear within 5 minutes while a tab is visible and active, or at the next focus/reconnect at least 60 s after the last check.
 - Receipt pruning (30 days / 1,000) runs inside at most one Save transaction per account per 24 hours (`operationsPrunedAt`), never on reads. A pruned Save receipt reports `unknown` and requires comparison, never blind replay.
 - Pending account Saves are resolved without resending: on open and on reconnect, each draft carrying a prepared operation ID is looked up once through `GET /api/account/workspace/operations/<id>`; a receipt whose hash matches the request fingerprint is recorded and acknowledged locally, and an unknown outcome stays pending behind an explicit **Retry save** (same operation ID). Nothing is requested when nothing is pending. If the server is unreachable at open, the last cached head opens with an "Offline · showing last synced revision" status; server scope checks remain authoritative on retry.
@@ -40,7 +40,7 @@ Live hosted OAuth and the hosted rollout remain unverified.
 ## Account deletion
 
 - `components/account/delete-account.tsx` in Settings › Account refuses deletion while account drafts or Saves are unconfirmed, offers a workspace backup, and lists what is deleted and kept. To confirm, press and hold **Hold to delete** for two seconds.
-- `app/api/account/route.ts` with `lib/account/deletion.ts`, through `accountRequest` (origin, session, and session-binding checks; `no-store`). `POST {intent:"prepare"}` requires a session created within `ACCOUNT_DELETION.freshMs` (otherwise `reauthenticate`: the user signs in again, and a tab-scoped marker reopens deletion only for the same user), cancels earlier attempts, stores one intent, and returns an HMAC-signed capability bound to owner and session. `DELETE {confirmation:"DELETE"}` with the capability header locks the owner row (serializing with Saves, replacements, and releases), rechecks the session and intent, removes the owner's OAuth link states and intents, and deletes the user. Cascades remove sessions, provider links, the workspace, the previous workspace, receipts, private versions and their shares, public links, and releases. The response expires Better Auth cookies.
+- `app/api/account/route.ts` with `lib/account/deletion.ts`, through `accountRequest` (origin, session, and session-binding checks; `no-store`). `POST {intent:"prepare"}` requires a session created within `ACCOUNT_DELETION.freshMs` (otherwise `reauthenticate`: the user signs in again, and a tab-scoped marker reopens deletion only for the same user), cancels earlier attempts, stores one intent, and returns an HMAC-signed capability bound to owner and session. `DELETE {confirmation:"DELETE"}` with the capability header locks the owner row (serializing with Saves, replacements, and releases), rechecks the session and intent, removes the owner's OAuth link states and intents, and deletes the user. Cascades remove sessions, provider links, the workspace, the previous workspace, receipts, private versions and their shares, review links, public links, and releases. The response expires Better Auth cookies.
 - Unknown outcomes are settled, never replayed: `PATCH` with the capability (no session required, same origin) reports `deleted: true` when the user is gone, or cancels the intent so a delayed request cannot delete later.
 - After success the client publishes the guest owner (unmounting and closing the account workspace), deletes only `verso-account-<userId>` from IndexedDB, and loads `/`. The guest workspace and other accounts are untouched. Version shares and public PDF links stop working immediately; downloaded copies cannot be recalled.
 
@@ -59,7 +59,8 @@ markers under `career-record/` survive full-receipt pruning and fence delayed
 copies after Undo has restored the target. The original Delete marker also
 authenticates the eligible inverse. Undo and Redo recheck its applicability and
 update only the workspace document. These operations keep public links and
-published versions independent of the editable records. Workspace and account
+published versions independent of the editable records, but permanently deleting a
+section or entry revokes every [review link](#review-links) that contains it. Workspace and account
 data deletion still remove their own receipts and public links.
 
 ## Workspace data deletion
@@ -73,7 +74,7 @@ data deletion still remove their own receipts and public links.
   - checks the receipt: a matching `reset` replays the current head; a
     `reset-cancelled` tombstone returns `deletion_cancelled`;
   - rechecks the reviewed identity and revision (otherwise `conflict`);
-  - deletes the owner's public links and releases, both private version
+  - deletes the owner's public links and releases, review links, both private version
     collections (and with them every version share), retained resume deletions, the previous workspace and every
     receipt;
   - installs a fresh document under a new workspace ID (revision and generation
@@ -120,7 +121,7 @@ data deletion still remove their own receipts and public links.
 - **Release store**: `ReleaseStore.reset()` forgets prepared uploads and reloads
   the empty list.
 - **Statement bounds**: the regression bounds in
-  `tests/db/accounts/operation-counts.db.test.ts` are 10 writes and at most 15
+  `tests/db/accounts/operation-counts.db.test.ts` are 11 writes and at most 16
   statements after the session lookup, with zero writes on replay.
 
 ## Private versions
@@ -311,9 +312,94 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
   `none` when nothing is served.
 - Database statement regression bounds (`tests/db/accounts/operation-counts.db.test.ts`, including the 2-read
   session lookup for owner routes): public version GET 1 update returning the PDF,
-  legacy public download 1 read, list 9 reads, share 16 (2 writes), and stop
-  sharing 10 (1 write). Treat these as regression bounds and justify new
+  legacy public download 1 read, list 10 reads, share 17 (2 writes), and stop
+  sharing 11 (1 write). Treat these as regression bounds and justify new
   public-download cost before adding queries.
+
+## Review links
+
+A review link gives an agent one package from **Review with your AI**: the exact
+review JSON and, unless the review is JSON-only, its PDF. It is optional; the
+[file workflow](resume-review.md#share-files-yourself) needs no server storage.
+
+- **Storage:** `review_link` holds a 256-bit base64url `token`, the creating
+  `operationId`, the resume and revision, the JSON text, the PDF, their sizes and
+  SHA-256 digests, `expiresAt`, and `records`, the sections and entries the JSON
+  contains, which the server derives from the validated JSON. Rows never change.
+  Server modules: `lib/account/review-link-repository.ts`,
+  `lib/account/review-link-cleanup.ts` and `lib/account/public-review.ts`. Limits:
+  `REVIEW_LINK_LIMITS` in `types-and-constants/releases.ts`.
+- **Owner routes:** `POST /api/account/review-links` creates a link and `DELETE
+/api/account/review-links/<id>` revokes one, both through `accountRequest`
+  (verified session, same origin, session binding). Revoking is idempotent. The
+  release list includes the owner's unexpired links.
+- **Public routes:** `/review/<token>` is a static HTML page without scripts or
+  resume content. `/review/<token>/review.json` and `/review/<token>/resume.pdf`
+  serve the stored bytes. They call `connection()`, need no session, make one read,
+  and use the version share headers, including `no-store` and noindex. Every read
+  requires `expiresAt` to be in the future. Unknown, expired and revoked links, and
+  the PDF address of a JSON-only link, return the shared 404.
+- **Size:** the complete multipart request, including metadata, is limited to 4 MiB +
+  64 KiB while it streams, and the PDF and JSON together to 4 MiB. Both stay below
+  Vercel's default 4.5 MB request and response limits. Larger packages use the file
+  workflow.
+
+### What the server checks
+
+`lib/career/review-upload.ts` validates the JSON with a strict schema for the
+complete export: unknown keys and missing sections are rejected. The proposal
+importer's own parser must accept it too. The other checks run under the owner lock:
+
+| Check                                                                                                                    | Reviewed revision is current | Older revision |
+| ------------------------------------------------------------------------------------------------------------------------ | ---------------------------- | -------------- |
+| Workspace, collection, generation and resume lifetime are the active ones                                                | Yes                          | Yes            |
+| The JSON names the requested resume and revision, and its `pdfAvailable` matches whether a PDF was sent                  | Yes                          | Yes            |
+| The received bytes match the SHA-256 digests in the request                                                              | Yes                          | Yes            |
+| Every section, entry and attached certification in the JSON still exists in its section                                  | Yes                          | Yes            |
+| The JSON equals the export the server builds from the saved document with the same choices, apart from `readinessIssues` | Yes                          | **No**         |
+| The claimed render fingerprint equals the one computed from the saved document                                           | Yes                          | **No**         |
+| The PDF has a PDF header and end marker                                                                                  | Yes                          | Yes            |
+
+What this establishes:
+
+- At the current revision, the JSON is what Verso would export, except
+  `readinessIssues`, which the browser's renderer can add to. The client also claims
+  a render of the same content.
+- At an older revision, the server no longer has the reviewed document. It checks
+  structure, identity and surviving records, but not that the wording matches what
+  was saved.
+- In neither case does the server render or parse the PDF. It cannot prove that the
+  PDF shows the JSON's content, only that the owner's session submitted both files
+  together. They match because the dialog prepares both from one pinned revision.
+
+### Lifecycle
+
+| Event                                                                                      | Review links                                     |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| Section or entry permanently deleted, including unused entries and attached certifications | Every link whose `records` contain it is revoked |
+| Resume deleted                                                                             | Its links are revoked                            |
+| Workspace replaced or rolled back                                                          | All are revoked                                  |
+| Workspace data or account deleted                                                          | All are deleted                                  |
+| Undo of any of these                                                                       | They stay revoked                                |
+| Archiving, ordinary edits, and removing an achievement or link inside an entry             | No effect                                        |
+
+Revocation happens in the transaction that commits the event. `endReviewLinks`
+compares the documents before and after, and runs no statement when nothing was
+removed. Creation takes the same owner lock, so it cannot pass a deletion.
+
+- **Replay:** a create stores a `version_receipt` for 30 days. Repeating the request
+  returns its link only while that link is unexpired by the server's clock, whether
+  or not the expired row has been cleaned up. Otherwise it returns `linkId: null`
+  and writes nothing. A replay never recreates or extends a link; a new link needs
+  a new confirmed request.
+- **Cleanup:** creating a link and the daily prune in an account's first Save each
+  delete up to 100 expired packages across all accounts, skipping rows another
+  transaction holds. There is no scheduled job, so expired files are unreachable at
+  once but stay stored until the next such activity.
+- **Client:** `hooks/output/use-resume-review.ts` ties a link to the exact package
+  and reloads the release list before copying an existing link again.
+  `stores/releases/release-store.ts` keeps an unanswered request, including its
+  files, so **Retry** sends the same bytes and operation ID.
 
 ## Release limits and verification boundaries
 

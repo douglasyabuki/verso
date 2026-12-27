@@ -342,7 +342,8 @@ export function DeleteWorkspaceData({
                         {publicLinks
                           ? `${formatCount(publicLinks.shares, "version share link", "version share links")}, ${formatCount(publicLinks.links, "legacy public PDF link", "legacy public PDF links")} and ${formatCount(publicLinks.releases, "published version", "published versions")}`
                           : "All public PDF links and their published versions"}
-                        ; they stop working immediately
+                        , and active AI review links ; they stop working
+                        immediately
                       </li>
                     )}
                     {account && (

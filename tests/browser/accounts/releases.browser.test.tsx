@@ -11,6 +11,7 @@ afterEach(() => vi.restoreAllMocks());
 const list: ReleaseList = {
   links: [],
   shares: [],
+  reviewLinks: [],
   usage: { links: 0, bytes: 0, shares: 0 },
 };
 

@@ -33,12 +33,15 @@ import {
   RELEASE_LIMITS,
   RELEASE_ROUTES,
   type ReleaseSummary,
+  REVIEW_LINK_LIMITS,
+  type ReviewLinkSummary,
   VERSION_SHARE_LIMIT,
   type VersionShareSummary,
 } from "@/types-and-constants/releases";
 
 type Confirmation =
   | { kind: "stop-sharing"; share: VersionShareSummary; name: string }
+  | { kind: "revoke-review"; link: ReviewLinkSummary; name: string }
   | { kind: "delete"; release: ReleaseSummary }
   | { kind: "revoke-link"; link: PublicLinkSummary; name: string };
 
@@ -64,7 +67,7 @@ const PROVENANCE: Record<LegacyProvenance, { label: string; note?: string }> = {
   none: { label: "No live PDFs" },
 };
 
-/** Settings › Public PDFs: shared versions and frozen legacy links, with revocation and quotas.
+/** Settings › Public PDFs: shared versions, review links, and frozen legacy links, with revocation and quotas.
  * @param props Mounted release store (null for guests), session, and current resumes for labels.
  * @returns Panel content; destructive actions come last and require confirmation.
  * @example <ReleasesPanel releases={releases} session={session} resumes={document.resumes} />
@@ -211,6 +214,12 @@ export function ReleasesPanel({
               </ul>
             )}
           </section>
+          <Separator />
+          <ReviewLinks
+            links={list.reviewLinks}
+            busy={busy}
+            confirm={setConfirming}
+          />
           {list.links.length > 0 && (
             <>
               <Separator />
@@ -235,16 +244,20 @@ export function ReleasesPanel({
             <AlertDialogTitle className="wrap-anywhere">
               {confirming?.kind === "stop-sharing"
                 ? `Stop sharing this version of ${confirming.name}?`
-                : confirming?.kind === "delete"
-                  ? `Delete release ${confirming.release.number}?`
-                  : `Revoke the public link for ${confirming?.kind === "revoke-link" ? confirming.name : ""}?`}
+                : confirming?.kind === "revoke-review"
+                  ? `Revoke the review link for ${confirming.name}?`
+                  : confirming?.kind === "delete"
+                    ? `Delete release ${confirming.release.number}?`
+                    : `Revoke the public link for ${confirming?.kind === "revoke-link" ? confirming.name : ""}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirming?.kind === "stop-sharing"
                 ? "Its public link stops working for good. The version stays private, and sharing it again creates a new link."
-                : confirming?.kind === "delete"
-                  ? "Its numbered link stops working and the stored PDF is removed permanently."
-                  : "The latest link and every numbered link stop working, and all of its releases are deleted permanently."}
+                : confirming?.kind === "revoke-review"
+                  ? "Its page and files stop working for good. Copies already opened or downloaded cannot be recalled."
+                  : confirming?.kind === "delete"
+                    ? "Its numbered link stops working and the stored PDF is removed permanently."
+                    : "The latest link and every numbered link stop working, and all of its releases are deleted permanently."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -256,6 +269,8 @@ export function ReleasesPanel({
                 setConfirming(null);
                 if (target?.kind === "stop-sharing")
                   act(() => store.revokeShare(target.share.id));
+                else if (target?.kind === "revoke-review")
+                  act(() => store.revokeReviewLink(target.link.id));
                 else if (target?.kind === "delete")
                   act(() => store.deleteRelease(target.release.id));
                 else if (target?.kind === "revoke-link")
@@ -272,6 +287,87 @@ export function ReleasesPanel({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+/** Active review links of every resume, each opening the exact files an agent was given.
+ * @param props Links the server considers unexpired, busy state, and the confirmation opener.
+ * @returns The Review links section.
+ * @example <ReviewLinks links={list.reviewLinks} busy={false} confirm={confirm} />
+ */
+function ReviewLinks({
+  links,
+  busy,
+  confirm,
+}: {
+  links: ReviewLinkSummary[];
+  busy: boolean;
+  confirm: (confirmation: Confirmation) => void;
+}) {
+  return (
+    <section
+      aria-labelledby="review-links-heading"
+      className="flex flex-col gap-3"
+    >
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 id="review-links-heading" className="font-medium">
+            Review links
+          </h3>
+          <p
+            className="text-xs text-muted-foreground"
+            aria-label="Review link usage"
+          >
+            {links.length} of {REVIEW_LINK_LIMITS.links} active
+          </p>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Created from Review with your AI. Each link shares one saved review
+          for {REVIEW_LINK_LIMITS.hours} hours and never shows later changes.
+        </p>
+      </div>
+      {links.length === 0 ? (
+        <p className="rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
+          No active review links.
+        </p>
+      ) : (
+        <ul
+          aria-label="Review links"
+          className="flex flex-col divide-y rounded-xl border bg-card px-4"
+        >
+          {links.map((link) => {
+            const name = link.resumeName || "Untitled resume";
+            return (
+              <li
+                key={link.id}
+                aria-label={`Review link for ${name}`}
+                className="flex flex-col gap-2 py-3"
+              >
+                <span className="font-medium wrap-anywhere">{name}</span>
+                <p className="text-xs text-muted-foreground">
+                  Revision {link.revision} ·{" "}
+                  {link.pdfBytes === null ? "JSON only" : "PDF and JSON"} ·
+                  expires {new Date(link.expiresAt).toLocaleString()}
+                </p>
+                <PublicLink path={RELEASE_ROUTES.review(link.token)} />
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      confirm({ kind: "revoke-review", link, name })
+                    }
+                  >
+                    Revoke
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 

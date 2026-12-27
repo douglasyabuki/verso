@@ -207,9 +207,9 @@ Settings is a durable dialog over the mounted workspace, defaulting to Account,
 with Appearance, Data, Resume defaults, Content languages, and Public PDFs panels
 at `settings/<panel>`. Old `languages`/`backups`/`settings/editing-preview` links
 remain usable; the retired preview panel opens Account. Preserve the underlying
-destination, history metadata, focus/scroll, and drafts. The account menu (Account)
-and Appearance shortcut live in the utility rail; the sidebar footer's Settings
-entry opens Data. OAuth sign-in/sign-up stays in Settings, with shared guarded
+destination, history metadata, focus/scroll, and drafts. The account menu (Account),
+AI menu, and Appearance shortcut live in the utility rail, or in the sidebar footer
+on phones; the footer's Settings entry opens Data. OAuth sign-in/sign-up stays in Settings, with shared guarded
 sign-out.
 
 Device/data panels preserve career drafts. Resolve occupied drafts before language
@@ -513,8 +513,8 @@ between characters and falls back to `Resume`. Bases are limited to 180 UTF-8 by
 which leaves room for the date and extension.
 
 Filename settings are outside renderer input and the output fingerprint. Every
-current-resume download uses the saved lane, even while a draft is visible, and takes
-its name from the committed head that satisfied it. That head can be newer than the
+saved download of the current resume uses the saved lane, even while a draft is
+visible, and takes its name from the committed head that satisfied it. That head can be newer than the
 revision the reused bytes were rendered at. When a Save leaves the fingerprint
 unchanged, the preview keeps the same bytes and blob URL under the new name. In
 Manual mode a Save starts a check that can only reuse the retained PDF, never
@@ -536,8 +536,10 @@ committed preview. The version row's **Share PDF** opens a review of the stored
 bytes, and the server serves exactly those bytes at `/pdf/v/<token>`. The release
 store owns the share list and per-version operation IDs; rows read it through
 `useReleases`. **Download saved PDF** stays in the preview options menu. Legacy
-latest links are frozen and managed only in Settings › Public PDFs. See
-[version shares](accounts-and-public-pdfs.md#version-shares).
+latest links are frozen and managed only in Settings › Public PDFs. The review
+dialog's optional link shares its pinned saved PDF and JSON, never a draft. See
+[version shares](accounts-and-public-pdfs.md#version-shares) and
+[review links](accounts-and-public-pdfs.md#review-links).
 
 ### Resume deletion and history
 
@@ -691,6 +693,19 @@ retains its actual compiled revision. When a refresh fails or is blocked, the pa
 keeps the last readable PDF labeled Out of date with its version, shows the failure,
 and offers Retry.
 
+**Download draft PDF** reuses the artifact on screen and never compiles. The
+coordinator publishes it as `verifiedDraft`, the only gate for both the menu item and
+its click. It is set when a draft job's output becomes the displayed PDF, and it is
+either that same object or null. Verification is lost with an edit, a new head, a save
+conflict, a new draft job, a blocked or failed refresh, a viewer failure during
+staging, or a saved PDF replacing the displayed one. A failed saved download does not
+affect it. There are two ready states. **Draft PDF · Unsaved** has draft bytes whose
+Subject says unsaved. **Draft matches saved PDF** reuses the saved bytes, so their
+Subject names the saved revision and only the filename, `verso-unsaved-draft.pdf`,
+marks the download as a draft. PDF.js errors reach the coordinator only while a PDF is
+staged; if an accepted PDF cannot be shown when the pane reopens, the viewer reports
+it and the verified bytes stay downloadable.
+
 PDF comparison requests committed artifacts from that same worker. Requests are
 keyed to the selected resume and the observed committed head. Each side can
 render, report readiness issues, or retry independently. The coordinator retains
@@ -725,6 +740,17 @@ resume, or a change in workspace identity invalidates the review. Download
 actions check the latest observed head again. Closing, refreshing, invalidation,
 and owner changes release pinned resources. Review files are independent of
 private versions and backup freshness.
+
+`components/career/ai-review-dialog.tsx` presents the review from sharing to
+staging. The workspace owns its flow: the resume, step, and whether the dialog is
+open or set aside for an editor. Files are prepared only while a sharing step is
+shown, so importing starts no PDF job. `useResumeReview` keeps the parsed JSON of
+up to 20 downloaded or linked reviews in memory after the dialog closes. A proposal
+uses one only when its workspace generation and every review ID match, and an owner
+change clears them. `hooks/review/use-proposal-import.ts` owns the imported
+proposal and its selections until the review is closed or replaced. Leaving asks
+for confirmation while suggestions can still be staged or pasted text is unread,
+and the workspace's `beforeunload` guard follows the same rule.
 
 `lib/career/content-selection.ts` owns the include, exclude, and reorder rules
 shared by the Content & order editor and imported proposals. Exported selection

@@ -182,6 +182,7 @@ it("records database statements for session checks, loads, Saves, and retries", 
   expect(load.total).toBeLessThanOrEqual(4);
   expect(commit.writes).toBe(2);
   expect(commit.total).toBeLessThanOrEqual(8);
+  expect(commitWithPrune.total).toBeLessThanOrEqual(11);
   expect(replay.writes).toBe(0);
 });
 
@@ -280,12 +281,12 @@ it("records database statements for version shares, lists, revocation, and publi
   expect(latestDownload).toEqual({ total: 1, reads: 1, writes: 0 });
   expect(pinnedDownload).toEqual({ total: 1, reads: 1, writes: 0 });
   expect(list.writes).toBe(0);
-  expect(list.total).toBeLessThanOrEqual(9);
+  expect(list.total).toBeLessThanOrEqual(10);
   // The share and its receipt; reads include the session, owner lock, checks and returned list.
   expect(create.writes).toBe(2);
-  expect(create.total).toBeLessThanOrEqual(16);
+  expect(create.total).toBeLessThanOrEqual(17);
   expect(revoke.writes).toBe(1);
-  expect(revoke.total).toBeLessThanOrEqual(10);
+  expect(revoke.total).toBeLessThanOrEqual(11);
 });
 
 it("records database statements for version lists, notes and replayed note changes", async () => {
@@ -394,10 +395,10 @@ it("records database statements for workspace data deletion and its replay", asy
     "Workspace deletion statements",
     JSON.stringify({ deletion, replay }),
   );
-  // Eight deletes (links, releases, private versions with cascading PDFs, the
+  // Nine deletes (links, releases, review links, private versions with cascading PDFs, the
   // staged import, deletions, version receipts, previous workspace and
   // operations), one update and one insert.
-  expect(deletion.writes).toBe(10);
-  expect(deletion.total).toBeLessThanOrEqual(15);
+  expect(deletion.writes).toBe(11);
+  expect(deletion.total).toBeLessThanOrEqual(16);
   expect(replay.writes).toBe(0);
 });
