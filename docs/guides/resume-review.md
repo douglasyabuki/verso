@@ -7,15 +7,18 @@ steps:
 
 1. **Set up the review.** Choose what your AI reviews, a page count goal, and what
    to share. Verso prepares one saved revision.
-2. **Give it to your AI.** Hand over the files or a link with the prompt.
+2. **Give it to your AI.** Send the review to a connected AI app, or hand over the
+   files or a link with the prompt.
    Unless you review only the layout, adding your target role or the job posting
    is optional but recommended. Your AI returns its suggestions as a JSON proposal.
-3. **Add the proposal.** Paste the JSON or choose the file.
+3. **Add the proposal.** Open suggestions from a connected app, paste the JSON, or
+   choose the file.
 4. **Review and stage.** Select suggestions, stage them in an editor, check the
    draft, and **Save** there. Nothing changes in the resume before you save.
 
-Guests can do all of this except create a review link, which needs an account.
-Verso never sends the files or the job posting to an AI service itself.
+Guests can do all of this except connect an AI app or create a review link, which
+need an account. Verso never sends your resume to an AI service by itself. A
+connected app reads only the reviews you send to it.
 
 A review link shares saved review JSON and an optional matching PDF for
 24 hours. To send only the PDF of an application, use a
@@ -65,8 +68,13 @@ choosing another resume, or reloading the tab starts over with the defaults.
 
 ## Give it to your AI
 
-There are two ways to hand the files over. Both use the same files, proposal
-format and [import](#add-the-proposal).
+There are three ways to hand a review over:
+
+| Way                                               | Works for       | Suggestions come back       |
+| ------------------------------------------------- | --------------- | --------------------------- |
+| [Send to a connected AI](#send-to-a-connected-ai) | Signed-in users | In Verso, ready to review   |
+| [Share files yourself](#share-files-yourself)     | Everyone        | As JSON you paste or choose |
+| [Use a review link](#use-a-review-link)           | Signed-in users | As JSON you paste or choose |
 
 For Wording or Content & order, adding your target role or the job posting is
 optional but recommended. Replace the placeholders at the end of the prompt so
@@ -74,6 +82,49 @@ your AI can tailor its suggestions.
 If you leave both, the prompt tells your AI to ask which role you are targeting
 without waiting for the answer. It still returns a proposal for a general review,
 stating the field and seniority it inferred from the resume.
+
+### Send to a connected AI
+
+This appears when your Verso host has turned it on. Connect ChatGPT, Claude, or
+another AI app once. Your plan with that app must allow custom connectors.
+
+1. Copy the Verso address shown in this step, or in Settings › Account ›
+   **Connected AI apps**.
+2. In the AI app’s settings, add a custom connector (also called an MCP server) with
+   that address.
+3. Sign in to Verso when asked, check the app’s name and host, and choose **Allow**.
+   Allow only an app you just started connecting.
+
+Then send a review:
+
+1. Choose **Send to** followed by the app’s name.
+2. Check the confirmation. It names the app, resume, saved revision, review areas,
+   page count goal, contact information, and each unused Career detail. Nothing is
+   uploaded before you confirm.
+3. Copy the short message Verso shows and paste it into your AI. Add your target role
+   or the job posting if you have one.
+4. When suggestions arrive, the **AI** button shows a dot. Open them from its menu, on
+   this or another device. You do not need the original JSON.
+
+The app sees grayscale images of the saved pages, so it cannot judge colors. Resumes
+over 20 pages or 4 MiB need [the files](#share-files-yourself).
+
+Only the app you chose can read the review, for 24 hours. Suggestions are kept for 7
+days after they arrive. If your AI sends a corrected set while you review the first,
+Verso offers it and keeps the one you have open. If sending gets no answer, **Retry**
+checks the same request and never sends it twice.
+
+You can keep 20 sent reviews. Choose **Remove** beside one to delete it with its
+suggestions. A review is also deleted when its resume, or a section or entry in it, is
+permanently deleted, and when the workspace is replaced, rolled back, or deleted.
+Changes you already staged stay in their editors.
+
+#### Disconnect an app
+
+In Settings › Account › **Connected AI apps**, choose **Disconnect**. The app loses
+access at once and its unanswered reviews are deleted. Suggestions you received stay
+until they expire. Signing out of Verso does not disconnect apps. Verso cannot recall
+what an app already read, so check that app’s own settings for the copy it keeps.
 
 ### Share files yourself
 
@@ -115,16 +166,17 @@ Undo does not bring it back. Copies an agent already fetched cannot be recalled.
 
 Each account can have 10 active review links. The PDF and JSON together
 must fit within 4 MiB. For larger packages or an AI that cannot fetch URLs,
-[attach the files](#share-files-yourself). Hosted agent access remains
-unverified. Expired files become inaccessible immediately. Storage cleanup
+[attach the files](#share-files-yourself). Some hosted AI apps refuse links. ChatGPT
+refused one in a test on 2026-12-27. Expired files become inaccessible immediately. Storage cleanup
 runs during later account activity. See the
 [review link contract](../reference/accounts-and-public-pdfs.md#review-links).
 
 ### Come back with the proposal
 
-You can close the dialog while your AI works. Until you close or reload the tab,
-Verso remembers the JSON of each review you downloaded or shared by link, up to the
-latest 20, and matches it to the proposal by its IDs. Keep the downloaded JSON if
+Suggestions from a [connected AI](#send-to-a-connected-ai) need none of this. For
+files and links, you can close the dialog while your AI works. Until you close or reload the tab,
+Verso remembers the JSON of each review you downloaded, sent, or shared by link, up to
+the latest 20, and matches it to the proposal by its IDs. Keep the downloaded JSON if
 you will import the proposal later or on another device.
 
 ### Keep a review current
@@ -207,7 +259,8 @@ time.
 
 Closing the dialog or choosing another resume discards the proposal. If
 suggestions can still be staged, or pasted text has not been added, Verso asks
-whether to keep reviewing or discard them. Reloading the page then shows the
+whether to keep reviewing or discard them. Suggestions from a connected app can be
+opened again from the AI menu until they expire. Reloading the page then shows the
 browser's leave warning. Changes already staged stay in their editors.
 
 ### Check suggestions against the original review

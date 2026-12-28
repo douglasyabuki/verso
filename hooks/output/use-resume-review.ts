@@ -22,6 +22,9 @@ import { wordingText } from "@/lib/career/wording";
 import { errorMessage } from "@/lib/error-message";
 import { downloadFile } from "@/lib/output/files";
 import { readPageCount } from "@/lib/output/page-count";
+import { PageImageError, renderPageImages } from "@/lib/output/page-images";
+import { OwnerRequestError } from "@/stores/account/owner-request";
+import type { AgentReviewStore } from "@/stores/agent-reviews/agent-review-store";
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
 import {
@@ -29,7 +32,8 @@ import {
   ReviewPdfBlocked,
   type SavedPreview,
 } from "@/stores/output/live-preview";
-import { ReleaseError, type ReleaseStore } from "@/stores/releases/release-store";
+import type { ReleaseStore } from "@/stores/releases/release-store";
+import type { AgentReviewSummary } from "@/types-and-constants/agent-review";
 import type { ResumeOutputIssue } from "@/types-and-constants/career";
 import {
   RELEASE_ROUTES,
@@ -64,6 +68,18 @@ export type ReviewLinkStep = {
   unconfirmed?: boolean;
 };
 
+/** Progress of sending the displayed files to one connected AI app. */
+export type ReviewSendStep = {
+  /** `confirm` waits for the customer; nothing has been uploaded for this package. */
+  kind: "idle" | "confirm" | "sending";
+  /** Connection the package goes to. */
+  appId: string;
+  /** Why the last attempt sent nothing, or that its outcome is unknown. */
+  notice?: { title: string; message: string };
+  /** The last request has no answer; retrying resends it. */
+  unconfirmed?: boolean;
+};
+
 /** Why the current choices cannot be handed over. */
 export type ReviewSetupIssue =
   /** No area is chosen. */
@@ -88,6 +104,9 @@ type PinnedSource = {
   /** Link created for the package named by `key`, and the current step. */
   link: { key: string; id: string } | null;
   step: ReviewLinkStep;
+  send: ReviewSendStep;
+  /** Last review sent from this package, by exact files, goal and app. */
+  sent: { key: string; review: AgentReviewSummary } | null;
   id: string;
   head: CareerHead;
   base: NonNullable<ReturnType<typeof prepareResumeReview>>;
@@ -161,6 +180,11 @@ type ReviewView =
       /** Whether the displayed files can be shared through a link right now. */
       linkable: boolean;
       step: ReviewLinkStep;
+      /** Whether the displayed files can be sent to a connected app right now. */
+      sendable: boolean;
+      send: ReviewSendStep;
+      /** Review already sent with exactly the displayed files and goal. */
+      sent: AgentReviewSummary | null;
       /** Name and contact details printed in the PDF. */
       contacts: string[];
     };
@@ -178,6 +202,16 @@ const LINK_ENDED = {
  */
 function packageKey(pin: Pinned) {
   return `${pin.contextId}/${pin.pdf.kind}`;
+}
+
+/** Name the exact review one app would receive. The page goal is part of it.
+ * @param pin Pinned review.
+ * @param appId Chosen connection.
+ * @returns {string} Key that differs whenever the app would read something else.
+ * @example sendKey(pin, app.id)
+ */
+function sendKey(pin: Pinned, appId: string) {
+  return JSON.stringify([packageKey(pin), pin.preferences.goal, appId]);
 }
 
 /** Drop Layout from the chosen areas when there is no PDF to judge it by.
@@ -332,6 +366,7 @@ function offlineAccount(state: CareerState, account: boolean) {
  * @param preview Shared PDF coordinator.
  * @param account Whether this workspace can have remote changes.
  * @param releases Owner's link store; null for guests, who cannot create links.
+ * @param agents Owner's connected AI apps; null for guests.
  * @returns Review view and operations for opening, choosing areas and content, downloading and closing it. Every handoff refuses incomplete choices.
  * @example const review = useResumeReview(controller, coordinator, signedIn)
  */
@@ -340,6 +375,7 @@ export function useResumeReview(
   preview: LivePreview,
   account: boolean,
   releases: ReleaseStore | null = null,
+  agents: AgentReviewStore | null = null,
 ) {
   const [state, setState] = useState<{
     owner: CareerController;
@@ -389,25 +425,54 @@ export function useResumeReview(
       issues: pin.pdf.kind === "blocked" ? pin.pdf.issues : [],
       linkable: linkable(session, pin),
       step: pin.step,
+      sendable: Boolean(agents) && transferable(session, pin),
+      send: pin.send,
+      sent:
+        pin.sent?.key === sendKey(pin, pin.send.appId) ? pin.sent.review : null,
       contacts: printedContacts(pin),
     });
   }
 
-  /** Decide whether the pinned files can be uploaded.
+  /** Decide whether the pinned files can be uploaded to the account.
    * @param session Current review.
    * @param pin Its pinned files.
    * @returns {boolean} False for guests, incomplete choices, and while offline, saving, or preparing the PDF.
-   * @example linkable(session, pin)
+   * @example transferable(session, pin)
    */
-  function linkable(session: ReviewSession, pin: Pinned) {
+  function transferable(session: ReviewSession, pin: Pinned) {
     return Boolean(
-      releases &&
       pin.head.collectionId &&
       !session.offline &&
       !session.waiting &&
       pin.pdf.kind !== "preparing" &&
       !setupIssue(pin),
     );
+  }
+
+  /** Decide whether the pinned files can be shared through a link.
+   * @param session Current review.
+   * @param pin Its pinned files.
+   * @returns {boolean} True for an account whose files can be uploaded.
+   * @example linkable(session, pin)
+   */
+  function linkable(session: ReviewSession, pin: Pinned) {
+    return Boolean(releases) && transferable(session, pin);
+  }
+
+  /** Name the saved content one upload was prepared from.
+   * @param pin Its pinned files.
+   * @param resumeId Reviewed resume.
+   * @returns Identity the server compares with the saved workspace.
+   * @example uploadScope(pin, session.resumeId)
+   */
+  function uploadScope({ head }: Pinned, resumeId: string) {
+    return {
+      collectionId: head.collectionId!,
+      workspaceId: head.workspaceId,
+      generation: head.generation,
+      revision: head.revision,
+      resumeId,
+    };
   }
 
   /** Write the prompt for one active link.
@@ -647,6 +712,8 @@ export function useResumeReview(
     const source: PinnedSource = {
       link: null,
       step: { kind: "idle" },
+      send: { kind: "idle", appId: "" },
+      sent: null,
       id: `${FOCUSED_REVIEW_PREFIX}${crypto.randomUUID().slice(0, 8)}`,
       head,
       base,
@@ -736,6 +803,7 @@ export function useResumeReview(
       sync();
       // Show links created or revoked elsewhere since this tab last looked.
       void releases?.load().catch(() => {});
+      void agents?.load().catch(() => {});
     },
     /** Copy the current files' link again after the server confirms it is still
      * active, or ask for confirmation when there is none. */
@@ -771,17 +839,11 @@ export function useResumeReview(
       return linkStep(
         "creating",
         async (pin, store, session) => {
-          const { head, pdf } = pin;
+          const { pdf } = pin;
           const { list, linkId } = await store.createReviewLink(
             packageKey(pin),
             {
-              scope: {
-                collectionId: head.collectionId!,
-                workspaceId: head.workspaceId,
-                generation: head.generation,
-                revision: head.revision,
-                resumeId: session.resumeId,
-              },
+              scope: uploadScope(pin, session.resumeId),
               review: reviewFile(pin),
               ...(pdf.kind === "ready" && {
                 pdf: {
@@ -794,7 +856,7 @@ export function useResumeReview(
           return list.reviewLinks.find(({ id }) => id === linkId) ?? null;
         },
         (error) =>
-          error instanceof ReleaseError && error.code === "offline"
+          error instanceof OwnerRequestError && error.code === "offline"
             ? {
                 kind: "confirm",
                 unconfirmed: true,
@@ -818,6 +880,98 @@ export function useResumeReview(
       const pin = session?.pinned;
       if (!pin || pin.step.kind !== "confirm") return;
       pin.step = { kind: "idle" };
+      show(session);
+    },
+    /** Ask before the displayed files go to one connected app. */
+    askToSend(appId: string) {
+      const pin = checkedPin();
+      const session = current.current;
+      if (!pin || !session || !agents || !transferable(session, pin)) return;
+      if (pin.send.kind !== "idle") return;
+      pin.send = { kind: "confirm", appId };
+      show(session);
+    },
+    cancelSend() {
+      const session = current.current;
+      const pin = session?.pinned;
+      if (!pin || pin.send.kind !== "confirm") return;
+      pin.send = { kind: "idle", appId: pin.send.appId };
+      show(session);
+    },
+    /** Send the confirmed files. Page images are drawn from the same PDF bytes the download saves. */
+    async send() {
+      const pin = checkedPin();
+      const session = current.current;
+      if (!pin || !session || !agents || !transferable(session, pin)) return;
+      if (pin.send.kind !== "confirm") return;
+      const { appId } = pin.send;
+      const key = sendKey(pin, appId);
+      const step: ReviewSendStep = { kind: "sending", appId };
+      const { pdf } = pin;
+      const review = reviewFile(pin);
+      pin.send = step;
+      show(session);
+      let next: ReviewSendStep = { kind: "idle", appId };
+      let sent: AgentReviewSummary | undefined;
+      try {
+        const { connections, sentId } = await agents.send(key, async () => ({
+          scope: {
+            ...uploadScope(pin, session.resumeId),
+            appId,
+            goal: pin.preferences.goal,
+          },
+          review,
+          pdf:
+            pdf.kind === "ready"
+              ? {
+                  fingerprint: pdf.output.tag.fingerprint,
+                  pages: await renderPageImages(
+                    pdf.output.bytes,
+                    pin.abort.signal,
+                  ),
+                }
+              : null,
+        }));
+        sent = connections.reviews.find(({ id }) => id === sentId);
+        if (!sent)
+          next = {
+            kind: "confirm",
+            appId,
+            notice: {
+              title: "The sent review ended",
+              message: "It was removed or expired. Send it again to continue.",
+            },
+          };
+      } catch (error) {
+        const unanswered =
+          error instanceof OwnerRequestError && error.code === "offline";
+        next = {
+          kind: "confirm",
+          appId,
+          unconfirmed: unanswered,
+          notice: unanswered
+            ? {
+                title: "Sending is unconfirmed",
+                message:
+                  "The server did not answer. Retry checks the same request.",
+              }
+            : {
+                title: "The review was not sent",
+                message:
+                  error instanceof OwnerRequestError ||
+                  error instanceof PageImageError
+                    ? error.message
+                    : "The page images could not be prepared. Retry, or download the files and attach them to your AI.",
+              },
+        };
+      }
+      if (current.current !== session || session.pinned !== pin) return;
+      if (pin.send !== step) return;
+      if (sent) {
+        pin.sent = { key, review: sent };
+        remember(pin);
+      }
+      pin.send = next;
       show(session);
     },
     close() {

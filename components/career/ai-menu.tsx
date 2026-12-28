@@ -1,13 +1,16 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
+import { MessageSquareText, Sparkles } from "lucide-react";
 
+import { suggestionCount } from "@/components/career/agent-reviews";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -15,40 +18,82 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import type { AgentReviewSummary } from "@/types-and-constants/agent-review";
 
 /** AI actions for the utility rail or the mobile sidebar footer.
- * @param props Placement and the action that opens the resume review.
- * @returns The AI button and its menu.
- * @example <AiMenu side="right" onReview={openAiReview} />
+ * @param props Placement, the action that opens the resume review, and suggestions waiting from connected apps.
+ * @returns The AI button, marked while suggestions wait, and its menu.
+ * @example <AiMenu side="right" onReview={openAiReview} suggestions={ready} onSuggestions={open} />
  */
 export function AiMenu({
   side,
   onReview,
+  suggestions,
+  onSuggestions,
 }: {
   side: "right" | "top";
   onReview: () => void;
+  suggestions: AgentReviewSummary[];
+  onSuggestions: (review: AgentReviewSummary) => void;
 }) {
+  const label = suggestions.length ? "AI, suggestions ready" : "AI";
   return (
     <DropdownMenu>
       <Tooltip>
         <TooltipTrigger
           render={
             <DropdownMenuTrigger
-              render={<Button variant="ghost" size="icon" aria-label="AI" />}
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={label}
+                  className="relative"
+                />
+              }
             />
           }
         >
           <Sparkles aria-hidden="true" />
+          {suggestions.length > 0 && (
+            <span
+              aria-hidden="true"
+              className="absolute top-1 right-1 size-2 rounded-full bg-primary"
+            />
+          )}
         </TooltipTrigger>
-        <TooltipContent side={side}>AI</TooltipContent>
+        <TooltipContent side={side}>{label}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent side={side} align="start">
+      <DropdownMenuContent side={side} align="start" className="max-w-72">
         <DropdownMenuGroup>
           <DropdownMenuItem onClick={onReview}>
             <Sparkles aria-hidden="true" />
             Review with your AI
           </DropdownMenuItem>
         </DropdownMenuGroup>
+        {suggestions.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Suggestions ready</DropdownMenuLabel>
+              {suggestions.map((review) => (
+                <DropdownMenuItem
+                  key={review.id}
+                  onClick={() => onSuggestions(review)}
+                >
+                  <MessageSquareText aria-hidden="true" />
+                  <span className="min-w-0 wrap-anywhere">
+                    {review.resumeName || "Untitled resume"}
+                    <span className="block text-xs text-muted-foreground">
+                      {suggestionCount(review.proposal?.edits ?? 0)} from{" "}
+                      {review.appName}
+                    </span>
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

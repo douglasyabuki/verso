@@ -182,7 +182,8 @@ it("records database statements for session checks, loads, Saves, and retries", 
   expect(load.total).toBeLessThanOrEqual(4);
   expect(commit.writes).toBe(2);
   expect(commit.total).toBeLessThanOrEqual(8);
-  expect(commitWithPrune.total).toBeLessThanOrEqual(11);
+  // Pruning also deletes finished connector reviews and their unreadable page images.
+  expect(commitWithPrune.total).toBeLessThanOrEqual(13);
   expect(replay.writes).toBe(0);
 });
 
@@ -395,10 +396,10 @@ it("records database statements for workspace data deletion and its replay", asy
     "Workspace deletion statements",
     JSON.stringify({ deletion, replay }),
   );
-  // Nine deletes (links, releases, review links, private versions with cascading PDFs, the
+  // Ten deletes (links, releases, review links, connector reviews, private versions with cascading PDFs, the
   // staged import, deletions, version receipts, previous workspace and
   // operations), one update and one insert.
-  expect(deletion.writes).toBe(11);
-  expect(deletion.total).toBeLessThanOrEqual(16);
+  expect(deletion.writes).toBe(12);
+  expect(deletion.total).toBeLessThanOrEqual(17);
   expect(replay.writes).toBe(0);
 });

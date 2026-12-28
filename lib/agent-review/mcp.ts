@@ -3,18 +3,25 @@ import { z } from "zod";
 
 import type { AgentCaller } from "@/lib/account/agent-access";
 import {
-  trialDocument,
-  type TrialReview,
-  trialReviews,
-} from "@/lib/agent-review/trial";
+  type AgentReviewContent,
+  listAgentReviews,
+  readAgentPage,
+  readAgentReview,
+  storeProposal,
+} from "@/lib/account/agent-review-repository";
+import { reviewParts } from "@/lib/agent-review/parts";
 import {
   originalReviewMismatch,
   parseOriginalReview,
 } from "@/lib/career/content-review";
 import {
   parseReviewProposal,
+  type ProposalRow,
   reviewProposalRows,
 } from "@/lib/career/review-proposal";
+import { AGENT_REVIEW_LIMITS } from "@/types-and-constants/agent-review";
+import type { CareerDocument } from "@/types-and-constants/career";
+import type { ResumeReviewExport } from "@/types-and-constants/resume-review";
 
 const reviewId = z
   .string()
@@ -23,7 +30,7 @@ const reviewId = z
 
 /** Hosts may keep only the first 512 characters. */
 const INSTRUCTIONS =
-  "Verso holds resume reviews the user prepared. To review a resume: call list_reviews, then fetch_review for every part of the chosen review in order. Part 1 has the user's review instructions; follow them. Read all JSON and page image parts before suggesting edits. Finish by sending one complete proposal with submit_proposal. The user reviews every suggestion in Verso.";
+  "Verso holds resume reviews the user sent to you. To review a resume: call list_reviews, then fetch_review for every part of the chosen review in order. Part 1 has the user's review instructions; follow them. Read all JSON and page image parts before suggesting edits. Finish by sending one complete proposal with submit_proposal. The user reviews every suggestion in Verso.";
 
 const reply = (text: string) => ({
   content: [{ type: "text" as const, text }],
@@ -34,30 +41,60 @@ const refuse = (text: string) => ({ isError: true, ...reply(text) });
 
 const UNREADABLE = "The user has not allowed this agent to read reviews.";
 const UNKNOWN_REVIEW =
-  "No open review has this ID. Call list_reviews and use one of its review IDs.";
+  "No open review has this ID. It may have expired or been removed. Call list_reviews and use one of its review IDs.";
+const NO_REVIEWS = `No review is waiting. Ask the user to open Verso, choose AI > Review with your AI, and choose "Send to connected AI" with this app. A sent review stays open for ${AGENT_REVIEW_LIMITS.hours} hours.`;
 
-const partCount = ({ json, pages }: TrialReview) =>
-  1 + json.length + pages.length;
-
-/** Check a proposal the way importing it into Verso would.
- * @param trial Review the proposal answers.
- * @param proposal Untrusted proposal from the agent.
- * @returns {string | { summary: string }} Reason the whole proposal was refused, or the result for each edit.
- * @example checkProposal(trialReviews()[0], proposal)
+/** Split one stored review into its JSON parts and count every part.
+ * @param item Stored review.
+ * @returns Parsed export, JSON parts, and total parts including instructions and pages.
+ * @example const { json, total } = contents(item)
  */
-function checkProposal(
-  { resume, review }: TrialReview,
-  proposal: object,
-): string | { summary: string } {
-  const original = parseOriginalReview(JSON.stringify(review));
-  if (typeof original === "string") return original;
-  const parsed = parseReviewProposal(JSON.stringify(proposal), resume.id);
-  if (typeof parsed === "string") return parsed;
+function contents({ review, pageCount }: AgentReviewContent) {
+  const parsed = JSON.parse(review) as ResumeReviewExport;
+  const json = reviewParts(parsed);
+  return { parsed, json, total: 1 + json.length + pageCount };
+}
+
+/** Explain why one edit cannot be staged without describing newer saved content.
+ * The review is all the agent may know, so a difference from the workspace is
+ * reported as a change and nothing more.
+ * @param row Checked edit.
+ * @returns {string} Reason the agent can act on.
+ * @example editIssue(row) // "The original review lists this record as included."
+ */
+export function editIssue({ status, message }: ProposalRow): string {
+  if (status === "stale" || status === "applied" || status === "local")
+    return "The before value does not match the resume. Check that you quoted the review exactly. If you did, the user changed the resume after sending it, so leave the edit as it is.";
+  return message ?? "Cannot be staged automatically.";
+}
+
+/** Refusal of a whole proposal, with a reason for the agent. */
+class ProposalRefused extends Error {}
+
+/** Check a proposal the way opening it in Verso will.
+ * @param proposal Untrusted proposal text from the agent.
+ * @param review Exact review JSON the agent received.
+ * @param document Current saved workspace.
+ * @returns Number of edits and a report on each one that cannot be staged; throws `ProposalRefused`.
+ * @example checkProposal(text, stored.review, document)
+ */
+export function checkProposal(
+  proposal: string,
+  review: string,
+  document: CareerDocument,
+): { edits: number; report: string } {
+  const original = parseOriginalReview(review);
+  if (typeof original === "string") throw new ProposalRefused(original);
+  const { id } = (JSON.parse(review) as ResumeReviewExport).resume;
+  const parsed = parseReviewProposal(proposal, id);
+  if (typeof parsed === "string") throw new ProposalRefused(parsed);
   const mismatch = originalReviewMismatch(parsed, original);
-  if (mismatch) return mismatch;
+  if (mismatch) throw new ProposalRefused(mismatch);
+  const resume = document.resumes.find((item) => item.id === id);
+  if (!resume) throw new ProposalRefused(UNKNOWN_REVIEW);
   const rows = reviewProposalRows(
     parsed,
-    trialDocument,
+    document,
     resume,
     undefined,
     undefined,
@@ -65,11 +102,11 @@ function checkProposal(
   );
   const rejected = rows.filter(({ status }) => status !== "eligible");
   return {
-    summary: [
-      `Verso received ${rows.length} edits. ${rows.length - rejected.length} can be staged. This is a trial, so the proposal was checked but not kept.`,
+    edits: rows.length,
+    report: [
+      `Verso received ${rows.length} edits. ${rows.length - rejected.length} can be staged. Tell the user their suggestions are ready to review in Verso.`,
       ...rejected.map(
-        ({ index, status, message }) =>
-          `- Edit ${index + 1} (${status}): ${message ?? "Cannot be staged automatically."}`,
+        (row) => `- Edit ${row.index + 1} (${row.status}): ${editIssue(row)}`,
       ),
     ].join("\n"),
   };
@@ -87,7 +124,6 @@ export function createReviewServer(caller: AgentCaller): McpServer {
   );
   const readOnly = { readOnlyHint: true, openWorldHint: false };
   const canRead = caller.scopes.has("review:read");
-  const find = (id: string) => trialReviews().find((item) => item.id === id);
 
   server.registerTool(
     "list_reviews",
@@ -98,20 +134,25 @@ export function createReviewServer(caller: AgentCaller): McpServer {
       inputSchema: z.object({}),
       annotations: readOnly,
     },
-    () =>
-      canRead
-        ? reply(
-            JSON.stringify(
-              trialReviews().map((item) => ({
-                reviewId: item.id,
-                resume: item.review.resume.name,
-                language: item.review.resume.language,
-                areas: item.review.review.areas,
-                parts: partCount(item),
-              })),
-            ),
-          )
-        : refuse(UNREADABLE),
+    async () => {
+      if (!canRead) return refuse(UNREADABLE);
+      const reviews = await listAgentReviews(caller);
+      if (!reviews.length) return reply(NO_REVIEWS);
+      return reply(
+        JSON.stringify(
+          reviews.map((item) => {
+            const { parsed, total } = contents(item);
+            return {
+              reviewId: item.reviewId,
+              resume: parsed.resume.name,
+              language: parsed.resume.language,
+              areas: parsed.review.areas,
+              parts: total,
+            };
+          }),
+        ),
+      );
+    },
   );
 
   server.registerTool(
@@ -130,12 +171,11 @@ export function createReviewServer(caller: AgentCaller): McpServer {
       }),
       annotations: readOnly,
     },
-    ({ reviewId, part }) => {
+    async ({ reviewId, part }) => {
       if (!canRead) return refuse(UNREADABLE);
-      const item = find(reviewId);
+      const item = await readAgentReview(caller, reviewId);
       if (!item) return refuse(UNKNOWN_REVIEW);
-      const { instructions, json, pages } = item;
-      const total = partCount(item);
+      const { json, total } = contents(item);
       if (part > total) return refuse(`This review has ${total} parts.`);
       const intro = (label: string) => ({
         type: "text" as const,
@@ -145,7 +185,7 @@ export function createReviewServer(caller: AgentCaller): McpServer {
         return {
           content: [
             intro("review instructions"),
-            { type: "text" as const, text: instructions },
+            { type: "text" as const, text: item.instructions },
           ],
         };
       const jsonPart = json[part - 2];
@@ -156,11 +196,17 @@ export function createReviewServer(caller: AgentCaller): McpServer {
             { type: "text" as const, text: jsonPart },
           ],
         };
-      const page = part - 2 - json.length;
+      const page = part - 1 - json.length;
+      const image = await readAgentPage(caller, item.id, page);
+      if (!image) return refuse(UNKNOWN_REVIEW);
       return {
         content: [
-          intro(`resume page ${page + 1} of ${pages.length}, in grayscale`),
-          { type: "image" as const, ...pages[page] },
+          intro(`resume page ${page} of ${item.pageCount}, in grayscale`),
+          {
+            type: "image" as const,
+            mimeType: "image/png",
+            data: Buffer.from(image).toString("base64"),
+          },
         ],
       };
     },
@@ -171,7 +217,7 @@ export function createReviewServer(caller: AgentCaller): McpServer {
     {
       title: "Send suggested edits to Verso",
       description:
-        "Use this once your verso.review-proposal is complete. Verso reports which edits can be staged and why others cannot. The user reviews every suggestion in Verso, and nothing changes in their resume until they save.",
+        "Use this once your verso.review-proposal is complete. Sending a corrected proposal replaces the earlier one. Verso reports which edits can be staged and why others cannot. The user reviews every suggestion in Verso, and nothing changes in their resume until they save.",
       inputSchema: z.object({
         reviewId,
         proposal: z
@@ -197,15 +243,27 @@ export function createReviewServer(caller: AgentCaller): McpServer {
         openWorldHint: false,
       },
     },
-    ({ reviewId, proposal }) => {
+    async ({ reviewId, proposal }) => {
       if (!caller.scopes.has("review:propose"))
         return refuse("The user has not allowed this agent to send edits.");
-      const item = find(reviewId);
-      if (!item) return refuse(UNKNOWN_REVIEW);
-      const result = checkProposal(item, proposal);
-      return typeof result === "string"
-        ? refuse(result)
-        : reply(result.summary);
+      const text = JSON.stringify(proposal);
+      try {
+        const result = await storeProposal(
+          caller,
+          reviewId,
+          text,
+          (review, document) => checkProposal(text, review, document),
+        );
+        if (!result) return refuse(UNKNOWN_REVIEW);
+        if (result === "full")
+          return refuse(
+            `This review already received ${AGENT_REVIEW_LIMITS.proposals} proposals. The user can review the latest one, or send a new review.`,
+          );
+        return reply(result.report);
+      } catch (error) {
+        if (error instanceof ProposalRefused) return refuse(error.message);
+        throw error;
+      }
     },
   );
   return server;

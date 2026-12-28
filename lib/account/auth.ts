@@ -47,14 +47,17 @@ export function accountsEnabled(): boolean {
   return providers.github || providers.google;
 }
 
-/** Report whether agents can connect to the fictional trial reviews.
- * Never enable the trial with customer data: it has no quotas, expiry, or
- * disconnect screen.
- * @returns {boolean} True when accounts are configured and the trial is switched on.
+/** Report whether AI apps can connect and receive reviews.
+ * The scheduled cleanup must be configured too, because sent reviews expire.
+ * @returns {boolean} True when accounts and cleanup are configured and the connector is switched on.
  * @example if (!reviewConnectorEnabled()) return notFound()
  */
 export function reviewConnectorEnabled(): boolean {
-  return accountsEnabled() && process.env.REVIEW_CONNECTOR_TRIAL === "1";
+  return (
+    accountsEnabled() &&
+    process.env.REVIEW_CONNECTOR === "1" &&
+    Boolean(process.env.CRON_SECRET)
+  );
 }
 
 /** Name the MCP endpoint that connector access tokens are issued for.

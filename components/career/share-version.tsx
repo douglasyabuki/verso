@@ -18,8 +18,8 @@ import {
 import type { Releases } from "@/hooks/releases/use-releases";
 import { errorMessage } from "@/lib/error-message";
 import { fileSize } from "@/lib/file-size";
+import { OwnerRequestError } from "@/stores/account/owner-request";
 import type { CareerController } from "@/stores/career/controller";
-import { ReleaseError } from "@/stores/releases/release-store";
 import {
   RELEASE_ROUTES,
   VERSION_SHARE_LIMIT,
@@ -109,7 +109,7 @@ export function ShareVersion({
       if (kind === "stop") onClose();
     } catch (failure) {
       setError(
-        failure instanceof ReleaseError && failure.code === "offline"
+        failure instanceof OwnerRequestError && failure.code === "offline"
           ? ""
           : errorMessage(failure),
       );

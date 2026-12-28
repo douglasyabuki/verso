@@ -68,7 +68,8 @@ removes only its own attachments and keeps the shared certifications. A review
 compares the resolved content from `lib/career/render-input.ts` before readiness
 can block renderer input, and reports output, readiness, and removed settings.
 Private versions and shared PDFs remain available. Deletion ends
-[review links](accounts-and-public-pdfs.md#review-links) containing the record.
+[review links](accounts-and-public-pdfs.md#review-links) and
+[sent reviews](accounts-and-public-pdfs.md#connected-ai-apps) containing the record.
 A deleted built-in can be re-added with a fresh identity. Ordinary Saves cannot remove or retype shared identities.
 
 Custom section icons are validated shared metadata from
@@ -760,12 +761,18 @@ private versions and backup freshness.
 staging. The workspace owns its flow: the resume, step, and whether the dialog is
 open or set aside for an editor. Files are prepared only while a sharing step is
 shown, so importing starts no PDF job. `useResumeReview` keeps the parsed JSON of
-up to 20 downloaded or linked reviews in memory after the dialog closes. A proposal
+up to 20 downloaded, linked, or sent reviews in memory after the dialog closes. A proposal
 uses one only when its workspace generation and every review ID match, and an owner
 change clears them. `hooks/review/use-proposal-import.ts` owns the imported
 proposal and its selections until the review is closed or replaced. Leaving asks
 for confirmation while suggestions can still be staged or pasted text is unread,
 and the workspace's `beforeunload` guard follows the same rule.
+
+Suggestions from a [connected AI app](accounts-and-public-pdfs.md#connected-ai-apps)
+enter the same flow. `CareerWorkspace` loads the stored proposal with its original
+review, checks the workspace identity and resume, and passes both to
+`useProposalImport`, so they need neither memory nor a file. Loading never replaces
+an open proposal without the leave confirmation. A newer set is only offered.
 
 New reviews use IDs that start with `v2-` and ask for proposal version 2.
 `isFocusedProposal` treats either sign as focused, because an agent can write

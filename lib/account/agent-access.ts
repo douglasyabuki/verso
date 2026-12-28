@@ -6,6 +6,8 @@ import { getPrisma } from "@/lib/account/prisma";
 export type AgentCaller = {
   userId: string;
   clientId: string;
+  /** Connection the request belongs to; it ends when the user disconnects. */
+  consentId: string;
   scopes: ReadonlySet<string>;
 };
 
@@ -33,13 +35,14 @@ export async function agentCaller(claims: {
       createdAt: { lt: new Date((iat + 1) * 1000) },
       client: { NOT: { disabled: true } },
     },
-    select: { scopes: true },
+    select: { id: true, scopes: true },
   });
   if (!consent) return null;
   const granted = new Set(consent.scopes);
   return {
     userId: sub,
     clientId: azp,
+    consentId: consent.id,
     scopes: new Set(scope.split(" ").filter((name) => granted.has(name))),
   };
 }

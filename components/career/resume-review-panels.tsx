@@ -1,9 +1,13 @@
 "use client";
 
 import { cn } from "cn";
-import { Copy, Download, Link2, LoaderCircle, LogIn } from "lucide-react";
+import { Copy, Download, Link2, LoaderCircle, LogIn, Send } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
+import {
+  AgentReviewList,
+  ConnectorSteps,
+} from "@/components/career/agent-reviews";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -40,10 +44,15 @@ import {
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import type { AgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import type { useResumeReview } from "@/hooks/output/use-resume-review";
 import type { Releases } from "@/hooks/releases/use-releases";
 import { reviewsText } from "@/lib/career/resume-review";
 import type { RichText } from "@/lib/career/wording";
+import {
+  AGENT_REVIEW_LIMITS,
+  type AgentReviewSummary,
+} from "@/types-and-constants/agent-review";
 import type { ResumeOutputTarget } from "@/types-and-constants/career";
 import {
   REVIEW_LINK_LIMITS,
@@ -314,44 +323,65 @@ function AdditionalDetails({
 
 const linkTime = (value: string) => new Date(value).toLocaleString();
 
-/** Confirm exactly what a new review link makes available before anything is sent. */
-function ReviewLinkConfirmation({
+/** Show exactly what one upload shares, and wait for the customer's decision. */
+function ShareConfirmation({
   review,
   view,
-  onCreate,
+  open,
+  busy,
+  title,
+  description,
+  notice,
+  recipient,
+  visual,
+  action,
+  onConfirm,
+  onCancel,
 }: {
   review: Review;
   view: ActiveView;
-  onCreate: () => void;
+  open: boolean;
+  busy: boolean;
+  title: string;
+  description: ReactNode;
+  notice?: { title: string; message: string };
+  /** App that receives the review, when it is not open to anyone with a link. */
+  recipient?: string;
+  /** What shows the saved pages, in the file list and the contact label. */
+  visual: { files: string; contacts: string };
+  action: ReactNode;
+  onConfirm: () => void;
+  onCancel: () => void;
 }) {
-  const { json, step } = view;
-  const creating = step.kind === "creating";
+  const { json, goal } = view;
   const pdf = json.review.pdfAvailable;
   const additional = json.additionalCareerDetails;
   return (
     <AlertDialog
-      open={creating || step.kind === "confirm"}
-      onOpenChange={(open) => {
-        if (!open) review.cancelLink();
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onCancel();
       }}
     >
       <AlertDialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] data-[size=default]:sm:max-w-xl data-[size=default]:lg:max-w-3xl">
         <AlertDialogHeader>
-          <AlertDialogTitle>Create a review link?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Anyone with the link can open these files without signing in for{" "}
-            {REVIEW_LINK_LIMITS.hours} hours, or until you revoke it. Copies
-            already opened or downloaded cannot be recalled.
-          </AlertDialogDescription>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto text-sm">
-          {step.notice && (
+          {notice && (
             <Alert variant="attention">
-              <AlertTitle>{step.notice.title}</AlertTitle>
-              <AlertDescription>{step.notice.message}</AlertDescription>
+              <AlertTitle>{notice.title}</AlertTitle>
+              <AlertDescription>{notice.message}</AlertDescription>
             </Alert>
           )}
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
+            {recipient && (
+              <>
+                <dt className="text-muted-foreground">Goes to</dt>
+                <dd className="wrap-anywhere">{recipient}</dd>
+              </>
+            )}
             <dt className="text-muted-foreground">Resume</dt>
             <dd className="wrap-anywhere">
               {json.resume.name || "Untitled resume"} · saved revision{" "}
@@ -359,11 +389,23 @@ function ReviewLinkConfirmation({
             </dd>
             <dt className="text-muted-foreground">Review areas</dt>
             <dd>{json.review.areas.join(", ")}</dd>
+            {recipient && json.review.areas.includes("Layout") && (
+              <>
+                <dt className="text-muted-foreground">Page count goal</dt>
+                <dd>
+                  {goal.kind === "max"
+                    ? `At most ${goal.pages} ${goal.pages === 1 ? "page" : "pages"}`
+                    : goal.kind === "keep"
+                      ? "Keep current page count"
+                      : "No page limit"}
+                </dd>
+              </>
+            )}
             <dt className="text-muted-foreground">Files</dt>
-            <dd>{pdf ? "Saved PDF and review JSON" : "Review JSON only"}</dd>
+            <dd>{pdf ? visual.files : "Review JSON only"}</dd>
             {pdf && (
               <>
-                <dt className="text-muted-foreground">Printed in PDF</dt>
+                <dt className="text-muted-foreground">{visual.contacts}</dt>
                 <dd className="wrap-anywhere">
                   {view.contacts.join(" · ") || "No contact information"}
                 </dd>
@@ -385,26 +427,242 @@ function ReviewLinkConfirmation({
           <SharingPreview review={review} view={view} readOnly />
         </div>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={creating}>Cancel</AlertDialogCancel>
-          <Button disabled={creating} aria-busy={creating} onClick={onCreate}>
-            {creating ? (
+          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <Button disabled={busy} aria-busy={busy} onClick={onConfirm}>
+            {busy && (
               <LoaderCircle
                 aria-hidden="true"
                 data-icon="inline-start"
                 className="motion-safe:animate-spin"
               />
-            ) : (
-              <Link2 aria-hidden="true" data-icon="inline-start" />
             )}
-            {creating
-              ? "Creating link…"
-              : step.unconfirmed
-                ? "Retry"
-                : "Create link and copy prompt"}
+            {action}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+/** Confirm the files one review link would open to anyone who has it. */
+function ReviewLinkConfirmation({
+  review,
+  view,
+  onCreate,
+}: {
+  review: Review;
+  view: ActiveView;
+  onCreate: () => void;
+}) {
+  const { step } = view;
+  const creating = step.kind === "creating";
+  return (
+    <ShareConfirmation
+      review={review}
+      view={view}
+      open={creating || step.kind === "confirm"}
+      busy={creating}
+      title="Create a review link?"
+      description={`Anyone with the link can open these files without signing in for ${REVIEW_LINK_LIMITS.hours} hours, or until you revoke it. Copies already opened or downloaded cannot be recalled.`}
+      notice={step.notice}
+      visual={{
+        files: "Saved PDF and review JSON",
+        contacts: "Printed in PDF",
+      }}
+      action={
+        creating ? (
+          "Creating link…"
+        ) : (
+          <>
+            <Link2 aria-hidden="true" data-icon="inline-start" />
+            {step.unconfirmed ? "Retry" : "Create link and copy prompt"}
+          </>
+        )
+      }
+      onConfirm={onCreate}
+      onCancel={review.cancelLink}
+    />
+  );
+}
+
+/** Send the review to one connected AI app and follow its answer. */
+function SendToAgent({
+  review,
+  view,
+  agents,
+  usable,
+  onSuggestions,
+}: {
+  review: Review;
+  view: ActiveView;
+  agents: AgentReviews;
+  /** Whether the files are ready and the choices complete. */
+  usable: boolean;
+  onSuggestions: (review: AgentReviewSummary) => void;
+}) {
+  const id = useId();
+  const { connections, error } = agents.state;
+  const [picked, setPicked] = useState("");
+  const [copied, setCopied] = useState<{ id: string; ok: boolean } | null>(
+    null,
+  );
+  if (!connections)
+    return error ? (
+      <section className="flex flex-col items-start gap-2 rounded-xl border p-4">
+        <p role="alert">Connected AI apps could not be loaded. {error}</p>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() =>
+            void agents.store.load({ supersede: true }).catch(() => {})
+          }
+        >
+          Retry
+        </Button>
+      </section>
+    ) : null;
+  const { connectorUrl, reviews } = connections;
+  const apps = connections.apps.filter(({ scopes }) => scopes.length === 2);
+  const stored = reviews.filter(
+    ({ resumeId }) => resumeId === view.json.resume.id,
+  );
+  const app = apps.find((item) => item.id === picked) ?? apps[0];
+  const sent = view.sent && reviews.find((item) => item.id === view.sent!.id);
+  const waiting = sent && !sent.proposal ? sent : null;
+  const { send } = view;
+  const target = apps.find((item) => item.id === send.appId);
+  const recipient = target ? `${target.name} (${target.host})` : "";
+  if (!connectorUrl && !stored.length) return null;
+  const message =
+    waiting &&
+    `Use Verso to review my resume. Open review ${waiting.reviewId}, read every part, and send your suggestions back to Verso.`;
+  return (
+    <section
+      aria-labelledby={`${id}-heading`}
+      className="flex flex-col gap-3 rounded-xl border p-4"
+    >
+      <h3 id={`${id}-heading`} className="font-medium">
+        Send to a connected AI
+      </h3>
+      {connectorUrl && !app && (
+        <>
+          <p className="text-muted-foreground">
+            Connect ChatGPT, Claude, or another AI app once. Then you can send
+            reviews and get suggestions back without attaching or pasting files.
+          </p>
+          <ConnectorSteps url={connectorUrl} />
+          <p className="text-muted-foreground">
+            Come back here when you’re done. The app appears in this section.
+          </p>
+        </>
+      )}
+      {connectorUrl && app && usable && (
+        <>
+          <p className="text-muted-foreground">
+            The app reads this review from Verso and sends its suggestions back.
+            It can read the review for {AGENT_REVIEW_LIMITS.hours} hours.
+          </p>
+          {apps.length > 1 && (
+            <RadioGroup
+              aria-label="AI app"
+              value={app.id}
+              onValueChange={(value: string) => setPicked(value)}
+            >
+              {apps.map((item) => (
+                <Field key={item.id} orientation="horizontal">
+                  <RadioGroupItem id={`${id}-${item.id}`} value={item.id} />
+                  <FieldLabel htmlFor={`${id}-${item.id}`}>
+                    {item.name} ({item.host})
+                  </FieldLabel>
+                </Field>
+              ))}
+            </RadioGroup>
+          )}
+          <Button
+            className="self-start"
+            disabled={!view.sendable || send.kind !== "idle"}
+            onClick={() => {
+              setCopied(null);
+              review.askToSend(app.id);
+            }}
+          >
+            <Send data-icon="inline-start" aria-hidden="true" />
+            {waiting ? `Send again to ${app.name}` : `Send to ${app.name}`}
+          </Button>
+        </>
+      )}
+      {target && (
+        <ShareConfirmation
+          review={review}
+          view={view}
+          open={send.kind !== "idle"}
+          busy={send.kind === "sending"}
+          title={`Send this review to ${target.name}?`}
+          description={`Only ${target.name} can read it, for ${AGENT_REVIEW_LIMITS.hours} hours or until you remove it. Verso cannot recall what the app already read.`}
+          notice={send.notice}
+          recipient={recipient}
+          visual={{
+            files: "Grayscale images of the saved pages and review JSON",
+            contacts: "Shown on the pages",
+          }}
+          action={
+            send.kind === "sending"
+              ? "Sending…"
+              : send.unconfirmed
+                ? "Retry"
+                : `Send to ${target.name}`
+          }
+          onConfirm={() => void review.send()}
+          onCancel={review.cancelSend}
+        />
+      )}
+      {waiting && message && (
+        <div className="flex flex-col items-start gap-2 rounded-xl bg-muted/50 p-3">
+          <p role="status">
+            <span className="font-medium">Sent to {waiting.appName}.</span> Now
+            ask it to start. Suggestions appear here when they are ready.
+          </p>
+          <p className="text-muted-foreground">
+            Paste this message in {waiting.appName}
+            {reviewsText(view.json.review.areas)
+              ? ", and add your target role or the job posting if you have one"
+              : ""}
+            :
+          </p>
+          <p className="w-full rounded-lg border bg-background p-2 wrap-anywhere select-all">
+            {message}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(message);
+                setCopied({ id: waiting.id, ok: true });
+              } catch {
+                setCopied({ id: waiting.id, ok: false });
+              }
+            }}
+          >
+            <Copy data-icon="inline-start" aria-hidden="true" />
+            Copy message
+          </Button>
+          {copied?.id === waiting.id && (
+            <p role="status" className="text-muted-foreground">
+              {copied.ok
+                ? "Message copied."
+                : "Clipboard unavailable. Select and copy the message above."}
+            </p>
+          )}
+        </div>
+      )}
+      <AgentReviewList
+        agents={agents}
+        reviews={stored}
+        label="Sent reviews of this resume"
+        onOpen={onSuggestions}
+      />
+    </section>
   );
 }
 
@@ -740,6 +998,8 @@ function PageGoal({ review, view }: { review: Review; view: ActiveView }) {
 function ReviewFiles({
   review,
   releases,
+  agents,
+  onSuggestions,
   view,
   onIssue,
   onSignIn,
@@ -747,6 +1007,8 @@ function ReviewFiles({
 }: {
   review: Review;
   releases: Releases | null;
+  agents: AgentReviews | null;
+  onSuggestions: (review: AgentReviewSummary) => void;
   view: ActiveView;
   onIssue: (target: ResumeOutputTarget) => void;
   onSignIn?: () => void;
@@ -795,6 +1057,15 @@ function ReviewFiles({
         <p role="alert" className="text-sm text-destructive">
           {setupIssues[view.setupIssue]}
         </p>
+      )}
+      {agents && (
+        <SendToAgent
+          review={review}
+          view={view}
+          agents={agents}
+          usable={usable}
+          onSuggestions={onSuggestions}
+        />
       )}
       {preparing ? (
         <p
@@ -926,9 +1197,9 @@ function ReviewFiles({
       {usable && (
         <p className="text-muted-foreground">
           You can close this dialog and come back with the proposal. Verso
-          remembers a review after you download its JSON or create its link,
-          until you close or reload this tab. Keep the JSON if you’ll import the
-          proposal later or on another device.
+          remembers a review after you download its JSON, create its link, or
+          send it, until you close or reload this tab. Keep the JSON if you’ll
+          import the proposal later or on another device.
         </p>
       )}
     </>
@@ -1102,6 +1373,8 @@ export function ReviewSharePanel({
 export function ReviewSendPanel({
   review,
   releases = null,
+  agents = null,
+  onSuggestions = () => {},
   onIssue,
   onSignIn,
   onChangeSetup,
@@ -1110,6 +1383,10 @@ export function ReviewSendPanel({
   review: Review;
   /** Owner's links; null for guests, who use the downloaded files. */
   releases?: Releases | null;
+  /** Owner's connected AI apps; null for guests. */
+  agents?: AgentReviews | null;
+  /** Open suggestions an app sent back. */
+  onSuggestions?: (review: AgentReviewSummary) => void;
   onIssue: (target: ResumeOutputTarget) => void;
   /** Open sign-in for guests; omitted when accounts are unavailable. */
   onSignIn?: () => void;
@@ -1124,6 +1401,8 @@ export function ReviewSendPanel({
           key={view.json.review.id}
           review={review}
           releases={releases}
+          agents={agents}
+          onSuggestions={onSuggestions}
           view={view}
           onIssue={onIssue}
           onSignIn={onSignIn}

@@ -9,6 +9,7 @@ resumes. Keep one record of your experience and tailor what each employer sees.
 - Capture the exact version you sent, add private application notes, and
   optionally share its PDF from an account.
 - Ask an AI you already use for suggestions and review them before saving.
+  With an account, connect it once to send reviews and get suggestions back.
 
 Verso uses Next.js, React, TypeScript, Tailwind CSS, and shadcn/Base UI.
 Guests use IndexedDB. Optional accounts use Better Auth, Prisma, and PostgreSQL.

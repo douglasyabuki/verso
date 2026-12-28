@@ -18,6 +18,8 @@ export const accountsTestEnv = {
   GITHUB_CLIENT_SECRET: "account-e2e-secret",
   GOOGLE_CLIENT_ID: "",
   GOOGLE_CLIENT_SECRET: "",
+  REVIEW_CONNECTOR: "1",
+  CRON_SECRET: "isolated-account-e2e-cron-secret",
 };
 
 export default defineConfig({

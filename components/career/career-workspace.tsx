@@ -32,6 +32,7 @@ import {
 } from "@/components/account/account-panel";
 import { ReleasesPanel } from "@/components/account/releases-panel";
 import { BrandLoading } from "@/components/brand/brand-loading";
+import { AiMenu } from "@/components/career/ai-menu";
 import {
   AiReviewDialog,
   type AiReviewFlow,
@@ -154,6 +155,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import { useAccountActions } from "@/hooks/account/use-account-actions";
+import { useAgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import { useLivePreview } from "@/hooks/output/use-live-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
 import { useResumeReview } from "@/hooks/output/use-resume-review";
@@ -163,6 +165,7 @@ import { reviewCareerImpact } from "@/lib/career/career-impact";
 import { archiveBarrier, sameScope } from "@/lib/career/commit";
 import { draftConflict } from "@/lib/career/conflict";
 import { buildContentPatch } from "@/lib/career/content-proposal";
+import { parseOriginalReview } from "@/lib/career/content-review";
 import {
   layoutAppearance,
   layoutDefaults,
@@ -216,6 +219,7 @@ import {
 } from "@/lib/career/resumes";
 import {
   buildProposalPatch,
+  parseReviewProposal,
   reviewProposalRows,
 } from "@/lib/career/review-proposal";
 import { CAREER_TERMS } from "@/lib/career/terminology";
@@ -234,6 +238,10 @@ import {
 } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
 import type { LivePreview } from "@/stores/output/live-preview";
+import type {
+  AgentReviewSummary,
+  AgentSuggestions,
+} from "@/types-and-constants/agent-review";
 import type {
   CareerDocument,
   CareerDraft,
@@ -1003,6 +1011,10 @@ export function CareerWorkspace({
   });
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalNotice, setProposalNotice] = useState("");
+  const latestAiFlow = useRef({ flow: aiFlow, busy: proposalBusy });
+  useEffect(() => {
+    latestAiFlow.current = { flow: aiFlow, busy: proposalBusy };
+  }, [aiFlow, proposalBusy]);
   // A new object shows the preview pane so a staged Layout can be inspected.
   const [previewRequest, setPreviewRequest] = useState<object | null>(null);
   const proposalJob = useRef<AbortController | null>(null);
@@ -1429,6 +1441,17 @@ export function CareerWorkspace({
       : undefined,
   });
   const releaseStore = releases?.store;
+  const agents = useAgentReviews({
+    session: account?.session,
+    onSessionInvalid: () => account?.store.invalidate(),
+    onArrival: (review) =>
+      toast.add({
+        type: "success",
+        title: `${review.appName} sent suggestions`,
+        description: `Open them for ${review.resumeName || "Untitled resume"} from the AI menu.`,
+      }),
+  });
+  const agentStore = agents?.store;
   const accountMode = state.storageMode === "account";
   // Replacement, restore and reset move version shares between workspace slots.
   const shareGeneration = accountMode ? state.head?.generation : undefined;
@@ -1437,8 +1460,9 @@ export function CareerWorkspace({
     const seen = seenShareGeneration.current;
     seenShareGeneration.current = shareGeneration;
     if (seen !== undefined && shareGeneration !== seen)
-      void releaseStore?.load({ supersede: true }).catch(() => {});
-  }, [releaseStore, shareGeneration]);
+      for (const store of [releaseStore, agentStore])
+        void store?.load({ supersede: true }).catch(() => {});
+  }, [releaseStore, agentStore, shareGeneration]);
   const preview = useLivePreview(
     controller,
     activeResume?.id ?? "",
@@ -1450,8 +1474,9 @@ export function CareerWorkspace({
     preview.coordinator,
     accountMode,
     accountMode ? releaseStore : null,
+    accountMode ? agentStore : null,
   );
-  // Permanent deletion ends the review links that contain the deleted records.
+  // Permanent deletion ends the review links and sent reviews that contain the deleted records.
   const listedDocument = useRef(documentValue);
   useEffect(() => {
     const before = listedDocument.current;
@@ -1460,12 +1485,15 @@ export function CareerWorkspace({
       before &&
       documentValue &&
       before !== documentValue &&
-      releaseStore?.getSnapshot().list?.reviewLinks.length &&
       (removedRecords(before, documentValue).length ||
         removedResumes(before, documentValue).length)
-    )
-      void releaseStore.load({ supersede: true }).catch(() => {});
-  }, [releaseStore, documentValue]);
+    ) {
+      if (releaseStore?.getSnapshot().list?.reviewLinks.length)
+        void releaseStore.load({ supersede: true }).catch(() => {});
+      if (agentStore?.getSnapshot().connections?.reviews.length)
+        void agentStore.load({ supersede: true }).catch(() => {});
+    }
+  }, [releaseStore, agentStore, documentValue]);
   const previewResume =
     activeResume ??
     documentValue?.resumes.find((resume) => resume.id === preview.selected) ??
@@ -1743,6 +1771,7 @@ export function CareerWorkspace({
     // The deleted workspace's resumes and records no longer exist: show the fresh
     // Overview with no resume selected, and forget its public PDF state.
     void releases?.store.reset();
+    void agents?.store.reset();
     navigate("overview", undefined, undefined, true);
     if (reset.source === "elsewhere")
       toast.add({
@@ -3002,7 +3031,7 @@ export function CareerWorkspace({
       );
       return;
     }
-    const { resumeId, step } = leave;
+    const { resumeId, step, received } = leave;
     const id = ++aiFlowId.current;
     setAiFlow({
       id,
@@ -3014,6 +3043,7 @@ export function CareerWorkspace({
       ended: false,
       picking: resumeId === null,
       leaving: null,
+      received,
     });
     if (resumeId && (step === "share" || step === "send"))
       aiReview.open(resumeId, id);
@@ -3045,6 +3075,69 @@ export function CareerWorkspace({
       }
     }
     leaveAiFlow({ kind: "switch", resumeId, step });
+  };
+  /** Open suggestions a connected app sent. An unfinished proposal is kept until the customer decides. */
+  const openSuggestions = async (review: AgentReviewSummary) => {
+    if (!agents || proposalBusy) return;
+    const refuse = (description: string) =>
+      toast.add({
+        type: "error",
+        title: "Suggestions could not be opened",
+        description,
+      });
+    const current = aiFlow?.received;
+    if (
+      aiFlow &&
+      !aiFlow.ended &&
+      current?.id === review.id &&
+      current.number === review.proposal?.number
+    ) {
+      changeAiFlow({ open: true, picking: false, step: "review" });
+      return;
+    }
+    let stored: AgentSuggestions;
+    try {
+      stored = await agents.store.suggestions(review.id);
+    } catch (error) {
+      refuse(errorMessage(error));
+      void agents.store.load({ supersede: true }).catch(() => {});
+      return;
+    }
+    const { summary } = stored;
+    const head = controller.getSnapshot().head;
+    if (
+      head?.workspaceId !== summary.workspaceId ||
+      head.generation !== summary.generation ||
+      !head.document.resumes.some(({ id }) => id === summary.resumeId)
+    ) {
+      refuse("The reviewed resume or workspace is no longer available.");
+      return;
+    }
+    const proposal = parseReviewProposal(stored.proposal, summary.resumeId);
+    const original = parseOriginalReview(stored.review);
+    if (typeof proposal === "string" || typeof original === "string") {
+      refuse(typeof proposal === "string" ? proposal : String(original));
+      return;
+    }
+    const next: AiReviewLeave = {
+      kind: "switch",
+      resumeId: summary.resumeId,
+      step: "review",
+      received: {
+        id: summary.id,
+        number: summary.proposal!.number,
+        keptUntil: summary.proposal!.keptUntil,
+        proposal,
+        original,
+      },
+    };
+    // Loading takes a moment, so the review open by now decides what happens.
+    const { flow, busy } = latestAiFlow.current;
+    if (busy) return;
+    const { pending, unread } = proposalStatus.current;
+    if (flow && !flow.ended && (pending || unread))
+      showAiFlow({ ...flow, open: true, picking: false, leaving: next });
+    else leaveAiFlow(next);
   };
   const stageProposal = ({
     editor,
@@ -3750,6 +3843,7 @@ export function CareerWorkspace({
             actions={accountActions}
             unconfirmed={unconfirmedAccountWork}
             exportWorkspace={() => exportWorkspace()}
+            agents={agents}
           >
             {account?.session.kind === "authenticated" && (
               <GuestImport
@@ -3782,6 +3876,8 @@ export function CareerWorkspace({
         onClosed={() => setAiFlow((flow) => (flow?.ended ? null : flow))}
         review={aiReview}
         releases={accountMode ? releases : null}
+        agents={accountMode ? agents : null}
+        onSuggestions={(review) => void openSuggestions(review)}
         onSignIn={
           account?.session.kind === "guest"
             ? () => openAuthPage("sign-in")
@@ -3857,7 +3953,26 @@ export function CareerWorkspace({
                 side={side}
               />
             )}
-            openAiReview={() => openAiFlow(null, "share")}
+            aiMenu={(side, onChoose) => (
+              <AiMenu
+                side={side}
+                suggestions={
+                  (accountMode &&
+                    agents?.state.connections?.reviews.filter(
+                      ({ proposal }) => proposal,
+                    )) ||
+                  []
+                }
+                onReview={() => {
+                  onChoose?.();
+                  openAiFlow(null, "share");
+                }}
+                onSuggestions={(review) => {
+                  onChoose?.();
+                  void openSuggestions(review);
+                }}
+              />
+            )}
             closeSettings={closeSettings}
             resumeActions={resumeActions}
             careerActions={careerActions}

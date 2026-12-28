@@ -90,7 +90,8 @@ releases cannot be restored.
 its public link. **Delete resume** reviews the private versions and public
 URLs it will remove. Legacy links stay live unless every PDF they still
 serve is verified to belong to this resume in this workspace. Check Settings
-for links that remain. Related AI review links end too.
+for links that remain. Related AI review links end too, and reviews sent to a
+connected AI are deleted with their suggestions.
 
 Undo can restore a deleted resume and its private versions **unshared** only
 while the deleting tab retains the history step and the data is still

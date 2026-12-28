@@ -23,7 +23,7 @@ Live hosted OAuth and the hosted rollout remain unverified.
 - Server storage keeps one schema-2 snapshot per account plus one previous workspace and an operation-receipt table. Saves lock the user row, return a matching receipt unchanged, reject reused IDs with different fingerprints, and apply `lib/career/commit.ts` scope checks so unrelated changes never conflict.
 - Workspace transfers are bounded by the 4-MiB workspace ceiling without chunking. Request bodies above that ceiling plus 64 KiB are rejected as `payload_too_large`. A Save request containing values and baselines can exceed that request limit even for a valid workspace; reject it while retaining recovery.
 - Client ownership: `components/account/account-root.tsx` resolves the session (`stores/account/session.ts`) and mounts `CareerWorkspace` keyed by `account:<userId>:<sessionId>` or `guest`, so an owner change disposes the controller, its storage, and in-flight requests. `stores/career/account-backend.ts` implements `CareerBackend`, reusing `CareerStorage` against `verso-account-<userId>` for drafts, pending requests, and cleanup intents; device preferences stay in `verso-local`. Expired sessions keep the owner mounted. Server modules live in `lib/account/`; the shared Save decision lives in `lib/career/commit.ts` for both guest and server commits.
-- [Operation-count tests](../../tests/db/accounts/operation-counts.db.test.ts) include session lookup. Load takes at most four statements. An unchanged freshness check costs at most a load and neither check writes. An ordinary Save takes at most eight statements including two writes. A Save with daily cleanup takes at most eleven. Replay performs no writes. These are regression bounds, not billing units. Justify new traffic and update the coverage.
+- [Operation-count tests](../../tests/db/accounts/operation-counts.db.test.ts) include session lookup. Load takes at most four statements. An unchanged freshness check costs at most a load and neither check writes. An ordinary Save takes at most eight statements including two writes. A Save with daily cleanup takes at most thirteen. Replay performs no writes. These are regression bounds, not billing units. Justify new traffic and update the coverage.
 - Sync (`stores/career/account-sync.ts`, constants `ACCOUNT_SYNC` in `types-and-constants/account.ts`) is cost-bounded remote freshness, not live collaboration. A freshness check is a conditional `GET /api/account/workspace?workspaceId=&revision=&generation=` that returns identity only when unchanged. Focus, visibility, reconnect, and input-after-idle request a check at most once per 60 s; a visible, active tab checks every 5 minutes; periodic checks stop after 15 minutes without input or while hidden, and an invalid session pauses sync until an acknowledged Save. Tabs of one owner share the last check time over BroadcastChannel and a Web Lock keeps one check in flight per browser. An acknowledged Save or check caches the head in the account database (`heads/account`); other tabs apply that cache on a `saved`/`checked` notice without a server read. Changes made on another device appear within 5 minutes while a tab is visible and active, or at the next focus/reconnect at least 60 s after the last check.
 - Receipt pruning (30 days / 1,000) runs inside at most one Save transaction per account per 24 hours (`operationsPrunedAt`), never on reads. A pruned Save receipt reports `unknown` and requires comparison, never blind replay.
 - Pending account Saves are resolved without resending: on open and on reconnect, each draft carrying a prepared operation ID is looked up once through `GET /api/account/workspace/operations/<id>`; a receipt whose hash matches the request fingerprint is recorded and acknowledged locally, and an unknown outcome stays pending behind an explicit **Retry save** (same operation ID). Nothing is requested when nothing is pending. If the server is unreachable at open, the last cached head opens with an "Offline · showing last synced revision" status; server scope checks remain authoritative on retry.
@@ -40,7 +40,7 @@ Live hosted OAuth and the hosted rollout remain unverified.
 ## Account deletion
 
 - `components/account/delete-account.tsx` in Settings › Account refuses deletion while account drafts or Saves are unconfirmed, offers a workspace backup, and lists what is deleted and kept. To confirm, press and hold **Hold to delete** for two seconds.
-- `app/api/account/route.ts` with `lib/account/deletion.ts`, through `accountRequest` (origin, session, and session-binding checks; `no-store`). `POST {intent:"prepare"}` requires a session created within `ACCOUNT_DELETION.freshMs` (otherwise `reauthenticate`: the user signs in again, and a tab-scoped marker reopens deletion only for the same user), cancels earlier attempts, stores one intent, and returns an HMAC-signed capability bound to owner and session. `DELETE {confirmation:"DELETE"}` with the capability header locks the owner row (serializing with Saves, replacements, and releases), rechecks the session and intent, removes the owner's OAuth link states and intents, and deletes the user. Cascades remove sessions, provider links, the workspace, the previous workspace, receipts, private versions and their shares, review links, public links, and releases. The response expires Better Auth cookies.
+- `app/api/account/route.ts` with `lib/account/deletion.ts`, through `accountRequest` (origin, session, and session-binding checks; `no-store`). `POST {intent:"prepare"}` requires a session created within `ACCOUNT_DELETION.freshMs` (otherwise `reauthenticate`: the user signs in again, and a tab-scoped marker reopens deletion only for the same user), cancels earlier attempts, stores one intent, and returns an HMAC-signed capability bound to owner and session. `DELETE {confirmation:"DELETE"}` with the capability header locks the owner row (serializing with Saves, replacements, and releases), rechecks the session and intent, removes the owner's OAuth link states and intents, and deletes the user. Cascades remove sessions, provider links, the workspace, the previous workspace, receipts, private versions and their shares, review links, connected AI apps with their reviews and suggestions, public links, and releases. The response expires Better Auth cookies.
 - Unknown outcomes are settled, never replayed: `PATCH` with the capability (no session required, same origin) reports `deleted: true` when the user is gone, or cancels the intent so a delayed request cannot delete later.
 - After success the client publishes the guest owner (unmounting and closing the account workspace), deletes only `verso-account-<userId>` from IndexedDB, and loads `/`. The guest workspace and other accounts are untouched. Version shares and public PDF links stop working immediately; downloaded copies cannot be recalled.
 
@@ -397,45 +397,109 @@ removed. Creation takes the same owner lock, so it cannot pass a deletion.
   a new confirmed request.
 - **Cleanup:** creating a link and the daily prune in an account's first Save each
   delete up to 100 expired packages across all accounts, skipping rows another
-  transaction holds. There is no scheduled job, so expired files are unreachable at
-  once but stay stored until the next such activity.
+  transaction holds. Expired files are unreachable at once but stay stored until
+  then, or until the [daily cleanup](#expiry-and-deletion) where it is configured.
 - **Client:** `hooks/output/use-resume-review.ts` ties a link to the exact package
   and reloads the release list before copying an existing link again.
   `stores/releases/release-store.ts` keeps an unanswered request, including its
   files, so **Retry** sends the same bytes and operation ID.
 
-## Review connector trial
+## Connected AI apps
 
-An experiment for checking whether hosted AI apps can read a review and return a
-proposal through MCP. It serves only the fictional workspace in
-`lib/agent-review/` and never reads customer data. It has no quotas, stored
-reviews, expiry, or disconnect screen, so add those before serving real reviews.
-[Turn it on](../development/deployment.md#turn-on-the-connector-trial) with
-`REVIEW_CONNECTOR_TRIAL=1`.
+A signed-in user can connect an AI app once, send it a review from **Review with your
+AI**, and get its proposal back without files or pasted JSON. Suggestions use the
+same import checks, staging, and explicit Saves.
+[Turn it on](../development/deployment.md#turn-on-connected-ai-apps) with
+`REVIEW_CONNECTOR=1` and `CRON_SECRET`.
 
 - **Switch:** `reviewConnectorEnabled()` in `lib/account/auth.ts` guards the
-  endpoint, OAuth discovery, consent data, and Better Auth plugins. When off,
-  `/api/mcp` and `/.well-known/*` return 404 and authentication has no
-  connector plugins.
-- **Authorization:** `/api/mcp` accepts OAuth access tokens issued for that exact
-  URL. AI apps identify themselves with an HTTPS client metadata document and
-  PKCE; dynamic registration stays off. A signed-in user approves
-  `review:read` and `review:propose` at `/connect`. `agentCaller`
-  (`lib/account/agent-access.ts`) rechecks the stored consent on every request, so
-  deleting it stops access before the token expires. Account deletion cascades to
-  consents and tokens.
-- **Tools:** `list_reviews`, `fetch_review`, and `submit_proposal`
-  (`lib/agent-review/mcp.ts`). A review is numbered parts: instructions, valid
-  JSON objects of at most 30,000 characters whose lists continue across parts, and
-  one image per page. Submitting runs the same
-  [scope checks](architecture.md#resume-review-exports) as import, reports each edit that cannot be
-  staged, and stores nothing.
-- **Fixed data:** the workspace, page images, and review IDs are checked in, so
-  every server instance serves the same review. The images come from Verso's own
-  PDF of that workspace; regenerate them if it changes.
-- **Evidence:** the isolated suite covers the client metadata Claude and ChatGPT
-  published on 2026-12-27, with their servers simulated. Connecting the hosted
-  apps, and whether their models see the page images, remain unverified.
+  endpoint, OAuth discovery, consent data, Better Auth plugins, and sending. When
+  off, `/api/mcp` and `/.well-known/*` return 404. Owners can still list, open, and
+  remove what is stored.
+- **Limits:** `AGENT_REVIEW_LIMITS` in `types-and-constants/agent-review.ts`.
+
+### Connection and authorization
+
+- `/api/mcp` accepts OAuth access tokens issued for that exact URL. AI apps identify
+  themselves with an HTTPS client metadata document and PKCE. Dynamic registration
+  stays off. Only the document's host is verified, so screens show it beside the name
+  the app chose.
+- A signed-in user approves `review:read` and `review:propose` at `/connect`.
+  Sending needs both.
+- `agentCaller` (`lib/account/agent-access.ts`) rechecks the stored consent on every
+  request. The user can stay signed out of Verso while the app is connected.
+- **Disconnect** (`DELETE /api/account/agent-apps/<id>`) deletes the consent, tokens,
+  and that app's unanswered reviews, and ends reading of answered ones, in one
+  transaction. The app's next request gets 401. Received suggestions stay until they
+  expire.
+
+### Sent reviews
+
+- **Storage:** `agent_review` holds the chosen app, the workspace identity, the exact
+  JSON, instructions the server built, `records`, `expiresAt`, `keepUntil`, and the
+  latest proposal. `agent_review_page` holds one grayscale PNG per page, separately so
+  that lists and JSON reads never load images.
+- **Sending:** `POST /api/account/agent-reviews` runs the
+  [review link checks](#what-the-server-checks) through
+  `lib/account/review-package.ts`, with page images in place of the PDF, and requires
+  a connected app. It never accepts prompt text from the browser. The server does not
+  check what the images show, just as it cannot for a review link's PDF.
+- **Page images:** `lib/output/page-images.ts` draws the pinned PDF in the browser
+  after the user confirms. A dense page is retried with fewer shades, then smaller.
+  Each stays under 100,000 base64 characters, which the apps accept.
+- **Isolation:** every connector query filters by the token's user **and** app.
+  Unknown, expired, and other apps' reviews give the same answer.
+- **Replay:** a send stores a 30-day `version_receipt`. Repeating it returns the
+  review only while it exists and never recreates it.
+
+### Tools and proposals
+
+`lib/agent-review/mcp.ts` serves `list_reviews`, `fetch_review`, and
+`submit_proposal`. A review is numbered parts: instructions, valid JSON objects of at
+most 30,000 characters whose lists continue across parts, and one image per page.
+
+- Submitting locks the owner, rechecks the connection and expiry, and runs the same
+  [scope checks](architecture.md#resume-review-exports) as import. A malformed or mismatched
+  proposal is refused and not stored. A valid one is stored whole, including edits
+  that cannot be staged.
+- The reply names the edits to fix. For edits that conflict with newer saved or draft
+  content it says only that the content changed. Keep it that way: the detailed
+  message can name records the user did not share.
+- Repeating a proposal changes nothing. A different one replaces it and raises its
+  number, up to 10 per review. Removing suggestions names the number the user saw, so
+  a newer arrival is refused instead of removed.
+- `agent_usage` counts requests per user and app in the database, so the limits of 60
+  a minute and 1,000 a day hold across servers. Disconnecting does not reset them.
+  Requests over 1 MiB are refused while they stream.
+- Never log review content, proposals, or tokens.
+
+### Expiry and deletion
+
+| Event                                                       | Sent reviews and suggestions               |
+| ----------------------------------------------------------- | ------------------------------------------ |
+| 24 hours after sending                                      | The app can no longer read or answer       |
+| 7 days after suggestions arrive                             | Suggestions and their review are deleted   |
+| Resume, section, or entry in the review permanently deleted | The review and its suggestions are deleted |
+| Workspace replaced, rolled back, or deleted                 | All are deleted. Connections stay          |
+| Account deleted                                             | Reviews, suggestions, and connections go   |
+
+Reads check both times, so cleanup only frees storage. `purgeExpired` in
+`lib/account/review-link-cleanup.ts` removes expired reviews, page images, review
+links, OAuth tokens, and usage counts in batches of 100. The daily
+`GET /api/cron/cleanup` runs it and returns 404 without `CRON_SECRET`. The first Save
+of the day also removes one batch of reviews and links.
+
+### Client and evidence
+
+- `stores/agent-reviews/agent-review-store.ts` owns connections and sent reviews. It
+  keeps an unanswered send, including its files, so **Retry** sends the same bytes and
+  operation ID. `hooks/agent-reviews/use-agent-reviews.ts` checks for suggestions on
+  load and on focus. While an answer or a correction is likely it also checks every
+  30 seconds, and pauses after 15 minutes without input.
+- The isolated suites simulate the apps' servers with the client metadata Claude and
+  ChatGPT published on 2026-12-27. The earlier trial with a fictional resume worked in
+  the hosted Claude and ChatGPT apps that day. Sending from the review dialog has not
+  been verified with either hosted app.
 
 ## Release limits and verification boundaries
 

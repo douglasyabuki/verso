@@ -69,7 +69,10 @@ function ShareNotes({ review }: { review: WorkspaceReplacement }) {
           workspace. Stop sharing in Settings › Public PDFs.
         </p>
       )}
-      <p>Active AI review links from the current workspace stop working.</p>
+      <p>
+        Active AI review links from the current workspace stop working. Reviews
+        sent to connected AI apps and their suggestions are deleted.
+      </p>
     </div>
   );
 }

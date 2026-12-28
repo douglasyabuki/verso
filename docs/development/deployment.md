@@ -35,22 +35,36 @@ values and at least one complete provider pair. Leave account variables
 unset for guest-only hosting. A partial configuration may hide providers.
 Presence checks alone cannot verify credentials or database readiness.
 
-### Turn on the connector trial
+### Turn on connected AI apps
 
-Leave `REVIEW_CONNECTOR_TRIAL` unset for normal hosting. Set it to `1` on an
-account-enabled target to test whether an AI app can connect to Verso, read a
-fictional resume review, and send suggestions back. Redeploy after changing it.
+Signed-in users can send reviews to an AI app they connect, such as ChatGPT or
+Claude. This is off unless accounts are configured and both variables are set:
 
-1. Add `<BETTER_AUTH_URL>/api/mcp` as a custom connector in the AI app and
-   approve access while signed in to Verso.
-2. Ask the app to review your resume in Verso. It can read only the fictional
-   resume. Verso checks its proposal but keeps nothing.
-3. Remove the variable and redeploy when testing ends. The endpoint then
-   returns 404.
+| Variable           | Value                                            |
+| ------------------ | ------------------------------------------------ |
+| `REVIEW_CONNECTOR` | `1`                                              |
+| `CRON_SECRET`      | Long random secret that protects the cleanup job |
 
-Any Verso account holder who knows the address can connect while the trial is
-on. The account migrations create the empty OAuth tables even when it is off.
-See the [connector contract](../reference/accounts-and-public-pdfs.md#review-connector-trial).
+1. Settle the public address first. AI apps connect to
+   `<BETTER_AUTH_URL>/api/mcp`, so changing the origin makes every user
+   reconnect.
+2. Set both variables and redeploy. The migration
+   `20261228000001_connector_reviews` ends connections approved during the
+   earlier trial.
+3. On Vercel, [vercel.json](../../vercel.json) runs the cleanup daily and Vercel
+   sends `CRON_SECRET` with it. On another host, request
+   `GET <BETTER_AUTH_URL>/api/cron/cleanup` once a day with the header
+   `Authorization: Bearer <CRON_SECRET>`. A response with `complete: false`
+   means the next run continues.
+4. With a fictional resume, connect each AI app you support, send one review,
+   stage and save its suggestions, then disconnect it. Check that the app still
+   works more than an hour after connecting and fails after disconnecting.
+
+To turn it off, remove `REVIEW_CONNECTOR` and redeploy. The connector then returns
+404 and sending is hidden. Users can still open suggestions they received and
+remove reviews and connections. Keep `CRON_SECRET` so the cleanup continues. The old
+`REVIEW_CONNECTOR_TRIAL` variable has no effect and can be deleted. See the
+[connector contract](../reference/accounts-and-public-pdfs.md#connected-ai-apps).
 
 ### Register callbacks
 
@@ -78,9 +92,11 @@ Client generation alone works without a connection.
 Only the [local Docker workflow](setup.md#run-locally) forces the local URL.
 Hosted development reads the configured URL and requires explicit migrations.
 Switching targets never copies data. Account Saves, private versions, public
-PDFs, and review links use the account database. Sharing needs no additional
-credentials or scheduled jobs. Expired review files become inaccessible at
-expiry and are cleaned up during later account activity.
+PDFs, review links, and reviews sent to connected AI apps use the account
+database. Sharing PDFs and review links needs no additional credentials or
+scheduled jobs. Expired review files become inaccessible at expiry and are cleaned
+up during later account activity, and by the
+[daily cleanup](#turn-on-connected-ai-apps) when it is configured.
 
 ## Configure Vercel and assets
 

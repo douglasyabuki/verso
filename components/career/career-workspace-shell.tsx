@@ -12,7 +12,6 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { BrandLockup } from "@/components/brand/brand";
-import { AiMenu } from "@/components/career/ai-menu";
 import { contentLanguageName } from "@/components/career/career-fields";
 import { libraryDestinationKind } from "@/components/career/library-navigation";
 import {
@@ -96,8 +95,8 @@ type CareerNavigation = {
   navigate: CareerNavigationAction;
   /** Avatar menu for the rail or mobile sidebar footer. */
   accountMenu: (side: "right" | "top") => ReactNode;
-  /** Choose a resume to review with an outside AI. */
-  openAiReview: () => void;
+  /** AI menu for the rail or mobile sidebar footer. `onChoose` runs before an action. */
+  aiMenu: (side: "right" | "top", onChoose?: () => void) => ReactNode;
   /** Close Settings through its guarded route handling. */
   closeSettings: () => void;
   addSection: () => void;
@@ -349,7 +348,7 @@ function CareerSidebar({
   destination,
   navigate,
   accountMenu,
-  openAiReview,
+  aiMenu,
   closeSettings,
   addSection,
   addResume,
@@ -564,13 +563,7 @@ function CareerSidebar({
         {isMobile && (
           <div className="flex items-center gap-2">
             {accountMenu("top")}
-            <AiMenu
-              side="top"
-              onReview={() => {
-                setOpenMobile(false);
-                openAiReview();
-              }}
-            />
+            {aiMenu("top", () => setOpenMobile(false))}
             <AppearanceToggle
               destination={destination}
               open={go}
@@ -590,7 +583,7 @@ export function CareerWorkspaceShell({
   destination,
   navigate,
   accountMenu,
-  openAiReview,
+  aiMenu,
   closeSettings,
   addSection,
   addResume,
@@ -724,7 +717,7 @@ export function CareerWorkspaceShell({
           dataMenu={
             <>
               {accountMenu("right")}
-              <AiMenu side="right" onReview={openAiReview} />
+              {aiMenu("right")}
             </>
           }
           railFooter={
@@ -741,7 +734,7 @@ export function CareerWorkspaceShell({
               destination={destination}
               navigate={open}
               accountMenu={accountMenu}
-              openAiReview={openAiReview}
+              aiMenu={aiMenu}
               closeSettings={closeSettings}
               addSection={addSection}
               addResume={addResume}

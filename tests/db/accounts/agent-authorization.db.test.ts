@@ -11,13 +11,21 @@ import { GET as discover } from "@/app/.well-known/[...path]/route";
 import { GET, POST } from "@/app/api/auth/[...all]/route";
 import { POST as mcp } from "@/app/api/mcp/route";
 import { readAgentRequest } from "@/lib/account/agent-request";
+import { sendAgentReview } from "@/lib/account/agent-review-repository";
 import { authOptions, getAuth } from "@/lib/account/auth";
+import {
+  largeReviewDocument,
+  prepareReview,
+} from "@/tests/support/db/agent-reviews";
 import {
   createSession,
   createUser,
   startTestDatabase,
   type TestDatabase,
 } from "@/tests/support/db/database";
+import { seedWorkspace } from "@/tests/support/db/releases";
+import { AGENT_REVIEW_LIMITS } from "@/types-and-constants/agent-review";
+import { REVIEW_AREAS } from "@/types-and-constants/resume-review";
 
 const ORIGIN = "http://localhost:3000";
 const CLIENT = "https://agent.example/client.json";
@@ -59,7 +67,8 @@ beforeAll(async () => {
   );
   vi.stubEnv("GITHUB_CLIENT_ID", "test-client");
   vi.stubEnv("GITHUB_CLIENT_SECRET", "test-secret");
-  vi.stubEnv("REVIEW_CONNECTOR_TRIAL", "1");
+  vi.stubEnv("REVIEW_CONNECTOR", "1");
+  vi.stubEnv("CRON_SECRET", "isolated-cron-secret");
   database = await startTestDatabase();
 });
 
@@ -75,6 +84,25 @@ afterAll(async () => {
 
 const ALL_AREAS = "v2-7ac1d001";
 const LAYOUT_ONLY = "v2-7ac1d002";
+
+/** Save the fictional workspace and send both reviews to the app the user connected. */
+async function sendReviews(userId: string) {
+  await seedWorkspace(database, userId, largeReviewDocument(), 42);
+  const consent = await database.prisma.oauthConsent.findFirstOrThrow({
+    where: { userId },
+  });
+  for (const [id, areas] of [
+    [ALL_AREAS, REVIEW_AREAS],
+    [LAYOUT_ONLY, ["Layout"]],
+  ] as const) {
+    const { request, files } = await prepareReview(userId, consent.id, {
+      id,
+      areas,
+      pages: 4,
+    });
+    await sendAgentReview(userId, request, files);
+  }
+}
 
 const verifier = randomBytes(32).toString("base64url");
 
@@ -289,6 +317,7 @@ it("connects an approved agent and stops it as soon as consent is removed", asyn
   ).toBeNull();
 
   const tokens = await connect(cookie);
+  await sendReviews("owner");
   const first = await call(tokens.access_token, "fetch_review", {
     reviewId: ALL_AREAS,
   });
@@ -414,13 +443,18 @@ it.each(hosted)(
     expect(renewed.status).toBe(200);
     const { access_token } = (await renewed.json()) as { access_token: string };
     const { result } = await call(access_token, "list_reviews", {});
-    expect(JSON.parse(result!.content[0].text!)).toHaveLength(2);
+    expect(result?.isError).toBeFalsy();
+    expect(result!.content[0].text).toContain("No review is waiting");
   },
 );
 
 it("serves both reviews in full and reports which edits can be staged", async () => {
   const { cookie } = await user("author");
   const { access_token } = await connect(cookie);
+  expect(
+    (await call(access_token, "list_reviews", {})).result!.content[0].text,
+  ).toContain("Send to connected AI");
+  await sendReviews("author");
   const submit = async (reviewId: string, proposal: object) =>
     (await call(access_token, "submit_proposal", { reviewId, proposal }))
       .result!;
@@ -449,7 +483,7 @@ it("serves both reviews in full and reports which edits can be staged", async ()
   const full = await readReview(access_token, ALL_AREAS);
   expect(full.areas).toEqual(["Wording", "Content & order", "Layout"]);
   expect(full.json.length).toBeGreaterThan(1);
-  expect(full.json.join("").length).toBeGreaterThan(60_000);
+  expect(full.json.join("").length).toBeGreaterThan(50_000);
   expect(full.json.join("")).toContain("Reduced median tracking page load");
   expect(full.images).toHaveLength(4);
   const accepted = await submit(
@@ -527,11 +561,11 @@ it("answers both 2025 and current protocol versions without a session", async ()
   expect(result.tools).toHaveLength(3);
 });
 
-it("serves nothing and adds no auth plugins while the trial is off", async () => {
+it("serves nothing and adds no auth plugins while the connector is off", async () => {
   const { cookie } = await user("off");
   const { access_token } = await connect(cookie);
   const { url } = await authorize(cookie);
-  vi.stubEnv("REVIEW_CONNECTOR_TRIAL", "");
+  vi.stubEnv("REVIEW_CONNECTOR", "");
   try {
     const { response } = await call(access_token, "list_reviews", {});
     expect(response.status).toBe(404);
@@ -547,7 +581,7 @@ it("serves nothing and adds no auth plugins while the trial is off", async () =>
     ).toBeNull();
     expect(authOptions().plugins).toEqual([]);
   } finally {
-    vi.stubEnv("REVIEW_CONNECTOR_TRIAL", "1");
+    vi.stubEnv("REVIEW_CONNECTOR", "1");
   }
 });
 
@@ -573,6 +607,46 @@ it("rejects missing tokens, unregistered redirects, and declined consent", async
   expect(await database.prisma.oauthConsent.count()).toBe(0);
 });
 
+it("keeps an app connected after sign-out and renews access an hour later", async () => {
+  const { cookie } = await user("away");
+  const tokens = await connect(cookie);
+  await database.prisma.session.deleteMany({ where: { userId: "away" } });
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_700_000 });
+  try {
+    const expired = await call(tokens.access_token, "list_reviews", {});
+    expect(expired.response.status).toBe(401);
+    const renewed = await token({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+    });
+    expect(renewed.status).toBe(200);
+    const { access_token } = (await renewed.json()) as { access_token: string };
+    expect((await call(access_token, "list_reviews", {})).response.status).toBe(
+      200,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("refuses oversized and too frequent requests before running a tool", async () => {
+  const { cookie } = await user("busy");
+  const { access_token } = await connect(cookie);
+  const large = await call(access_token, "submit_proposal", {
+    padding: "x".repeat(AGENT_REVIEW_LIMITS.connectorBytes),
+  });
+  expect(large.response.status).toBe(413);
+  await database.prisma.agentUsage.updateMany({
+    where: { userId: "busy" },
+    data: { dayCount: AGENT_REVIEW_LIMITS.perDay },
+  });
+  const limited = await call(access_token, "list_reviews", {});
+  expect(limited.response.status).toBe(429);
+  expect(Number(limited.response.headers.get("retry-after"))).toBeGreaterThan(
+    0,
+  );
+});
+
 it("limits an agent to the permissions the user granted", async () => {
   const { cookie } = await user("reader");
   const { url } = await authorize(cookie, { scope: "review:read" });
@@ -592,10 +666,18 @@ it("limits an agent to the permissions the user granted", async () => {
       redirect_uri: "http://localhost:49152/callback",
     })
   ).json()) as { access_token: string };
-  const { instructions } = await readReview(access_token, ALL_AREAS);
   const { result } = await call(access_token, "submit_proposal", {
     reviewId: ALL_AREAS,
-    proposal: proposalFrom(instructions, []),
+    proposal: {
+      format: "verso.review-proposal",
+      schemaVersion: 2,
+      resumeId: "resume",
+      language: "en-US",
+      baseRevision: 42,
+      reviewId: ALL_AREAS,
+      selectionContextId: "context",
+      edits: [],
+    },
   });
   expect(result?.isError).toBe(true);
   expect(result?.content[0].text).toContain("not allowed");

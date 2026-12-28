@@ -20,6 +20,19 @@ const migrations = (await readdir(root, { withFileTypes: true }))
 for (const name of migrations)
   await db.exec(await readFile(path.join(root, name, "migration.sql"), "utf8"));
 
+// All connections share one Postgres session, and the server queues each wire
+// message separately. Report an unfinished Parse/Bind/Execute sequence as a
+// transaction, so another connection cannot replace its unnamed statement
+// before Sync and make it return no rows.
+const run = db.execProtocolRawStream.bind(db);
+const inTransaction = db.isInTransaction.bind(db);
+let unfinished = false;
+db.execProtocolRawStream = (message, options) => {
+  unfinished = "PBDEC".includes(String.fromCharCode(message[0]));
+  return run(message, options);
+};
+db.isInTransaction = () => unfinished || inTransaction();
+
 const server = new PGLiteSocketServer({
   db,
   port: 0,

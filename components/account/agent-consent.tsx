@@ -87,14 +87,12 @@ export function AgentConsent({
                   It cannot open the rest of your workspace or change your
                   resumes. You stage and save any edits yourself.
                 </p>
-                <Alert>
-                  <AlertTitle>This is a trial</AlertTitle>
-                  <AlertDescription>
-                    The agent can read only a fictional resume. None of your
-                    resumes or Career details are shared, and its suggestions
-                    are checked but not kept.
-                  </AlertDescription>
-                </Alert>
+                <p className="text-muted-foreground">
+                  Nothing is shared by connecting. The agent and its provider
+                  receive a review only when you send it, including the contact
+                  details your resume prints. You can disconnect it in Settings
+                  › Account.
+                </p>
                 <dl className="grid gap-1 wrap-anywhere">
                   <div>
                     <dt className="inline font-medium">Identified by</dt>{" "}
