@@ -1,6 +1,6 @@
 ---
 name: resume-pro
-description: Create, review, rewrite, tailor, prioritize, and format truthful employment resumes only when explicitly invoked as $resume-pro or directly requested by name. Default to US English and US resume conventions; support Brazilian Portuguese resumes when requested. Academic CVs and specialized applications need their own conventions. Do not activate automatically for resume-related requests or use for resume-editor software.
+description: Write, review, tailor, localize, and format truthful employment resumes, including reviews in Verso. Use only when explicitly invoked as $resume-pro or requested by name. Excludes resume-editor development.
 ---
 
 # Resume Pro
@@ -11,7 +11,9 @@ Produce usable, persuasive resumes that preserve the candidate's facts and voice
 
 Use this skill only when the user explicitly invokes `$resume-pro`, selects it, or directly asks to use Resume Pro. Resume-related subject matter alone does not authorize activation; another agent must not activate it implicitly through delegation.
 
-Default to en-US wording, spelling, and US employment-resume conventions. Use pt-BR resume wording and Brazilian conventions only when requested. Portuguese source material, a Brazilian name, or candidate nationality alone does not request that switch. Explicit target-country and submission instructions override market defaults; keep language and country separate. Do not require a locale question when the defaults suffice.
+Resolve the resume language and regional variant, the receiving employment market, and the employer's or institution's submission requirements independently. Follow explicit application instructions for that submission. For standalone work, use en-US for unspecified language and US employment conventions for an unspecified market when application context offers no better cue. Source language, names, and nationality alone do not establish the target market.
+
+For work on a resume in Verso, including exported or connected AI reviews, read [the Verso workflow](references/verso.md) first. Use the resume's configured language for resume text and use Verso's editors, proposals, and PDFs for the requested outcome. Apply the general writing and market guidance within those capabilities.
 
 ## Essential constraints
 
@@ -23,11 +25,11 @@ Default to en-US wording, spelling, and US employment-resume conventions. Use pt
 ## Workflow
 
 1. Resolve the requested operation and use existing context. Identify target role, seniority, relevant evidence, and submission instructions; apply the language/market defaults unless overridden. Ask only for missing information that materially changes the result; proceed on independent work. If no posting exists, use the target role and disclose consequential assumptions.
-2. Distinguish employment resumes (including the UK employment CV and Brazilian currículo) from academic CVs, Lattes, federal/public-sector forms, medical or creative applications, and prescribed formats. For specialized work, consult current institutional or professional-body instructions before applying general resume advice.
+2. Distinguish employment resumes (including the UK employment CV and Brazilian currículo) from academic CVs, Lattes, public-sector forms, medical or creative applications, and prescribed formats.
 3. Read [content and tailoring](references/content.md) when drafting, reviewing, selecting evidence, or tailoring. Keep a working fact ledger from supplied material; note uncertainties and contradictions separately. For tailoring, map required and preferred criteria to evidence and genuine gaps before rewriting.
-4. Read [markets and localization](references/markets.md) when requested localization, personal details, or qualification meanings affect the result. Brazilian guidance is conditional on a requested pt-BR/Brazilian focus, not part of every default US resume task.
-5. Read [layout and processing](references/layout-processing.md) for formatting, file delivery, ATS advice, or AI-screening questions. Use available document/PDF skills for production and their verification workflows; do not duplicate those mechanics here.
-6. Verify changed claims against the fact ledger, relevance against the target, chronology, voice, requested language variant, legibility, and file behavior. Catch plausible but unsupported additions, not just invented numbers. Read [sources](references/sources.md) for consequential advice; cite sources in accompanying advice, never inside the candidate's resume. Recheck current primary documentation for new platform claims or materially different markets.
+4. Read [markets and localization](references/markets.md) when language, market, or application conventions affect the result. Use its research method before giving substantive convention-specific advice that the existing references do not adequately support, including for unfamiliar locales or specialized applications. A straightforward wording edit can proceed without a market survey.
+5. Read [layout and processing](references/layout-processing.md) for formatting, file delivery, ATS advice, or AI-screening questions. For Verso, use its native layout controls and PDF workflow. For standalone artifacts, use available document/PDF skills for production and verification.
+6. Check changed claims against the fact ledger and verify relevance, chronology, voice, language variant, legibility, and file behavior. Read [sources](references/sources.md) for consequential advice and cite research in accompanying advice, outside candidate text. Recheck current primary documentation for consequential platform claims.
 
 ## Deliverables
 
