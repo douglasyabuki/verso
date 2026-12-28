@@ -262,6 +262,10 @@ export function DeleteAccount({
                       Public PDF links and releases; they stop working
                       immediately
                     </li>
+                    <li>
+                      Connected AI apps, reviews sent to them, and their
+                      suggestions
+                    </li>
                     <li>This browser&apos;s recovery data for this account</li>
                   </ul>
                 </div>

@@ -1,31 +1,25 @@
 import "server-only";
 
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { getPrisma } from "@/lib/account/prisma";
 import { readReleaseList } from "@/lib/account/release-repository";
 import { purgeReviewLinks } from "@/lib/account/review-link-cleanup";
-import { savedOutputFingerprint } from "@/lib/account/saved-output";
+import {
+  checkSavedReview,
+  packageReplayed,
+  readReviewJson,
+  recordPackage,
+  sha256,
+} from "@/lib/account/review-package";
 import {
   AccountStoreError,
   lockOwner,
   requestHash,
   TRANSACTION,
 } from "@/lib/account/workspace-repository";
-import { parseOriginalReview } from "@/lib/career/content-review";
-import { validateDocument } from "@/lib/career/model";
 import { canonicalJson } from "@/lib/career/output";
-import {
-  exportedReferences,
-  recordKey,
-  reviewRecords,
-  reviewRecordsExist,
-} from "@/lib/career/resume-review";
-import {
-  parseReviewUpload,
-  sameReviewExport,
-} from "@/lib/career/review-upload";
-import { currentVersionScope, hasPdfMarkers } from "@/lib/career/versions";
+import { hasPdfMarkers } from "@/lib/career/versions";
 import {
   type ReleaseList,
   REVIEW_LINK_LIMITS,
@@ -33,14 +27,8 @@ import {
   type ReviewLinkResponse,
 } from "@/types-and-constants/releases";
 
-/** Receipts outlive their links so a late retry learns that its link ended. */
-const RECEIPT_DAYS = 30;
-
 const CHANGED =
   "The saved workspace no longer matches this review. Reopen the review and create the link again.";
-
-const sha256 = (value: Uint8Array) =>
-  createHash("sha256").update(value).digest("hex");
 
 /** Files of one review package exactly as the customer would download them. */
 export type ReviewFiles = {
@@ -56,8 +44,6 @@ export type ReviewFiles = {
  */
 function checkPackage(request: ReviewLinkRequest, files: ReviewFiles) {
   const { pdf } = files;
-  const invalid = (message: string) =>
-    new AccountStoreError("invalid", message);
   if (
     files.review.byteLength + (pdf?.byteLength ?? 0) >
     REVIEW_LINK_LIMITS.packageBytes
@@ -66,31 +52,14 @@ function checkPackage(request: ReviewLinkRequest, files: ReviewFiles) {
       "payload_too_large",
       "These files are too large for a review link. Download them and attach them to your AI.",
     );
-  if (
-    sha256(files.review) !== request.reviewSha256 ||
-    (pdf && sha256(pdf)) !== request.pdf?.sha256
-  )
-    throw invalid("The files differ from the reviewed files.");
-  if (pdf && !hasPdfMarkers(pdf)) throw invalid("The saved file is not a PDF.");
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      files.review,
+  if ((pdf && sha256(pdf)) !== request.pdf?.sha256)
+    throw new AccountStoreError(
+      "invalid",
+      "The files differ from the reviewed files.",
     );
-  } catch {
-    throw invalid("The review JSON is malformed.");
-  }
-  const review = parseReviewUpload(text);
-  // The importer must accept every shared file, or its proposal is unusable.
-  if (!review || typeof parseOriginalReview(text) === "string")
-    throw invalid("The review JSON is malformed.");
-  if (
-    review.resume.id !== request.resumeId ||
-    review.resume.revision !== request.revision ||
-    review.review.pdfAvailable !== Boolean(pdf)
-  )
-    throw invalid("The review JSON does not match the request.");
-  return { review, text };
+  if (pdf && !hasPdfMarkers(pdf))
+    throw new AccountStoreError("invalid", "The saved file is not a PDF.");
+  return readReviewJson(request, files.review, Boolean(pdf));
 }
 
 /** Share one review package through a new link that expires after 24 hours.
@@ -109,21 +78,13 @@ export async function createReviewLink(
   request: ReviewLinkRequest,
   files: ReviewFiles,
 ): Promise<ReviewLinkResponse> {
-  const { operationId, collectionId, resumeId, revision } = request;
+  const { operationId, resumeId, revision } = request;
   const { review, text } = checkPackage(request, files);
   const hash = requestHash(canonicalJson(["review-link", request]));
   return getPrisma().$transaction(async (tx) => {
     await lockOwner(tx, userId);
     const now = new Date();
-    const receipt = await tx.versionReceipt.findUnique({
-      where: { userId_operationId: { userId, operationId } },
-    });
-    if (receipt) {
-      if (receipt.requestHash !== hash)
-        throw new AccountStoreError(
-          "operation_mismatch",
-          "This operation already identifies another request.",
-        );
+    if (await packageReplayed(tx, userId, operationId, hash)) {
       // An expired row can await cleanup, so its presence alone proves nothing.
       const link = await tx.reviewLink.findFirst({
         where: { userId, operationId, expiresAt: { gt: now } },
@@ -135,27 +96,14 @@ export async function createReviewLink(
         replayed: true,
       };
     }
-    const row = await tx.accountWorkspace.findUnique({ where: { userId } });
-    if (!row) throw new AccountStoreError("conflict", CHANGED);
-    const document = validateDocument(row.document);
-    const references = exportedReferences(review);
-    if (
-      !currentVersionScope(
-        { ...row, document },
-        request,
-        row.resumeStarts as Record<string, number>,
-      ) ||
-      !reviewRecordsExist(reviewRecords(document), references)
-    )
-      throw new AccountStoreError("conflict", CHANGED);
-    if (
-      row.revision === revision &&
-      (!sameReviewExport(document, review) ||
-        (request.pdf &&
-          (await savedOutputFingerprint(document, resumeId)) !==
-            request.pdf.fingerprint))
-    )
-      throw new AccountStoreError("conflict", CHANGED);
+    const records = await checkSavedReview(
+      tx,
+      userId,
+      request,
+      review,
+      request.pdf?.fingerprint,
+      CHANGED,
+    );
     await purgeReviewLinks(tx, now);
     if (
       (await tx.reviewLink.count({
@@ -176,7 +124,7 @@ export async function createReviewLink(
         resumeId,
         resumeName: review.resume.name,
         revision,
-        records: [...new Set(references.map(recordKey))],
+        records,
         review: text,
         reviewSha256: request.reviewSha256,
         reviewBytes: files.review.byteLength,
@@ -190,15 +138,7 @@ export async function createReviewLink(
       },
       select: { id: true },
     });
-    await tx.versionReceipt.create({
-      data: {
-        userId,
-        operationId,
-        collectionId,
-        requestHash: hash,
-        expiresAt: new Date(now.getTime() + RECEIPT_DAYS * 86_400_000),
-      },
-    });
+    await recordPackage(tx, userId, request, hash, now);
     return {
       list: await readReleaseList(tx, userId),
       linkId,

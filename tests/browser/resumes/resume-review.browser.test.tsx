@@ -8,6 +8,7 @@ import {
   ReviewSharePanel,
 } from "@/components/career/resume-review-panels";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { useAgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import { useResumeReview } from "@/hooks/output/use-resume-review";
 import { useReleases } from "@/hooks/releases/use-releases";
 import type { AccountSession } from "@/stores/account/session";
@@ -19,6 +20,10 @@ import {
   type SavedPreview,
 } from "@/stores/output/live-preview";
 import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
+import {
+  type AgentConnections,
+  REVIEW_SCOPES,
+} from "@/types-and-constants/agent-review";
 import type { ReviewLinkSummary } from "@/types-and-constants/releases";
 
 afterEach(async () => {
@@ -56,15 +61,20 @@ function harness({ account = false } = {}) {
   const requests = vi.spyOn(preview, "requestReviewPdf");
   const onIssue = vi.fn();
   const onSignIn = vi.fn();
+  const onSuggestions = vi.fn();
   const screen = () => render(<Harness />);
   function Harness() {
     const [flow, setFlow] = useState(1);
     const releases = useReleases({ session: account ? session : undefined });
+    const agents = useAgentReviews({
+      session: account ? session : undefined,
+    });
     const review = useResumeReview(
       controller,
       preview,
       account,
       releases?.store,
+      agents?.store,
     );
     return (
       <>
@@ -86,6 +96,8 @@ function harness({ account = false } = {}) {
             <ReviewSendPanel
               review={review}
               releases={releases}
+              agents={agents}
+              onSuggestions={onSuggestions}
               onIssue={onIssue}
               onSignIn={account ? undefined : onSignIn}
               onChangeSetup={() => {}}
@@ -100,7 +112,15 @@ function harness({ account = false } = {}) {
     state.head = next;
     for (const listener of listeners) listener();
   }
-  return { head, screen, requests, onIssue, onSignIn, advance };
+  return {
+    head,
+    screen,
+    requests,
+    onIssue,
+    onSignIn,
+    onSuggestions,
+    advance,
+  };
 }
 
 it("includes profile information until it is cleared, previews and deselects shared entries, and offers the JSON-only clipboard fallback", async () => {
@@ -282,7 +302,7 @@ const ready: SavedPreview = {
   template: "yabuki-reference@2.0.0",
 };
 
-/** In-memory account server for review links. */
+/** In-memory account server for review links, without the connector. */
 function linkServer() {
   let links: ReviewLinkSummary[] = [];
   const server = {
@@ -297,6 +317,8 @@ function linkServer() {
   const receipts = new Map<string, string>();
   vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
     if (server.offline) throw new TypeError("network");
+    if (String(input).includes("/agent-reviews"))
+      return Response.json({ connectorUrl: null, apps: [], reviews: [] });
     const list = () => ({
       links: [],
       shares: [],
@@ -693,4 +715,182 @@ it("reuses a link when only the goal changes and asks again when the areas do", 
   await copy.click();
   await expect.element(confirmation).toBeVisible();
   expect(server.creates).toHaveLength(1);
+});
+
+const scopes = Object.keys(REVIEW_SCOPES) as (keyof typeof REVIEW_SCOPES)[];
+
+/** In-memory account server for connected apps. */
+function agentServer(names = ["ChatGPT", "Claude"]) {
+  const connections: AgentConnections = {
+    connectorUrl: "https://verso.example/api/mcp",
+    apps: names.map((name) => ({
+      id: name.toLowerCase(),
+      name,
+      host: `${name.toLowerCase()}.example`,
+      scopes,
+      connectedAt: "2026-12-27T00:00:00.000Z",
+      lastUsedAt: null,
+    })),
+    reviews: [],
+  };
+  const server = {
+    connections,
+    sends: [] as FormData[],
+    /** Store the next send but lose its answer. */
+    loseAnswer: false,
+  };
+  const receipts = new Map<string, string>();
+  vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    if (!String(input).includes("/agent-reviews"))
+      return Response.json({
+        links: [],
+        shares: [],
+        reviewLinks: [],
+        usage: { links: 0, bytes: 0, shares: 0 },
+      });
+    if (init?.method !== "POST") return Response.json(connections);
+    const form = init.body as FormData;
+    server.sends.push(form);
+    const { operationId, appId } = JSON.parse(form.get("metadata") as string);
+    const replayed = receipts.has(operationId);
+    if (!replayed) {
+      const id = `sent${server.sends.length}`;
+      receipts.set(operationId, id);
+      const json = JSON.parse(await (form.get("review") as Blob).text());
+      connections.reviews = [
+        ...connections.reviews,
+        {
+          id,
+          reviewId: json.review.id,
+          appName: connections.apps.find((app) => app.id === appId)!.name,
+          resumeId: "software_engineer",
+          resumeName: "Software Engineer",
+          workspaceId: "test",
+          generation: 1,
+          revision: 42,
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+          proposal: null,
+        },
+      ];
+    }
+    if (server.loseAnswer) {
+      server.loseAnswer = false;
+      throw new TypeError("network");
+    }
+    return Response.json({
+      connections,
+      sentId: receipts.get(operationId),
+      replayed,
+    });
+  });
+  return server;
+}
+
+const sendDialog = (name: string) =>
+  page.getByRole("alertdialog", { name: `Send this review to ${name}?` });
+const metadata = (form: FormData) =>
+  JSON.parse(form.get("metadata") as string) as {
+    operationId: string;
+    appId: string;
+    goal: object;
+    pdf: { pages: string[] } | null;
+  };
+
+it("sends page images to the chosen app only after confirmation, then offers the message to start it", async () => {
+  const test = harness({ account: true });
+  test.requests.mockResolvedValue({ ...ready, bytes: twoPages });
+  const server = agentServer();
+  const { dialog, goal } = await openReview(test);
+  await goal("Keep current page count").click();
+  await dialog.getByRole("radio", { name: "Claude (claude.example)" }).click();
+  await dialog.getByRole("button", { name: "Send to Claude" }).click();
+  const confirmation = sendDialog("Claude");
+  for (const text of [
+    "Claude (claude.example)",
+    "Keep current page count",
+    "Grayscale images of the saved pages and review JSON",
+    "alex.morgan@example.org",
+    "24 hours",
+  ])
+    await expect.element(confirmation).toHaveTextContent(text);
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(confirmation).not.toBeInTheDocument();
+  expect(server.sends).toHaveLength(0);
+
+  await dialog.getByRole("button", { name: "Send to Claude" }).click();
+  await confirmation.getByRole("button", { name: "Send to Claude" }).click();
+  await expect.element(dialog.getByText("Sent to Claude.")).toBeVisible();
+  const [form] = server.sends;
+  expect(metadata(form)).toMatchObject({
+    appId: "claude",
+    goal: { kind: "keep" },
+  });
+  expect(metadata(form).pdf!.pages).toHaveLength(2);
+  const pages = form.getAll("page") as Blob[];
+  expect(pages).toHaveLength(2);
+  const image = await createImageBitmap(pages[0]);
+  expect(image.width).toBe(1000);
+  await expect
+    .element(
+      dialog.getByText(/Use Verso to review my resume\. Open review v2-/),
+    )
+    .toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: "Send again to Claude" }))
+    .toBeVisible();
+});
+
+it("checks an unanswered send with the same request before sending anything else", async () => {
+  const test = harness({ account: true });
+  test.requests.mockResolvedValue({ ...ready, bytes: twoPages });
+  const server = agentServer(["ChatGPT"]);
+  server.loseAnswer = true;
+  const { dialog } = await openReview(test);
+  await dialog.getByRole("button", { name: "Send to ChatGPT" }).click();
+  const confirmation = sendDialog("ChatGPT");
+  await confirmation.getByRole("button", { name: "Send to ChatGPT" }).click();
+  await confirmation.getByRole("button", { name: "Retry" }).click();
+  await expect.element(dialog.getByText("Sent to ChatGPT.")).toBeVisible();
+  expect(server.sends).toHaveLength(2);
+  expect(metadata(server.sends[1])).toEqual(metadata(server.sends[0]));
+  expect(server.connections.reviews).toHaveLength(1);
+});
+
+it("explains how to connect when no app is connected, and opens suggestions that arrived", async () => {
+  const test = harness({ account: true });
+  test.requests.mockRejectedValue(new Error("compiler unavailable"));
+  const server = agentServer([]);
+  server.connections.reviews = [
+    {
+      id: "answered",
+      reviewId: "v2-00000001",
+      appName: "Claude",
+      resumeId: "software_engineer",
+      resumeName: "Software Engineer",
+      workspaceId: "test",
+      generation: 1,
+      revision: 42,
+      createdAt: "2026-12-27T00:00:00.000Z",
+      expiresAt: "2026-12-28T00:00:00.000Z",
+      proposal: {
+        number: 2,
+        edits: 3,
+        receivedAt: "2026-12-27T01:00:00.000Z",
+        keptUntil: "2027-01-03T01:00:00.000Z",
+      },
+    },
+  ];
+  const { dialog } = await openReview(test);
+  await expect
+    .element(dialog.getByText("https://verso.example/api/mcp"))
+    .toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: /^Send/ }))
+    .not.toBeInTheDocument();
+  await expect.element(dialog.getByText("3 suggestions")).toBeVisible();
+  await dialog.getByRole("button", { name: "Review suggestions" }).click();
+  expect(test.onSuggestions).toHaveBeenCalledWith(
+    server.connections.reviews[0],
+  );
 });

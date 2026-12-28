@@ -184,7 +184,8 @@ already downloaded remain with their recipients.
   content, both version collections, the previous workspace, open and stored
   drafts, recovery, and history. Guests clear only this site's guest workspace
   in this browser. Account owners stay signed in, but version shares, review
-  links, and legacy URLs including pinned PDFs stop working. Other devices
+  links, and legacy URLs including pinned PDFs stop working. Reviews sent to
+  connected AI apps are deleted, while the apps stay connected. Other devices
   stop saving to the old workspace and clear its local recovery when they
   next reconcile. Offline devices retain it until then. Import a backup to
   recover saved content. If confirmation is interrupted, use **Check status**
@@ -192,5 +193,5 @@ already downloaded remain with their recipients.
 - **Settings › Account** lets you delete the account after resolving
   unconfirmed work. Sign in again if requested, review the list, and hold
   **Hold to delete** for two seconds. This also removes account workspaces,
-  private versions, public and review links, connected sign-in methods, and
-  sessions. The separate guest workspace remains.
+  private versions, public and review links, connected AI apps with their
+  reviews, connected sign-in methods, and sessions. The separate guest workspace remains.

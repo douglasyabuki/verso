@@ -33,6 +33,8 @@ model User {
   versionImport   VersionImport?
   versionShares   VersionShare[]
   reviewLinks     ReviewLink[]
+  agentReviews    AgentReview[]
+  agentUsage      AgentUsage[]
 
   oauthClients       OauthClient[]
   oauthRefreshTokens OauthRefreshToken[]
@@ -548,6 +550,72 @@ model ReviewLink {
   @@unique([userId, operationId])
   @@index([expiresAt])
   @@map("review_link")
+}
+
+// One review sent to one connected AI app: the exact JSON, the instructions built
+// from it, and the latest suggestions the app returned. The app can read and answer
+// it until `expiresAt`; the row is deleted after `keepUntil`. `records` lists the
+// sections and entries in the JSON, so permanently deleting one deletes the row.
+model AgentReview {
+  id             String            @id
+  userId         String
+  clientId       String
+  clientName     String
+  // Review ID printed in the JSON, which the app and its proposal quote.
+  reviewId       String
+  operationId    String
+  workspaceId    String
+  generation     Int
+  resumeId       String
+  resumeName     String
+  revision       Int
+  records        String[]
+  review         String
+  instructions   String
+  pageCount      Int
+  createdAt      DateTime          @default(now())
+  expiresAt      DateTime
+  keepUntil      DateTime
+  proposal       String?
+  proposalSha256 String?
+  proposalNumber Int               @default(0)
+  proposalEdits  Int               @default(0)
+  proposalAt     DateTime?
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pages          AgentReviewPage[]
+
+  @@unique([userId, operationId])
+  @@index([keepUntil])
+  @@index([expiresAt])
+  @@map("agent_review")
+}
+
+// Page images are separate so lists and JSON reads never load them. They are
+// deleted once the app can no longer read the review.
+model AgentReviewPage {
+  agentReviewId String
+  number        Int
+  image         Bytes
+  review        AgentReview @relation(fields: [agentReviewId], references: [id], onDelete: Cascade)
+
+  @@id([agentReviewId, number])
+  @@map("agent_review_page")
+}
+
+// Connector requests of one app for one user in the current minute and day.
+model AgentUsage {
+  userId      String
+  clientId    String
+  minuteStart DateTime
+  minuteCount Int
+  dayStart    DateTime
+  dayCount    Int
+  lastUsedAt  DateTime
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, clientId])
+  @@index([lastUsedAt])
+  @@map("agent_usage")
 }
 
 // One staged import per account: a Backup with versions or a guest workspace

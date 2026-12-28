@@ -347,6 +347,12 @@ export function DeleteWorkspaceData({
                       </li>
                     )}
                     {account && (
+                      <li>
+                        Reviews sent to connected AI apps and their suggestions.
+                        The apps stay connected
+                      </li>
+                    )}
+                    {account && (
                       <li>This browser&apos;s local copy for this account</li>
                     )}
                   </ul>

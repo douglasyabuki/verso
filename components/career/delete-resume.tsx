@@ -131,8 +131,9 @@ export function DeleteResume({
           )}
           {account && impact && (
             <p>
-              Active AI review links for this resume stop working. Undo does not
-              restore them.
+              Active AI review links for this resume stop working. Reviews of it
+              sent to connected AI apps are deleted with their suggestions. Undo
+              does not restore them.
             </p>
           )}
           {!!impact?.kept.length && (

@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 
+import { AgentReviewList } from "@/components/career/agent-reviews";
 import { contentLanguageName } from "@/components/career/career-fields";
 import {
   ProposalReviewPanel,
@@ -21,6 +22,7 @@ import {
   ReviewSharePanel,
 } from "@/components/career/resume-review-panels";
 import { ProposalAddPanel } from "@/components/career/review-proposal-panels";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -52,16 +54,19 @@ import {
   SidebarProvider,
 } from "@/components/ui/sidebar";
 import { SidebarSelection } from "@/components/ui/sidebar-selection";
+import type { AgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import type { useResumeReview } from "@/hooks/output/use-resume-review";
 import type { Releases } from "@/hooks/releases/use-releases";
 import {
   type ProposalSelection,
+  type ReceivedProposal,
   useProposalImport,
 } from "@/hooks/review/use-proposal-import";
 import {
   type ProposalTab,
   proposalTabs,
 } from "@/lib/career/review-proposal-groups";
+import type { AgentReviewSummary } from "@/types-and-constants/agent-review";
 import type {
   CareerDocument,
   CareerDraft,
@@ -88,12 +93,19 @@ export type AiReviewFlow = {
   picking: boolean;
   /** Waiting for the customer to discard the proposal or keep reviewing. */
   leaving: AiReviewLeave | null;
+  /** Suggestions from a connected AI app that this session reviews. */
+  received?: ReceivedProposal;
 };
 
 /** Close the review, or replace it with another resume at a step. */
 export type AiReviewLeave =
   | { kind: "close" }
-  | { kind: "switch"; resumeId: string | null; step: AiReviewStep };
+  | {
+      kind: "switch";
+      resumeId: string | null;
+      step: AiReviewStep;
+      received?: ReceivedProposal;
+    };
 
 /** What discarding the current review would lose. */
 export type ProposalStatus = {
@@ -119,13 +131,13 @@ const steps: readonly {
     id: "send",
     label: "Give it to your AI",
     description:
-      "Hand over the files or a link, then ask your AI for its JSON proposal.",
+      "Send the review to a connected AI app, or hand over the files or a link and ask for a JSON proposal.",
   },
   {
     id: "add",
     label: "Add the proposal",
     description:
-      "Paste the JSON your AI returned, or choose the file. Verso reads it in this browser.",
+      "Open suggestions from a connected AI app, or add the JSON your AI returned. Verso reads it in this browser.",
   },
   {
     id: "review",
@@ -229,6 +241,8 @@ export function AiReviewDialog({
   onClosed,
   review,
   releases,
+  agents,
+  onSuggestions,
   onSignIn,
   onIssue,
   onCreateResume,
@@ -253,6 +267,10 @@ export function AiReviewDialog({
   onClosed: () => void;
   review: ReturnType<typeof useResumeReview>;
   releases: Releases | null;
+  /** Connected AI apps; null for guests. */
+  agents: AgentReviews | null;
+  /** Open suggestions a connected app sent back. */
+  onSuggestions: (review: AgentReviewSummary) => void;
   onSignIn?: () => void;
   onIssue: (target: ResumeOutputTarget) => void;
   onCreateResume: () => void;
@@ -278,6 +296,7 @@ export function AiReviewDialog({
   const step = flow?.step ?? "share";
   const proposals = useProposalImport({
     sessionId: flow?.id ?? 0,
+    received: flow?.received,
     open: open && !picking && step === "review",
     resumeId: flow?.resumeId ?? "",
     document,
@@ -337,6 +356,18 @@ export function AiReviewDialog({
   const index = steps.findIndex(({ id }) => id === step);
   const go = (next: AiReviewStep) => onFlow({ step: next });
 
+  const answered =
+    agents?.state.connections?.reviews.filter(
+      ({ proposal, resumeId }) => proposal && resumeId === flow?.resumeId,
+    ) ?? [];
+  const received = flow?.received;
+  const newer =
+    received &&
+    answered.find(
+      ({ id, proposal }) =>
+        id === received.id && proposal!.number > received.number,
+    );
+
   let panel: ReactNode;
   let next: ReactNode;
   if (picking)
@@ -374,6 +405,8 @@ export function AiReviewDialog({
       <ReviewSendPanel
         review={review}
         releases={releases}
+        agents={agents}
+        onSuggestions={onSuggestions}
         onIssue={onIssue}
         onSignIn={onSignIn}
         onChangeSetup={() => go("share")}
@@ -382,7 +415,19 @@ export function AiReviewDialog({
     );
     next = <Button onClick={() => go("add")}>I have the proposal</Button>;
   } else if (step === "add") {
-    panel = <ProposalAddPanel proposals={proposals} available={available} />;
+    panel = (
+      <>
+        {agents && (
+          <AgentReviewList
+            agents={agents}
+            reviews={answered}
+            label="Suggestions from connected AI apps"
+            onOpen={available ? onSuggestions : undefined}
+          />
+        )}
+        <ProposalAddPanel proposals={proposals} available={available} />
+      </>
+    );
     next = (
       <Button
         disabled={
@@ -398,20 +443,40 @@ export function AiReviewDialog({
     );
   } else {
     panel = (
-      <ProposalReviewPanel
-        proposals={proposals}
-        tabs={tabs}
-        tab={tab}
-        onTab={(next) => {
-          setPicked({ proposal: proposals.proposal, tab: next });
-          if (scroll.current) scroll.current.scrollTop = 0;
-        }}
-        available={available}
-        busy={busy}
-        notice={notice}
-        revision={revision}
-        onAddOriginal={() => go("add")}
-      />
+      <>
+        {newer && (
+          <Alert>
+            <AlertTitle>Newer suggestions from {newer.appName}</AlertTitle>
+            <AlertDescription>
+              You’re reviewing an earlier set. Changes you already staged stay
+              in their editors.
+            </AlertDescription>
+            <Button
+              className="justify-self-start"
+              variant="outline"
+              size="xs"
+              disabled={busy}
+              onClick={() => onSuggestions(newer)}
+            >
+              Review the newer ones
+            </Button>
+          </Alert>
+        )}
+        <ProposalReviewPanel
+          proposals={proposals}
+          tabs={tabs}
+          tab={tab}
+          onTab={(next) => {
+            setPicked({ proposal: proposals.proposal, tab: next });
+            if (scroll.current) scroll.current.scrollTop = 0;
+          }}
+          available={available}
+          busy={busy}
+          notice={notice}
+          revision={revision}
+          onAddOriginal={() => go("add")}
+        />
+      </>
     );
     if (tab && tab !== "questions" && tab !== "other") {
       const { label, icon: Icon } = proposalViews[tab];
@@ -575,6 +640,9 @@ export function AiReviewDialog({
                 {pending
                   ? `${pending === 1 ? "1 suggestion has" : `${pending} suggestions have`} not been staged. Changes you already staged stay in their editors.`
                   : "The text you pasted has not been added yet."}
+                {pending > 0 &&
+                  received &&
+                  ` Verso keeps the suggestions from your AI app until ${new Date(received.keptUntil).toLocaleString()}, so you can open them again from the AI menu.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

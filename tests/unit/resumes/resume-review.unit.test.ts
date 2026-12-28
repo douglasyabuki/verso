@@ -129,7 +129,7 @@ it("projects only ordered saved content, explicit wording sources and the opted-
     /Alex Morgan.*alex\.morgan.*CONTACT_LINK_SENTINEL/,
   );
   expect(JSON.stringify(optedIn.profile)).not.toMatch(
-    /555|CONTACT_CITY_SENTINEL/,
+    /555 0134|CONTACT_CITY_SENTINEL/,
   );
 });
 

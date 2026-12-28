@@ -113,7 +113,8 @@ export function DeleteCareerRecord({
               {account && (
                 <p>
                   Active AI review links that include this {label} stop working.
-                  Undo does not restore them.
+                  Reviews sent to connected AI apps that include it are deleted
+                  with their suggestions. Undo does not restore them.
                 </p>
               )}
               {attempt && !attempt.request.undo && (

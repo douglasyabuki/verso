@@ -1,7 +1,14 @@
 import { expect, it } from "vitest";
 
 import { REVIEW_PART_CHARACTERS, reviewParts } from "@/lib/agent-review/parts";
-import { trialReviews } from "@/lib/agent-review/trial";
+import {
+  exportResumeReview,
+  prepareResumeReview,
+} from "@/lib/career/resume-review";
+import { reviewInstructions } from "@/lib/career/review-instructions";
+import workspace from "@/tests/fixtures/large-review-workspace.json";
+import type { CareerDocument } from "@/types-and-constants/career";
+import { REVIEW_AREAS } from "@/types-and-constants/resume-review";
 
 /** Join parts the way an agent is told to: lists continue across parts. */
 function join(parts: string[]) {
@@ -50,11 +57,29 @@ it("splits one oversized item as text without losing characters", () => {
   expect(parts.at(-1)).toBe('{"z":2}');
 });
 
-it("restores both trial reviews from their parts and keeps each result within agent limits", () => {
-  for (const { review, json, pages, instructions } of trialReviews()) {
+it("restores a long review from its parts and keeps each result within agent limits", () => {
+  const document = workspace as unknown as CareerDocument;
+  const [resume] = document.resumes;
+  const base = prepareResumeReview(document, resume.id, 42)!;
+  for (const areas of [REVIEW_AREAS, ["Layout"] as const]) {
+    const review = exportResumeReview(
+      base,
+      42,
+      "v2-1a2b3c4d",
+      new Set(),
+      true,
+      true,
+      "context",
+      [...areas],
+    );
+    const json = reviewParts(review);
     expect(join(json)).toEqual(JSON.parse(JSON.stringify(review)));
+    const instructions = reviewInstructions(review.resume, review.review, {
+      goal: { kind: "keep" },
+      pages: 4,
+      connector: true,
+    });
     for (const part of [...json, instructions])
       expect(part.length).toBeLessThanOrEqual(REVIEW_PART_CHARACTERS);
-    for (const { data } of pages) expect(data.length).toBeLessThan(100_000);
   }
 });

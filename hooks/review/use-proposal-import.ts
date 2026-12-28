@@ -37,6 +37,17 @@ import type {
   CareerResume,
 } from "@/types-and-constants/career";
 
+/** Suggestions a connected AI app sent, with the exact review they answer. */
+export type ReceivedProposal = {
+  /** Stored review and the number of this set of suggestions. */
+  id: string;
+  number: number;
+  /** When Verso deletes the stored copy. */
+  keptUntil: string;
+  proposal: ReviewProposal;
+  original: OriginalReview;
+};
+
 export type ProposalSelection = {
   editor: ProposalEditor;
   proposal: ReviewProposal;
@@ -54,6 +65,8 @@ export type ProposalSelection = {
 type ProposalImportOptions = {
   /** Changes whenever a new review starts; the previous import is discarded. */
   sessionId: number;
+  /** Suggestions this session starts with, instead of a pasted proposal. */
+  received?: ReceivedProposal;
   /** Whether the suggestions are on screen. */
   open: boolean;
   resumeId: string;
@@ -100,6 +113,7 @@ export type ProposalImport = ReturnType<typeof useProposalImport>;
  */
 export function useProposalImport({
   sessionId,
+  received,
   open,
   resumeId,
   document,
@@ -140,10 +154,10 @@ export function useProposalImport({
   if (session !== sessionId) {
     setSession(sessionId);
     setText("");
-    setProposal(null);
+    setProposal(received?.proposal ?? null);
     setError("");
     setReading(false);
-    setOriginalFile(null);
+    setOriginalFile(received?.original ?? null);
     setOriginalError("");
     setReadingOriginal(false);
     clearSelection();

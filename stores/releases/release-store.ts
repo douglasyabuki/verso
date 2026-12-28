@@ -1,8 +1,8 @@
 import { sha256Hex } from "@/lib/career/output";
 import {
-  ACCOUNT_SESSION_HEADER,
-  type AccountErrorCode,
-} from "@/types-and-constants/account";
+  ownerRequest,
+  OwnerRequestError,
+} from "@/stores/account/owner-request";
 import {
   RELEASE_ROUTES,
   type ReleaseList,
@@ -22,17 +22,6 @@ export type ReleaseStoreState = {
   /** Last failure, cleared by the next successful request. */
   error: string | null;
 };
-
-/** Typed release request failure. */
-export class ReleaseError extends Error {
-  constructor(
-    readonly code: AccountErrorCode | "offline",
-    message: string,
-  ) {
-    super(message);
-    this.name = "ReleaseError";
-  }
-}
 
 /** One review package to share: its saved identity and the exact files. */
 export type ReviewLinkPackage = {
@@ -100,49 +89,18 @@ export class ReleaseStore {
     for (const listener of this.listeners) listener();
   }
 
-  private async request<T>(
+  private request<T>(
     path: string,
     init: { method?: string; body?: BodyInit; json?: unknown } = {},
   ): Promise<T> {
-    const signal = this.abort.signal;
-    let response: Response;
-    try {
-      response = await this.fetcher(path, {
-        method: init.method ?? "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-        signal,
-        headers: {
-          [ACCOUNT_SESSION_HEADER]: this.identity.sessionId,
-          ...(init.json === undefined
-            ? {}
-            : { "content-type": "application/json" }),
-        },
-        body: init.json === undefined ? init.body : JSON.stringify(init.json),
-      });
-    } catch {
-      throw new ReleaseError("offline", OFFLINE);
-    }
-    let payload: unknown;
-    try {
-      payload = await response.json();
-    } catch {
-      throw new ReleaseError("offline", OFFLINE);
-    }
-    if (signal.aborted) throw new ReleaseError("offline", OFFLINE);
-    if (response.ok) return payload as T;
-    const { code, message } = (payload ?? {}) as {
-      code?: AccountErrorCode;
-      message?: string;
-    };
-    if (code === "unauthorized" || code === "session_mismatch")
-      this.options.onSessionInvalid?.();
-    throw new ReleaseError(
-      code ?? "offline",
-      code === "unavailable" || !code
-        ? OFFLINE
-        : (message ?? "Release request rejected."),
-    );
+    return ownerRequest<T>(path, {
+      ...init,
+      sessionId: this.identity.sessionId,
+      fetcher: this.fetcher,
+      signal: this.abort.signal,
+      offline: OFFLINE,
+      onSessionInvalid: this.options.onSessionInvalid,
+    });
   }
 
   private async run<T>(
@@ -155,7 +113,7 @@ export class ReleaseStore {
     this.publish({ busy, loading: false, error: null });
     try {
       const result = await work();
-      if (signal.aborted) throw new ReleaseError("offline", OFFLINE);
+      if (signal.aborted) throw new OwnerRequestError("offline", OFFLINE);
       this.pendingLoad = null;
       this.publish({
         list: adopt(result),
@@ -229,7 +187,7 @@ export class ReleaseStore {
       this.prepared.delete(key);
       return result;
     } catch (error) {
-      if (!(error instanceof ReleaseError && error.code === "offline"))
+      if (!(error instanceof OwnerRequestError && error.code === "offline"))
         this.prepared.delete(key);
       throw error;
     }
@@ -290,7 +248,7 @@ export class ReleaseStore {
       this.preparedReviews.delete(key);
       return result;
     } catch (error) {
-      if (!(error instanceof ReleaseError && error.code === "offline"))
+      if (!(error instanceof OwnerRequestError && error.code === "offline"))
         this.preparedReviews.delete(key);
       throw error;
     }
@@ -306,7 +264,7 @@ export class ReleaseStore {
       text.byteLength + (pdf?.bytes.byteLength ?? 0) >
       REVIEW_LINK_LIMITS.packageBytes
     )
-      throw new ReleaseError(
+      throw new OwnerRequestError(
         "payload_too_large",
         "These files are too large for a review link. Download them and attach them to your AI.",
       );
