@@ -54,6 +54,8 @@ type ReviewBase = Pick<
   resume: Omit<ResumeReviewExport["resume"], "revision">;
   choices: ReviewAdditionalEntry[];
   issues: ResumeOutputIssue[];
+  /** Rendered layout changes, once the browser finished them. */
+  layoutTests?: ResumeReviewExport["layoutTests"];
 };
 
 type RecordReference = { sectionId: string; entryId?: string };
@@ -646,6 +648,7 @@ export function exportResumeReview(
     ...(areas.includes("Layout") && {
       layout: base.layout,
       layoutReference: reviewLayoutReference,
+      ...(base.layoutTests && { layoutTests: base.layoutTests }),
     }),
     readinessIssues,
   };

@@ -1,13 +1,19 @@
+import { sameScope } from "@/lib/career/commit";
 import type { OriginalReview } from "@/lib/career/content-review";
 import {
+  arrangeLines,
   arrangementChoices,
+  effectiveEntryRule,
   type EntryKeep,
   entryLayoutsDraftSchema,
   sectionArrangement,
   sectionKeep,
+  sectionLines,
   setSectionArrangement,
   setSectionKeep,
+  setSectionLines,
 } from "@/lib/career/entry-layout";
+import { careerFieldLabel } from "@/lib/career/labels";
 import { previewResumeScope, resumeLayoutSchema } from "@/lib/career/model";
 import { reviewLayoutReference } from "@/lib/career/review-layout";
 import type { ProposalEdit, ProposalRow } from "@/lib/career/review-proposal";
@@ -21,6 +27,7 @@ import { dateAppearanceDefaults } from "@/types-and-constants/layout";
 import type {
   ReviewLayout,
   ReviewLayoutControl,
+  ReviewLine,
 } from "@/types-and-constants/resume-review";
 
 /** One verified setting change. */
@@ -28,8 +35,53 @@ export type LayoutChange = {
   key: keyof ReviewLayout;
   /** Section owning a page-break or arrangement setting. */
   sectionId?: string;
-  value: string | number;
+  /** Lines rearrange a section by hand. */
+  value: string | number | ReviewLine[];
 };
+
+const blockLabels: Readonly<Record<string, string>> = {
+  details: "Details",
+  evidence: "Attached tests and certificates",
+  links: "Links",
+};
+
+/** Recognize a value that rearranges a section's lines.
+ * @param value Proposed or tested value.
+ * @returns {boolean} True for a list of line or block objects.
+ * @example isLines([{ start: ["title"] }]) // true
+ */
+export function isLines(value: unknown): value is ReviewLine[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((item) => item !== null && typeof item === "object")
+  );
+}
+
+/** Write arranged lines the way they print, one per row.
+ * @param lines Lines and blocks in printed order.
+ * @returns {string} Editor field labels, with an arrow before fields on the opposite side.
+ * @example linesText([{ start: ["title"], end: ["issued"] }]) // "Title → Issue date"
+ */
+export function linesText(lines: readonly ReviewLine[]): string {
+  const labels = (keys: readonly string[] = []) =>
+    keys
+      .map((key) => (key === "dateRange" ? "Dates" : careerFieldLabel(key)))
+      .join(" · ");
+  return lines
+    .map((line) =>
+      "block" in line
+        ? (blockLabels[line.block] ?? line.block)
+        : [
+            labels(line.start),
+            line.end?.length && `→ ${labels(line.end)}`,
+            line.centered && "(centered)",
+          ]
+            .filter(Boolean)
+            .join(" "),
+    )
+    .join("\n");
+}
 
 /** Key one exported layout value by its control and optional section.
  * @param key Setting key from the Layout reference.
@@ -233,6 +285,93 @@ export function layoutProposalRows(
           : `${label} does not use a unit.`,
         place,
       );
+    /** Say when a section change prints nothing or skips some entries. */
+    const sectionNote = () => {
+      if (!perSection) return undefined;
+      const printed = resume.selection.find(
+        (item) => item.sectionId === sectionId && !item.hidden,
+      );
+      if (!printed)
+        return "This section is not in the resume, so the PDF stays the same until you include it.";
+      return key === "arrangements" &&
+        resume.layout.entryLayouts?.entries.some(
+          (item) =>
+            item.sectionId === sectionId &&
+            printed.entryIds.includes(item.entryId),
+        )
+        ? "Entries arranged separately keep their own arrangement."
+        : undefined;
+    };
+    /** Classify lines moved by the agent against the exported and saved lines. */
+    const rearranged = (lines: ReviewLine[]): ProposalRow => {
+      const exported = original.lines.get(sectionId!);
+      if (!exported)
+        return result(
+          "manual",
+          "The original review does not list this section’s lines.",
+          place,
+        );
+      const quote = {
+        original: linesText(exported),
+        proposed: linesText(lines),
+      };
+      const evidence = original.layout.get(layoutKey(key, sectionId));
+      if (before !== evidence && !sameScope(before, exported))
+        return result(
+          "mismatch",
+          "The value before this change does not match the original review.",
+          { ...place, selection: quote },
+        );
+      if (!section)
+        return result("stale", "This section was deleted.", {
+          ...place,
+          selection: quote,
+        });
+      const read = (values: unknown) => {
+        const parsed = entryLayoutsDraftSchema
+          .optional()
+          .safeParse(
+            (values as { entryLayouts?: unknown } | null)?.entryLayouts,
+          );
+        return parsed.success
+          ? sectionLines(parsed.data, section.id, section.kind)
+          : undefined;
+      };
+      const saved = read(resume.layout)!;
+      const values: Partial<ProposalRow> = {
+        ...place,
+        layout: { key, sectionId, value: lines },
+        selection: { ...quote, saved: linesText(saved) },
+      };
+      if (sameScope(saved, lines))
+        return result("applied", "These lines are already saved.", values);
+      if (!sameScope(saved, exported))
+        return result("stale", "The saved arrangement changed.", values);
+      const rule = arrangeLines(
+        effectiveEntryRule(resume.layout.entryLayouts, section.id),
+        section.kind,
+        lines,
+      );
+      if (typeof rule === "string") return result("malformed", rule, values);
+      const local = draft && {
+        baseline: read(draft.baseline),
+        value: read(draft.values),
+      };
+      if (local && !sameScope(local.baseline, local.value))
+        return result(
+          "local",
+          "This section has a local arrangement edit. Review it in the editor.",
+          {
+            ...values,
+            selection: {
+              ...values.selection!,
+              draft: local.value ? linesText(local.value) : "Unfinished",
+            },
+          },
+        );
+      return result("eligible", sectionNote(), values);
+    };
+    if (isLines(after) && key === "arrangements") return rearranged(after);
     const issue = layoutValueIssue(control, after, section?.kind);
     if (issue) return result("malformed", issue, place);
     const evidence = original.layout.get(layoutKey(key, sectionId));
@@ -262,7 +401,7 @@ export function layoutProposalRows(
     if (evidence === "custom" && key === "arrangements")
       return result(
         "manual",
-        "This section is arranged by hand. Choose another arrangement in Layout if you want to replace it.",
+        "This section is arranged by hand, and a named arrangement would replace its text styles. Choose one in Layout if you want that.",
         { ...place, selection: quote },
       );
     const saved = layoutValue(resume.layout, key, section);
@@ -296,28 +435,49 @@ export function layoutProposalRows(
         "This control has a local Layout edit. Review it in the editor.",
         values,
       );
-    const printed = resume.selection.find(
-      (item) => item.sectionId === sectionId && !item.hidden,
-    );
-    const separate =
-      key === "arrangements" &&
-      resume.layout.entryLayouts?.entries.some(
-        (item) =>
-          item.sectionId === sectionId &&
-          printed?.entryIds.includes(item.entryId),
-      );
     return result(
       "eligible",
       key === "targetPages"
         ? "The page warning threshold changes warnings only. The PDF stays the same."
-        : perSection && !printed
-          ? "This section is not in the resume, so the PDF stays the same until you include it."
-          : separate
-            ? "Entries arranged separately keep their own arrangement."
-            : undefined,
+        : sectionNote(),
       values,
     );
   });
+}
+
+/** Set one control in a layout without validating the result.
+ * @param layout Complete resume layout.
+ * @param document Workspace that owns the sections.
+ * @param change Setting, optional section, and new value.
+ * @returns {CareerResume["layout"] | null} An independent next layout, or null when the section is missing or its lines cannot be used.
+ * @example applyLayoutChange(resume.layout, document, { key: "marginTop", value: 15 })
+ */
+export function applyLayoutChange(
+  layout: CareerResume["layout"],
+  document: Pick<CareerDocument, "sections">,
+  { key, sectionId, value }: LayoutChange,
+): CareerResume["layout"] | null {
+  if (sectionId === undefined) return { ...layout, [key]: value };
+  const { entryLayouts, ...rest } = layout;
+  const section = document.sections.find(({ id }) => id === sectionId);
+  if (!section) return null;
+  const changed =
+    key !== "arrangements"
+      ? setSectionKeep(
+          entryLayouts,
+          sectionId,
+          value === "automatic" ? undefined : (value as EntryKeep),
+        )
+      : isLines(value)
+        ? setSectionLines(entryLayouts, sectionId, section.kind, value)
+        : setSectionArrangement(
+            entryLayouts,
+            sectionId,
+            section.kind,
+            String(value),
+          );
+  if (changed === null) return null;
+  return { ...rest, ...(changed && { entryLayouts: changed }) };
 }
 
 /** Patch only the selected controls into the most recent Layout values.
@@ -340,30 +500,13 @@ export function buildLayoutPatch(
   const edited = new Set<string>();
   for (const { layout } of reviewed) {
     if (!layout) return null;
-    const { key, sectionId, value } = layout;
+    const { key, sectionId } = layout;
     const id = layoutKey(key, sectionId);
     if (edited.has(id)) return null;
     edited.add(id);
-    if (sectionId === undefined) next = { ...next, [key]: value };
-    else {
-      const { entryLayouts, ...rest } = next;
-      const section = document.sections.find(({ id }) => id === sectionId);
-      if (!section) return null;
-      const changed =
-        key === "arrangements"
-          ? setSectionArrangement(
-              entryLayouts,
-              sectionId,
-              section.kind,
-              String(value),
-            )
-          : setSectionKeep(
-              entryLayouts,
-              sectionId,
-              value === "automatic" ? undefined : (value as EntryKeep),
-            );
-      next = { ...rest, ...(changed && { entryLayouts: changed }) };
-    }
+    const changed = applyLayoutChange(next, document, layout);
+    if (!changed) return null;
+    next = changed;
   }
   try {
     previewResumeScope(document, resume, "resume-layout", next);

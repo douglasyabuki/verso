@@ -5,6 +5,7 @@ import { weightSchema } from "@/lib/output/schema";
 import { BUILTIN_FIELDS, SECTION_KINDS } from "@/types-and-constants/career";
 import { LINK_GAP } from "@/types-and-constants/layout";
 import type { FontWeight } from "@/types-and-constants/output";
+import type { ReviewLine } from "@/types-and-constants/resume-review";
 
 const identity = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);
 const key = z.string().min(1).max(80);
@@ -703,6 +704,130 @@ export function setSectionArrangement(
       ? choice
       : entryArrangements(kind).choices.find(({ id }) => id === choice)?.rule;
   if (!rule) return layouts;
+  // Only the rule changes, so validated input stays validated.
+  return changeSection(layouts, sectionId, (item) => {
+    item.rule = rule;
+  }) as EntryLayouts | undefined;
+}
+
+/** Read a rule as editable items, writing Standard out as its lines.
+ * @param rule Stored arrangement.
+ * @param kind Career section kind.
+ * @returns {EntryItem[]} Lines and blocks in printed order.
+ * @example ruleItems("standard", "projects")[0].id // "heading"
+ */
+function ruleItems(rule: EntryRule, kind: Kind): EntryItem[] {
+  return rule === "standard" ? entryArrangements(kind).standard : rule;
+}
+
+/** Describe the lines a section prints by field key, without styles or separators.
+ * @param layouts Resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @param kind Career section kind.
+ * @returns {ReviewLine[]} Lines and blocks in printed order, ignoring entries arranged separately.
+ * @example sectionLines(undefined, "skills", "skills") // [{ start: ["title"] }, { start: ["level"] }, …]
+ */
+export function sectionLines(
+  layouts: EntryLayoutsDraft | undefined,
+  sectionId: string,
+  kind: Kind,
+): ReviewLine[] {
+  const keys = (side: EntryPlacement[]) => side.map(({ fieldKey }) => fieldKey);
+  return ruleItems(effectiveEntryRule(layouts, sectionId), kind)
+    .filter((item) => itemKeys(item).length)
+    .map((item) =>
+      item.type === "block"
+        ? { block: item.block }
+        : {
+            ...(item.start.length && { start: keys(item.start) }),
+            ...(item.end.length && { end: keys(item.end) }),
+            ...(item.centered && { centered: true as const }),
+          },
+    );
+}
+
+/** Rearrange a rule's own fields and blocks. Every field keeps its style, and a
+ * line keeps the separator of the line its first field came from.
+ * @param rule Arrangement whose fields are moved.
+ * @param kind Career section kind.
+ * @param lines Requested lines, using exactly the fields and blocks of the rule.
+ * @returns {Exclude<EntryRule, "standard"> | string} The new arrangement, or why the lines cannot be used.
+ * @example arrangeLines("standard", "skills", [{ start: ["title"], end: ["level"] }, { block: "details" }, { block: "links" }])
+ */
+export function arrangeLines(
+  rule: EntryRule,
+  kind: Kind,
+  lines: readonly ReviewLine[],
+): Exclude<EntryRule, "standard"> | string {
+  const source = ruleItems(rule, kind);
+  const expected = source.flatMap(itemKeys);
+  const requested = lines.flatMap((line) =>
+    "block" in line
+      ? [line.block]
+      : [...(line.start ?? []), ...(line.end ?? [])],
+  );
+  if (new Set(requested).size !== requested.length)
+    return "Each field or block can appear only once.";
+  const missing = expected.filter((key) => !requested.includes(key));
+  if (missing.length)
+    return `Keep every field and block. Missing: ${missing.join(", ")}.`;
+  const added = requested.filter((key) => !expected.includes(key));
+  if (added.length)
+    return `Use only the fields and blocks the section already has. Not available: ${added.join(", ")}.`;
+  const blocks = new Set(
+    source.flatMap((item) => (item.type === "block" ? [item.block] : [])),
+  ) as Set<string>;
+  const next: EntryItem[] = [];
+  for (const line of lines) {
+    if ("block" in line) {
+      const block = source.find(
+        (item) => item.type === "block" && item.block === line.block,
+      );
+      if (!block) return `${line.block} is a field, not a block.`;
+      next.push(block);
+      continue;
+    }
+    const keys = [...(line.start ?? []), ...(line.end ?? [])];
+    if (!keys.length) return "Leave empty lines out.";
+    const full = keys.find((key) => blocks.has(key));
+    if (full) return `${full} is a block and always takes its own lines.`;
+    const slots = (side: readonly string[] = []) =>
+      side.map((fieldKey) => findPlacement(source, fieldKey)!.slot);
+    const from = findPlacement(source, keys[0])!.line;
+    next.push({
+      id: next.some(({ id }) => id === from.id)
+        ? `line-${next.length + 1}-${keys[0]}`
+        : from.id,
+      type: "line",
+      start: slots(line.start),
+      end: slots(line.end),
+      separator: from.separator,
+      ...(line.centered && { centered: true }),
+    });
+  }
+  return entryRuleError(kind, next) ?? next;
+}
+
+/** Store rearranged lines for a section, keeping its other settings and separately arranged entries.
+ * @param layouts Current resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @param kind Career section kind.
+ * @param lines Requested lines.
+ * @returns {EntryLayouts | null | undefined} An independent next extension, undefined when nothing remains to store, or null when the lines cannot be used.
+ * @example setSectionLines(layouts, "work", "experience", lines)
+ */
+export function setSectionLines(
+  layouts: EntryLayouts | undefined,
+  sectionId: string,
+  kind: Kind,
+  lines: readonly ReviewLine[],
+): EntryLayouts | null | undefined {
+  const rule = arrangeLines(
+    effectiveEntryRule(layouts, sectionId),
+    kind,
+    lines,
+  );
+  if (typeof rule === "string") return null;
   // Only the rule changes, so validated input stays validated.
   return changeSection(layouts, sectionId, (item) => {
     item.rule = rule;

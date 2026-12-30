@@ -2,6 +2,7 @@ import {
   arrangementChoices,
   sectionArrangement,
   sectionKeep,
+  sectionLines,
 } from "@/lib/career/entry-layout";
 import type { CareerResume } from "@/types-and-constants/career";
 import {
@@ -106,6 +107,8 @@ export const reviewLayoutReference: readonly ReviewLayoutControl[] = [
     key: "pageBreaks",
     group: "Arrangement & page breaks",
     label: PAGE_BREAKS_LABEL,
+    description:
+      "automatic breaks wherever the text reaches the bottom margin. entries moves an entry that would split to the next page, and the heading moves with the first entry. section moves the whole section to the next page if it fits on one. entries and section can leave blank space and add pages.",
     scope: "section",
     choices: PAGE_BREAK_LABELS,
   },
@@ -114,7 +117,7 @@ export const reviewLayoutReference: readonly ReviewLayoutControl[] = [
     group: "Arrangement & page breaks",
     label: "Arrangement",
     description:
-      "Sets which entry fields share a line. Every choice keeps all fields. Use a value from the section's choices in layout.arrangements. A custom arrangement can only be changed by hand, and entries in separateEntryIds keep their own.",
+      "Sets which entry fields share a line. A named choice such as compact also sets text styles and suits a section that is not custom. In lines, each item is one printed line: start fields come first, and end fields sit on the opposite side of the same line. A block (details, evidence, or links) always takes its own full-width lines. Propose a named choice, or a complete new list of lines that uses each current field and block exactly once. Fields keep their styles. An empty field prints nothing, and a line with only empty fields takes no space. Entries in separateEntryIds keep their own arrangement.",
     scope: "section",
     choicesBySection: true,
   },
@@ -167,6 +170,7 @@ export function reviewLayout(
       label,
       value: sectionArrangement(layout.entryLayouts, sectionId, kind),
       choices: arrangementChoices(kind),
+      lines: sectionLines(layout.entryLayouts, sectionId, kind),
       separateEntryIds: entries.flatMap(({ entryId }) =>
         layout.entryLayouts?.entries.some((item) => item.entryId === entryId)
           ? [entryId]

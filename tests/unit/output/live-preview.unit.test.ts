@@ -1016,3 +1016,73 @@ it("verifies reused saved bytes for a matching draft, on screen or staged again"
     preview.dispose();
   }
 });
+
+it("renders trials after other PDF work without touching the pane or saved PDF", async () => {
+  const { preview, state, resume, controller } = setup();
+  const abort = new AbortController();
+  try {
+    preview.configure(resume.id, false, false, controller, false);
+    const before = preview.getSnapshot();
+    const trial = (marginTop: number, signal = abort.signal) =>
+      preview.requestTrial(
+        controller,
+        state.head,
+        { ...resume, layout: { ...resume.layout, marginTop } },
+        signal,
+      );
+    const first = trial(15);
+    const second = trial(16);
+    await vi.waitFor(() => expect(PreviewWorker.instance.jobs).toHaveLength(1));
+    const worker = PreviewWorker.instance;
+    expect(worker.jobs[0].reuse).toEqual({});
+    const deliver = vi.fn();
+    preview.requestSaved("download", deliver);
+    finish(worker, worker.jobs[0], "trial");
+    await expect(first).resolves.toHaveLength(4);
+    expect(preview.getSnapshot()).toMatchObject({
+      saved: before.saved,
+      displayed: before.displayed,
+      candidate: before.candidate,
+    });
+    // The download requested meanwhile runs before the queued trial.
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(2));
+    finish(worker, worker.jobs[1], "saved");
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledOnce());
+    expect(deliver.mock.calls[0][0].tag.fingerprint).toBe("saved");
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(3));
+    finish(worker, worker.jobs[2], "trial-2");
+    await expect(second).resolves.toHaveLength(4);
+    expect(preview.currentSaved()?.tag.fingerprint).toBe("saved");
+
+    const canceled = new AbortController();
+    const active = trial(17, canceled.signal);
+    const queued = trial(18, canceled.signal);
+    await vi.waitFor(() => expect(worker.jobs).toHaveLength(4));
+    canceled.abort();
+    await expect(active).rejects.toThrow("Trial canceled");
+    await expect(queued).rejects.toThrow("Trial canceled");
+    expect(worker.stopped).toContain(worker.jobs[3].id);
+  } finally {
+    abort.abort();
+    preview.dispose();
+  }
+});
+
+it("rejects a trial when its workspace is replaced", async () => {
+  const { preview, state, resume, controller } = setup();
+  try {
+    preview.configure(resume.id, false, false, controller, false);
+    const trial = preview.requestTrial(
+      controller,
+      state.head,
+      resume,
+      new AbortController().signal,
+    );
+    const rejected = expect(trial).rejects.toThrow();
+    state.head = { ...state.head, generation: 2 };
+    preview.observe(state, false);
+    await rejected;
+  } finally {
+    preview.dispose();
+  }
+});

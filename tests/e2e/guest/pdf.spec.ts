@@ -726,6 +726,18 @@ test("stages a layout-only review toward its page goal and changes the saved dow
   const { json } = await downloadReviewJson(page, review);
   expect(json.review.areas).toEqual(["Layout"]);
   expect(JSON.stringify(json)).not.toMatch(/Alex Morgan|release step/);
+  // The browser already rendered layout changes on this resume.
+  const layoutTests = json.layoutTests!;
+  expect(layoutTests.current.spaceLeftMm).toHaveLength(2);
+  expect(layoutTests.current.sections[0]).toMatchObject({
+    sectionId: "experience",
+    startPage: 1,
+  });
+  expect(layoutTests.tests.length).toBeGreaterThan(0);
+  const { lines } = json.layout!.arrangements.find(
+    ({ sectionId }) => sectionId === "experience",
+  )!;
+  const [title, organization, ...others] = lines as { start?: string[] }[];
   await review.getByRole("button", { name: "Close", exact: true }).click();
   const edit = (
     settingKey: string,
@@ -753,7 +765,12 @@ test("stages a layout-only review toward its page goal and changes the saved dow
       edit("marginLeft", 35, 15),
       edit("marginRight", 35, 15),
       edit("fontSize", 12, 10),
-      edit("arrangements", "standard", "compact", "experience"),
+      edit(
+        "arrangements",
+        "standard",
+        [{ start: title.start, end: organization.start }, ...others],
+        "experience",
+      ),
     ],
   };
   const dialog = await openProposalImport(page);
@@ -766,6 +783,13 @@ test("stages a layout-only review toward its page goal and changes the saved dow
   });
   await expect(selectable).toHaveCount(5);
   for (const checkbox of await selectable.all()) await checkbox.check();
+  await dialog.getByRole("button", { name: "Check page count" }).click();
+  await expect(dialog.getByText("1 page, was 2")).toBeVisible({
+    timeout: 45_000,
+  });
+  await selectable.last().uncheck();
+  await expect(dialog.getByText("1 page, was 2")).toBeHidden();
+  await selectable.last().check();
   await dialog
     .getByRole("button", { name: "Stage selected in Layout" })
     .click();

@@ -57,6 +57,7 @@ import { SidebarSelection } from "@/components/ui/sidebar-selection";
 import type { AgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import type { useResumeReview } from "@/hooks/output/use-resume-review";
 import type { Releases } from "@/hooks/releases/use-releases";
+import { useLayoutCheck } from "@/hooks/review/use-layout-check";
 import {
   type ProposalSelection,
   type ReceivedProposal,
@@ -66,6 +67,8 @@ import {
   type ProposalTab,
   proposalTabs,
 } from "@/lib/career/review-proposal-groups";
+import type { CareerController } from "@/stores/career/controller";
+import type { LivePreview } from "@/stores/output/live-preview";
 import type { AgentReviewSummary } from "@/types-and-constants/agent-review";
 import type {
   CareerDocument,
@@ -249,6 +252,8 @@ export function AiReviewDialog({
   busy,
   notice,
   onStage,
+  controller,
+  preview,
   document,
   resume,
   currentResumeId,
@@ -278,6 +283,9 @@ export function AiReviewDialog({
   busy: boolean;
   notice: string;
   onStage: (selection: ProposalSelection) => void;
+  controller: CareerController;
+  /** Renders selected Layout suggestions to count their pages. */
+  preview: LivePreview;
   document: CareerDocument;
   /** The reviewed resume while it exists in the same workspace. */
   resume?: CareerResume;
@@ -307,6 +315,16 @@ export function AiReviewDialog({
     findOriginal: review.findOriginal,
     onReady: () => onFlow({ step: "review" }),
     onStage,
+  });
+  const pageCheck = useLayoutCheck({
+    controller,
+    preview,
+    document,
+    resume,
+    openDraft,
+    rows: proposals.rows.filter(
+      (row) => row.layout && proposals.selected.includes(row.index),
+    ),
   });
   const loaded = proposals.proposal !== null;
   const { pending, unread } = proposals;
@@ -464,6 +482,7 @@ export function AiReviewDialog({
         )}
         <ProposalReviewPanel
           proposals={proposals}
+          pageCheck={pageCheck}
           tabs={tabs}
           tab={tab}
           onTab={(next) => {

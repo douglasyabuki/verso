@@ -4,6 +4,7 @@ import { cleanup, render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
 import * as files from "@/lib/output/files";
+import { readPageMap } from "@/lib/output/page-map";
 import { CareerController } from "@/stores/career/controller";
 import { openCareerStorage } from "@/stores/career/persistence";
 import { LivePreview } from "@/stores/output/live-preview";
@@ -12,6 +13,7 @@ import { deleteLocalDatabase } from "@/tests/support/browser/career";
 import type { ResumeReviewExport } from "@/types-and-constants/resume-review";
 
 vi.mock("@/lib/output/files", { spy: true });
+vi.mock("@/lib/output/page-map", { spy: true });
 
 const controllers: CareerController[] = [];
 const initialUrl = window.location.href;
@@ -353,4 +355,79 @@ it("asks for the original of a focused Wording proposal, then stages it", async 
   await expect.element(dialog()).not.toBeInTheDocument();
   await openMenu("Review with your AI");
   await expect.element(content).toBeChecked();
+});
+
+it("checks the page count of selected Layout suggestions and clears it when the selection changes", async () => {
+  const { controller, requests, downloads } = await workspace();
+  requests.mockResolvedValue({
+    url: "blob:ready",
+    key: "ready",
+    tag: { resumeId: "software_engineer", generation: 1, fingerprint: "f" },
+    bytes: new Uint8Array([37, 80, 68, 70]),
+    revision: 1,
+    kind: "saved",
+    fileName: "resume.pdf",
+    resumeName: "Software Engineer",
+    targetPages: 2,
+    trigger: "editor-open",
+    language: "en-US",
+    template: "yabuki-reference@2.0.0",
+  });
+  const trials = vi
+    .spyOn(LivePreview.prototype, "requestTrial")
+    .mockResolvedValue(new Uint8Array([37]));
+  const map = vi.mocked(readPageMap).mockRejectedValue(new Error("unreadable"));
+  await openMenu("Review with your AI");
+  await button("Continue").click();
+  await button("Download JSON").click();
+  const json = JSON.parse(
+    downloads.mock.calls[0][0] as string,
+  ) as ResumeReviewExport;
+  const margin = (settingKey: string) => ({
+    area: "Layout",
+    operation: "setLayout",
+    target: { settingKey, unit: "mm" },
+    before: 35,
+    after: 20,
+    reason: "Use the page better.",
+  });
+  await add(proposal([margin("marginLeft"), margin("marginRight")], json));
+  await expect.element(button("Check page count")).toBeDisabled();
+  await select().click();
+  trials.mockClear();
+  map
+    .mockResolvedValueOnce({ spaceLeftMm: [2, 2, 2, 90], sections: [] })
+    .mockResolvedValueOnce({
+      spaceLeftMm: [2, 2, 8],
+      sections: [
+        {
+          sectionId: "experience",
+          startPage: 1,
+          startMm: 20,
+          endPage: 2,
+          endMm: 40,
+        },
+      ],
+    });
+  await button("Check page count").click();
+  const result = dialog().getByText("3 pages, was 4");
+  await expect.element(result).toBeVisible();
+  await expect
+    .element(dialog().getByText(/Continues on another page: EXPERIENCE/))
+    .toBeVisible();
+  expect(
+    trials.mock.calls.map(([, , { layout }]) => layout.marginLeft),
+  ).toEqual([35, 20]);
+  await dialog()
+    .getByRole("checkbox", { name: "Select suggestion" })
+    .nth(1)
+    .click();
+  await expect.element(result).not.toBeInTheDocument();
+  await button("Check page count").click();
+  await expect
+    .element(dialog().getByText(/could not be checked/))
+    .toBeVisible();
+  const { head, draft } = controller.getSnapshot();
+  expect(head!.revision).toBe(json.resume.revision);
+  expect(draft).toBeNull();
 });

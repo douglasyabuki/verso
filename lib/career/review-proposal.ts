@@ -12,6 +12,7 @@ import {
 import {
   isFocusedProposal,
   type OriginalReview,
+  reviewLineSchema,
 } from "@/lib/career/content-review";
 import {
   type LayoutChange,
@@ -84,6 +85,7 @@ const manualValue = z.union([
   richTextSchema,
   scalar,
   z.array(careerIdSchema).max(EDIT_LIMIT),
+  z.array(reviewLineSchema).max(60),
   z
     .record(careerIdSchema, scalar)
     .refine((value) => Object.keys(value).length <= EDIT_LIMIT),

@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/disclosure";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { LayoutCheck } from "@/hooks/review/use-layout-check";
 import type { ProposalImport } from "@/hooks/review/use-proposal-import";
 import type { ProposalRow } from "@/lib/career/review-proposal";
 import {
@@ -98,14 +99,75 @@ function SelectAll({
   );
 }
 
+/** Count the pages of the selected Layout suggestions before staging them. */
+function PageCheck({
+  pageCheck: { state, check },
+  busy,
+}: {
+  pageCheck: LayoutCheck;
+  busy: boolean;
+}) {
+  const id = useId();
+  const checking = state.kind === "checking";
+  return (
+    <section
+      aria-labelledby={`${id}-heading`}
+      className="flex flex-col items-start gap-2 rounded-xl border p-4"
+    >
+      <h3 id={`${id}-heading`} className="font-medium">
+        Page count with your selection
+      </h3>
+      <p id={`${id}-note`} className="text-muted-foreground">
+        Includes only the selected Layout suggestions and your current layout.
+        Wording and content suggestions can also change the page count.
+      </p>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-describedby={`${id}-note`}
+        // Stays focusable, so focus is not lost while the check runs.
+        focusableWhenDisabled
+        disabled={busy || checking || !check}
+        onClick={() => check?.()}
+      >
+        {checking ? "Checking…" : "Check page count"}
+      </Button>
+      <div role="status">
+        {state.kind === "ready" && (
+          <>
+            <p className="font-medium">
+              {state.pages} {state.pages === 1 ? "page" : "pages"}
+              {state.pages === state.before
+                ? ", no change"
+                : `, was ${state.before}`}
+            </p>
+            {state.split.length > 0 && (
+              <p className="wrap-anywhere text-muted-foreground">
+                Continues on another page: {state.split.join(", ")}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      {state.kind === "failed" && (
+        <p role="alert" className="text-destructive">
+          {state.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** List one editor's suggestions by what can be done with them. */
 function ProposalTabPanel({
   id,
   proposals,
+  pageCheck,
   busy,
 }: {
   id: ProposalEditor | "other";
   proposals: ProposalImport;
+  pageCheck: LayoutCheck;
   busy: boolean;
 }) {
   const prefix = useId();
@@ -147,6 +209,7 @@ function ProposalTabPanel({
             proposals={proposals}
             busy={busy}
           />
+          {id === "layout" && <PageCheck pageCheck={pageCheck} busy={busy} />}
           <h3 id={`${prefix}-ready`} className="font-medium">
             Ready to stage
           </h3>
@@ -230,12 +293,13 @@ function ProposalTabPanel({
 }
 
 /** Review a proposal one editor at a time.
- * @param props Imported proposal, its tabs, the current tab, and the last staging notice.
+ * @param props Imported proposal, the page count check, its tabs, the current tab, and the last staging notice.
  * @returns Notices for the whole proposal, then one tab per editor and one for the agent's questions.
- * @example <ProposalReviewPanel proposals={proposals} tabs={tabs} tab="wording" onTab={setTab} available busy={false} notice="" revision={3} onAddOriginal={open} />
+ * @example <ProposalReviewPanel proposals={proposals} pageCheck={pageCheck} tabs={tabs} tab="wording" onTab={setTab} available busy={false} notice="" revision={3} onAddOriginal={open} />
  */
 export function ProposalReviewPanel({
   proposals,
+  pageCheck,
   tabs,
   tab,
   onTab,
@@ -246,6 +310,7 @@ export function ProposalReviewPanel({
   onAddOriginal,
 }: {
   proposals: ProposalImport;
+  pageCheck: LayoutCheck;
   tabs: ReturnType<typeof proposalTabs>;
   tab: ProposalTab | null;
   onTab: (tab: ProposalTab) => void;
@@ -370,6 +435,7 @@ export function ProposalReviewPanel({
                     <ProposalTabPanel
                       id={id}
                       proposals={proposals}
+                      pageCheck={pageCheck}
                       busy={busy}
                     />
                   )}

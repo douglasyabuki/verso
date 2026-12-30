@@ -40,9 +40,19 @@ Verso restores your Layout choice when the PDF is ready.
 
 While Layout is selected, choose **No page limit**, **Keep current page count**, or
 **Maximum number of pages**. The goal guides your AI and is not a guarantee. It
-does not change your Layout settings or the page warning threshold. Check the
-[draft PDF](#check-the-draft-pdf-with-your-ai) after staging to see the actual
-page count.
+does not change your Layout settings or the page warning threshold. You can
+[check the page count](#check-the-page-count) before you stage suggestions.
+
+### Let Verso test layout changes
+
+While Layout is selected, Verso renders up to 20 changes to your resume, such as
+smaller margins or another arrangement, before you hand the review over. The
+results tell your AI how many pages each change gives, so it has less to guess
+or ask. They contain settings and numbers, and no resume text.
+
+**Testing layout changes…** shows the progress. After 10 seconds, or if a change
+cannot be rendered, the review continues with the results it has. Your saved
+resume, draft, and PDF preview stay as they are.
 
 ### Choose what to share
 
@@ -195,7 +205,9 @@ includes the resume identity, exact language, saved revision, review identifier,
 included content in resume order, any additional selected records, and sanitized
 readiness issues. `review.areas` lists the chosen areas. `layout` and
 `layoutReference` appear only with Layout, and `selection` is empty without
-Content & order. A layout-only export keeps record IDs, labels, and headings and
+Content & order. `layoutTests` holds the results of the
+[tested layout changes](#let-verso-test-layout-changes), when there are any. A
+layout-only export keeps record IDs, labels, and headings and
 leaves out other text. A missing `override`
 indicates shared wording when the export includes an `effective` value. An empty
 `override` preserves an intentional blank. `selection.states` lists the target
@@ -317,10 +329,22 @@ checks values and units with the Layout editor's own rules and marks an invalid
 one as an invalid edit. Controls outside the export's Layout reference stay
 manual.
 
-Your AI can suggest one of a section's built-in arrangements, such as placing
-location beside the organization. Each one keeps every field. Sections you
-arranged by hand stay manual, and entries arranged separately keep their own
-arrangement.
+Your AI can suggest one of a section's built-in arrangements, or move its fields
+and lines, also in sections you arranged by hand. The suggestion shows the lines
+before and after. Moving lines keeps every field and its style. A suggestion
+that adds, drops, or repeats a field cannot be staged, and neither can one for
+lines you changed after the review. **Links**, **Details**, and other full-width
+blocks can move up or down but cannot share a line. Entries arranged separately
+keep their own arrangement.
+
+#### Check the page count
+
+Select suggestions in the Layout tab and choose **Check page count**. Verso
+renders them together with your Layout draft or saved layout and shows the
+result, such as “3 pages, was 4”, with any section that continues on another
+page. It does not stage or save anything, and you can stage without it. A
+changed selection, draft, or resume clears the result. Wording and content
+suggestions are not included and can also change the page count.
 
 **Stage selected in Layout** changes only the selected controls, so other draft
 edits stay in place. Check **Draft PDF ·
@@ -469,9 +493,23 @@ leaves out the parts for areas you did not choose. The
 >   assessment and in the proposal's questions, and explain why.
 >
 > The page warning threshold in the Layout settings is separate. Do not change
-> it to reach a page count. You cannot see the result of your suggestions, so do
-> not claim a resulting page count. I will check the draft PDF after staging
-> them.
+> it to reach a page count. I can check the page count of your suggestions in
+> Verso before I stage them.
+>
+> If the JSON has layoutTests, Verso already rendered each of those changes on
+> this resume:
+>
+> - current shows where each section starts and ends, in millimeters from the top
+>   of the page, and the space left at the bottom of each page.
+> - Each test lists its changes, the resulting pages, the space left on the last
+>   page, and the sections that continue on another page. All other settings
+>   stayed the same.
+> - Prefer tested changes and quote their page counts. When you combine changes
+>   that were not tested together, call the page count an estimate.
+> - Do not ask me anything these results already answer.
+>
+> You cannot see the result of an untested change, so do not claim a resulting
+> page count for it.
 >
 > [Insert the [Wording](#wording-instructions), [Content &
 > order](#content--order-instructions), and [Layout](#layout-instructions)
@@ -664,10 +702,17 @@ The worked example changes `atlas, beacon, comet, drift, ember` to
 > - For pageBreaks and arrangements, also set target.sectionId and quote that
 >   section's exported value. If the export does not list the section, use
 >   manual: true.
-> - For arrangements, choose a key from that section's choices. They keep every
->   field and decide which fields share a line. If the value is custom, leave
->   the section as it is or describe your idea in the questions. Entries in
->   separateEntryIds keep their own arrangement.
+> - For arrangements, give after as a key from that section's choices, or as a
+>   complete list of lines. Choices keep every field and decide which fields
+>   share a line. If the value is custom, use a list of lines, because a choice
+>   would replace my own styles. Suggest a better arrangement as an edit, not as
+>   a question. Entries in separateEntryIds keep their own arrangement.
+> - To rearrange lines, start from the section's exported lines. A line has
+>   fields at its start, its end, or both, such as { "start": ["title"], "end":
+>   ["issued"] }. A block, such as { "block": "links" }, always takes full lines,
+>   so it can move up or down but cannot share a line. Use every exported field
+>   and block exactly once. Do not add, remove, or rename any. Quote the exported
+>   value, not the lines, in before.
 > - Propose one value per control, and one per section for pageBreaks and
 >   arrangements. Recommendations about anything outside the Layout reference
 >   belong in your questions.
@@ -730,7 +775,8 @@ Verso still imports version 1.
 Operations are `replace`, `customize`, `useCareerWording`, `include`,
 `exclude`, `move`, and `setLayout`. Moves identify immediate neighbors by ID.
 Layout edits use `target.settingKey`, `target.unit` when applicable, and
-`target.sectionId` for page breaks and arrangements. New reviews do not ask for
+`target.sectionId` for page breaks and arrangements. An arrangement's `after` is
+a choice's key or a list of lines. New reviews do not ask for
 `replace`, which older proposals use for Wording and Career details. Career
 details `replace` uses `target.property`.
 Wording `replace` and `customize` set an override. `useCareerWording` expects

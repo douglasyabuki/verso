@@ -144,7 +144,16 @@ ${current} ${target}${
 - If the goal is unlikely without hurting readability, say so in your assessment and in the proposal's questions, and explain why.`
   }
 
-The page warning threshold in the Layout settings is separate. Do not change it to reach a page count. You cannot see the result of your suggestions, so do not claim a resulting page count. I will check the draft PDF after staging them.`;
+The page warning threshold in the Layout settings is separate. Do not change it to reach a page count. I can check the page count of your suggestions in Verso before I stage them.
+
+If the JSON has layoutTests, Verso already rendered each of those changes on this resume:
+
+- current shows where each section starts and ends, in millimeters from the top of the page, and the space left at the bottom of each page.
+- Each test lists its changes, the resulting pages, the space left on the last page, and the sections that continue on another page. All other settings stayed the same.
+- Prefer tested changes and quote their page counts. When you combine changes that were not tested together, call the page count an estimate.
+- Do not ask me anything these results already answer.
+
+You cannot see the result of an untested change, so do not claim a resulting page count for it.`;
 }
 
 /** Moves shown in both prompts: `atlas, beacon, comet, drift, ember` becomes `atlas, drift, comet, beacon, ember`. */
@@ -189,7 +198,8 @@ const layoutInstructions = `**Layout proposals**
 - Use setLayout with target.settingKey set to a key from layoutReference. Add target.unit when the control has a unit. Quote the value from layout in before and give the new value in after, as a number for a numeric control and as the choice's key otherwise.
 - For Auto, use the control's auto.value, template-default. For Automatic page breaks, use automatic.
 - For pageBreaks and arrangements, also set target.sectionId and quote that section's exported value. If the export does not list the section, use manual: true.
-- For arrangements, choose a key from that section's choices. They keep every field and decide which fields share a line. If the value is custom, leave the section as it is or describe your idea in the questions. Entries in separateEntryIds keep their own arrangement.
+- For arrangements, give after as a key from that section's choices, or as a complete list of lines. Choices keep every field and decide which fields share a line. If the value is custom, use a list of lines, because a choice would replace my own styles. Suggest a better arrangement as an edit, not as a question. Entries in separateEntryIds keep their own arrangement.
+- To rearrange lines, start from the section's exported lines. A line has fields at its start, its end, or both, such as { "start": ["title"], "end": ["issued"] }. A block, such as { "block": "links" }, always takes full lines, so it can move up or down but cannot share a line. Use every exported field and block exactly once. Do not add, remove, or rename any. Quote the exported value, not the lines, in before.
 - Propose one value per control, and one per section for pageBreaks and arrangements. Recommendations about anything outside the Layout reference belong in your questions.`;
 
 const wordingInstructions = `**Wording proposals**
