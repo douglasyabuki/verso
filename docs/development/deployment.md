@@ -51,8 +51,10 @@ Claude. This is off unless accounts are configured and both variables are set:
 2. Set both variables and redeploy. The migration
    `20261228000001_connector_reviews` ends connections approved during the
    earlier trial.
-3. On Vercel, [vercel.json](../../vercel.json) runs the cleanup daily and Vercel
-   sends `CRON_SECRET` with it. On another host, request
+3. On Vercel, the `cleanup` schedule in [vercel.json](../../vercel.json) runs
+   daily and sends `CRON_SECRET`. After deploying to production, open
+   **Observability › Schedules › cleanup**, select **Run Schedule**, and check
+   that the run succeeds in its history. On another host, request
    `GET <BETTER_AUTH_URL>/api/cron/cleanup` once a day with the header
    `Authorization: Bearer <CRON_SECRET>`. A response with `complete: false`
    means the next run continues.
