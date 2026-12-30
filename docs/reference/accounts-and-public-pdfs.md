@@ -351,7 +351,15 @@ also match `review.areas`: for example, Layout needs a PDF, and a layout-only
 review cannot contain resume text, contact information, or unused details. It keeps
 the identities of printed records, because the server derives the
 [revocation](#lifecycle) records from the JSON. The proposal importer's own
-parser must accept it too. The other checks run under the owner lock:
+parser must accept it too.
+
+`layoutTests` is optional and allowed only with Layout. The server cannot render
+the tests again, so it checks their form instead: known setting keys and values,
+field keys, sections of the same review, and bounded numbers and lists. No free
+text is accepted. The comparison with saved content ignores these results, as it
+does readiness issues.
+
+The other checks run under the owner lock:
 
 | Check                                                                                                                    | Reviewed revision is current | Older revision |
 | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------- | -------------- |

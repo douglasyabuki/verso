@@ -54,6 +54,18 @@ it("writes a self-contained link prompt and keeps the attachment wording for fil
   expect(body(prompt)).toBe(body(files));
 });
 
+it("explains tested layout changes only when Layout is reviewed", () => {
+  const { resume, review: identity } = review(true);
+  const layout = reviewInstructions(resume, identity, options);
+  expect(layout).toContain("If the JSON has layoutTests");
+  expect(layout).toContain("call the page count an estimate");
+  expect(layout).toContain("cannot see the result of an untested change");
+  expect(layout).toContain('{ "block": "links" }');
+  expect(
+    reviewInstructions(resume, { ...identity, areas: ["Wording"] }, options),
+  ).not.toContain("layoutTests");
+});
+
 it("tells a connected agent to read every part and send the proposal back", () => {
   const { resume, review: identity } = review(true);
   const prompt = reviewInstructions(resume, identity, {

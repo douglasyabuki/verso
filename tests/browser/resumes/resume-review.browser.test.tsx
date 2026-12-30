@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useAgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import { useResumeReview } from "@/hooks/output/use-resume-review";
 import { useReleases } from "@/hooks/releases/use-releases";
+import { pageMapWorker, readPageMap } from "@/lib/output/page-map";
 import type { AccountSession } from "@/stores/account/session";
 import { CareerController } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
@@ -25,6 +26,8 @@ import {
   REVIEW_SCOPES,
 } from "@/types-and-constants/agent-review";
 import type { ReviewLinkSummary } from "@/types-and-constants/releases";
+
+vi.mock("@/lib/output/page-map", { spy: true });
 
 afterEach(async () => {
   await cleanup();
@@ -59,6 +62,9 @@ function harness({ account = false } = {}) {
   });
   const preview = new LivePreview();
   const requests = vi.spyOn(preview, "requestReviewPdf");
+  const trials = vi
+    .spyOn(preview, "requestTrial")
+    .mockRejectedValue(new Error("no compiler"));
   const onIssue = vi.fn();
   const onSignIn = vi.fn();
   const onSuggestions = vi.fn();
@@ -116,6 +122,7 @@ function harness({ account = false } = {}) {
     head,
     screen,
     requests,
+    trials,
     onIssue,
     onSignIn,
     onSuggestions,
@@ -301,6 +308,87 @@ const ready: SavedPreview = {
   language: "en-US",
   template: "yabuki-reference@2.0.0",
 };
+
+/** Measure every PDF as one page, without reading it. */
+function measured() {
+  vi.mocked(pageMapWorker).mockResolvedValue({ destroy() {} } as never);
+  vi.mocked(readPageMap).mockResolvedValue({ spaceLeftMm: [12], sections: [] });
+}
+
+async function openLayoutReview(test: ReturnType<typeof harness>) {
+  measured();
+  test.requests.mockResolvedValue(ready);
+  await test.screen();
+  await page.getByRole("button", { name: "Open review" }).click();
+  return page.getByRole("dialog", { name: "Review with your AI", exact: true });
+}
+
+it("shows test progress, holds the files until it ends, and keeps results when Layout returns", async () => {
+  const test = harness();
+  const gate = Promise.withResolvers<Uint8Array>();
+  test.trials
+    .mockResolvedValueOnce(ready.bytes)
+    .mockReturnValueOnce(gate.promise)
+    .mockResolvedValue(ready.bytes);
+  const dialog = await openLayoutReview(test);
+  await expect
+    .element(dialog.getByText(/Testing layout changes…/))
+    .toHaveTextContent(/1 of \d+/);
+  const download = dialog.getByRole("button", { name: "Download JSON" });
+  await expect.element(download).not.toBeInTheDocument();
+  // Without Layout, the other areas need no results.
+  const layout = dialog.getByRole("checkbox", { name: "Layout", exact: true });
+  await layout.click();
+  await expect.element(download).toBeEnabled();
+  await layout.click();
+  await expect.element(download).not.toBeInTheDocument();
+  gate.resolve(ready.bytes);
+  await expect.element(download).toBeEnabled();
+  const calls = test.trials.mock.calls.length;
+  expect(calls).toBeGreaterThan(2);
+  await layout.click();
+  await layout.click();
+  await expect.element(download).toBeEnabled();
+  expect(test.trials).toHaveBeenCalledTimes(calls);
+});
+
+it("continues with the finished tests after the time limit and cancels the rest on close", async () => {
+  const limit = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+  const test = harness();
+  test.trials
+    .mockResolvedValueOnce(ready.bytes)
+    .mockReturnValue(new Promise(() => {}));
+  const dialog = await openLayoutReview(test);
+  await expect
+    .element(dialog.getByText(/Testing layout changes…/))
+    .toHaveTextContent(/1 of \d+/);
+  limit.abort();
+  await expect
+    .element(dialog.getByRole("button", { name: "Download JSON" }))
+    .toBeEnabled();
+  expect(test.trials).toHaveBeenCalledTimes(2);
+});
+
+it("cancels running tests when the review closes", async () => {
+  const test = harness();
+  test.trials.mockReturnValue(new Promise(() => {}));
+  const dialog = await openLayoutReview(test);
+  await expect
+    .element(dialog.getByText(/Testing layout changes…/))
+    .toBeVisible();
+  await dialog.getByRole("button", { name: "Set aside" }).click();
+  expect(test.trials.mock.calls[0][3].aborted).toBe(true);
+  expect(test.trials).toHaveBeenCalledOnce();
+});
+
+it("hands over the review without results when every test fails", async () => {
+  const test = harness();
+  const dialog = await openLayoutReview(test);
+  await expect
+    .element(dialog.getByRole("button", { name: "Download JSON" }))
+    .toBeEnabled();
+});
 
 /** In-memory account server for review links, without the connector. */
 function linkServer() {

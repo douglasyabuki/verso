@@ -27,6 +27,7 @@ import { OwnerRequestError } from "@/stores/account/owner-request";
 import type { AgentReviewStore } from "@/stores/agent-reviews/agent-review-store";
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
+import { runLayoutTests } from "@/stores/output/layout-trials";
 import {
   type LivePreview,
   ReviewPdfBlocked,
@@ -44,6 +45,7 @@ import {
   REVIEW_AREAS,
   type ReviewAdditionalEntry,
   type ReviewArea,
+  type ReviewLayoutTests,
   type ReviewPageGoal,
 } from "@/types-and-constants/resume-review";
 
@@ -57,6 +59,11 @@ type Pdf =
     }
   | { kind: "blocked"; issues: ResumeOutputIssue[] }
   | { kind: "failed" };
+
+/** Layout changes rendered for one pinned review. `result` is null when they could not run. */
+type LayoutTesting =
+  | { kind: "running"; done: number; total: number }
+  | { kind: "done"; result: ReviewLayoutTests | null };
 
 /** Progress of sharing the displayed files through a review link. */
 export type ReviewLinkStep = {
@@ -115,6 +122,8 @@ type PinnedSource = {
   preferences: ReviewPreferences;
   abort: AbortController;
   pdf: Pdf;
+  /** Rendered layout changes; null until Layout is reviewed with a ready PDF. */
+  tests: LayoutTesting | null;
 };
 
 /** Everything derived from the pinned content, choices and PDF outcome. */
@@ -176,6 +185,8 @@ type ReviewView =
       json: Pinned["json"];
       instructions: string;
       pdf: "preparing" | "ready" | "failed" | "blocked";
+      /** Progress of layout changes still being rendered for these files. */
+      testing: { done: number; total: number } | null;
       issues: ResumeOutputIssue[];
       /** Whether the displayed files can be shared through a link right now. */
       linkable: boolean;
@@ -243,6 +254,17 @@ function setupIssue(pin: PinnedSource): ReviewSetupIssue | null {
     : null;
 }
 
+/** Read the progress of layout tests that the current files still wait for.
+ * @param pin Choices, PDF outcome and tests.
+ * @returns Finished and planned tests, or null when the files need no more results.
+ * @example testingLayout(pin)
+ */
+function testingLayout(pin: PinnedSource) {
+  return pin.tests?.kind === "running" && effectiveAreas(pin).includes("Layout")
+    ? { done: pin.tests.done, total: pin.tests.total }
+    : null;
+}
+
 /** Derive the JSON and prompt from the pinned content and current choices.
  * @param pin Pinned review projection, choices and PDF outcome.
  * @param previous Files being replaced; their context ID is kept while they share the same records.
@@ -261,7 +283,12 @@ function deriveFiles(pin: PinnedSource, previous?: ReviewFiles): ReviewFiles {
       ? previous.contextId
       : crypto.randomUUID();
   const json = exportResumeReview(
-    pdf.kind === "blocked" ? { ...base, issues: pdf.issues } : base,
+    {
+      ...base,
+      ...(pdf.kind === "blocked" && { issues: pdf.issues }),
+      ...(pin.tests?.kind === "done" &&
+        pin.tests.result && { layoutTests: pin.tests.result }),
+    },
     head.revision,
     pin.id,
     selected,
@@ -422,6 +449,7 @@ export function useResumeReview(
       json: pin.json,
       instructions: pin.instructions,
       pdf: pin.pdf.kind,
+      testing: testingLayout(pin),
       issues: pin.pdf.kind === "blocked" ? pin.pdf.issues : [],
       linkable: linkable(session, pin),
       step: pin.step,
@@ -436,7 +464,7 @@ export function useResumeReview(
   /** Decide whether the pinned files can be uploaded to the account.
    * @param session Current review.
    * @param pin Its pinned files.
-   * @returns {boolean} False for guests, incomplete choices, and while offline, saving, or preparing the PDF.
+   * @returns {boolean} False for guests, incomplete choices, and while offline, saving, preparing the PDF, or testing layouts.
    * @example transferable(session, pin)
    */
   function transferable(session: ReviewSession, pin: Pinned) {
@@ -445,6 +473,7 @@ export function useResumeReview(
       !session.offline &&
       !session.waiting &&
       pin.pdf.kind !== "preparing" &&
+      !testingLayout(pin) &&
       !setupIssue(pin),
     );
   }
@@ -598,6 +627,7 @@ export function useResumeReview(
     if (!pin || !session) return;
     pin.preferences = { ...pin.preferences, ...change };
     preferences.current = pin.preferences;
+    testLayout(session, pin);
     updateExport(pin);
     show(session);
   }
@@ -624,15 +654,64 @@ export function useResumeReview(
 
   /** Decide whether files and instructions can leave Verso right now.
    * @param pin Pinned review.
-   * @returns {boolean} False while saving, preparing the PDF, or with incomplete choices.
+   * @returns {boolean} False while saving, preparing the PDF, testing layouts, or with incomplete choices.
    * @example handoffReady(pin)
    */
   function handoffReady(pin: Pinned) {
     return (
       !current.current?.waiting &&
       pin.pdf.kind !== "preparing" &&
+      !testingLayout(pin) &&
       !setupIssue(pin)
     );
+  }
+
+  /** Render layout changes once per pinned review, when Layout is reviewed with a ready PDF.
+   * Removing Layout leaves the results out of the files and keeps them for later.
+   * @param session Review that owns the tests.
+   * @param pin Its pinned files.
+   * @returns {void} Starts the tests; the review continues without results that fail.
+   * @example testLayout(session, pin)
+   */
+  function testLayout(session: ReviewSession, pin: Pinned) {
+    const { pdf, head, base } = pin;
+    const resume = head.document.resumes.find(
+      ({ id }) => id === session.resumeId,
+    );
+    if (
+      pin.tests ||
+      pdf.kind !== "ready" ||
+      !resume ||
+      !effectiveAreas(pin).includes("Layout")
+    )
+      return;
+    const update = (tests: LayoutTesting) => {
+      if (
+        current.current !== session ||
+        session.pinned !== pin ||
+        pin.abort.signal.aborted
+      )
+        return;
+      pin.tests = tests;
+      if (tests.kind === "done") updateExport(pin);
+      show(session);
+    };
+    pin.tests = { kind: "running", done: 0, total: 0 };
+    void runLayoutTests(
+      {
+        preview,
+        owner: session.owner,
+        head,
+        content: base.content,
+        signal: pin.abort.signal,
+      },
+      resume,
+      base.layout,
+      pdf.output.bytes,
+      (done, total) => update({ kind: "running", done, total }),
+    )
+      .catch(() => null)
+      .then((result) => update({ kind: "done", result }));
   }
 
   /** Start compilation against the pinned head and reject obsolete completions.
@@ -677,6 +756,7 @@ export function useResumeReview(
         );
         if (invalid) return invalidate(invalid);
         pin.pdf = pdf;
+        testLayout(session, pin);
         updateExport(pin);
         show(session);
       });
@@ -721,6 +801,7 @@ export function useResumeReview(
       preferences: preferences.current,
       abort: new AbortController(),
       pdf: { kind: "preparing" },
+      tests: null,
     };
     const pin: Pinned = { ...source, ...deriveFiles(source) };
     session.pinned = pin;
@@ -983,7 +1064,8 @@ export function useResumeReview(
       const pin = checkedPin();
       const session = current.current;
       if (!pin || !session) return;
-      if (pin.pdf.kind === "preparing") pin.abort.abort();
+      if (pin.pdf.kind === "preparing" || pin.tests?.kind === "running")
+        pin.abort.abort();
       session.waiting = true;
       observe(session);
       show(session);

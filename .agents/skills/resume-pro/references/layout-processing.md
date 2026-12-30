@@ -2,6 +2,8 @@
 
 ## Typography and density
 
+For Verso, use the available controls and verify the PDF through the [native workflow](verso.md). The font, page size, and spacing examples below are standalone design starting points.
+
 MIT recommends 10–12 pt text, readable fonts such as Arial, Calibri, or Times New Roman, and 0.5–1 inch margins [M]. UK National Careers Service recommends those font examples at 11 pt or larger [N]. These are audience-specific recommendations, not universal hiring or ATS thresholds. Use the more readable overlap as a starting point.
 
 The following are Resume Pro design defaults, not researched hiring standards:

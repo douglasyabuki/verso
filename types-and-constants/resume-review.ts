@@ -111,6 +111,17 @@ export type ReviewSelection = {
   orders: (ReviewSelectionList & { ids: string[] })[];
 };
 
+/** One printed line or full-width block of a section's entries, by field key. */
+export type ReviewLine =
+  | {
+      /** Fields at the start of the line, in order. */
+      start?: string[];
+      /** Fields on the opposite side of the same line. */
+      end?: string[];
+      centered?: true;
+    }
+  | { block: string };
+
 export type ReviewLayout = Pick<
   CareerResume["layout"],
   | "paper"
@@ -138,10 +149,63 @@ export type ReviewLayout = Pick<
     value: string;
     /** Values a proposal may use in this section, with their labels. */
     choices: Record<string, string>;
+    /** Lines the section prints now, including those of a named arrangement. */
+    lines: ReviewLine[];
     /** Included entries with their own arrangement, which a section change skips. */
     separateEntryIds: string[];
   }[];
 };
+
+/** One setting a layout test changed, addressed like a proposal target. */
+export type LayoutTestChange = {
+  settingKey: Exclude<keyof ReviewLayout, "targetPages">;
+  /** Section of a page-break or arrangement setting. */
+  sectionId?: string;
+  value: string | number | ReviewLine[];
+};
+
+/** Where one section prints; heights are millimeters from the top of the page. */
+export type SectionPlace = {
+  sectionId: string;
+  startPage: number;
+  startMm: number;
+  endPage: number;
+  endMm: number;
+};
+
+/** Measured layout of one rendered PDF. */
+export type PageMap = {
+  /** Unused millimeters above the bottom margin of each page, in page order. */
+  spaceLeftMm: number[];
+  /** Sections in printed order; empty when they could not be located. */
+  sections: SectionPlace[];
+};
+
+/** Measured result of changes that were rendered together. */
+export type LayoutTestResult = {
+  changes: LayoutTestChange[];
+  pages: number;
+  /** Unused millimeters on the last page. */
+  lastPageSpaceMm: number;
+  /** Sections that continue on another page. */
+  splitSectionIds: string[];
+};
+
+/** Results of layout changes the browser rendered before the handoff. */
+export type ReviewLayoutTests = {
+  current: PageMap;
+  tests: LayoutTestResult[];
+  /** Planned tests that did not finish. */
+  untested: number;
+};
+
+/** Bounds of the layout tests in one review. */
+export const LAYOUT_TEST_LIMITS = {
+  tests: 20,
+  changes: 6,
+  /** Time for all tests; the review continues with the finished ones. */
+  timeoutMs: 10_000,
+} as const;
 
 export type ReviewLayoutControl = {
   key: keyof ReviewLayout;
@@ -194,5 +258,7 @@ export type ResumeReviewExport = {
   /** Present only when the review covers Layout. */
   layout?: ReviewLayout;
   layoutReference?: readonly ReviewLayoutControl[];
+  /** Rendered layout changes; absent when none could be tested. */
+  layoutTests?: ReviewLayoutTests;
   readinessIssues: ResumeReviewIssue[];
 };

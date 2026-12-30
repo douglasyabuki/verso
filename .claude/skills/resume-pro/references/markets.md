@@ -1,18 +1,23 @@
 # Markets, language, and conditional content
 
-## Default focus
+## Resolve language, market, and requirements
 
-Use en-US and US employment-resume conventions unless the user specifies otherwise. Switch to pt-BR resume writing or Brazilian-market guidance when requested; do not infer that request from source language, names, or nationality. The Brazilian and UK guidance below is conditional reference material, not a checklist for default US resumes. An explicit target country overrides the market default without automatically changing the requested application language.
+- **Language and locale** guide grammar, spelling, terminology, professional register, and headings. In Verso, use the resume's configured language and variant. Resolve a material mismatch with a required submission language before rewriting that resume. Use a separate language copy when appropriate.
+- **Employment market** guides reader expectations about structure, dates, qualifications, personal details, photos, length, and presentation. Use the actual posting, employing office, or hiring audience as evidence. An English resume for a UK employer can use UK recruitment conventions while retaining en-US spelling if its configured variant is en-US.
+- **Application requirements** come from the receiving employer or institution. Follow explicit instructions for language, section labels, required information, length, and file format, subject to applicable law and verified facts. If context is ambiguous and the answer would materially change the deliverable, ask a focused question and proceed with independent work.
 
-## Resolve the application type
+“CV” may mean an employment resume or an academic record. Consult the receiving institution for academic or specialized applications such as public-sector forms, grants, clinical posts, and creative portfolios. In Brazil, check whether Lattes is requested [B3]. Employment-resume page defaults do not govern these applications.
 
-“CV” can mean an employment resume in the UK or Brazil and an academic career record elsewhere. Ask what the receiving institution expects, not merely what the document is called. For academic applications consult the institution/professional body; in Brazil check whether Lattes is requested [B3]. For public-sector forms, grants, clinical posts, or creative portfolios, research the actual instructions. Do not apply employment page limits to them.
+## Research unfamiliar conventions as needed
 
-Keep country, application language, and candidate nationality separate. A Brazilian candidate explicitly applying in English to a UK employer needs UK-targeted advice. When no destination is specified, use the US default; ask about destination only when conflicting context materially changes the result.
+1. Identify the unresolved decisions. Research only those that affect the draft or advice, such as local section names, date conventions, qualification terminology, personal information, photos, length, presentation, or recruitment practices.
+2. Read the posting and official submission instructions first. For local practice, prefer public employment services, local university career centers, and relevant professional bodies. Search in the local language when appropriate and open the sources. For a claim about legal obligations, verify the applicable jurisdiction and use its official legal or regulatory sources.
+3. Check each source's audience, location, publication or update date, and fit for the role and application type. Separate employer requirements and legal rules from common practice and editorial choices. When sources disagree, explain the difference in audience, date, or application context if the evidence supports it. If it does not, state the uncertainty, give a conservative and reversible option, and confirm with the recipient if the distinction matters.
+4. Link the sources beside the relevant accompanying advice, outside candidate text and Verso wording overrides. If usable sources are unavailable, label any assumption and keep working on supported edits. In Verso, check the [native workflow](verso.md) before recommending a format and explain any gap that affects submission.
 
 ## Conditional content decisions
 
-These are practical defaults; specific application instructions and current local sources can change them:
+Use these starting points where they fit the receiving market. Specific instructions and current local sources can change them.
 
 | Item              | Decision                                                                                                                                                                                                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,13 +30,15 @@ These are practical defaults; specific application instructions and current loca
 | Links             | Include a relevant, accessible portfolio/GitHub/LinkedIn with a recognizable label; do not rely on icons alone. Inspect content/permissions when authorized; do not publish or create accounts. Remove broken or irrelevant links.                                                |
 | Interests         | Include only when they supply useful evidence or fit a specific audience; they should not crowd out stronger qualifications.                                                                                                                                                      |
 
-## English and Brazilian Portuguese adaptation
+## Adapt wording and preserve facts
 
 Translate meaning and professional register, not the prestige of a title. Preserve names, employers, dates, facts, team attribution, metrics/units/currency, and qualification status. Keep the official credential/title where useful and add a plain explanation instead of inventing degree equivalence or upgrading “assistente” to “manager.” Flag ambiguous titles for confirmation.
 
-Use natural phrasing in the requested language and its specified regional variant, including accompanying advice. Keep unresolved proficiency notes outside candidate prose: “Inglês: uso em e-mails” can describe supplied evidence without appending “nível não informado.” For unfinished study, natural pt-BR wording such as “Administração — curso interrompido em 2020 (não concluído)” preserves the absence of a degree. In Portuguese, either concise action verbs or parallel action nouns can work; choose a consistent pattern that fits the candidate's voice. Do not mechanically translate every English verb. Preserve accurate product/tool names and distinguish self-reported language ability from a tested CEFR or other level. No invented certification.
+Use natural phrasing in the requested language and variant. Keep the language of accompanying advice aligned with the user's request. Preserve accurate product and tool names and distinguish self-reported language ability from a tested CEFR or other level. Keep unanswered questions outside the resume.
 
-For dates, an English month-year format and a Portuguese month-year format can reduce ambiguity. Adapt decimal separators only when meaning stays fixed; do not silently convert currency or recalculate achievements. Confirm actual paper size and exported accents. Make a fact-by-fact comparison between versions; a more fluent translation must not add leadership, seniority, or outcomes.
+For standalone English and pt-BR resumes, localized month–year wording can reduce date ambiguity. Apply a supported date format in Verso. In pt-BR, concise action verbs or parallel action nouns can both sound natural. “Inglês: uso em e-mails” describes supplied evidence without asserting a level. “Administração — curso interrompido em 2020 (não concluído)” preserves the absence of a degree.
+
+Adapt decimal separators without changing amounts, currencies, or units. Compare localized versions fact by fact and confirm that the final file preserves the intended text, accents, and paper size.
 
 ## Source disagreements and limits
 
@@ -40,5 +47,3 @@ For dates, an English month-year format and a Portuguese month-year format can r
 - **Length:** Brazilian student guidance itself differs: MG favors up to two pages, PUC-Rio allows two to three with experience [B1, B2]. Use audience and relevant evidence, not a national page-count stereotype.
 - **Templates and acronyms:** MIT broadly cautions against templates, while Harvard offers templates; Greenhouse identifies specific structural problems [M, H, G1]. Inspect the actual file rather than banning templates. Harvard broadly discourages abbreviations; keep necessary industry terms and expand important acronyms when useful instead of erasing accurate terminology.
 - **AI authorship:** Harvard favors AI as an editing aid [H]. This skill also supports user-requested drafting from evidence, with candidate voice and factual review; it does not represent that broader drafting workflow as Harvard's recommendation.
-
-For another market or consequential specialized advice, consult current public employment, university, institutional, or professional-body guidance. Check audience, update date, and whether the advice addresses the application at hand. Add direct sources and limits to accompanying advice; do not present a government domain as proof of universal correctness.

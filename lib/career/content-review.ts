@@ -24,6 +24,7 @@ import type {
 } from "@/types-and-constants/career";
 import { EVIDENCE_DETAIL_KEYS } from "@/types-and-constants/career";
 import type {
+  ReviewLine,
   ReviewSelection,
   ReviewSelectionState,
 } from "@/types-and-constants/resume-review";
@@ -79,6 +80,18 @@ const ownerSchema = z.object({
 const additionalSchema = ownerSchema.extend({
   evidence: z.array(ownerSchema).optional(),
 });
+const lineKeys = z.array(z.string().min(1).max(80)).max(30);
+/** One arranged line or block, by field key. */
+export const reviewLineSchema: z.ZodType<ReviewLine> = z.union([
+  z.strictObject({ block: z.string().min(1).max(80) }),
+  z
+    .strictObject({
+      start: lineKeys.optional(),
+      end: lineKeys.optional(),
+      centered: z.literal(true).optional(),
+    })
+    .refine(({ start, end }) => Boolean(start?.length || end?.length)),
+]);
 // Other export content is not needed as evidence and is ignored.
 const originalSchema = z.object({
   format: z.literal("verso.resume-review"),
@@ -118,7 +131,14 @@ const originalSchema = z.object({
         .array(z.object({ sectionId: careerIdSchema, value: z.string() }))
         .optional(),
       arrangements: z
-        .array(z.object({ sectionId: careerIdSchema, value: z.string() }))
+        .array(
+          z.object({
+            sectionId: careerIdSchema,
+            value: z.string(),
+            // Reviews from before lines could be rearranged omit them.
+            lines: z.array(reviewLineSchema).optional(),
+          }),
+        )
         .optional(),
     })
     .optional(),
@@ -142,6 +162,8 @@ export type OriginalReview = Pick<
   orders: Map<string, string[]>;
   /** Exported values of the Layout reference controls, with page breaks and arrangements by section. */
   layout: Map<string, unknown>;
+  /** Exported entry lines by section. */
+  lines: Map<string, ReviewLine[]>;
   /** Shared facts, wording, and link destinations by record ID. */
   details: Map<string, OriginalDetails>;
 };
@@ -376,6 +398,11 @@ export function parseOriginalReview(json: string): OriginalReview | string {
     states,
     orders,
     layout: originalLayout(parsed.data),
+    lines: new Map(
+      (parsed.data.layout?.arrangements ?? []).flatMap(
+        ({ sectionId, lines }) => (lines ? [[sectionId, lines] as const] : []),
+      ),
+    ),
     details,
   };
 }

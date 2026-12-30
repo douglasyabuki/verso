@@ -1035,7 +1035,8 @@ function ReviewFiles({
     if (result) await write(result.prompt, result.link);
   };
   const { step, json } = view;
-  const preparing = view.pdf === "preparing" || view.waiting;
+  const preparing =
+    view.pdf === "preparing" || view.waiting || view.testing !== null;
   const ready = view.pdf === "ready";
   const usable = !preparing && !view.setupIssue;
   const roleHint = reviewsText(json.review.areas)
@@ -1078,7 +1079,15 @@ function ReviewFiles({
           />
           {view.waiting
             ? "Waiting for Save to finish…"
-            : "Preparing saved PDF…"}
+            : view.testing
+              ? "Testing layout changes…"
+              : "Preparing saved PDF…"}
+          {!view.waiting && view.testing && view.testing.total > 0 && (
+            // Announcing every step would interrupt screen reader users.
+            <span aria-hidden="true" className="tabular-nums">
+              {view.testing.done} of {view.testing.total}
+            </span>
+          )}
         </p>
       ) : (
         usable && (

@@ -439,6 +439,18 @@ collection, generation, resume and frozen content. It can reuse a matching saved
 PDF or run the worker in Manual mode. Readiness failures use the preview Issues
 footer. A changed review requires a new capture.
 
+`LivePreview.requestTrial` renders a changed copy of a saved resume for the
+layout tests of an AI review and for **Check page count**. Trials use the same
+worker one at a time, only when no download, capture, review PDF, comparison, or
+pane update is waiting. They return bytes to the caller and never reach the pane,
+the saved PDF, retained outputs, or a draft. A replaced workspace or an aborted
+signal ends them. `lib/career/layout-tests.ts` chooses the changes, and
+`stores/output/layout-trials.ts` runs them within `LAYOUT_TEST_LIMITS`.
+`lib/output/page-map.ts` measures the finished PDF from its bookmarks and text
+positions. It relies on the renderer writing one bookmark per printed heading,
+in order, at a fixed distance above the heading's baseline. Check it when the
+renderer's bookmarks or page number position change.
+
 `lib/career/versions.ts` uses the resolved renderer input and the included side
 of the resume comparison rows. Canonical snapshot JSON records the template,
 layout, visible text, field provenance, labels, stable IDs, order and wording

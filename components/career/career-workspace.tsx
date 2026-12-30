@@ -3894,6 +3894,8 @@ export function CareerWorkspace({
         busy={proposalBusy}
         notice={proposalNotice}
         onStage={stageProposal}
+        controller={controller}
+        preview={preview.coordinator}
         document={documentValue}
         resume={proposalResume}
         currentResumeId={activeResume?.id}

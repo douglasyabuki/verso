@@ -1,5 +1,5 @@
 interface:
   display_name: "Resume Pro"
-  short_description: "Create and tailor truthful US English resumes"
+  short_description: "Write, tailor, and localize truthful resumes"
 policy:
   allow_implicit_invocation: false

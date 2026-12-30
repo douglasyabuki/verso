@@ -20,6 +20,7 @@ import {
 import {
   REVIEW_AREAS,
   type ReviewArea,
+  type ReviewLayoutTests,
 } from "@/types-and-constants/resume-review";
 
 /** Fictional four-page resume whose complete review needs several JSON parts. */
@@ -64,7 +65,7 @@ export async function connectAgent(
 /** Prepare one review exactly as the review dialog would.
  * @param userId Owner of a saved workspace.
  * @param appId Connection that receives it.
- * @param options Areas, review ID, and number of pages; no pages means a JSON-only review.
+ * @param options Areas, review ID, layout test results, and number of pages; no pages means a JSON-only review.
  * @returns Request, files, and the exported review.
  * @example const { request, files } = await prepareReview("owner", caller.consentId)
  */
@@ -75,12 +76,21 @@ export async function prepareReview(
     areas = REVIEW_AREAS,
     id = `v2-${randomUUID().slice(0, 8)}`,
     pages = 2,
-  }: { areas?: readonly ReviewArea[]; id?: string; pages?: number } = {},
+    layoutTests,
+  }: {
+    areas?: readonly ReviewArea[];
+    id?: string;
+    pages?: number;
+    layoutTests?: ReviewLayoutTests;
+  } = {},
 ) {
   const head = (await loadAccountWorkspace(userId))!;
   const [resume] = head.document.resumes;
   const review = exportResumeReview(
-    prepareResumeReview(head.document, resume.id, head.revision)!,
+    {
+      ...prepareResumeReview(head.document, resume.id, head.revision)!,
+      layoutTests,
+    },
     head.revision,
     id,
     new Set(),
