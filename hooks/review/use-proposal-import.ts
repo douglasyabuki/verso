@@ -103,6 +103,9 @@ const needsOriginal = (proposal: ReviewProposal) =>
       (isFocusedProposal(proposal) || item.edit.area !== "Wording"),
   );
 
+/** Name and size of a chosen file, for display. */
+type ChosenFile = Pick<File, "name" | "size">;
+
 export type ProposalImport = ReturnType<typeof useProposalImport>;
 
 /** Own one imported proposal, its verified rows, and the customer's selections.
@@ -132,11 +135,17 @@ export function useProposalImport({
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [proposal, setProposal] = useState<ReviewProposal | null>(null);
+  // The file being read or rejected, apart from the one the proposal came from.
+  const [attempt, setAttempt] = useState<ChosenFile | null>(null);
+  const [proposalFile, setProposalFile] = useState<ChosenFile | null>(null);
   const [confirmedLanguage, setConfirmedLanguage] = useState("");
   const [confirmed, setConfirmed] = useState<ProposalConfirmations>({});
   const [selected, setSelected] = useState<number[]>([]);
   const [readingOriginal, setReadingOriginal] = useState(false);
   const [originalError, setOriginalError] = useState("");
+  const [originalAttempt, setOriginalAttempt] = useState<ChosenFile | null>(
+    null,
+  );
   const [originalFile, setOriginalFile] = useState<OriginalReview | null>(null);
   // Each Content & order approval covers exactly the effects shown at that time.
   const [approvals, setApprovals] = useState<ContentApprovals>({});
@@ -155,6 +164,9 @@ export function useProposalImport({
     setSession(sessionId);
     setText("");
     setProposal(received?.proposal ?? null);
+    setAttempt(null);
+    setProposalFile(null);
+    setOriginalAttempt(null);
     setError("");
     setReading(false);
     setOriginalFile(received?.original ?? null);
@@ -311,7 +323,7 @@ export function useProposalImport({
     });
   };
   /** Adopt a readable proposal; a failed read keeps the current one. */
-  const adopt = (parsed: ReviewProposal | string) => {
+  const adopt = (parsed: ReviewProposal | string, file: ChosenFile | null) => {
     if (typeof parsed === "string") {
       setError(parsed);
       return;
@@ -326,27 +338,40 @@ export function useProposalImport({
     clearSelection();
     setOriginalError("");
     setOriginalFile(known);
+    if (!known) setOriginalAttempt(null);
+    setAttempt(null);
+    setProposalFile(file);
     setProposal(parsed);
     if (known || !needsOriginal(parsed)) onReady();
   };
   const readFile = async (file: File) => {
     const version = ++readVersion.current;
     setError("");
+    setAttempt(file);
     setReading(true);
     const parsed = await readReviewProposal(file, resumeId);
     if (version !== readVersion.current) return;
     setReading(false);
-    adopt(parsed);
+    adopt(parsed, file);
+  };
+  /** Abandon a file being read, or clear its error; the current proposal stays. */
+  const clearFile = () => {
+    readVersion.current++;
+    setReading(false);
+    setAttempt(null);
+    setError("");
   };
   const readText = () => {
     readVersion.current++;
     setReading(false);
-    adopt(readPastedProposal(text, resumeId));
+    setAttempt(null);
+    adopt(readPastedProposal(text, resumeId), null);
   };
   const readOriginal = async (file: File) => {
     const version = ++originalVersion.current;
     setOriginalFile(null);
     setOriginalError("");
+    setOriginalAttempt(file);
     setReadingOriginal(true);
     const parsed = await readOriginalReview(file);
     if (version !== originalVersion.current) return;
@@ -357,6 +382,13 @@ export function useProposalImport({
     }
     setOriginalFile(parsed);
     if (proposal && !originalReviewMismatch(proposal, parsed)) onReady();
+  };
+  const clearOriginal = () => {
+    originalVersion.current++;
+    setReadingOriginal(false);
+    setOriginalAttempt(null);
+    setOriginalFile(null);
+    setOriginalError("");
   };
   /** Select or clear one suggestion; alternatives for the same value replace each other. */
   const select = (row: ProposalRow, checked: boolean) => {
@@ -461,9 +493,16 @@ export function useProposalImport({
     reading,
     error,
     proposal,
+    /** File being read, or rejected with `error`. */
+    attempt,
+    /** File the current proposal came from; null when pasted or received. */
+    proposalFile,
     readFile,
+    clearFile,
     readText,
     readOriginal,
+    originalAttempt,
+    clearOriginal,
     readingOriginal,
     originalError: originalError || mismatch || "",
     /** Whether suggestions stay manual until the original review is chosen. */

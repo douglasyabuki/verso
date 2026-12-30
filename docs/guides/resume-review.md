@@ -231,7 +231,7 @@ not update backup freshness.
 
 Open this step from the dialog, or choose **Import review proposals** in the
 resume’s actions. Paste the JSON your agent returned, with or without a Markdown
-code fence around it, or choose the file. Other text around the JSON is rejected
+code fence around it, or choose or drop the file. Other text around the JSON is rejected
 and stays in the box for you to fix. Verso reads the proposal in the browser. The
 limit is 4 MiB and 200 edits, including invalid and manual rows. If Verso does not
 remember the review, the step asks for the

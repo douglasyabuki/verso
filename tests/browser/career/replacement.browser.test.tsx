@@ -5,6 +5,7 @@ import { render } from "vitest-browser-react";
 import { CareerWorkspace } from "@/components/career/career-workspace";
 import { Toaster } from "@/components/ui/toast";
 import { createCareerDocument, createEntry } from "@/lib/career/model";
+import { recoveryFiles } from "@/lib/career/recovery-export";
 import { createResume } from "@/lib/career/resumes";
 import { backupParts } from "@/lib/career/version-backup";
 import type { CareerController } from "@/stores/career/controller";
@@ -142,13 +143,92 @@ it("keeps both imports available on fresh Data and offers a retry if the previou
   await expect
     .element(settings.getByRole("button", { name: "Export unsaved drafts" }))
     .not.toBeInTheDocument();
-  await expect
-    .element(settings.getByRole("button", { name: "Import backup…" }))
-    .toBeVisible();
+  await expect.element(settings.getByLabelText("Import backup")).toBeVisible();
   await settings.getByRole("button", { name: "Draft recovery" }).click();
   await expect
-    .element(settings.getByRole("button", { name: "Import unsaved drafts" }))
+    .element(settings.getByLabelText("Import unsaved drafts"))
     .toBeVisible();
+});
+
+it("keeps a failed backup on its card until it is retried or dismissed", async () => {
+  const controller = await controllerOwner();
+  const settings = await openData(controller);
+  await uploadWorkspace({ nonsense: true });
+  const region = settings.getByRole("region", {
+    name: "Workspace",
+    exact: true,
+  });
+  await expect.element(region.getByRole("alert")).toBeVisible();
+  const retry = region.getByRole("button", { name: "Retry workspace.json" });
+  await retry.click();
+  await expect.element(region.getByRole("alert")).toBeVisible();
+  await region.getByRole("button", { name: "Dismiss workspace.json" }).click();
+  await expect.element(region.getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(settings.getByLabelText("Import backup")).toHaveFocus();
+});
+
+it("cancels a backup that is still being validated", async () => {
+  const terminate = vi.spyOn(Worker.prototype, "terminate");
+  // The worker never receives the file, so validation stays pending.
+  vi.spyOn(Worker.prototype, "postMessage").mockImplementation(() => {});
+  const controller = await controllerOwner();
+  const settings = await openData(controller);
+  await uploadWorkspace(workspaceWithResume("Canceled resume"));
+  await settings.getByRole("button", { name: "Cancel workspace.json" }).click();
+  await expect
+    .element(settings.getByText("workspace.json"))
+    .not.toBeInTheDocument();
+  expect(terminate).toHaveBeenCalled();
+  await expect
+    .element(page.getByRole("dialog", { name: "Review workspace replacement" }))
+    .not.toBeInTheDocument();
+});
+
+it("imports several draft files in turn, past a manifest and a file that fails", async () => {
+  const controller = await controllerOwner();
+  const { head } = controller.getSnapshot();
+  const names = ["First recovered", "Second recovered"];
+  const [first, manifest, second] = [
+    ...names.map((wording) => [
+      ...recoveryFiles([summaryDraft(head!, wording)], head!.workspaceId),
+    ]),
+  ].flatMap((files, index) => (index ? [files[0]] : files));
+  const settings = await openData(controller);
+  await settings.getByRole("button", { name: "Draft recovery" }).click();
+  const file = (name: string, content: string) =>
+    new File([content], name, { type: "application/json" });
+  await settings
+    .getByLabelText("Import unsaved drafts")
+    .upload([
+      file("first.json", first.content),
+      file("broken.json", "{"),
+      file("manifest.json", manifest.content),
+      file("second.json", second.content),
+    ]);
+  const card = (name: string) =>
+    settings
+      .getByRole("list", { name: "Draft files" })
+      .getByRole("listitem")
+      .filter({ hasText: name });
+  await expect
+    .element(card("second.json"))
+    .toHaveTextContent("Added to draft recovery");
+  await expect
+    .element(card("first.json"))
+    .toHaveTextContent("Added to draft recovery");
+  await expect
+    .element(card("manifest.json"))
+    .toHaveTextContent("Inventory only");
+  await expect
+    .element(card("broken.json").getByRole("button", { name: /^Retry/ }))
+    .toBeVisible();
+  const recovered = JSON.stringify(controller.getSnapshot().recovery);
+  for (const name of names) expect(recovered).toContain(name);
+  await card("first.json")
+    .getByRole("button", { name: /^Dismiss/ })
+    .click();
+  await expect.element(card("first.json")).not.toBeInTheDocument();
+  expect(JSON.stringify(controller.getSnapshot().recovery)).toContain(names[0]);
 });
 
 it("reviews what each collection holds and adopts a backup's versions while the outgoing ones stay with the previous copy", async () => {
@@ -499,9 +579,7 @@ it("reports a removed copy during restore and refreshes the available actions", 
   await review.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.element(settings).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect
-    .element(settings.getByRole("button", { name: "Import backup…" }))
-    .toBeVisible();
+  await expect.element(settings.getByLabelText("Import backup")).toBeVisible();
   await expect.element(undo).not.toBeInTheDocument();
   expect(await writer.load()).toEqual(fresh);
   expect(await writer.previous()).toBeUndefined();

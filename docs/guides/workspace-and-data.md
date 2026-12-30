@@ -89,12 +89,16 @@ without repeating the edit.
 
 **Export unsaved drafts** preserves edits without discarding them. Keep
 every file until you have restored and saved the work. **Import unsaved
-drafts** names the file in the result and puts edits in recovery for review.
-It never commits them. Unresolved drafts do not expire automatically.
+drafts** puts edits in recovery for review and never commits them. Choose one
+or more files, or drop them there. Each file shows its own result, and a file
+that fails does not stop the others. **Dismiss** only hides the result; the
+imported drafts stay. If an import is incomplete, check Draft recovery before
+choosing that file again, because repeating it adds the same drafts twice.
+Unresolved drafts do not expire automatically.
 
 Normal recovery files allow 32 MiB each and 8 MiB per draft including its
-starting values. Import each normal file when a collection is split.
-Manifests are inventories. If a draft is too large, keep the tab open and
+starting values. Import every normal file when a collection is split.
+Manifests are inventories, so Verso skips them. If a draft is too large, keep the tab open and
 choose **Export raw recovery chunks**. Keep every chunk of that version.
 These require [manual reassembly](../reference/recovery-files.md#recovery-exports)
 and cannot be imported as normal drafts.
@@ -132,7 +136,7 @@ and [backup limits](../reference/recovery-files.md#backup-with-versions).
 
 ## Replace or restore a workspace
 
-Choose **Import backup…** under Backups. Review the filename, incoming and
+Under Backups, choose a file in **Import backup** or drop it there. Review the filename, incoming and
 outgoing resumes, and counts of private versions and affected shares. A
 workspace-only file starts with **no private versions**. A backup with
 versions imports every version in the file. Imported copies are unshared.

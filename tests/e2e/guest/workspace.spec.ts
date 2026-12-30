@@ -199,9 +199,7 @@ test("undoes backup and sample replacements, including after reload", async ({
     .last();
   await expect(undo).toHaveCount(0);
   const original = await downloadWorkspaceBackup(page, "menu");
-  const importBackup = workspace.getByRole("button", {
-    name: "Import backup…",
-  });
+  const importBackup = workspace.getByLabel("Import backup");
   const unsupported = await openFilePicker(page, () => importBackup.click());
   await unsupported.setFiles({
     name: "unsupported.json",
@@ -401,7 +399,7 @@ test("reviews newer entry recovery across tabs and keeps independent entry order
   const second = { ...createEntry("experience"), name: "Beta" };
   section.entries.push(second);
   await page.goto("/app/settings/data");
-  const input = page.getByRole("button", { name: "Import backup…" });
+  const input = page.getByLabel("Import backup");
   await (
     await openFilePicker(page, () => input.click())
   ).setFiles({
@@ -469,9 +467,7 @@ test("deletes guest workspace data across tabs and keeps backup import working",
   const backupPath = testInfo.outputPath("workspace.json");
   await writeFile(backupPath, JSON.stringify(envelope(document)));
   await page.goto("/app/settings/data");
-  const importBackup = page.getByRole("button", {
-    name: "Import backup…",
-  });
+  const importBackup = page.getByLabel("Import backup");
   const undo = page
     .getByRole("region", { name: "Workspace", exact: true })
     .getByRole("button", { name: "Undo replacement", exact: true });

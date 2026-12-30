@@ -211,6 +211,22 @@ it("reviews mixed rows locally, requires the exact language tag, and confirms ea
   });
 });
 
+it("keeps the current proposal when another file fails, until the failure is dismissed", async () => {
+  await workspace(wording);
+  await openProposal();
+  await upload([replacement], "en-US");
+  await step("Add the proposal").click();
+  await userEvent.upload(
+    proposalFile(),
+    new File(["{"], "broken.json", { type: "application/json" }),
+  );
+  await expect.element(dialog().getByRole("alert")).toBeVisible();
+  await expect.element(dialog().getByText(/Proposal added/)).toBeVisible();
+  await dialog().getByRole("button", { name: "Dismiss broken.json" }).click();
+  await expect.element(dialog().getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(dialog().getByText(/Proposal added/)).toBeVisible();
+});
+
 it("keeps legacy confirmation after an unrelated Save and clears it when the displayed values change", async () => {
   const { controller, document, resume } = await workspace(wording);
   const writer = await owner();
