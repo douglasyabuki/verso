@@ -24,6 +24,7 @@ import { canonicalJson } from "@/lib/career/output";
 import { reviewInstructions } from "@/lib/career/review-instructions";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import {
+  AGENT_ACCESS_SECONDS,
   AGENT_REVIEW_LIMITS,
   type AgentConnections,
   type AgentReviewRequest,
@@ -111,9 +112,20 @@ export async function readAgentConnections(
       clientId: true,
       scopes: true,
       createdAt: true,
+      updatedAt: true,
       client: { select: { name: true } },
     },
   });
+  const renewable = new Set(
+    (
+      await db.oauthRefreshToken.findMany({
+        where: { userId, revoked: null, expiresAt: { gt: new Date() } },
+        select: { clientId: true },
+      })
+    ).map(({ clientId }) => clientId),
+  );
+  // Without a refresh token, an approval works only while its first access token lasts.
+  const firstAccess = Date.now() - AGENT_ACCESS_SECONDS * 1000;
   const usage = await db.agentUsage.findMany({
     where: { userId },
     select: { clientId: true, lastUsedAt: true },
@@ -128,7 +140,8 @@ export async function readAgentConnections(
   );
   return {
     connectorUrl: reviewConnectorEnabled() ? reviewConnectorUrl() : null,
-    apps: consents.map(({ id, clientId, scopes, createdAt, client }) => {
+    apps: consents.map((consent) => {
+      const { id, clientId, scopes, createdAt, updatedAt, client } = consent;
       const last = used.get(clientId);
       return {
         id,
@@ -140,6 +153,8 @@ export async function readAgentConnections(
         connectedAt: createdAt.toISOString(),
         // An earlier connection of the same app does not count as using this one.
         lastUsedAt: last && last >= createdAt ? last.toISOString() : null,
+        needsReconnect:
+          !renewable.has(clientId) && updatedAt.getTime() <= firstAccess,
       };
     }),
     reviews: reviews.map(summarize),

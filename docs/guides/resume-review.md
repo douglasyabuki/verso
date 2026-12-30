@@ -129,6 +129,13 @@ suggestions. A review is also deleted when its resume, or a section or entry in 
 permanently deleted, and when the workspace is replaced, rolled back, or deleted.
 Changes you already staged stay in their editors.
 
+#### Reconnect an app
+
+Connected apps renew their access by themselves. If Verso shows **Needs
+reconnecting**, or your AI says it has to sign in again, reconnect Verso in the AI
+app’s own settings. Reviews you already sent stay available until they expire. Do not
+choose **Disconnect** in Verso for this, because it deletes unanswered reviews.
+
 #### Disconnect an app
 
 In Settings › Account › **Connected AI apps**, choose **Disconnect**. The app loses

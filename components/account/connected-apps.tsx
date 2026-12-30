@@ -1,11 +1,12 @@
 "use client";
 
-import { LoaderCircle, RefreshCw, Unlink } from "lucide-react";
+import { CircleAlert, LoaderCircle, RefreshCw, Unlink } from "lucide-react";
 import { useState } from "react";
 
 import {
   AgentReviewList,
   ConnectorSteps,
+  ReconnectHint,
   reviewTime,
 } from "@/components/career/agent-reviews";
 import {
@@ -18,6 +19,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { AgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import {
@@ -80,9 +82,25 @@ export function ConnectedApps({ agents }: { agents: AgentReviews }) {
                   className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                 >
                   <div className="min-w-0 text-xs text-muted-foreground">
-                    <p className="text-sm font-medium wrap-anywhere text-foreground">
-                      {app.name}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-medium wrap-anywhere text-foreground">
+                        {app.name}
+                      </p>
+                      {app.needsReconnect && (
+                        <Badge variant="attention">
+                          <CircleAlert
+                            data-icon="inline-start"
+                            aria-hidden="true"
+                          />
+                          Needs reconnecting
+                        </Badge>
+                      )}
+                    </div>
+                    {app.needsReconnect && (
+                      <div className="my-1 text-foreground">
+                        <ReconnectHint name={app.name} besideDisconnect />
+                      </div>
+                    )}
                     <p className="wrap-anywhere">Identified by {app.host}</p>
                     <p>
                       Connected {reviewTime(app.connectedAt)} ·{" "}

@@ -25,6 +25,28 @@ export const reviewTime = (value: string) => new Date(value).toLocaleString();
 export const suggestionCount = (count: number) =>
   count === 1 ? "1 suggestion" : `${count} suggestions`;
 
+/** Tell the user how to restore an app that is allowed but lost its access.
+ * @param props App name, and whether to warn about Disconnect beside it.
+ * @returns One short paragraph.
+ * @example {app.needsReconnect && <ReconnectHint name={app.name} />}
+ */
+export function ReconnectHint({
+  name,
+  besideDisconnect = false,
+}: {
+  name: string;
+  besideDisconnect?: boolean;
+}) {
+  return (
+    <p className="text-sm wrap-anywhere">
+      {name} can’t open your reviews right now. Reconnect Verso in {name}’s own
+      settings.
+      {besideDisconnect &&
+        " Don’t choose Disconnect here, because it deletes reviews still waiting for the app."}
+    </p>
+  );
+}
+
 /** Explain how to add Verso to an AI app, with the address to copy.
  * @param props Connector address.
  * @returns Numbered steps with a copy button.

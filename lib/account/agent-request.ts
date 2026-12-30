@@ -9,6 +9,26 @@ import {
   REVIEW_SCOPES,
 } from "@/types-and-constants/agent-review";
 
+/** Let every connected app renew its access instead of losing it after an hour.
+ * Refresh tokens are issued only for `offline_access`, but MCP tells servers not to
+ * name that scope in a 401, so apps that request just the named scopes never ask for it.
+ * @param request Request to any auth endpoint.
+ * @returns {Request} The authorization request with `offline_access` added, or the request unchanged.
+ * @example await getAuth().handler(withRenewal(request))
+ */
+export function withRenewal(request: Request): Request {
+  const url = new URL(request.url);
+  const scopes = url.searchParams.get("scope")?.split(" ").filter(Boolean);
+  if (
+    url.pathname !== "/api/auth/oauth2/authorize" ||
+    !scopes?.length ||
+    scopes.includes("offline_access")
+  )
+    return request;
+  url.searchParams.set("scope", [...scopes, "offline_access"].join(" "));
+  return new Request(url, request);
+}
+
 /** Describe a pending agent authorization to the signed-in user who must decide it.
  * @param query Signed query from the consent page URL.
  * @param headers Request headers carrying the session cookie.

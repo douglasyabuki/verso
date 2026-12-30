@@ -434,6 +434,13 @@ same import checks, staging, and explicit Saves.
   the app chose.
 - A signed-in user approves `review:read` and `review:propose` at `/connect`.
   Sending needs both.
+- Access tokens last an hour and are renewed with a refresh token, which Better Auth
+  issues only for `offline_access`. `withRenewal` (`lib/account/agent-request.ts`)
+  adds that scope to authorization requests that omit it, because MCP servers should
+  not name it in a 401 or resource metadata. `needsReconnect` in the connected
+  apps list marks an allowed app that has no valid refresh token and whose first
+  access token has expired. It never blocks sending, because the app can read a
+  waiting review once it reconnects.
 - `agentCaller` (`lib/account/agent-access.ts`) rechecks the stored consent on every
   request. The user can stay signed out of Verso while the app is connected.
 - **Disconnect** (`DELETE /api/account/agent-apps/<id>`) deletes the consent, tokens,

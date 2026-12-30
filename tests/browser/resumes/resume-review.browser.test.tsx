@@ -818,6 +818,7 @@ function agentServer(names = ["ChatGPT", "Claude"]) {
       scopes,
       connectedAt: "2026-12-27T00:00:00.000Z",
       lastUsedAt: null,
+      needsReconnect: false,
     })),
     reviews: [],
   };
@@ -927,6 +928,21 @@ it("sends page images to the chosen app only after confirmation, then offers the
   await expect
     .element(dialog.getByRole("button", { name: "Send again to Claude" }))
     .toBeVisible();
+});
+
+it("warns before sending to an app that lost its access, without blocking it", async () => {
+  const test = harness({ account: true });
+  test.requests.mockResolvedValue({ ...ready, bytes: twoPages });
+  const server = agentServer();
+  server.connections.apps[0].needsReconnect = true;
+  const { dialog } = await openReview(test);
+  const hint = dialog.getByText(/Reconnect Verso in ChatGPT’s own settings/);
+  await expect.element(hint).toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: "Send to ChatGPT" }))
+    .toBeVisible();
+  await dialog.getByRole("radio", { name: "Claude (claude.example)" }).click();
+  await expect.element(hint).not.toBeInTheDocument();
 });
 
 it("checks an unanswered send with the same request before sending anything else", async () => {

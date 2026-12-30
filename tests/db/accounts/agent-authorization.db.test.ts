@@ -11,7 +11,10 @@ import { GET as discover } from "@/app/.well-known/[...path]/route";
 import { GET, POST } from "@/app/api/auth/[...all]/route";
 import { POST as mcp } from "@/app/api/mcp/route";
 import { readAgentRequest } from "@/lib/account/agent-request";
-import { sendAgentReview } from "@/lib/account/agent-review-repository";
+import {
+  readAgentConnections,
+  sendAgentReview,
+} from "@/lib/account/agent-review-repository";
 import { authOptions, getAuth } from "@/lib/account/auth";
 import {
   largeReviewDocument,
@@ -155,8 +158,8 @@ function token(fields: Record<string, string>) {
   );
 }
 
-async function connect(cookie: string) {
-  const { url } = await authorize(cookie);
+async function connect(cookie: string, changes: Record<string, string> = {}) {
+  const { url } = await authorize(cookie, changes);
   expect(url?.pathname).toBe("/connect");
   const consent = await post(
     "oauth2/consent",
@@ -607,26 +610,79 @@ it("rejects missing tokens, unregistered redirects, and declined consent", async
   expect(await database.prisma.oauthConsent.count()).toBe(0);
 });
 
-it("keeps an app connected after sign-out and renews access an hour later", async () => {
-  const { cookie } = await user("away");
-  const tokens = await connect(cookie);
-  await database.prisma.session.deleteMany({ where: { userId: "away" } });
+// Apps may request only the scopes the connector's 401 names, without offline_access.
+it.each([
+  "review:read review:propose offline_access",
+  "review:read review:propose",
+])(
+  "keeps an app that requested %s connected after sign-out and renews access an hour later",
+  async (scope) => {
+    const { cookie } = await user("away");
+    const tokens = await connect(cookie, { scope });
+    await database.prisma.session.deleteMany({ where: { userId: "away" } });
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_700_000 });
+    try {
+      const expired = await call(tokens.access_token, "list_reviews", {});
+      expect(expired.response.status).toBe(401);
+      const renewed = await token({
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+      });
+      expect(renewed.status).toBe(200);
+      const { access_token } = (await renewed.json()) as {
+        access_token: string;
+      };
+      expect(
+        (await call(access_token, "list_reviews", {})).response.status,
+      ).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("reports an app that can no longer renew its access until it reconnects", async () => {
+  const { cookie } = await user("stale");
+  const needsReconnect = async () =>
+    (await readAgentConnections(database.prisma, "stale")).apps.map(
+      (app) => app.needsReconnect,
+    );
+  await connect(cookie);
+  const renewable = { userId: "stale", revoked: null };
   vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_700_000 });
   try {
-    const expired = await call(tokens.access_token, "list_reviews", {});
-    expect(expired.response.status).toBe(401);
-    const renewed = await token({
-      grant_type: "refresh_token",
-      refresh_token: tokens.refresh_token,
+    expect(await needsReconnect()).toEqual([false]);
+    await database.prisma.oauthRefreshToken.updateMany({
+      where: renewable,
+      data: { revoked: new Date() },
     });
-    expect(renewed.status).toBe(200);
-    const { access_token } = (await renewed.json()) as { access_token: string };
-    expect((await call(access_token, "list_reviews", {})).response.status).toBe(
-      200,
-    );
+    expect(await needsReconnect()).toEqual([true]);
   } finally {
     vi.useRealTimers();
   }
+  // The first access token still works for the rest of its hour.
+  expect(await needsReconnect()).toEqual([false]);
+  await database.prisma.oauthConsent.updateMany({
+    where: { userId: "stale" },
+    data: { updatedAt: new Date(Date.now() - 3_700_000) },
+  });
+  expect(await needsReconnect()).toEqual([true]);
+  await database.prisma.oauthRefreshToken.updateMany({
+    where: { userId: "stale" },
+    data: { revoked: null, expiresAt: new Date(Date.now() - 1000) },
+  });
+  expect(await needsReconnect()).toEqual([true]);
+  // The app asks for access again; the approval is already stored.
+  const { url } = await authorize(cookie);
+  expect(url?.host).toBe("localhost:49152");
+  const renewed = await token({
+    grant_type: "authorization_code",
+    code: url!.searchParams.get("code")!,
+    code_verifier: verifier,
+    redirect_uri: "http://localhost:49152/callback",
+  });
+  expect(renewed.status).toBe(200);
+  expect(await needsReconnect()).toEqual([false]);
 });
 
 it("refuses oversized and too frequent requests before running a tool", async () => {
