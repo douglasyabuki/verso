@@ -353,11 +353,12 @@ the identities of printed records, because the server derives the
 [revocation](#lifecycle) records from the JSON. The proposal importer's own
 parser must accept it too.
 
-`layoutTests` is optional and allowed only with Layout. The server cannot render
-the tests again, so it checks their form instead: known setting keys and values,
-field keys, sections of the same review, and bounded numbers and lists. No free
-text is accepted. The comparison with saved content ignores these results, as it
-does readiness issues.
+A Layout review must have `template` and `styles` and may have `layoutTests`. Other
+reviews have none of them. They hold known keys and values, field keys, sections and entries of the same review, and
+bounded numbers and lists. No free text is accepted. The server rebuilds `template` and
+`styles` from saved content and compares them like the rest of the export. It cannot
+render the tests again, so that comparison ignores `layoutTests`, as it does readiness
+issues.
 
 The other checks run under the owner lock:
 
@@ -452,16 +453,24 @@ same import checks, staging, and explicit Saves.
 
 - **Storage:** `agent_review` holds the chosen app, the workspace identity, the exact
   JSON, instructions the server built, `records`, `expiresAt`, `keepUntil`, and the
-  latest proposal. `agent_review_page` holds one grayscale PNG per page, separately so
-  that lists and JSON reads never load images.
+  latest proposal. `images` describes each picture: a page, half a page, or a tested
+  layout. It is null for reviews sent before color images, which had one grayscale image
+  per page. `agent_review_page` holds the PNGs in the same order, separately so that
+  lists and JSON reads never load them.
 - **Sending:** `POST /api/account/agent-reviews` runs the
   [review link checks](#what-the-server-checks) through
   `lib/account/review-package.ts`, with page images in place of the PDF, and requires
-  a connected app. It never accepts prompt text from the browser. The server does not
+  a connected app. The image descriptions must match the number of images, list whole pages in order from
+  the first, and name only tests in the JSON. It never accepts prompt text from the browser. The server does not
   check what the images show, just as it cannot for a review link's PDF.
 - **Page images:** `lib/output/page-images.ts` draws the pinned PDF in the browser
-  after the user confirms. A dense page is retried with fewer shades, then smaller.
-  Each stays under 100,000 base64 characters, which the apps accept.
+  after the user confirms. Images use a small palette that keeps the resume's configured
+  colors exact. Resumes of up to `detailedPages` also get each half page at a larger
+  size. A dense image is retried with fewer colors, then smaller. Each stays under
+  100,000 base64 characters, which the apps accept.
+- **Tested layouts:** with Layout, up to `previews` tests from different categories are
+  rendered again and sent last, whole or not at all. They are the first images dropped
+  when the package nears its limit.
 - **Isolation:** every connector query filters by the token's user **and** app.
   Unknown, expired, and other apps' reviews give the same answer.
 - **Replay:** a send stores a 30-day `version_receipt`. Repeating it returns the
@@ -471,7 +480,8 @@ same import checks, staging, and explicit Saves.
 
 `lib/agent-review/mcp.ts` serves `list_reviews`, `fetch_review`, and
 `submit_proposal`. A review is numbered parts: instructions, valid JSON objects of at
-most 30,000 characters whose lists continue across parts, and one image per page.
+most 30,000 characters whose lists continue across parts, and the images. Each image is
+labeled with its page, or with its test ID and a note that it is not the saved resume.
 
 - Submitting locks the owner, rechecks the connection and expiry, and runs the same
   [scope checks](architecture.md#resume-review-exports) as import. A malformed or mismatched
@@ -480,9 +490,17 @@ most 30,000 characters whose lists continue across parts, and one image per page
 - The reply names the edits to fix. For edits that conflict with newer saved or draft
   content it says only that the content changed. Keep it that way: the detailed
   message can name records the user did not share.
+- For Layout reviews it also names design dimensions without an assessment, parts it could
+  not read, missing details of Layout edits, and test IDs that do not match the edit. The
+  proposal is stored anyway, and the app can send it again.
 - Repeating a proposal changes nothing. A different one replaces it and raises its
   number, up to 10 per review. Removing suggestions names the number the user saw, so
   a newer arrival is refused instead of removed.
+- `PATCH /api/account/agent-reviews/<id>?proposal=<number>` records in
+  `handledProposal` that changes staged from those suggestions were saved. The browser
+  sends it when the controller's `onSaved` reports the staged draft, so canceled,
+  failed, and tab-only Saves leave the AI menu's mark. A higher proposal number is
+  announced again.
 - `agent_usage` counts requests per user and app in the database, so the limits of 60
   a minute and 1,000 a day hold across servers. Disconnecting does not reset them.
   Requests over 1 MiB are refused while they stream.

@@ -325,12 +325,14 @@ export function AiReviewDialog({
     rows: proposals.rows.filter(
       (row) => row.layout && proposals.selected.includes(row.index),
     ),
+    confirmations: proposals.confirmed,
   });
   const loaded = proposals.proposal !== null;
   const { pending, unread } = proposals;
   const tabs = proposalTabs(
     proposals.rows,
     proposals.proposal?.questions?.length ?? 0,
+    proposals.proposal?.design?.dimensions.length ?? null,
   );
   // Each proposal opens on the first editor with something to stage, then stays put.
   const [picked, setPicked] = useState<{
@@ -497,7 +499,7 @@ export function AiReviewDialog({
         />
       </>
     );
-    if (tab && tab !== "questions" && tab !== "other") {
+    if (tab && tab !== "questions" && tab !== "assessment" && tab !== "other") {
       const { label, icon: Icon } = proposalViews[tab];
       next = (
         <Button
@@ -661,7 +663,7 @@ export function AiReviewDialog({
                   : "The text you pasted has not been added yet."}
                 {pending > 0 &&
                   received &&
-                  ` Verso keeps the suggestions from your AI app until ${new Date(received.keptUntil).toLocaleString()}, so you can open them again from the AI menu.`}
+                  ` Verso keeps the suggestions from your AI app until ${new Date(received.keptUntil).toLocaleString()}, so you can open them again.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

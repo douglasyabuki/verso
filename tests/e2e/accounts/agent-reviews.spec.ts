@@ -105,7 +105,8 @@ async function savePages(name: string, images: string[]) {
     expect(image.length).toBeLessThan(100_000);
     const png = Buffer.from(image, "base64");
     expect(png.subarray(1, 4).toString()).toBe("PNG");
-    expect(png.readUInt32BE(16)).toBeGreaterThanOrEqual(850);
+    // Dense pages may fall back to the smallest whole-page size.
+    expect(png.readUInt32BE(16)).toBeGreaterThanOrEqual(700);
     await writeFile(`test-results/page-images/${name}-${index + 1}.png`, png);
   }
 }
@@ -187,7 +188,9 @@ test("sends a review to a connected app, stages its answer after a reload, and s
     name: "Send this review to Example Agent?",
   });
   await expect(confirmation).toContainText("Example Agent (agent.example)");
-  await expect(confirmation).toContainText("Grayscale images");
+  await expect(confirmation).toContainText(
+    "Images of the saved pages, up to 3 tested layouts",
+  );
   await expect(confirmation).toContainText("alex.morgan@example.org");
   expect(sends).toEqual([]);
   await confirmation
@@ -202,6 +205,12 @@ test("sends a review to a connected app, stages its answer after a reload, and s
   await expect(review).toContainText(reviewId);
   expect(images.length).toBeGreaterThan(0);
   await savePages("simple", images);
+  // The headings keep the color the JSON names; PNG palettes start at byte 41.
+  const colors = Buffer.from(images[0], "base64")
+    .subarray(41, 41 + 16 * 3)
+    .toString("hex")
+    .match(/.{6}/g);
+  expect(colors).toContain("4d0000");
 
   const answer = (after: string) => {
     const example = JSON.parse(
@@ -276,9 +285,13 @@ test("sends a review to a connected app, stages its answer after a reload, and s
     .click();
   await expect(dialog).toBeHidden();
   await expect(status(page, /revision 1/)).toBeVisible();
+  // Staging alone can still be canceled, so the mark stays until the Save.
+  const marked = page.getByRole("button", { name: "AI, suggestions ready" });
+  await expect(marked.first()).toBeVisible();
   const form = page.getByRole("region", { name: "Editing form" });
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await expect(status(page, /^Saved to account · revision 2$/)).toBeVisible();
+  await expect(marked).toHaveCount(0);
   const saved = await database.query<{ document: string }>(
     `SELECT document::text AS document FROM account_workspace WHERE "userId" = $1`,
     [userId],
@@ -289,6 +302,8 @@ test("sends a review to a connected app, stages its answer after a reload, and s
   await page.goto("/app/settings/account");
   const apps = page.getByRole("region", { name: "Connected AI apps" });
   await expect(apps).toContainText("Identified by agent.example");
+  await expect(apps).toContainText("1 suggestion, changes saved");
+  await expect(marked).toHaveCount(0);
   await apps.getByRole("button", { name: "Disconnect Example Agent" }).click();
   await page
     .getByRole("alertdialog", { name: "Disconnect Example Agent?" })
@@ -326,6 +341,8 @@ test("sends every page of a dense resume within the image limit", async ({
     timeout: 45_000,
   });
   const { images } = await readReview(token);
-  expect(images).toHaveLength(4);
+  // Four whole pages with both halves of each, then any tested layouts.
+  expect(images.length).toBeGreaterThanOrEqual(12);
+  expect(images.length).toBeLessThanOrEqual(18);
   await savePages("dense", images);
 });

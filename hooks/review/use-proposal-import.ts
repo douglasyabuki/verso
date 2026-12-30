@@ -17,7 +17,7 @@ import {
   originalReviewMismatch,
   readOriginalReview,
 } from "@/lib/career/content-review";
-import { layoutKey } from "@/lib/career/layout-proposal";
+import { layoutConflict, layoutKey } from "@/lib/career/layout-proposal";
 import { resumeContentSchema } from "@/lib/career/model";
 import {
   type ProposalConfirmations,
@@ -89,10 +89,16 @@ const targetOf = ({ change, layout, career, target }: ProposalRow) =>
   change
     ? undefined
     : layout
-      ? `layout/${layoutKey(layout.key, layout.sectionId)}`
+      ? `layout/${layoutKey(layout.key, layout.sectionId, layout.entryId, layout.fieldKey)}`
       : career
         ? `career/${career.id}/${career.property}`
         : `wording/${target?.row.id}`;
+
+/** Whether selecting one suggestion has to clear another. */
+const conflicting = (left: ProposalRow, right: ProposalRow) =>
+  left.layout && right.layout
+    ? layoutConflict(left.layout, right.layout)
+    : targetOf(left) === targetOf(right);
 
 /** Whether a proposal has edits that only the original review can verify.
  * Reviews with chosen areas need it for every edit, to confirm the areas. */
@@ -408,7 +414,7 @@ export function useProposalImport({
       ...previous.filter(
         (index) =>
           index !== row.index &&
-          (!checked || !rows[index] || targetOf(rows[index]) !== targetOf(row)),
+          (!checked || !rows[index] || !conflicting(rows[index], row)),
       ),
       ...(checked ? [row.index] : []),
     ]);
@@ -442,15 +448,13 @@ export function useProposalImport({
       ...selected.filter((index) => !everything.includes(index)),
       ...needed,
     ];
-    const targets = new Set(
-      next.flatMap((index) => (rows[index] ? [targetOf(rows[index])] : [])),
-    );
-    for (const row of group) {
-      const target = targetOf(row);
-      if (row.change || !selectable(row) || targets.has(target)) continue;
-      targets.add(target);
-      next.push(row.index);
-    }
+    for (const row of group)
+      if (
+        !row.change &&
+        selectable(row) &&
+        !next.some((index) => rows[index] && conflicting(rows[index], row))
+      )
+        next.push(row.index);
     setApprovals(nextApprovals);
     setSelected(next);
   };

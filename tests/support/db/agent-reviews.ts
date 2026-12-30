@@ -10,7 +10,7 @@ import {
   exportResumeReview,
   prepareResumeReview,
 } from "@/lib/career/resume-review";
-import { encodeGrayPng } from "@/lib/output/gray-png";
+import { encodeIndexedPng } from "@/lib/output/indexed-png";
 import largeWorkspace from "@/tests/fixtures/large-review-workspace.json";
 import type { TestDatabase } from "@/tests/support/db/database";
 import {
@@ -101,7 +101,13 @@ export async function prepareReview(
   );
   const bytes = new TextEncoder().encode(JSON.stringify(review, null, 2));
   const images = Array.from({ length: pages }, (_, index) =>
-    encodeGrayPng(new Uint8Array(8 * 8 * 4).fill(index * 40), 8, 8, 8),
+    encodeIndexedPng(
+      new Uint8Array(8 * 8 * 4).fill(index * 40),
+      8,
+      8,
+      ["#000000"],
+      16,
+    ),
   );
   const request: AgentReviewRequest = {
     operationId: randomUUID(),

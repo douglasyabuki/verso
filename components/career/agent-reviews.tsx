@@ -115,7 +115,8 @@ export function AgentReviewList({
                     <strong className="font-medium">
                       {suggestionCount(proposal.edits)}
                     </strong>
-                    , kept until {reviewTime(proposal.keptUntil)}
+                    {proposal.handled && ", changes saved"}, kept until{" "}
+                    {reviewTime(proposal.keptUntil)}
                   </>
                 ) : (
                   <>waiting, open until {reviewTime(review.expiresAt)}</>

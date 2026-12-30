@@ -233,6 +233,7 @@ import type {
   AccountSession,
   AccountSessionStore,
 } from "@/stores/account/session";
+import { readySuggestions } from "@/stores/agent-reviews/agent-review-store";
 import { openAccountBackend } from "@/stores/career/account-backend";
 import {
   CareerController,
@@ -1432,6 +1433,20 @@ export function CareerWorkspace({
       }),
   });
   const agentStore = agents?.store;
+  /** Received suggestions behind each staged, unsaved draft. */
+  const stagedSuggestions = useRef(
+    new Map<string, { id: string; number: number }[]>(),
+  );
+  useEffect(
+    () =>
+      controller.onSaved((draftId) => {
+        const staged = stagedSuggestions.current.get(draftId);
+        stagedSuggestions.current.delete(draftId);
+        for (const { id, number } of staged ?? [])
+          void agentStore?.markHandled(id, number).catch(() => {});
+      }),
+    [controller, agentStore],
+  );
   const accountMode = state.storageMode === "account";
   // Replacement, restore and reset move version shares between workspace slots.
   const shareGeneration = accountMode ? state.head?.generation : undefined;
@@ -3306,7 +3321,14 @@ export function CareerWorkspace({
             return;
           }
           updated =
-            unchanged && buildLayoutPatch(values, rows, head.document, resume);
+            unchanged &&
+            buildLayoutPatch(
+              values,
+              rows,
+              head.document,
+              resume,
+              confirmations,
+            );
         } else if (unchanged) {
           const result = reviewCareerImpact(
             head.document,
@@ -3387,6 +3409,14 @@ export function CareerWorkspace({
         return;
       }
       controller.change(updated);
+      const stagedDraft = controller.getSnapshot().draft;
+      if (flow.received && stagedDraft) {
+        const staged = stagedSuggestions.current;
+        staged.set(stagedDraft.draftId, [
+          ...(staged.get(stagedDraft.draftId) ?? []),
+          flow.received,
+        ]);
+      }
       onStaged();
       finish("", true);
       const { layout, change, target } = rows[0];
@@ -3397,7 +3427,15 @@ export function CareerWorkspace({
         fieldId:
           career?.id ??
           change?.id ??
-          (layout ? layoutKey(layout.key, layout.sectionId) : target!.row.id),
+          (layout
+            ? layout.sectionId === undefined
+              ? layout.key
+              : // Everything else about a section is edited with its arrangement.
+                layoutKey(
+                  layout.key === "pageBreaks" ? "pageBreaks" : "arrangements",
+                  layout.sectionId,
+                )
+            : target!.row.id),
         resumeId: resume.id,
         scope: editorScope,
         focusRow: true,
@@ -4095,11 +4133,7 @@ export function CareerWorkspace({
               <AiMenu
                 side={side}
                 suggestions={
-                  (accountMode &&
-                    agents?.state.connections?.reviews.filter(
-                      ({ proposal }) => proposal,
-                    )) ||
-                  []
+                  accountMode ? readySuggestions(agents?.state.connections) : []
                 }
                 onReview={() => {
                   onChoose?.();

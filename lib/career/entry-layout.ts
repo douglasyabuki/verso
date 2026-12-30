@@ -720,20 +720,15 @@ function ruleItems(rule: EntryRule, kind: Kind): EntryItem[] {
   return rule === "standard" ? entryArrangements(kind).standard : rule;
 }
 
-/** Describe the lines a section prints by field key, without styles or separators.
- * @param layouts Resume-local extension, if stored.
- * @param sectionId Career section.
+/** Describe the lines a rule prints by field key, without styles or separators.
+ * @param rule Stored arrangement.
  * @param kind Career section kind.
- * @returns {ReviewLine[]} Lines and blocks in printed order, ignoring entries arranged separately.
- * @example sectionLines(undefined, "skills", "skills") // [{ start: ["title"] }, { start: ["level"] }, …]
+ * @returns {ReviewLine[]} Lines and blocks in printed order.
+ * @example ruleLines("standard", "skills") // [{ start: ["title"] }, { start: ["level"] }, …]
  */
-export function sectionLines(
-  layouts: EntryLayoutsDraft | undefined,
-  sectionId: string,
-  kind: Kind,
-): ReviewLine[] {
+export function ruleLines(rule: EntryRule, kind: Kind): ReviewLine[] {
   const keys = (side: EntryPlacement[]) => side.map(({ fieldKey }) => fieldKey);
-  return ruleItems(effectiveEntryRule(layouts, sectionId), kind)
+  return ruleItems(rule, kind)
     .filter((item) => itemKeys(item).length)
     .map((item) =>
       item.type === "block"
@@ -744,6 +739,63 @@ export function sectionLines(
             ...(item.centered && { centered: true as const }),
           },
     );
+}
+
+/** Read the style of every field a rule places.
+ * @param rule Stored arrangement.
+ * @param kind Career section kind.
+ * @returns {Record<string, EntryStyle>} Style by field key.
+ * @example ruleFieldStyles("standard", "skills") // { title: "title", level: "secondary" }
+ */
+export function ruleFieldStyles(
+  rule: EntryRule,
+  kind: Kind,
+): Record<string, EntryStyle> {
+  return Object.fromEntries(
+    ruleItems(rule, kind).flatMap((item) =>
+      item.type === "line"
+        ? [...item.start, ...item.end].map(({ fieldKey, style }) => [
+            fieldKey,
+            style,
+          ])
+        : [],
+    ),
+  );
+}
+
+/** Describe the lines a section prints, ignoring entries arranged separately.
+ * @param layouts Resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @param kind Career section kind.
+ * @returns {ReviewLine[]} Lines and blocks in printed order.
+ * @example sectionLines(undefined, "skills", "skills")
+ */
+export function sectionLines(
+  layouts: EntryLayoutsDraft | undefined,
+  sectionId: string,
+  kind: Kind,
+): ReviewLine[] {
+  return ruleLines(effectiveEntryRule(layouts, sectionId), kind);
+}
+
+/** Read a section's link appearance with every default filled in.
+ * @param layouts Resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @returns Icons, arrangement, and gap; an unfinished gap is returned as typed.
+ * @example sectionLinks(undefined, "projects").linkIcons // "off"
+ */
+export function sectionLinks(
+  layouts: EntryLayoutsDraft | undefined,
+  sectionId: string,
+) {
+  const stored = layouts?.sections.find(
+    (item) => item.sectionId === sectionId,
+  )?.linkAppearance;
+  return {
+    linkIcons: stored?.icons ?? ("off" as const),
+    linkArrangement: stored?.arrangement ?? ("stacked" as const),
+    linkGap: stored?.gapPt ?? ("template-default" as const),
+  };
 }
 
 /** Rearrange a rule's own fields and blocks. Every field keeps its style, and a
@@ -831,6 +883,100 @@ export function setSectionLines(
   // Only the rule changes, so validated input stays validated.
   return changeSection(layouts, sectionId, (item) => {
     item.rule = rule;
+  }) as EntryLayouts | undefined;
+}
+
+/** Rearrange an entry that already has its own arrangement.
+ * @param layouts Current resume-local extension.
+ * @param scope Section and entry.
+ * @param kind Career section kind.
+ * @param lines Requested lines.
+ * @returns {EntryLayouts | null} An independent next extension, or null when the entry follows its section or the lines cannot be used.
+ * @example setEntryLines(layouts, { sectionId: "work", entryId: "acme" }, "experience", lines)
+ */
+export function setEntryLines(
+  layouts: EntryLayouts | undefined,
+  scope: Required<FieldAppearanceScope>,
+  kind: Kind,
+  lines: readonly ReviewLine[],
+): EntryLayouts | null {
+  const rule = arrangeLines(
+    effectiveEntryRule(layouts, scope.sectionId, scope.entryId),
+    kind,
+    lines,
+  );
+  return typeof rule === "string"
+    ? null
+    : replaceEntryRule(layouts, scope, rule);
+}
+
+/** Store another rule for an entry that already has its own. */
+function replaceEntryRule(
+  layouts: EntryLayouts | undefined,
+  { sectionId, entryId }: Required<FieldAppearanceScope>,
+  rule: EntryRule,
+): EntryLayouts | null {
+  const next = structuredClone(layouts);
+  const item = next?.entries.find(
+    (item) => item.sectionId === sectionId && item.entryId === entryId,
+  );
+  if (!next || !item) return null;
+  item.rule = rule;
+  return next;
+}
+
+/** Change the style of one placed field, keeping its line, color, and weight.
+ * A Standard section becomes a custom arrangement with the same lines.
+ * @param layouts Current resume-local extension, if stored.
+ * @param scope Section, or one entry with its own arrangement.
+ * @param kind Career section kind.
+ * @param fieldKey Placed field.
+ * @param style New style.
+ * @returns {EntryLayouts | null | undefined} An independent next extension, or null when the field is not on a line or the entry follows its section.
+ * @example setFieldStyle(layouts, { sectionId: "work" }, "experience", "dateRange", "subtitle")
+ */
+export function setFieldStyle(
+  layouts: EntryLayouts | undefined,
+  { sectionId, entryId }: FieldAppearanceScope,
+  kind: Kind,
+  fieldKey: string,
+  style: EntryStyle,
+): EntryLayouts | null | undefined {
+  const items = structuredClone(
+    ruleItems(effectiveEntryRule(layouts, sectionId, entryId), kind),
+  );
+  const slot = findPlacement(items, fieldKey)?.slot;
+  if (!slot) return null;
+  slot.style = style;
+  if (entryId !== undefined)
+    return replaceEntryRule(layouts, { sectionId, entryId }, items);
+  // Only the rule changes, so validated input stays validated.
+  return changeSection(layouts, sectionId, (item) => {
+    item.rule = items;
+  }) as EntryLayouts | undefined;
+}
+
+/** Change one link setting of a section and keep the others.
+ * @param layouts Current resume-local extension, if stored.
+ * @param sectionId Career section.
+ * @param change Setting to store; undefined restores its default.
+ * @returns {EntryLayouts | undefined} An independent next extension, or undefined when nothing remains to store.
+ * @example setLinkAppearance(layouts, "projects", { icons: "on" })
+ */
+export function setLinkAppearance(
+  layouts: EntryLayouts | undefined,
+  sectionId: string,
+  change: Partial<LinkAppearance>,
+): EntryLayouts | undefined {
+  return changeSection(layouts, sectionId, (item) => {
+    const { icons, arrangement, gapPt } = { ...item.linkAppearance, ...change };
+    const next = {
+      ...(icons && { icons }),
+      ...(arrangement && { arrangement }),
+      ...(gapPt !== undefined && { gapPt }),
+    };
+    if (storedLinkAppearance(next)) item.linkAppearance = next;
+    else delete item.linkAppearance;
   }) as EntryLayouts | undefined;
 }
 

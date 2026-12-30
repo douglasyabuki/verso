@@ -5,7 +5,10 @@ import { useEffect, useRef, useState } from "react";
 import { sameScopedValues } from "@/lib/career/commit";
 import { buildLayoutPatch } from "@/lib/career/layout-proposal";
 import { prepareResumeReview } from "@/lib/career/resume-review";
-import type { ProposalRow } from "@/lib/career/review-proposal";
+import type {
+  ProposalConfirmations,
+  ProposalRow,
+} from "@/lib/career/review-proposal";
 import { splitSections } from "@/lib/output/page-map";
 import type { CareerController } from "@/stores/career/controller";
 import { measureLayout } from "@/stores/output/layout-trials";
@@ -46,6 +49,8 @@ type LayoutCheckOptions = {
   openDraft: CareerDraft | null;
   /** Selected Layout suggestions. */
   rows: readonly ProposalRow[];
+  /** Accepted changes to custom styles. */
+  confirmations: ProposalConfirmations;
 };
 
 /** Render selected Layout suggestions together to count their pages, without staging or saving.
@@ -60,6 +65,7 @@ export function useLayoutCheck({
   resume,
   openDraft,
   rows,
+  confirmations,
 }: LayoutCheckOptions): LayoutCheck {
   const draft =
     resume &&
@@ -102,7 +108,13 @@ export function useLayoutCheck({
       if (running.current === abort) setResult({ key, document, state });
     };
     const values = draft ? draft.values : resume.layout;
-    const next = buildLayoutPatch(values, rows, document, resume);
+    const next = buildLayoutPatch(
+      values,
+      rows,
+      document,
+      resume,
+      confirmations,
+    );
     const content = prepareResumeReview(
       document,
       resume.id,

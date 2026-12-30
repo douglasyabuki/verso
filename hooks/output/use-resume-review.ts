@@ -18,23 +18,27 @@ import {
 } from "@/lib/career/resume-review";
 import { reviewInstructions } from "@/lib/career/review-instructions";
 import type { ReviewProposal } from "@/lib/career/review-proposal";
+import { styleColors } from "@/lib/career/review-styles";
 import { wordingText } from "@/lib/career/wording";
 import { errorMessage } from "@/lib/error-message";
 import { downloadFile } from "@/lib/output/files";
 import { readPageCount } from "@/lib/output/page-count";
-import { PageImageError, renderPageImages } from "@/lib/output/page-images";
+import { PageImageError, renderReviewImages } from "@/lib/output/page-images";
 import { OwnerRequestError } from "@/stores/account/owner-request";
 import type { AgentReviewStore } from "@/stores/agent-reviews/agent-review-store";
 import type { CareerController, CareerState } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
-import { runLayoutTests } from "@/stores/output/layout-trials";
+import { previewLayouts, runLayoutTests } from "@/stores/output/layout-trials";
 import {
   type LivePreview,
   ReviewPdfBlocked,
   type SavedPreview,
 } from "@/stores/output/live-preview";
 import type { ReleaseStore } from "@/stores/releases/release-store";
-import type { AgentReviewSummary } from "@/types-and-constants/agent-review";
+import {
+  AGENT_REVIEW_LIMITS,
+  type AgentReviewSummary,
+} from "@/types-and-constants/agent-review";
 import type { ResumeOutputIssue } from "@/types-and-constants/career";
 import {
   RELEASE_ROUTES,
@@ -714,6 +718,50 @@ export function useResumeReview(
       .then((result) => update({ kind: "done", result }));
   }
 
+  /** Draw the saved pages and, for a Layout review, its most useful tested layouts.
+   * @param session Review that owns the files.
+   * @param pin Its pinned files.
+   * @param bytes PDF of the saved resume.
+   * @param limit Bytes left beside the review JSON.
+   * @returns Images in the order the app reads them.
+   * @example await reviewImages(session, pin, pdf.output.bytes, limit)
+   */
+  function reviewImages(
+    session: ReviewSession,
+    pin: Pinned,
+    bytes: Uint8Array,
+    limit: number,
+  ) {
+    const { base, head, json, preferences, abort } = pin;
+    const { signal } = abort;
+    const results = json.layoutTests;
+    const resume = head.document.resumes.find(
+      ({ id }) => id === session.resumeId,
+    );
+    return renderReviewImages(
+      bytes,
+      styleColors(base.styles),
+      limit,
+      signal,
+      results && resume
+        ? () =>
+            previewLayouts(
+              {
+                preview,
+                owner: session.owner,
+                head,
+                content: base.content,
+                signal,
+              },
+              resume,
+              base.layout,
+              results,
+              preferences.goal,
+            )
+        : undefined,
+    );
+  }
+
   /** Start compilation against the pinned head and reject obsolete completions.
    * @param session Review that owns the request.
    * @param pin Head that should be compiled.
@@ -979,7 +1027,7 @@ export function useResumeReview(
       pin.send = { kind: "idle", appId: pin.send.appId };
       show(session);
     },
-    /** Send the confirmed files. Page images are drawn from the same PDF bytes the download saves. */
+    /** Send the confirmed files. Saved pages are drawn from the same PDF bytes the download saves. */
     async send() {
       const pin = checkedPin();
       const session = current.current;
@@ -1006,9 +1054,12 @@ export function useResumeReview(
             pdf.kind === "ready"
               ? {
                   fingerprint: pdf.output.tag.fingerprint,
-                  pages: await renderPageImages(
+                  images: await reviewImages(
+                    session,
+                    pin,
                     pdf.output.bytes,
-                    pin.abort.signal,
+                    AGENT_REVIEW_LIMITS.packageBytes -
+                      new TextEncoder().encode(review).byteLength,
                   ),
                 }
               : null,

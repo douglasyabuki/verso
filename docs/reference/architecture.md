@@ -444,8 +444,10 @@ layout tests of an AI review and for **Check page count**. Trials use the same
 worker one at a time, only when no download, capture, review PDF, comparison, or
 pane update is waiting. They return bytes to the caller and never reach the pane,
 the saved PDF, retained outputs, or a draft. A replaced workspace or an aborted
-signal ends them. `lib/career/layout-tests.ts` chooses the changes, and
-`stores/output/layout-trials.ts` runs them within `LAYOUT_TEST_LIMITS`.
+signal ends them. `lib/career/layout-tests.ts` chooses the changes by category and
+interleaves the categories, so a slow device still covers each.
+`stores/output/layout-trials.ts` runs them within `LAYOUT_TEST_LIMITS` and renders the
+few tested layouts a connected app also sees as images.
 `lib/output/page-map.ts` measures the finished PDF from its bookmarks and text
 positions. It relies on the renderer writing one bookmark per printed heading,
 in order, at a fixed distance above the heading's baseline. Check it when the
@@ -803,13 +805,33 @@ describes what each inclusion adds, and resolves an approved batch without
 depending on row order. Staging rechecks the batch and applies it as one change
 to the existing draft. Only an explicit Save commits it.
 
+A Layout export carries two descriptions beside its values. Both must match what the
+renderer does:
+
+- `lib/career/review-template.ts` describes the resume's template: its controls with
+  their scopes, inheritance, and restrictions, and what it cannot adjust. The control
+  catalog is typed over the layout schema, so a new setting fails the type check until
+  it is listed or excluded. The editor reads the same labels and choices from
+  `types-and-constants/layout.ts`.
+- `lib/career/review-styles.ts` resolves the printed size, weight, and color of each
+  part, with the setting and scope each value comes from. Change it together with the
+  renderer. `tests/e2e/guest/pdf.spec.ts` compares it with a compiled PDF.
+
 `lib/career/layout-proposal.ts` compares settings through the export's value
-projection and patches only the selected controls. Page breaks go through the
-same setter as the editor, which keeps a section's local arrangement.
-Arrangements offer only the presets of `entryArrangements(kind)`, which place
-every built-in field. `setSectionArrangement` changes one section's rule and keeps
-its page breaks, field appearance, and separately arranged entries. A `custom`
-arrangement stays manual so hand-built work is never overwritten.
+projection and patches only the selected property at its scope. `setLayout` sets a
+value. `addOverride`, `changeOverride`, and `removeOverride` act on a field's color or
+weight in a section or entry, and are refused when the override's presence does not
+match. Page breaks go through the same setter as the editor, which keeps a section's
+local arrangement. Arrangements offer only the presets of `entryArrangements(kind)`,
+which place every built-in field. `setSectionArrangement` changes one section's rule
+and keeps its page breaks, field appearance, and separately arranged entries. Only
+`replaceArrangement` replaces a `custom` arrangement with a preset.
+
+Verso computes each suggestion's scope and effects by comparing the resolved styles
+before and after the patch. What the AI says about them is shown as its claim and is
+never trusted. Operations that change or remove a custom style need a confirmation per
+row, which lapses when the displayed values change. A row counts as tested only when
+its exact change is in the export's `layoutTests`.
 `lib/career/career-proposal.ts` maps a shared record to its existing Save scope.
 `lib/career/career-impact.ts` resolves every resume in three in-memory states,
 the saved workspace, the current draft, and the draft merged with the selected

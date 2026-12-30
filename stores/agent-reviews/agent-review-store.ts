@@ -11,6 +11,7 @@ import {
   type AgentReviewResponse,
   type AgentReviewSummary,
   type AgentSuggestions,
+  type ReviewImage,
 } from "@/types-and-constants/agent-review";
 
 /** Observable connector state for one signed-in owner. */
@@ -26,7 +27,10 @@ export type AgentReviewState = {
 export type AgentReviewPackage = {
   scope: Omit<AgentReviewRequest, "operationId" | "reviewSha256" | "pdf">;
   review: string;
-  pdf: { fingerprint: string; pages: Uint8Array[] } | null;
+  pdf: {
+    fingerprint: string;
+    images: (ReviewImage & { bytes: Uint8Array })[];
+  } | null;
 };
 
 export type AgentReviewStoreOptions = {
@@ -54,6 +58,21 @@ export function awaitsAnswer(
   return (
     Date.parse(expiresAt) > now &&
     (!proposal || Date.parse(proposal.receivedAt) > now - CORRECTION_MS)
+  );
+}
+
+/** Reviews whose suggestions the user has not saved changes from yet.
+ * @param connections Loaded list, or null before the first load.
+ * @returns {AgentReviewSummary[]} Reviews to announce in the AI menu.
+ * @example const ready = readySuggestions(state.connections)
+ */
+export function readySuggestions(
+  connections: AgentConnections | null | undefined,
+): AgentReviewSummary[] {
+  return (
+    connections?.reviews.filter(
+      ({ proposal }) => proposal && !proposal.handled,
+    ) ?? []
   );
 }
 
@@ -201,7 +220,7 @@ export class AgentReviewStore {
     pdf,
   }: AgentReviewPackage): Promise<FormData> {
     const text = new TextEncoder().encode(review);
-    const pages = pdf?.pages ?? [];
+    const pages = (pdf?.images ?? []).map(({ bytes }) => bytes);
     if (
       pages.reduce((sum, page) => sum + page.byteLength, text.byteLength) >
       AGENT_REVIEW_LIMITS.packageBytes
@@ -217,6 +236,10 @@ export class AgentReviewStore {
       pdf: pdf && {
         fingerprint: pdf.fingerprint,
         pages: await Promise.all(pages.map((page) => sha256Hex(page))),
+        images: pdf.images.map(({ bytes, ...image }) => {
+          void bytes;
+          return image;
+        }),
       },
     };
     const form = new FormData();
@@ -240,6 +263,22 @@ export class AgentReviewStore {
    */
   suggestions(id: string): Promise<AgentSuggestions> {
     return this.request<AgentSuggestions>(AGENT_REVIEW_ROUTES.review(id));
+  }
+
+  /** Stop announcing suggestions after the user saved changes staged from them.
+   * @param id Reviewed suggestions' review.
+   * @param proposal Number of those suggestions; newer ones stay announced.
+   * @returns {Promise<void>} Completion; a failure leaves them announced.
+   * @example await store.markHandled(received.id, received.number)
+   */
+  async markHandled(id: string, proposal: number): Promise<void> {
+    const connections = await this.request<AgentConnections>(
+      `${AGENT_REVIEW_ROUTES.review(id)}?proposal=${proposal}`,
+      { method: "PATCH" },
+    );
+    // A list requested before this change would undo it on screen.
+    this.pendingLoad = null;
+    this.publish({ connections });
   }
 
   /** Remove one review with the suggestions shown for it. Newer ones refuse it.

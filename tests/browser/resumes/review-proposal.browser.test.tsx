@@ -3,7 +3,11 @@ import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
 import { CareerWorkspace } from "@/components/career/career-workspace";
-import { entryArrangements } from "@/lib/career/entry-layout";
+import {
+  entryArrangements,
+  setFieldColor,
+  setFieldWeight,
+} from "@/lib/career/entry-layout";
 import { reviewRecordDeletion } from "@/lib/career/record-deletion";
 import {
   exportResumeReview,
@@ -573,6 +577,7 @@ async function uploadBoth(
   { controller, resume }: Awaited<ReturnType<typeof workspace>>,
   edits: unknown[],
   shared: string[] = [],
+  parts: object = {},
 ) {
   const head = controller.getSnapshot().head!;
   const json = exportResumeReview(
@@ -595,6 +600,7 @@ async function uploadBoth(
     selectionContextId: "context",
     edits,
     questions: ["Did the checks reduce failed releases?"],
+    ...parts,
   };
   await openProposal();
   await expect.element(dialog()).toBeVisible();
@@ -695,6 +701,119 @@ it("stages a built-in arrangement and opens it for the section", async () => {
   await expect
     .poll(() => document.activeElement?.getAttribute("data-preview-field"))
     .toBe("arrangements/education");
+});
+
+it("replaces a custom style only after its own confirmation and keeps other styles", async () => {
+  await page.viewport(1280, 900);
+  const experience = { sectionId: "experience" };
+  const opened = await workspace(layout, (resume) => {
+    resume.layout.entryLayouts = setFieldWeight(
+      setFieldColor(undefined, experience, "dateRange", "#1E3A5F"),
+      experience,
+      "dateRange",
+      "bold",
+    );
+  });
+  const { controller, resume } = opened;
+  const edit = (
+    operation: string,
+    target: object,
+    before: unknown,
+    after: unknown,
+  ) => ({
+    area: "Layout",
+    operation,
+    target,
+    before,
+    after,
+    reason: "Improve the hierarchy.",
+    problem: "Dates compete with titles.",
+  });
+  await uploadBoth(
+    opened,
+    [
+      edit(
+        "changeOverride",
+        { settingKey: "fieldColor", ...experience, fieldKey: "dateRange" },
+        "#1E3A5F",
+        "dark-gray",
+      ),
+      edit(
+        "setLayout",
+        { settingKey: "bodyColor" },
+        resume.layout.bodyColor,
+        "dark-gray",
+      ),
+    ],
+    [],
+    {
+      assessment: {
+        summary: "Dates compete with entry titles.",
+        dimensions: [
+          {
+            dimension: "entry-dates",
+            verdict: "improve",
+            observation: "On page 1, dates are as dark as titles.",
+            findings: [{ type: "preference", text: "Use a dark gray." }],
+          },
+        ],
+      },
+      recommendations: [
+        { dimension: "links", suggestion: "Underline project links." },
+      ],
+      checklist: ["Check that dates stay readable in print."],
+    },
+  );
+  const card = row(/Field color/);
+  await expect
+    .element(card.getByText(/^Applies to · All of Experience/))
+    .toBeVisible();
+  await expect.element(card.getByText("Not tested")).toBeVisible();
+  await expect.element(select(/Field color/)).toBeDisabled();
+  await expect
+    .element(row(/Body text color/))
+    .toHaveTextContent("Keeps its own style · Experience › Dates");
+
+  // Select all takes only what needs no confirmation.
+  await selectAll("Select all").click();
+  await expect.element(select(/Body text color/)).toBeChecked();
+  await expect.element(select(/Field color/)).not.toBeChecked();
+  await card
+    .getByRole("checkbox", { name: "Confirm replacing this custom style" })
+    .click();
+  await select(/Field color/).click();
+
+  await dialog().getByRole("tab", { name: "Assessment" }).click();
+  for (const text of [
+    "Dates compete with entry titles.",
+    "On page 1, dates are as dark as titles.",
+    "Not available in Verso",
+    "Underline project links.",
+    "Check in the final PDF",
+  ])
+    await expect
+      .element(dialog().getByText(text, { exact: true }))
+      .toBeVisible();
+  await expect
+    .element(dialog())
+    .toHaveTextContent(/Not assessed · Header, .*Links/);
+  await dialog().getByRole("tab", { name: "Layout" }).click();
+  await dialog()
+    .getByRole("button", { name: "Stage selected in Layout" })
+    .click();
+  await expect.element(dialog()).not.toBeInTheDocument();
+  expect(controller.getSnapshot().draft?.values).toMatchObject({
+    bodyColor: "dark-gray",
+    entryLayouts: {
+      sections: [
+        {
+          sectionId: "experience",
+          colors: { dateRange: "dark-gray" },
+          weights: { dateRange: "bold" },
+        },
+      ],
+    },
+  });
 });
 
 it("confirms shared edits against every resume and asks again when the impact changes", async () => {

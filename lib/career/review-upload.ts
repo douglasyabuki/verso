@@ -2,11 +2,15 @@ import { z } from "zod";
 
 import { reviewSelectionSchema } from "@/lib/career/content-review";
 import {
-  arrangementChoices,
   ENTRY_BLOCKS,
   ENTRY_KEEP_MODES,
+  ENTRY_STYLES,
   entryFieldKeys,
+  fieldColorSchema,
+  linkGapSchema,
 } from "@/lib/career/entry-layout";
+import { templateDimensionDisplay } from "@/lib/career/layout-display";
+import { acceptedLayoutValue } from "@/lib/career/layout-proposal";
 import {
   careerIdSchema,
   careerLanguageSchema,
@@ -19,19 +23,36 @@ import {
   prepareResumeReview,
   reviewsText,
 } from "@/lib/career/resume-review";
-import { reviewLayoutReference } from "@/lib/career/review-layout";
+import { styleElementId } from "@/lib/career/review-styles";
+import {
+  reviewGlobalKeys,
+  reviewLayoutReference,
+  reviewTemplate,
+} from "@/lib/career/review-template";
 import { richTextSchema } from "@/lib/career/wording";
+import { type HexColor, isHexColor } from "@/lib/output/colors";
 import {
   CAREER_TEMPLATE,
   type CareerDocument,
   SECTION_KINDS,
 } from "@/types-and-constants/career";
-import { DATE_FORMATS } from "@/types-and-constants/layout";
 import {
+  appLayoutDefaults,
+  automaticLayoutKeys,
+} from "@/types-and-constants/layout";
+import { fontWeights } from "@/types-and-constants/output";
+import {
+  LAYOUT_TEST_CATEGORIES,
   LAYOUT_TEST_LIMITS,
   type LayoutTestChange,
   type ResumeReviewExport,
   REVIEW_AREAS,
+  type ReviewGlobalKey,
+  type ReviewLayout,
+  type ReviewLayoutKey,
+  type ReviewTemplate,
+  STYLE_ELEMENTS,
+  STYLE_SOURCES,
 } from "@/types-and-constants/resume-review";
 
 const text = z.string().max(20_000);
@@ -75,24 +96,10 @@ const entryShape = {
     )
     .optional(),
 };
-const {
-  paper,
-  font,
-  marginTop,
-  marginBottom,
-  marginLeft,
-  marginRight,
-  targetPages,
-  fontSize,
-  lineHeight,
-  sectionGap,
-  entryGap,
-} = layoutSchema.shape;
-
-const lineKeys = z
-  .array(z.enum([...new Set(SECTION_KINDS.flatMap(entryFieldKeys))]))
-  .min(1);
-/** Only known field keys, so test results cannot carry free text. */
+const sectionLineKeys = [...new Set(SECTION_KINDS.flatMap(entryFieldKeys))];
+const fieldKey = z.enum(sectionLineKeys);
+const lineKeys = z.array(fieldKey).min(1);
+/** Only known field keys, so layout data cannot carry free text. */
 const lines = z
   .array(
     z.union([
@@ -105,42 +112,153 @@ const lines = z
     ]),
   )
   .max(60);
-const settings = {
-  marginTop,
-  marginBottom,
-  marginLeft,
-  marginRight,
-  fontSize,
-  lineHeight,
-  sectionGap,
-  entryGap,
-  paper,
-  font,
-  dateFormat: z.enum(DATE_FORMATS),
-} as const;
-const testChange: z.ZodType<LayoutTestChange> = z.union([
-  ...Object.entries(settings).map(([settingKey, value]) =>
+const fieldStyles = z.partialRecord(fieldKey, z.enum(ENTRY_STYLES));
+const hexColor = z.custom<HexColor>(isHexColor);
+const weight = z.enum(fontWeights);
+const settingKey = z.enum(
+  reviewLayoutReference.map(({ key }) => key) as [ReviewLayoutKey],
+);
+const globalKey = z.enum(reviewGlobalKeys as [ReviewGlobalKey]);
+const globalShape = Object.fromEntries(
+  reviewGlobalKeys.map((key) => {
+    const schema = layoutSchema.shape[key] as z.ZodType;
+    return [key, schema instanceof z.ZodOptional ? schema.unwrap() : schema];
+  }),
+);
+const layout = z.strictObject({
+  ...globalShape,
+  pageBreaks: z.array(
     z.strictObject({
-      settingKey: z.literal(settingKey as keyof typeof settings),
-      value,
+      sectionId: careerIdSchema,
+      label: text,
+      value: z.enum(["automatic", ...ENTRY_KEEP_MODES]),
     }),
   ),
-  z.strictObject({
-    settingKey: z.literal("pageBreaks"),
-    sectionId: careerIdSchema,
-    value: z.enum(["automatic", ...ENTRY_KEEP_MODES]),
-  }),
-  z.strictObject({
-    settingKey: z.literal("arrangements"),
-    sectionId: careerIdSchema,
-    value: z.union([careerIdSchema, lines]),
-  }),
-]);
+  arrangements: z.array(
+    z.strictObject({
+      sectionId: careerIdSchema,
+      label: text,
+      value: careerIdSchema,
+      choices: z.record(careerIdSchema, text),
+      lines,
+      fieldStyles,
+      separateEntryIds: z.array(careerIdSchema),
+    }),
+  ),
+  entryArrangements: z.array(
+    z.strictObject({
+      sectionId: careerIdSchema,
+      entryId: careerIdSchema,
+      lines,
+      fieldStyles,
+    }),
+  ),
+  fieldOverrides: z.array(
+    z.strictObject({
+      settingKey: z.enum(["fieldColor", "fieldWeight"]),
+      sectionId: careerIdSchema,
+      entryId: careerIdSchema.optional(),
+      fieldKey,
+      value: z.union([fieldColorSchema, weight]),
+    }),
+  ),
+  links: z.array(
+    z.strictObject({
+      sectionId: careerIdSchema,
+      linkIcons: z.enum(["on", "off"]),
+      linkArrangement: z.enum(["stacked", "side-by-side"]),
+      linkGap: z.union([z.literal("template-default"), linkGapSchema]),
+    }),
+  ),
+  // Settings come from a list, so their types are known only here.
+}) as unknown as z.ZodType<ReviewLayout>;
+
+const styleProperty = z.strictObject({
+  value: z.union([z.number(), weight, hexColor]),
+  source: z.enum(STYLE_SOURCES),
+  settingKey: settingKey.optional(),
+  inherited: z.union([z.number(), weight, hexColor]).optional(),
+  contrast: z.number().min(1).max(21).optional(),
+  gray: hexColor.optional(),
+});
+const elementId = z.string().max(400);
+const styles = z
+  .strictObject({
+    elements: z.array(
+      z.strictObject({
+        id: elementId,
+        element: z.enum(STYLE_ELEMENTS),
+        sectionId: careerIdSchema.optional(),
+        entryId: careerIdSchema.optional(),
+        fieldKey: fieldKey.optional(),
+        style: z.enum(ENTRY_STYLES).optional(),
+        align: z.enum(["start", "center", "end"]).optional(),
+        size: styleProperty.optional(),
+        weight: styleProperty.optional(),
+        color: styleProperty.optional(),
+      }),
+    ),
+    reach: z.array(
+      z.strictObject({
+        settingKey: globalKey,
+        affects: z.array(elementId),
+        keeps: z.array(elementId),
+      }),
+    ),
+    automatic: z.record(z.string(), z.union([z.number(), z.string()])),
+  })
+  .refine(({ elements, reach, automatic }) => {
+    const ids = new Set(elements.map(({ id }) => id));
+    return (
+      ids.size === elements.length &&
+      elements.every((element) => element.id === styleElementId(element)) &&
+      reach.every(({ affects, keeps }) =>
+        [...affects, ...keeps].every((id) => ids.has(id)),
+      ) &&
+      Object.entries(automatic).every(
+        ([key, value]) =>
+          automaticLayoutKeys.has(key) &&
+          (typeof value === "number" ||
+            value === templateDimensionDisplay(key)),
+      )
+    );
+  });
+/** The description is fixed text, so only this release's own copy is accepted. */
+const template = z.custom<ReviewTemplate>((value) => {
+  const parsed = z
+    .looseObject({ customized: z.array(globalKey) })
+    .safeParse(value);
+  return (
+    parsed.success &&
+    canonicalJson({ ...parsed.data, customized: [] }) ===
+      canonicalJson({
+        ...reviewTemplate({
+          template: CAREER_TEMPLATE,
+          layout: appLayoutDefaults,
+        }),
+        customized: [],
+      })
+  );
+});
+
+const testChange = z.strictObject({
+  settingKey: z.enum(
+    reviewLayoutReference.flatMap(({ key }) =>
+      key === "targetPages" ? [] : [key],
+    ) as [LayoutTestChange["settingKey"]],
+  ),
+  sectionId: careerIdSchema.optional(),
+  entryId: careerIdSchema.optional(),
+  fieldKey: fieldKey.optional(),
+  value: z.union([z.string().max(120), z.number(), lines]),
+});
 const pageNumber = z.int().min(1).max(500);
 const millimeters = z.int().min(0).max(1_000);
+const lineCount = z.int().min(0).max(50_000);
+const spaceLeftMm = z.array(millimeters).min(1).max(500);
 const layoutTests = z.strictObject({
   current: z.strictObject({
-    spaceLeftMm: z.array(millimeters).min(1).max(500),
+    spaceLeftMm,
     sections: z.array(
       z.strictObject({
         sectionId: careerIdSchema,
@@ -148,19 +266,34 @@ const layoutTests = z.strictObject({
         startMm: millimeters,
         endPage: pageNumber,
         endMm: millimeters,
+        lines: lineCount.optional(),
       }),
     ),
+    linesOutsideMargins: lineCount.optional(),
   }),
   tests: z
     .array(
-      z.strictObject({
-        changes: z.array(testChange).min(1).max(LAYOUT_TEST_LIMITS.changes),
-        pages: pageNumber,
-        lastPageSpaceMm: millimeters,
-        splitSectionIds: z.array(careerIdSchema),
-      }),
+      z
+        .strictObject({
+          id: z.string().max(40),
+          category: z.enum(LAYOUT_TEST_CATEGORIES),
+          changes: z.array(testChange).min(1).max(LAYOUT_TEST_LIMITS.changes),
+          pages: pageNumber,
+          lastPageSpaceMm: millimeters,
+          spaceLeftMm,
+          lineChange: z.int().min(-50_000).max(50_000),
+          linesOutsideMargins: lineCount,
+          lowestContrast: z.number().min(1).max(21).optional(),
+          splitSectionIds: z.array(careerIdSchema),
+        })
+        .refine(({ id, category }) =>
+          new RegExp(`^${category}-[1-9][0-9]?$`).test(id),
+        ),
     )
-    .max(LAYOUT_TEST_LIMITS.tests),
+    .max(LAYOUT_TEST_LIMITS.tests)
+    .refine(
+      (tests) => new Set(tests.map(({ id }) => id)).size === tests.length,
+    ),
   untested: z.int().min(0).max(LAYOUT_TEST_LIMITS.tests),
 });
 
@@ -203,39 +336,9 @@ const reviewUploadSchema: z.ZodType<ResumeReviewExport> = z.strictObject({
       includedInResume: z.literal(false),
     }),
   ),
-  layout: z
-    .strictObject({
-      paper,
-      font,
-      marginTop,
-      marginBottom,
-      marginLeft,
-      marginRight,
-      targetPages,
-      fontSize,
-      lineHeight,
-      sectionGap,
-      entryGap,
-      dateFormat: z.enum(DATE_FORMATS),
-      pageBreaks: z.array(
-        z.strictObject({
-          sectionId: careerIdSchema,
-          label: text,
-          value: z.enum(["automatic", "entries", "section"]),
-        }),
-      ),
-      arrangements: z.array(
-        z.strictObject({
-          sectionId: careerIdSchema,
-          label: text,
-          value: careerIdSchema,
-          choices: z.record(careerIdSchema, text),
-          lines,
-          separateEntryIds: z.array(careerIdSchema),
-        }),
-      ),
-    })
-    .optional(),
+  layout: layout.optional(),
+  template: template.optional(),
+  styles: styles.optional(),
   // The reference is fixed text, so only this release's own copy is accepted.
   layoutReference: z
     .custom<ResumeReviewExport["layoutReference"]>(
@@ -263,19 +366,17 @@ const reviewUploadSchema: z.ZodType<ResumeReviewExport> = z.strictObject({
   ),
 });
 
-/** Check that test results name each reviewed section at most once and nothing else.
+/** Check that test results name only reviewed sections and entries, and values Verso offers.
  * @param tests Structurally valid results.
  * @param content Reviewed sections.
- * @returns {boolean} False when a section is unknown or repeated, or an arrangement is not one its kind offers.
+ * @returns {boolean} False when a section is unknown or repeated, or a changed value is not one its control accepts.
  * @example testedSections(review.layoutTests, review.content)
  */
 function testedSections(
   { current, tests }: NonNullable<ResumeReviewExport["layoutTests"]>,
   content: ResumeReviewExport["content"],
 ): boolean {
-  const kinds = new Map(
-    content.map(({ sectionId, kind }) => [sectionId, kind]),
-  );
+  const kinds = new Map(content.map((section) => [section.sectionId, section]));
   const listed = (ids: string[]) =>
     new Set(ids).size === ids.length && ids.every((id) => kinds.has(id));
   return (
@@ -283,14 +384,19 @@ function testedSections(
     tests.every(
       ({ changes, splitSectionIds }) =>
         listed(splitSectionIds) &&
-        changes.every(({ settingKey, sectionId, value }) => {
-          if (sectionId === undefined) return true;
-          const kind = kinds.get(sectionId);
+        changes.every(({ settingKey, sectionId, entryId, value }) => {
+          const section = sectionId && kinds.get(sectionId);
           return (
-            kind !== undefined &&
-            (settingKey !== "arrangements" ||
-              typeof value !== "string" ||
-              Object.hasOwn(arrangementChoices(kind), value))
+            (sectionId === undefined || Boolean(section)) &&
+            (entryId === undefined ||
+              Boolean(
+                section && section.entries.some((e) => e.entryId === entryId),
+              )) &&
+            acceptedLayoutValue(
+              settingKey,
+              value,
+              section ? section.kind : undefined,
+            )
           );
         }),
     )
@@ -311,6 +417,8 @@ function scopedReview({
   selection,
   additionalCareerDetails,
   layout,
+  template,
+  styles,
   layoutReference,
   layoutTests,
 }: ResumeReviewExport): boolean {
@@ -323,6 +431,8 @@ function scopedReview({
     profileIncluded === !!profile &&
     visual === !!layout &&
     visual === !!layoutReference &&
+    visual === !!template &&
+    visual === !!styles &&
     (!layoutTests || (visual && testedSections(layoutTests, content))) &&
     (!visual || pdfAvailable) &&
     (areas.includes("Content & order") ||

@@ -883,7 +883,7 @@ const metadata = (form: FormData) =>
     operationId: string;
     appId: string;
     goal: object;
-    pdf: { pages: string[] } | null;
+    pdf: { pages: string[]; images: object[] } | null;
   };
 
 it("sends page images to the chosen app only after confirmation, then offers the message to start it", async () => {
@@ -898,7 +898,7 @@ it("sends page images to the chosen app only after confirmation, then offers the
   for (const text of [
     "Claude (claude.example)",
     "Keep current page count",
-    "Grayscale images of the saved pages and review JSON",
+    "Images of the saved pages and review JSON",
     "alex.morgan@example.org",
     "24 hours",
   ])
@@ -915,11 +915,21 @@ it("sends page images to the chosen app only after confirmation, then offers the
     appId: "claude",
     goal: { kind: "keep" },
   });
-  expect(metadata(form).pdf!.pages).toHaveLength(2);
+  const { pages: digests, images } = metadata(form).pdf!;
+  expect(images).toEqual(
+    [1, 2].flatMap((page) =>
+      ["page", "top", "bottom"].map((kind) => ({ kind, page })),
+    ),
+  );
+  expect(digests).toHaveLength(6);
   const pages = form.getAll("page") as Blob[];
-  expect(pages).toHaveLength(2);
-  const image = await createImageBitmap(pages[0]);
-  expect(image.width).toBe(1000);
+  expect(pages).toHaveLength(6);
+  const [whole, half] = await Promise.all(
+    pages.slice(0, 2).map((page) => createImageBitmap(page)),
+  );
+  expect(whole.width).toBe(1000);
+  expect(half.width).toBe(1400);
+  expect(half.height).toBeLessThan(half.width);
   await expect
     .element(
       dialog.getByText(/Use Verso to review my resume\. Open review v2-/),
@@ -982,6 +992,7 @@ it("explains how to connect when no app is connected, and opens suggestions that
         edits: 3,
         receivedAt: "2026-12-27T01:00:00.000Z",
         keptUntil: "2027-01-03T01:00:00.000Z",
+        handled: false,
       },
     },
   ];

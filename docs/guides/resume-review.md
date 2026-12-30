@@ -32,6 +32,11 @@ A review link shares saved review JSON and an optional matching PDF for
 least one. Your AI is asked to suggest changes only there, and Verso does not
 stage suggestions outside the areas you chose.
 
+With Layout, your AI assesses the whole design: header, typography, visual hierarchy,
+colors, entry dates, links, spacing, alignment, arrangements, pagination, how well the
+styling fits the template, your custom styles, and the overall appearance. It is asked
+to keep your custom styles and to say what already works.
+
 Layout needs the saved PDF. If it is blocked or could not be prepared, use **Go to
 issue** or **Retry PDF**, or continue with the other areas and the JSON only.
 Verso restores your Layout choice when the PDF is ready.
@@ -45,12 +50,13 @@ does not change your Layout settings or the page warning threshold. You can
 
 ### Let Verso test layout changes
 
-While Layout is selected, Verso renders up to 20 changes to your resume, such as
-smaller margins or another arrangement, before you hand the review over. The
-results tell your AI how many pages each change gives, so it has less to guess
-or ask. They contain settings and numbers, and no resume text.
+While Layout is selected, Verso renders up to 30 changes to your resume before you
+hand the review over. They cover each part of the design, such as date and link
+colors, headings, spacing in both directions, arrangements, and margins. The results
+tell your AI the pages, free space, and lines each change gives, so it has less to
+guess or ask. They contain settings and numbers, and no resume text.
 
-**Testing layout changes…** shows the progress. After 10 seconds, or if a change
+**Testing layout changes…** shows the progress. After 15 seconds, or if a change
 cannot be rendered, the review continues with the results it has. Your saved
 resume, draft, and PDF preview stay as they are.
 
@@ -114,10 +120,13 @@ Then send a review:
 3. Copy the short message Verso shows and paste it into your AI. Add your target role
    or the job posting if you have one.
 4. When suggestions arrive, the **AI** button shows a dot. Open them from its menu, on
-   this or another device. You do not need the original JSON.
+   this or another device. You do not need the original JSON. The dot goes away once
+   you **Save** changes staged from them.
 
-The app sees grayscale images of the saved pages, so it cannot judge colors. Resumes
-over 20 pages or 4 MiB need [the files](#share-files-yourself).
+The app sees color images of the saved pages. For resumes of up to four pages it also
+gets closer images of each half page, and with Layout up to three tested layouts,
+marked as alternatives. Small text can have rough edges in them, so check fine details
+in the PDF. Resumes over 20 pages or 4 MiB need [the files](#share-files-yourself).
 
 Only the app you chose can read the review, for 24 hours. Suggestions are kept for 7
 days after they arrive. If your AI sends a corrected set while you review the first,
@@ -125,7 +134,10 @@ Verso offers it and keeps the one you have open. If sending gets no answer, **Re
 checks the same request and never sends it twice.
 
 You can keep 20 sent reviews. Choose **Remove** beside one to delete it with its
-suggestions. A review is also deleted when its resume, or a section or entry in it, is
+suggestions. Suggestions you saved changes from are marked **changes saved** and stay
+in these lists, so you can still open them for another editor. If you reload the page
+between staging and saving, the dot stays until they expire or you remove them.
+A review is also deleted when its resume, or a section or entry in it, is
 permanently deleted, and when the workspace is replaced, rolled back, or deleted.
 Changes you already staged stay in their editors.
 
@@ -212,7 +224,9 @@ includes the resume identity, exact language, saved revision, review identifier,
 included content in resume order, any additional selected records, and sanitized
 readiness issues. `review.areas` lists the chosen areas. `layout` and
 `layoutReference` appear only with Layout, and `selection` is empty without
-Content & order. `layoutTests` holds the results of the
+Content & order. With Layout, `template` describes what the template allows and which
+settings you changed, and `styles` gives the printed size, weight, and color of each
+part with the setting it comes from. `layoutTests` holds the results of the
 [tested layout changes](#let-verso-test-layout-changes), when there are any. A
 layout-only export keeps record IDs, labels, and headings and
 leaves out other text. A missing `override`
@@ -242,8 +256,9 @@ Wording.
 ## Review and stage
 
 Suggestions are grouped in tabs: **Wording**, **Content & order**, **Layout**, and
-**Career details**. Only the editors the proposal uses appear. **Questions** holds
-your AI's questions and recommendations, and **Other** holds edits that name no known editor. A
+**Career details**. Only the editors the proposal uses appear.
+[**Assessment**](#read-the-assessment) holds your AI's opinion of the design,
+**Questions** holds its questions and other recommendations, and **Other** holds edits that name no known editor. A
 dot marks tabs with selections, which are kept when you switch.
 
 Each tab lists what is **Ready to stage**, then what to **Apply by hand**, then what
@@ -279,8 +294,20 @@ time.
 Closing the dialog or choosing another resume discards the proposal. If
 suggestions can still be staged, or pasted text has not been added, Verso asks
 whether to keep reviewing or discard them. Suggestions from a connected app can be
-opened again from the AI menu until they expire. Reloading the page then shows the
+opened again until they expire: from the AI menu, or from the **Add the proposal** step
+once you saved changes from them. Reloading the page then shows the
 browser's leave warning. Changes already staged stay in their editors.
+
+### Read the assessment
+
+**Assessment** appears when your AI reviewed the layout. For each part of the design it
+shows whether it **Works well** or **Can improve**, what your AI saw, and whether each
+finding is a problem, a preference, or needs a visual check. **Not assessed** lists the
+parts your AI left out.
+
+**Not available in Verso** lists ideas that no Layout setting can apply. **Check in the
+final PDF** lists what to look at after you save. Nothing in this tab changes your
+resume.
 
 ### Check suggestions against the original review
 
@@ -329,9 +356,21 @@ update that keeps unrelated edits in the draft.
 ### Stage Layout
 
 Each suggestion shows the control's group, label, and unit with the original,
-saved, and proposed values, and your draft's value when it differs. Page breaks
-and arrangements also name their section, and the export must list that section's
-value. Verso
+saved, and proposed values, and your draft's value when it differs. Settings of a
+section, an entry, or one field also name it, and the export must list its value.
+Verso works out and shows:
+
+- **Applies to:** the whole resume, one section, or one entry.
+- What prints in another size, weight, or color.
+- **Keeps its own style:** parts with a style of their own that the change leaves alone.
+- **Tested** or **Not tested:** whether Verso rendered this exact change before the
+  review, alone or with others.
+
+A suggestion that changes or removes a color or weight you set for a field, or
+replaces an arrangement you made by hand, says what you lose. It needs its own
+confirmation, and **Select all** skips it until you confirm. If the displayed values
+change, confirm again. Suggestions that would overwrite each other cannot be selected
+together. Verso
 checks values and units with the Layout editor's own rules and marks an invalid
 one as an invalid edit. Controls outside the export's Layout reference stay
 manual.
@@ -340,7 +379,8 @@ Your AI can suggest one of a section's built-in arrangements, or move its fields
 and lines, also in sections you arranged by hand. The suggestion shows the lines
 before and after. Moving lines keeps every field and its style. A suggestion
 that adds, drops, or repeats a field cannot be staged, and neither can one for
-lines you changed after the review. **Links**, **Details**, and other full-width
+lines you changed after the review. A named arrangement replaces hand-arranged lines
+only as its own suggestion, with a confirmation. **Links**, **Details**, and other full-width
 blocks can move up or down but cannot share a line. Entries arranged separately
 keep their own arrangement.
 
@@ -479,48 +519,38 @@ leaves out the parts for areas you did not choose. The
 > - **Wording** — clarity, grammar, conciseness, and impact of the resume's text
 > - **Content & order** — relevance, what to include or exclude, and how it is
 >   organized
-> - **Layout** — typography, spacing, alignment, arrangements, and page breaks
+> - **Layout** — the complete visual design, from the header and typography to
+>   colors, spacing, arrangements, and page breaks
 >
 > This review covers one resume. Do not propose edits to shared Career details.
 > If you notice a possible shared correction, a missing fact, or a missing
 > achievement, describe it in the proposal's questions, starting with "Career
 > details:".
 >
+> [Insert the [design review](#design-review-instructions) instructions here, then
+> the [Wording](#wording-instructions), [Content &
+> order](#content--order-instructions), and [Layout](#layout-instructions)
+> instructions for the chosen areas.]
+>
 > **Page count**
 >
 > The saved PDF has 2 pages. [The page count goal you chose.]
 >
-> - Treat the page count as a goal, not a requirement. Consider entry spacing,
->   section spacing, margins, typography, arrangements, and page breaks together
->   before you rely on any one of them.
+> - Treat the page count as one constraint, not as the purpose of the review.
+>   Consider entry spacing, section spacing, margins, typography, arrangements,
+>   and page breaks together before you rely on any one of them.
 > - Preserve readability, visual hierarchy, and a professional appearance.
 > - Content suggestions must improve the resume on their own merit. Do not give
 >   up valuable content only to save space.
 > - If the goal is unlikely without hurting readability, say so in your
->   assessment and in the proposal's questions, and explain why.
+>   assessment and explain why.
 >
 > The page warning threshold in the Layout settings is separate. Do not change
 > it to reach a page count. I can check the page count of your suggestions in
 > Verso before I stage them.
 >
-> If the JSON has layoutTests, Verso already rendered each of those changes on
-> this resume:
->
-> - current shows where each section starts and ends, in millimeters from the top
->   of the page, and the space left at the bottom of each page.
-> - Each test lists its changes, the resulting pages, the space left on the last
->   page, and the sections that continue on another page. All other settings
->   stayed the same.
-> - Prefer tested changes and quote their page counts. When you combine changes
->   that were not tested together, call the page count an estimate.
-> - Do not ask me anything these results already answer.
->
 > You cannot see the result of an untested change, so do not claim a resulting
 > page count for it.
->
-> [Insert the [Wording](#wording-instructions), [Content &
-> order](#content--order-instructions), and [Layout](#layout-instructions)
-> instructions for the chosen areas here.]
 >
 > **Target role and job posting**
 >
@@ -557,10 +587,8 @@ leaves out the parts for areas you did not choose. The
 >   when it is currently excluded, and specify exactly where each additional
 >   entry should go.
 > - **Layout** — Recommend only controls described in the supplied Layout
->   reference. Give the editor group, exact control label, current value,
->   proposed value, and unit. Identify the section for a per-section setting.
->   Explain the visible problem each change addresses. Page warning threshold
->   changes warnings only.
+>   reference. Give the editor group, exact control label, scope, current value,
+>   proposed value, and unit. Page warning threshold changes warnings only.
 >
 > For every recommendation, identify the editor location and available stable
 > IDs, with the section, entry, and field label. Quote the current value and
@@ -573,14 +601,17 @@ leaves out the parts for areas you did not choose. The
 > proposed text. Keep ideas that require creating new records in your questions.
 >
 > Start with a short assessment and a prioritized list of edits. Finish with
-> unanswered questions and a checklist for checking the updated PDF. Return a
-> standalone verso.review-proposal version 2 JSON file. Copy the resume ID,
-> exact language tag, revision, review ID, and selectionContextId as shown in
-> the example below. Return at most 200 edits. The example edits and questions
-> are illustrative.
+> unanswered questions and a checklist for checking the updated PDF. In the
+> proposal, put the assessment in assessment and the checklist in checklist.
+> Return a standalone verso.review-proposal version 2 JSON file. Copy the resume
+> ID, exact language tag, revision, review ID, and selectionContextId as shown in
+> the example below. Return at most 200 edits. The example assessment, edits, and
+> questions are illustrative. The assessment needs one item for each of the 13
+> dimensions.
 >
 > Use only these proposal operations: customize, useCareerWording, include,
-> exclude, move, setLayout.
+> exclude, move, setLayout, addOverride, changeOverride, removeOverride,
+> replaceArrangement.
 >
 > **Target role (optional)**
 >
@@ -596,7 +627,8 @@ The prompt changes with your choices:
   operations. The example has one edit per chosen area.
 - **Layout only:** it leaves out the target role and job posting, and allows layout
   adjustments only.
-- **Without Layout:** it leaves out the page count and uses the PDF for context.
+- **Without Layout:** it leaves out the design review and the page count, and uses the
+  PDF for context.
 - **Page count goal:** with no limit, it puts readability and balance ahead of
   saving space. If Verso cannot count the pages, it asks your AI to count them in
   the PDF.
@@ -698,37 +730,203 @@ The worked example changes `atlas, beacon, comet, drift, ember` to
 ]
 ```
 
+### Design review instructions
+
+> **Design review**
+>
+> Meeting the page-count goal does not complete the layout review. Review every
+> visual dimension independently. Identify opportunities to improve the resume
+> beyond pagination, while preserving readability and professional appearance.
+> Do not stop after finding the first adjustment that achieves the desired page
+> count.
+>
+> Pay particular attention to the visual treatment of secondary information,
+> including entry dates, locations, technology labels, and links. Evaluate
+> whether their typography and colors create an appropriate hierarchy without
+> compromising legibility.
+>
+> Respect the active template's visual identity and the user's existing custom
+> styling. Do not assume that differences between sections are mistakes.
+> Intentional variation may improve hierarchy and readability.
+>
+> Recommend changes only when they provide a meaningful improvement. Do not
+> suggest changes merely to increase the number of recommendations.
+>
+> Distinguish between observed problems, subjective design preferences, and
+> potential improvements that require visual verification.
+>
+> Assess each of these dimensions, even when you recommend no change:
+>
+> - **Header** (header): name prominence, contact information, alignment, icons,
+>   typography, colors, and spacing.
+> - **Typography** (typography): font family, size, weight, style, line height,
+>   letter spacing, and consistency.
+> - **Visual hierarchy** (visual-hierarchy): distinction between section
+>   headings, entry titles, subtitles, dates, locations, descriptions, links,
+>   and secondary information.
+> - **Colors** (colors): accent colors, contrast, restrained use of color, and
+>   grayscale readability.
+> - **Entry dates** (entry-dates): font size, weight, style, color, alignment,
+>   formatting consistency, and visual prominence relative to entry titles.
+> - **Links** (links): font size, weight, style, color, underlining, icons,
+>   alignment, spacing, and distinction from regular text.
+> - **Spacing** (spacing): consistency, information density, whitespace, and
+>   separation between elements.
+> - **Alignment** (alignment): margins, indentation, bullet points, dates,
+>   locations, links, and technology labels.
+> - **Arrangements** (arrangements): grouping of related information and
+>   effective use of horizontal space.
+> - **Pagination** (pagination): page balance, section continuity, unnecessary
+>   blank space, and isolated entries.
+> - **Template coherence** (template-coherence): consistency with the active
+>   template's design language, visual identity, and intended hierarchy.
+> - **Custom styles** (custom-styles): effectiveness and consistency of existing
+>   global, section-specific, entry-specific, and field-specific styling.
+> - **Professional appearance** (professional-appearance): readability, ease of
+>   scanning, visual consistency, and suitability for recruitment.
+>
+> Use the pages for what a reader sees and the JSON for exact values:
+>
+> - template describes the active template, how values are inherited, what it
+>   cannot change, and which resume-wide settings I customized.
+> - styles.elements gives the printed size, weight, and color of each part, with
+>   the setting and scope each value comes from. For colors, contrast is
+>   measured against white paper, and gray is how dark the color prints without
+>   color.
+> - styles.reach lists what each resume-wide setting affects and what keeps a
+>   value of its own.
+> - styles.automatic gives the values behind settings on Auto.
+>
+> Put the result in the proposal's assessment. Give a summary that covers the
+> design as a whole, and one item per dimension with:
+>
+> - verdict: keep, improve, or unsure.
+> - observation: what you see, on which page and in which section, and what
+>   should stay as it is. Refer to something specific on the page.
+> - findings: each with a type. Use problem for something you observed,
+>   preference for a matter of taste, and needs-check for something only the
+>   final PDF can show. Use an empty list when there is nothing to report.
+>
+> Assess dates and links on their own, not as part of another dimension.
+>
+> **Existing custom styles**
+>
+> Existing custom styles must be preserved by default. A recommendation must
+> modify only the intended properties at the intended scope.
+>
+> Before proposing a global change, inspect all relevant section-specific,
+> entry-specific, and field-specific overrides. Determine which elements will
+> inherit the change and which will retain their existing styles.
+>
+> Prefer the narrowest appropriate scope when correcting a localized visual
+> problem. Do not apply a resume-wide change to solve an issue affecting only
+> one section or entry.
+>
+> Do not reset custom arrangements, replace complete style objects, remove
+> overrides, or switch to named presets merely to change an individual property.
+>
+> If a style is custom, make targeted property-level changes while preserving
+> all unrelated properties and arrangements.
+>
+> Differences between sections may be intentional. Evaluate whether they serve
+> the visual hierarchy before recommending greater consistency.
+>
+> If modifying, replacing, or removing an existing custom style is genuinely
+> beneficial, explicitly identify the affected override, explain why the change
+> is recommended, and make the destructive or replacement behavior clear before
+> approval.
+>
+> Never silently overwrite customization.
+>
+> Do not suggest another template, a reset, or a different visual identity
+> unless I ask for one.
+
 ### Layout instructions
 
-> - Use setLayout with target.settingKey set to a key from layoutReference. Add
->   target.unit when the control has a unit. Quote the value from layout in
->   before and give the new value in after, as a number for a numeric control
->   and as the choice's key otherwise.
+> **Layout proposals**
+>
+> Set target.settingKey to a key from layoutReference. Its scopes list where the
+> setting can apply: leave the IDs out for the whole resume, add
+> target.sectionId for a section, and add target.entryId for one entry. Settings
+> with perField also need target.fieldKey, such as dateRange. If the export does
+> not list the section, use manual: true.
+>
+> Use these operations:
+>
+> - setLayout changes a setting that always has a value. Quote its value from
+>   layout in before. Give the new value in after, as a number for a numeric
+>   control and as the choice's key otherwise. Add target.unit when the control
+>   has a unit.
+> - addOverride gives a field its own fieldColor or fieldWeight where
+>   layout.fieldOverrides has none at that scope. Set before to inherit.
+> - changeOverride changes one that layout.fieldOverrides lists. Quote its value
+>   in before.
+> - removeOverride removes one, so the field follows its style again. Quote its
+>   value in before and set after to inherit.
+> - replaceArrangement replaces a section's custom arrangement, including its
+>   lines and field styles, with a named one. Set before to custom. Use it only
+>   when rearranging the lines cannot solve the problem.
+>
+> Verso asks me to confirm every changeOverride, removeOverride, and
+> replaceArrangement.
+>
 > - For Auto, use the control's auto.value, template-default. For Automatic page
 >   breaks, use automatic.
-> - For pageBreaks and arrangements, also set target.sectionId and quote that
->   section's exported value. If the export does not list the section, use
->   manual: true.
-> - For arrangements, give after as a key from that section's choices, or as a
->   complete list of lines. Choices keep every field and decide which fields
->   share a line. If the value is custom, use a list of lines, because a choice
->   would replace my own styles. Suggest a better arrangement as an edit, not as
->   a question. Entries in separateEntryIds keep their own arrangement.
-> - To rearrange lines, start from the section's exported lines. A line has
->   fields at its start, its end, or both, such as { "start": ["title"], "end":
->   ["issued"] }. A block, such as { "block": "links" }, always takes full lines,
->   so it can move up or down but cannot share a line. Use every exported field
->   and block exactly once. Do not add, remove, or rename any. Quote the exported
->   value, not the lines, in before.
-> - Propose one value per control, and one per section for pageBreaks and
->   arrangements. Recommendations about anything outside the Layout reference
->   belong in your questions.
+> - For arrangements, quote the exported value, not the lines, in before. Give
+>   after as a key from that section's choices, or as a complete list of lines.
+>   Choices keep every field and decide which fields share a line, and they set
+>   text styles. If the value is custom, use a list of lines, which keeps my
+>   styles. Entries in separateEntryIds keep their own arrangement. To rearrange
+>   one of them, set target.entryId and use custom in before and a list of lines
+>   in after.
+> - To rearrange lines, start from the exported lines. A line has fields at its
+>   start, its end, or both, such as { "start": ["title"], "end": ["issued"] }.
+>   A block, such as { "block": "links" }, always takes full lines, so it can
+>   move up or down but cannot share a line. Use every exported field and block
+>   exactly once. Do not add, remove, or rename any.
+> - Suggest a better arrangement as an edit, not as a question. Propose one
+>   value per setting and scope.
+>
+> Give every Layout edit these details:
+>
+> - problem: what is wrong now and where it shows.
+> - improvement: what gets better.
+> - effective: the value that prints now and the scope it comes from.
+> - overrides: which custom styles stay, change, or are removed, or that none
+>   are affected.
+> - testId: the layout test that rendered this exact value. Leave it out when
+>   there is none.
+>
+> Put ideas that no control in layoutReference can apply, such as those in
+> template.notAdjustable, in the proposal's recommendations with their
+> dimension, location, problem, suggestion, and reason. Do not put them in edits
+> or questions.
+>
+> **Layout tests**
+>
+> If the JSON has layoutTests, Verso already rendered each of those changes on
+> this resume:
+>
+> - current shows where each section starts and ends, in millimeters from the
+>   top of the page, its number of lines, and the space left at the bottom of
+>   each page.
+> - Each test lists its changes and category, then the measured pages, space,
+>   split sections, added or saved lines, lines outside the margins, and the
+>   lowest contrast among changed colors. All other settings stayed the same.
+> - The tests are evidence, not a ranking. They cover a sample of values, and an
+>   untested value can be better. Judge each change by its effect on the design,
+>   not by its page count alone.
+> - State what was tested. Changes tested only separately were not tested
+>   together, so call their combined result an estimate and list it in the
+>   checklist.
+> - Do not ask me anything these results already answer.
 
 ## Proposal example
 
 Append the example to the instructions. The achievement is eligible for
 staging with the matching original review if the saved source and wording still
-match.
+match. A Layout review also uses the [design review parts](#design-review-parts)
+below.
 
 ```json
 {
@@ -780,9 +978,9 @@ one whose `reviewId` starts with `v2-`, needs its original review for every edit
 Verso still imports version 1.
 
 Operations are `replace`, `customize`, `useCareerWording`, `include`,
-`exclude`, `move`, and `setLayout`. Moves identify immediate neighbors by ID.
-Layout edits use `target.settingKey`, `target.unit` when applicable, and
-`target.sectionId` for page breaks and arrangements. An arrangement's `after` is
+`exclude`, `move`, `setLayout`, `addOverride`, `changeOverride`,
+`removeOverride`, and `replaceArrangement`. Moves identify immediate neighbors by ID.
+An arrangement's `after` is
 a choice's key or a list of lines. New reviews do not ask for
 `replace`, which older proposals use for Wording and Career details. Career
 details `replace` uses `target.property`.
@@ -792,3 +990,64 @@ override. Use certification ownership IDs for evidence printed under Languages.
 The current-role label takes only its field ID and an empty value clears it.
 Use `manual: true` to keep a Wording suggestion manual when its source cannot be
 verified from shared-only evidence.
+
+### Design review parts
+
+A Layout review adds `assessment`, `recommendations`, and `checklist` to the
+proposal, and Layout edits carry their own details:
+
+```json
+{
+  "edits": [
+    {
+      "priority": "medium",
+      "area": "Layout",
+      "operation": "addOverride",
+      "location": "Experience → Date color",
+      "target": {
+        "settingKey": "fieldColor",
+        "sectionId": "experience",
+        "fieldKey": "dateRange"
+      },
+      "before": "inherit",
+      "after": "#555555",
+      "problem": "On page 1, the dates print as dark as the entry titles.",
+      "improvement": "The titles stand out first and the dates stay readable.",
+      "effective": "#000000 from the resume's Body color",
+      "overrides": "None are affected.",
+      "reason": "Dates are secondary information."
+    }
+  ],
+  "assessment": {
+    "summary": "The page is easy to scan. The dates compete with the titles.",
+    "dimensions": [
+      {
+        "dimension": "entry-dates",
+        "verdict": "improve",
+        "observation": "On page 1, dates in Experience are as dark as the titles. Keep their right alignment.",
+        "findings": [
+          {
+            "type": "preference",
+            "text": "A lighter gray would make the dates secondary."
+          }
+        ]
+      }
+    ]
+  },
+  "recommendations": [
+    {
+      "dimension": "links",
+      "location": "Projects → links",
+      "problem": "Links differ from regular text only by color.",
+      "suggestion": "Underline links.",
+      "reason": "Verso has no control for underlines."
+    }
+  ],
+  "checklist": ["Check that the gray dates stay readable in print."]
+}
+```
+
+Layout edits use `target.settingKey`, `target.unit` when applicable, and
+`target.sectionId`, `target.entryId`, and `target.fieldKey` to name a narrower
+scope. All the design review parts are optional on import. Verso shows what is
+missing, and older proposals without them keep working.

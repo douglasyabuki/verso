@@ -6,6 +6,7 @@ import { ConnectedApps } from "@/components/account/connected-apps";
 import { AiMenu } from "@/components/career/ai-menu";
 import { useAgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import type { AccountSession } from "@/stores/account/session";
+import { readySuggestions } from "@/stores/agent-reviews/agent-review-store";
 import type {
   AgentConnections,
   AgentReviewSummary,
@@ -43,6 +44,7 @@ const answered: AgentReviewSummary = {
     edits: 4,
     receivedAt: new Date().toISOString(),
     keptUntil: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    handled: false,
   },
 };
 
@@ -72,11 +74,7 @@ function harness(connections: AgentConnections) {
         <AiMenu
           side="right"
           onReview={() => {}}
-          suggestions={
-            agents.state.connections?.reviews.filter(
-              ({ proposal }) => proposal,
-            ) ?? []
-          }
+          suggestions={readySuggestions(agents.state.connections)}
           onSuggestions={onSuggestions}
         />
         <ConnectedApps agents={agents} />
@@ -125,6 +123,26 @@ it("marks the AI button when suggestions arrive and opens them from its menu", a
     .getByRole("menuitem", { name: /4 suggestions from Claude/ })
     .click();
   expect(onSuggestions).toHaveBeenCalledWith(answered);
+});
+
+it("stops marking suggestions once their changes are saved, but keeps them listed", async () => {
+  const proposal = { ...answered.proposal!, handled: true };
+  const { server, screen } = harness(connected([{ ...answered, proposal }]));
+  await screen();
+  await expect
+    .element(page.getByRole("region", { name: "Sent reviews" }))
+    .toHaveTextContent(/4 suggestions, changes saved, kept until/);
+  await expect
+    .element(page.getByRole("button", { name: "AI", exact: true }))
+    .toBeVisible();
+  // A corrected set is news again.
+  server.connections = connected([
+    { ...answered, proposal: { ...proposal, number: 2, handled: false } },
+  ]);
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "AI, suggestions ready" }))
+    .toBeVisible();
 });
 
 it("says when an allowed app lost its access and how to restore it", async () => {

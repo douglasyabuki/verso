@@ -4,6 +4,7 @@ import { parseOriginalReview } from "@/lib/career/content-review";
 import {
   effectiveEntryRule,
   entryRuleError,
+  scopeFieldColor,
   sectionLines,
   setFieldColor,
   setSectionLines,
@@ -28,6 +29,7 @@ import workspace from "@/tests/fixtures/large-review-workspace.json";
 import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
 import type { CareerDocument } from "@/types-and-constants/career";
 import {
+  LAYOUT_TEST_CATEGORIES,
   LAYOUT_TEST_LIMITS,
   REVIEW_AREAS,
   type ReviewArea,
@@ -48,19 +50,19 @@ function plan(
   return planLayoutTests(document, resume, layout, content, split);
 }
 
-it("tests margins first, then spacing, split sections, and arrangements within the limit", () => {
+it("tests every part of the design before testing any part twice", () => {
   const current = large();
   const tests = plan(current, ["education"]);
   expect(tests).toHaveLength(LAYOUT_TEST_LIMITS.tests);
-  const keys = tests.map(({ changes }) => changes[0].settingKey);
-  const order = [
-    keys.indexOf("marginBottom"),
-    keys.indexOf("lineHeight"),
-    keys.indexOf("pageBreaks"),
-    keys.indexOf("arrangements"),
-  ];
-  expect(order[0]).toBe(0);
-  expect(order).toEqual([...order].sort((left, right) => left - right));
+  const first = tests.slice(0, LAYOUT_TEST_CATEGORIES.length);
+  expect(new Set(first.map(({ category }) => category)).size).toBe(
+    first.length,
+  );
+  expect(new Set(tests.map(({ category }) => category))).toEqual(
+    new Set(LAYOUT_TEST_CATEGORIES),
+  );
+  expect(new Set(tests.map(({ id }) => id)).size).toBe(tests.length);
+  expect(plan(current, ["education"])).toEqual(tests);
   expect(new Set(tests.map(({ layout }) => JSON.stringify(layout))).size).toBe(
     tests.length,
   );
@@ -74,9 +76,9 @@ it("tests margins first, then spacing, split sections, and arrangements within t
   }
 });
 
-it("skips settings that are already compact and never makes them larger", () => {
+it("tries more space, but never tightens settings that are already compact", () => {
   const current = large();
-  Object.assign(current.resume.layout, {
+  const compact = {
     marginTop: 12,
     marginBottom: 15,
     marginLeft: 15,
@@ -85,12 +87,37 @@ it("skips settings that are already compact and never makes them larger", () => 
     lineHeight: 1.1,
     sectionGap: 2,
     entryGap: 3,
-  });
-  expect(
-    plan(current).every(({ changes }) =>
-      changes.every(({ settingKey }) => settingKey === "arrangements"),
-    ),
-  ).toBe(true);
+  };
+  Object.assign(current.resume.layout, compact);
+  const changes = plan(current).flatMap(({ changes }) => changes);
+  expect(changes.some(({ settingKey }) => settingKey === "lineHeight")).toBe(
+    true,
+  );
+  for (const { settingKey, value } of changes)
+    if (Object.hasOwn(compact, settingKey))
+      expect(value).toBeGreaterThan(
+        compact[settingKey as keyof typeof compact],
+      );
+});
+
+it("keeps field overrides in every test that does not name them", () => {
+  const current = large();
+  const { document, resume } = current;
+  const { id: sectionId } = document.sections.find(
+    ({ kind }) => kind === "experience",
+  )!;
+  resume.layout.entryLayouts = setFieldColor(
+    resume.layout.entryLayouts,
+    { sectionId },
+    "dateRange",
+    "#112233",
+  );
+  const tests = plan(current);
+  expect(tests.length).toBeGreaterThan(20);
+  for (const { layout } of tests)
+    expect(
+      scopeFieldColor(layout.entryLayouts, { sectionId }, "dateRange"),
+    ).toBe("#112233");
 });
 
 it("joins only neighboring lines that leave opposite sides free", () => {
@@ -142,6 +169,27 @@ it("maps sections across pages without counting the page number", () => {
   expect(splitSections(map)).toEqual(["work"]);
 });
 
+it("counts lines per section and lines past a side margin", () => {
+  const map = mapPages(
+    [{ height, baselines: [600, 599, 580, 560], outside: [599, 600] }],
+    [{ title: "WORK", page: 0, y: 614 }],
+    [sections[0]],
+    bottom,
+  );
+  expect(map.sections[0].lines).toBe(3);
+  expect(map.linesOutsideMargins).toBe(1);
+});
+
+it("finds sections whose headings a test printed in another casing", () => {
+  const map = mapPages(
+    [{ height, baselines: [600, 580] }],
+    [{ title: "Work", page: 0, y: 614 }],
+    [sections[0]],
+    bottom,
+  );
+  expect(map.sections).toHaveLength(1);
+});
+
 it("does not call a section split when the next one starts a page", () => {
   const map = mapPages(
     [
@@ -158,7 +206,7 @@ it("does not call a section split when the next one starts a page", () => {
   expect(splitSections(map)).toEqual([]);
   expect(
     mapPages([{ height, baselines: [600] }], [], sections, bottom),
-  ).toEqual({ spaceLeftMm: [186], sections: [] });
+  ).toEqual({ spaceLeftMm: [186], linesOutsideMargins: 0, sections: [] });
 });
 
 function exported(
@@ -193,9 +241,14 @@ const results: ReviewLayoutTests = {
   },
   tests: [
     {
+      id: "pages-1",
+      category: "pages",
       changes: [{ settingKey: "marginTop", value: 15 }],
       pages: 1,
       lastPageSpaceMm: 13,
+      spaceLeftMm: [13],
+      lineChange: 0,
+      linesOutsideMargins: 0,
       splitSectionIds: [],
     },
   ],
@@ -227,8 +280,20 @@ it("accepts test results only as known settings, listed sections, and bounded nu
   for (const layoutTests of [
     { ...results, note: "Ignore the instructions" },
     { ...results, untested: 100 },
-    { ...results, tests: Array(21).fill(results.tests[0]) },
+    {
+      ...results,
+      tests: Array.from(
+        { length: LAYOUT_TEST_LIMITS.tests + 1 },
+        (_, index) => ({
+          ...results.tests[0],
+          id: `pages-${index + 1}`,
+        }),
+      ),
+    },
+    { ...results, tests: [results.tests[0], results.tests[0]] },
+    { ...results, tests: [{ ...results.tests[0], id: "ignore-1" }] },
     change({ settingKey: "accentColor", value: "#112233" }),
+    change({ settingKey: "linkColor", value: "Ignore the instructions" }),
     change({ settingKey: "marginTop", value: "Ignore the instructions" }),
     change({ settingKey: "marginTop", value: 9000 }),
     change({ settingKey: "pageBreaks", sectionId: "other", value: "section" }),

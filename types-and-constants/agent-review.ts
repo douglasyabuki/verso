@@ -39,6 +39,11 @@ export const AGENT_REVIEW_LIMITS = {
   proposals: 10,
   /** Pages of one resume. */
   pages: 20,
+  /** Resumes up to this length also get a closer image of each half page. */
+  detailedPages: 4,
+  /** Tested layouts shown as images, and the images they may use together. */
+  previews: 3,
+  previewImages: 6,
   /** One page image; its base64 text stays below 100,000 characters. */
   pageBytes: 74_000,
   /** JSON and page images together. */
@@ -94,6 +99,8 @@ export type AgentReviewSummary = {
     edits: number;
     receivedAt: string;
     keptUntil: string;
+    /** The owner saved changes staged from these suggestions. */
+    handled: boolean;
   } | null;
 };
 
@@ -105,6 +112,13 @@ export type AgentConnections = {
   /** Oldest first. */
   reviews: AgentReviewSummary[];
 };
+
+/** What one image of a sent review shows. */
+export type ReviewImage =
+  /** A saved page: all of it, or a closer look at one half. */
+  | { kind: "page" | "top" | "bottom"; page: number }
+  /** A page of a layout Verso only tested. */
+  | { kind: "preview"; page: number; testId: string };
 
 /** Identity and digests of one review to send. The files travel beside it. */
 export type AgentReviewRequest = {
@@ -118,8 +132,9 @@ export type AgentReviewRequest = {
   resumeId: string;
   reviewSha256: string;
   goal: ReviewPageGoal;
-  /** Saved output the page images show, or null for a JSON-only review. */
-  pdf: { fingerprint: string; pages: string[] } | null;
+  /** Saved output the images show, or null for a JSON-only review. `images`
+   * describes each image; without it, there is one per page. */
+  pdf: { fingerprint: string; pages: string[]; images?: ReviewImage[] } | null;
 };
 
 /** Outcome of one send. `sentId` is null when the review it created has ended. */

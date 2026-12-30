@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ClipboardCheck,
   ClipboardList,
   type LucideIcon,
   MessageCircleQuestionMark,
@@ -9,6 +10,7 @@ import {
 import { useId } from "react";
 
 import { CareerImpactReview } from "@/components/career/career-impact-review";
+import { DesignReviewPanel } from "@/components/career/design-review";
 import { ProposalCard } from "@/components/career/proposal-card";
 import { resumeViews } from "@/components/career/resume-workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -51,6 +53,7 @@ export const proposalViews: Record<ProposalTab, TabView> = {
   layout: resumeView("resume-layout"),
   career: { label: "Career details", icon: UserPen },
   other: { label: "Other", icon: ClipboardList },
+  assessment: { label: "Assessment", icon: ClipboardCheck },
   questions: { label: "Questions", icon: MessageCircleQuestionMark },
 };
 
@@ -294,7 +297,7 @@ function ProposalTabPanel({
 
 /** Review a proposal one editor at a time.
  * @param props Imported proposal, the page count check, its tabs, the current tab, and the last staging notice.
- * @returns Notices for the whole proposal, then one tab per editor and one for the agent's questions.
+ * @returns Notices for the whole proposal, then one tab per editor and one each for the agent's design assessment and questions.
  * @example <ProposalReviewPanel proposals={proposals} pageCheck={pageCheck} tabs={tabs} tab="wording" onTab={setTab} available busy={false} notice="" revision={3} onAddOriginal={open} />
  */
 export function ProposalReviewPanel({
@@ -393,15 +396,17 @@ export function ProposalReviewPanel({
                         <span className="text-xs font-normal text-muted-foreground tabular-nums">
                           {count}
                         </span>
-                        {id !== "questions" && picked.has(id) && (
-                          <>
-                            <span
-                              aria-hidden="true"
-                              className="size-1.5 rounded-full bg-primary"
-                            />
-                            <span className="sr-only">, has selections</span>
-                          </>
-                        )}
+                        {id !== "questions" &&
+                          id !== "assessment" &&
+                          picked.has(id) && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 rounded-full bg-primary"
+                              />
+                              <span className="sr-only">, has selections</span>
+                            </>
+                          )}
                       </TabsTrigger>
                     );
                   })}
@@ -431,6 +436,10 @@ export function ProposalReviewPanel({
                         ))}
                       </ul>
                     </>
+                  ) : id === "assessment" ? (
+                    proposal.design && (
+                      <DesignReviewPanel design={proposal.design} />
+                    )
                   ) : (
                     <ProposalTabPanel
                       id={id}

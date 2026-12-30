@@ -68,6 +68,16 @@ export async function inspectPdf(source: string | Blob) {
         if (last?.face === face) last.text += value;
         else runs.push({ text: value, face });
       }
+      // Letters drawn one by one arrive as separate items, so join them by size.
+      const sizes: { text: string; size: number }[] = [];
+      for (const item of text.items) {
+        if (!("str" in item) || !item.str) continue;
+        const size: number = item.transform[3];
+        const last = sizes.at(-1);
+        if (last && (!item.str.trim() || Math.abs(last.size - size) < 0.01))
+          last.text += item.str;
+        else sizes.push({ text: item.str, size });
+      }
       const linkRects = (await page.getAnnotations()).flatMap((annotation) => {
         if (!annotation.url) return [];
         const [left, bottom, right, top] = annotation.rect as number[];
@@ -101,6 +111,7 @@ export async function inspectPdf(source: string | Blob) {
         linkRects,
         fonts,
         runs,
+        sizes,
         positions: text.items.flatMap((item) => {
           if (!("str" in item) || !item.str.trim()) return [];
           const [, , , , left, baseline] = item.transform;

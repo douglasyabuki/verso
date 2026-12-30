@@ -27,9 +27,17 @@ import type {
   ContentEffectItem,
 } from "@/lib/career/content-proposal";
 import { compareWording } from "@/lib/career/resume-comparison";
-import type { ProposalEdit, ProposalRow } from "@/lib/career/review-proposal";
+import type {
+  LayoutConsequences,
+  ProposalEdit,
+  ProposalRow,
+} from "@/lib/career/review-proposal";
 import { splitLocation } from "@/lib/career/review-proposal-groups";
 import { type RichText, sameWording } from "@/lib/career/wording";
+import {
+  type FontWeight,
+  fontWeightDetails,
+} from "@/types-and-constants/output";
 
 const statuses = {
   manual: {
@@ -56,6 +64,14 @@ const statuses = {
   applied: { label: "Already applied", icon: Check, variant: "success" },
   local: { label: "Edited in your draft", icon: Pencil, variant: "attention" },
 } as const;
+
+const layoutKinds: Record<string, string> = {
+  setLayout: "Setting",
+  addOverride: "New custom style",
+  changeOverride: "Change custom style",
+  removeOverride: "Remove custom style",
+  replaceArrangement: "Replace arrangement",
+};
 
 const sources = { custom: "Custom", inherited: "Inherited" };
 
@@ -85,8 +101,8 @@ function KindBadge({ edit: { area, operation } }: { edit: ProposalEdit }) {
   const label =
     operation === "useCareerWording"
       ? "Career wording"
-      : operation === "setLayout"
-        ? "Setting"
+      : Object.hasOwn(layoutKinds, operation)
+        ? layoutKinds[operation]
         : operation === "customize" || operation === "replace"
           ? { Wording: "Reword", "Career details": "Shared edit" }[area]
           : undefined;
@@ -371,6 +387,93 @@ function InclusionChange({
   );
 }
 
+const properties = {
+  size: "Size",
+  weight: "Weight",
+  color: "Color",
+  align: "Alignment",
+} as const;
+
+/** Write a printed value for people. */
+function printedValue(
+  property: keyof typeof properties,
+  value: string | number,
+): string {
+  if (property === "size") return `${value} pt`;
+  if (property === "weight")
+    return fontWeightDetails[value as FontWeight]?.label ?? String(value);
+  if (property === "align")
+    return (
+      { start: "Left", center: "Center", end: "Right" }[value] ?? String(value)
+    );
+  return String(value);
+}
+
+/** Longest list of printed parts shown in full. */
+const PART_LIMIT = 8;
+const partList = (parts: readonly string[]) =>
+  [
+    ...parts.slice(0, PART_LIMIT),
+    ...(parts.length > PART_LIMIT ? [`${parts.length - PART_LIMIT} more`] : []),
+  ].join(", ");
+
+/** Show where a Layout change applies, what it prints differently, and what keeps its style. */
+function LayoutEffects({
+  consequences: { scope, changes, keeps, replaces },
+}: {
+  consequences: LayoutConsequences;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-s-2 border-s-status-active p-3 wrap-anywhere">
+      <p>
+        <span className="font-medium">Applies to</span> · {scope}
+      </p>
+      {changes.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {changes.map(({ property, before, after, elements }) => (
+            <li key={`${property}/${before}/${after}`}>
+              {properties[property]} {printedValue(property, before)} →{" "}
+              {printedValue(property, after)}
+              <span className="text-muted-foreground">
+                {" "}
+                · {partList(elements)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {keeps.length > 0 && (
+        <p>
+          <span className="font-medium">Keeps its own style</span>
+          <span className="text-muted-foreground"> · {partList(keeps)}</span>
+        </p>
+      )}
+      {replaces && <p className="font-medium">{replaces}</p>}
+    </div>
+  );
+}
+
+/** Explain which layout test rendered a change, without claiming more than it shows. */
+function testNote({
+  pages,
+  others,
+}: NonNullable<ProposalRow["tested"]>): string {
+  const count = `${pages} ${pages === 1 ? "page" : "pages"}`;
+  return others
+    ? `Verso rendered this together with ${others} other ${others === 1 ? "change" : "changes"}: ${count}.`
+    : `Verso rendered this change on its own: ${count}.`;
+}
+
+/** Name what a confirmation accepts. */
+function confirmationLabel({ edit, layout, proposed }: ProposalRow): string {
+  if (layout?.key === "arrangements")
+    return "Confirm replacing this arrangement";
+  const replacing = layout
+    ? edit?.operation === "changeOverride"
+    : proposed?.source === "custom";
+  return `Confirm ${replacing ? "replacing" : "removing"} this ${layout ? "custom style" : "override"}`;
+}
+
 /** Show one suggestion: what changes, why, and whether it is selected.
  * @param props Classified row, its import, and whether another Career details editor blocks it.
  * @returns A card whose title toggles the selection when the suggestion can be staged.
@@ -458,6 +561,11 @@ export function ProposalCard({
           </h4>
           <div className="flex min-w-0 flex-wrap gap-1.5">
             {edit && <KindBadge edit={edit} />}
+            {row.consequences && (
+              <Badge variant={row.tested ? "secondary" : "outline"}>
+                {row.tested ? "Tested" : "Not tested"}
+              </Badge>
+            )}
             {status && (
               <Badge variant={status.variant} layout="wrap">
                 <status.icon aria-hidden="true" data-icon="inline-start" />
@@ -508,6 +616,10 @@ export function ProposalCard({
               language={row.proposed || row.career ? language : undefined}
             />
           ))}
+        {row.consequences && <LayoutEffects consequences={row.consequences} />}
+        {row.tested && (
+          <p className="text-muted-foreground">{testNote(row.tested)}</p>
+        )}
         {edit && row.status === "manual" && edit.target.settingKey && (
           <p className="text-xs wrap-anywhere text-muted-foreground">
             {[edit.target.settingKey, edit.target.unit]
@@ -515,11 +627,21 @@ export function ProposalCard({
               .join(" · ")}
           </p>
         )}
-        {edit?.reason && (
-          <p className="wrap-anywhere text-muted-foreground">
-            <span className="font-medium">Why</span> · {edit.reason}
-          </p>
-        )}
+        {edit &&
+          [
+            ["Problem", edit.problem],
+            ["Improvement", edit.improvement],
+            ["Why", edit.reason],
+            ["Your AI on the current style", edit.effective],
+            ["Your AI on custom styles", edit.overrides],
+          ].map(
+            ([label, text]) =>
+              text && (
+                <p key={label} className="wrap-anywhere text-muted-foreground">
+                  <span className="font-medium">{label}</span> · {text}
+                </p>
+              ),
+          )}
         {row.confirmation && (
           <Field orientation="horizontal">
             <Checkbox
@@ -529,9 +651,7 @@ export function ProposalCard({
               onCheckedChange={(checked) => proposals.confirm(row, checked)}
             />
             <FieldLabel htmlFor={`${id}-confirm`}>
-              Confirm{" "}
-              {row.proposed?.source === "custom" ? "replacing" : "removing"}{" "}
-              this override
+              {confirmationLabel(row)}
             </FieldLabel>
           </Field>
         )}

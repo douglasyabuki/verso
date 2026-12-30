@@ -137,12 +137,69 @@ const originalSchema = z.object({
             value: z.string(),
             // Reviews from before lines could be rearranged omit them.
             lines: z.array(reviewLineSchema).optional(),
+            fieldStyles: z.record(z.string(), z.string()).optional(),
+          }),
+        )
+        .optional(),
+      entryArrangements: z
+        .array(
+          z.object({
+            sectionId: careerIdSchema,
+            entryId: careerIdSchema,
+            lines: z.array(reviewLineSchema),
+            fieldStyles: z.record(z.string(), z.string()),
+          }),
+        )
+        .optional(),
+      fieldOverrides: z
+        .array(
+          z.object({
+            settingKey: z.enum(["fieldColor", "fieldWeight"]),
+            sectionId: careerIdSchema,
+            entryId: careerIdSchema.optional(),
+            fieldKey: z.string(),
+            value: z.string(),
+          }),
+        )
+        .optional(),
+      links: z
+        .array(
+          z.object({
+            sectionId: careerIdSchema,
+            linkIcons: z.string(),
+            linkArrangement: z.string(),
+            linkGap: z.union([z.string(), z.number()]),
           }),
         )
         .optional(),
     })
     .optional(),
   layoutReference: z.array(z.object({ key: z.string() })).optional(),
+  // Results only label suggestions, so unreadable ones never block a review.
+  layoutTests: z
+    .object({
+      tests: z.array(
+        z.object({
+          id: z.string(),
+          changes: z.array(
+            z.object({
+              settingKey: z.string(),
+              sectionId: z.string().optional(),
+              entryId: z.string().optional(),
+              fieldKey: z.string().optional(),
+              value: z.union([
+                z.string(),
+                z.number(),
+                z.array(reviewLineSchema),
+              ]),
+            }),
+          ),
+          pages: z.int().positive(),
+        }),
+      ),
+    })
+    .optional()
+    .catch(undefined),
 });
 
 /** Exported shared values of one Career details record; absent properties were omitted. */
@@ -160,10 +217,14 @@ export type OriginalReview = Pick<
 > & {
   states: Map<string, ReviewSelectionState>;
   orders: Map<string, string[]>;
-  /** Exported values of the Layout reference controls, with page breaks and arrangements by section. */
+  /** Exported values of the Layout reference controls, by `layoutKey`. */
   layout: Map<string, unknown>;
-  /** Exported entry lines by section. */
+  /** Whether the export lists every color and weight override. */
+  overrides: boolean;
+  /** Exported lines of each section, and of entries arranged separately, by `layoutKey`. */
   lines: Map<string, ReviewLine[]>;
+  /** Layout changes Verso rendered for this review. */
+  tests: NonNullable<z.infer<typeof originalSchema>["layoutTests"]>["tests"];
   /** Shared facts, wording, and link destinations by record ID. */
   details: Map<string, OriginalDetails>;
 };
@@ -328,7 +389,7 @@ function originalDetails(
 
 /** Index the exported values of the controls in the export's Layout reference.
  * @param review Parsed export content.
- * @returns {Map<string, unknown>} Values by setting key, with page breaks and arrangements keyed by section.
+ * @returns {Map<string, unknown>} Values by `layoutKey`.
  * @example originalLayout(parsed.data).get("marginTop")
  */
 function originalLayout({
@@ -339,6 +400,33 @@ function originalLayout({
   for (const { key } of layoutReference ?? [])
     if (key === "pageBreaks" || key === "arrangements")
       for (const { sectionId, value } of layout?.[key] ?? [])
+        values.set(layoutKey(key, sectionId), value);
+    else if (key === "fieldStyle") {
+      for (const { sectionId, entryId, fieldStyles } of [
+        ...(layout?.arrangements ?? []).map((item) => ({
+          ...item,
+          entryId: undefined,
+        })),
+        ...(layout?.entryArrangements ?? []),
+      ])
+        for (const [field, style] of Object.entries(fieldStyles ?? {}))
+          values.set(layoutKey(key, sectionId, entryId, field), style);
+    } else if (key === "fieldColor" || key === "fieldWeight") {
+      for (const {
+        settingKey,
+        sectionId,
+        entryId,
+        fieldKey,
+        value,
+      } of layout?.fieldOverrides ?? [])
+        if (settingKey === key)
+          values.set(layoutKey(key, sectionId, entryId, fieldKey), value);
+    } else if (
+      key === "linkIcons" ||
+      key === "linkArrangement" ||
+      key === "linkGap"
+    )
+      for (const { sectionId, [key]: value } of layout?.links ?? [])
         values.set(layoutKey(key, sectionId), value);
     else if (layout && Object.hasOwn(layout, key)) values.set(key, layout[key]);
   return values;
@@ -398,11 +486,18 @@ export function parseOriginalReview(json: string): OriginalReview | string {
     states,
     orders,
     layout: originalLayout(parsed.data),
-    lines: new Map(
-      (parsed.data.layout?.arrangements ?? []).flatMap(
-        ({ sectionId, lines }) => (lines ? [[sectionId, lines] as const] : []),
+    overrides: parsed.data.layout?.fieldOverrides !== undefined,
+    lines: new Map([
+      ...(parsed.data.layout?.arrangements ?? []).flatMap(
+        ({ sectionId, lines }) =>
+          lines ? [[layoutKey("arrangements", sectionId), lines] as const] : [],
       ),
-    ),
+      ...(parsed.data.layout?.entryArrangements ?? []).map(
+        ({ sectionId, entryId, lines }) =>
+          [layoutKey("arrangements", sectionId, entryId), lines] as const,
+      ),
+    ]),
+    tests: parsed.data.layoutTests?.tests ?? [],
     details,
   };
 }
