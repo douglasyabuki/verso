@@ -11,7 +11,10 @@ import { GET as discover } from "@/app/.well-known/[...path]/route";
 import { GET, POST } from "@/app/api/auth/[...all]/route";
 import { POST as mcp } from "@/app/api/mcp/route";
 import { readAgentRequest } from "@/lib/account/agent-request";
-import { sendAgentReview } from "@/lib/account/agent-review-repository";
+import {
+  readAgentConnections,
+  sendAgentReview,
+} from "@/lib/account/agent-review-repository";
 import { authOptions, getAuth } from "@/lib/account/auth";
 import {
   largeReviewDocument,
@@ -637,6 +640,50 @@ it.each([
     }
   },
 );
+
+it("reports an app that can no longer renew its access until it reconnects", async () => {
+  const { cookie } = await user("stale");
+  const needsReconnect = async () =>
+    (await readAgentConnections(database.prisma, "stale")).apps.map(
+      (app) => app.needsReconnect,
+    );
+  await connect(cookie);
+  const renewable = { userId: "stale", revoked: null };
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_700_000 });
+  try {
+    expect(await needsReconnect()).toEqual([false]);
+    await database.prisma.oauthRefreshToken.updateMany({
+      where: renewable,
+      data: { revoked: new Date() },
+    });
+    expect(await needsReconnect()).toEqual([true]);
+  } finally {
+    vi.useRealTimers();
+  }
+  // The first access token still works for the rest of its hour.
+  expect(await needsReconnect()).toEqual([false]);
+  await database.prisma.oauthConsent.updateMany({
+    where: { userId: "stale" },
+    data: { updatedAt: new Date(Date.now() - 3_700_000) },
+  });
+  expect(await needsReconnect()).toEqual([true]);
+  await database.prisma.oauthRefreshToken.updateMany({
+    where: { userId: "stale" },
+    data: { revoked: null, expiresAt: new Date(Date.now() - 1000) },
+  });
+  expect(await needsReconnect()).toEqual([true]);
+  // The app asks for access again; the approval is already stored.
+  const { url } = await authorize(cookie);
+  expect(url?.host).toBe("localhost:49152");
+  const renewed = await token({
+    grant_type: "authorization_code",
+    code: url!.searchParams.get("code")!,
+    code_verifier: verifier,
+    redirect_uri: "http://localhost:49152/callback",
+  });
+  expect(renewed.status).toBe(200);
+  expect(await needsReconnect()).toEqual([false]);
+});
 
 it("refuses oversized and too frequent requests before running a tool", async () => {
   const { cookie } = await user("busy");

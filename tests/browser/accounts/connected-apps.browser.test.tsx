@@ -101,6 +101,7 @@ const connected = (reviews: AgentReviewSummary[]): AgentConnections => ({
       scopes: ["review:read", "review:propose"],
       connectedAt: "2026-12-27T00:00:00.000Z",
       lastUsedAt: null,
+      needsReconnect: false,
     },
   ],
   reviews,
@@ -124,6 +125,18 @@ it("marks the AI button when suggestions arrive and opens them from its menu", a
     .getByRole("menuitem", { name: /4 suggestions from Claude/ })
     .click();
   expect(onSuggestions).toHaveBeenCalledWith(answered);
+});
+
+it("says when an allowed app lost its access and how to restore it", async () => {
+  const connections = connected([]);
+  connections.apps[0].needsReconnect = true;
+  const { screen } = harness(connections);
+  await screen();
+  const section = page.getByRole("region", { name: "Connected AI apps" });
+  await expect.element(section.getByText("Needs reconnecting")).toBeVisible();
+  await expect
+    .element(section)
+    .toHaveTextContent(/Reconnect Verso in Claude’s own settings/);
 });
 
 it("disconnects an app after confirmation", async () => {

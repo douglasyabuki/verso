@@ -24,6 +24,9 @@ export type AgentRequest = {
   scopes: (keyof typeof REVIEW_SCOPES)[];
 };
 
+/** How long one access token works before the app has to renew it. */
+export const AGENT_ACCESS_SECONDS = 3_600;
+
 /** Bounds of reviews sent to connected AI apps. */
 export const AGENT_REVIEW_LIMITS = {
   /** Stored reviews per account, waiting or answered. */
@@ -67,6 +70,8 @@ export type AgentApp = {
   scopes: (keyof typeof REVIEW_SCOPES)[];
   connectedAt: string;
   lastUsedAt: string | null;
+  /** The app is still allowed, but it can no longer renew its access. */
+  needsReconnect: boolean;
 };
 
 /** One review sent to an app, without any resume content. */

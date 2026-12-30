@@ -7,6 +7,7 @@ import { type ReactNode, useId, useState } from "react";
 import {
   AgentReviewList,
   ConnectorSteps,
+  ReconnectHint,
 } from "@/components/career/agent-reviews";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -578,6 +579,7 @@ function SendToAgent({
               ))}
             </RadioGroup>
           )}
+          {app.needsReconnect && <ReconnectHint name={app.name} />}
           <Button
             className="self-start"
             disabled={!view.sendable || send.kind !== "idle"}

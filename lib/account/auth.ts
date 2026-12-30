@@ -9,6 +9,7 @@ import { jwt } from "better-auth/plugins";
 
 import { getPrisma } from "@/lib/account/prisma";
 import {
+  AGENT_ACCESS_SECONDS,
   REVIEW_CONNECTOR_PATH,
   REVIEW_CONSENT_PATH,
   REVIEW_SCOPES,
@@ -88,6 +89,7 @@ function connectorPlugins(): BetterAuthOptions["plugins"] {
       resources: [{ identifier: reviewConnectorUrl(), allowedScopes: scopes }],
       scopes,
       clientPrivileges: () => false,
+      accessTokenExpiresIn: AGENT_ACCESS_SECONDS,
     }),
     cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
   ];
