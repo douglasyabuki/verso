@@ -155,8 +155,8 @@ function token(fields: Record<string, string>) {
   );
 }
 
-async function connect(cookie: string) {
-  const { url } = await authorize(cookie);
+async function connect(cookie: string, changes: Record<string, string> = {}) {
+  const { url } = await authorize(cookie, changes);
   expect(url?.pathname).toBe("/connect");
   const consent = await post(
     "oauth2/consent",
@@ -607,27 +607,36 @@ it("rejects missing tokens, unregistered redirects, and declined consent", async
   expect(await database.prisma.oauthConsent.count()).toBe(0);
 });
 
-it("keeps an app connected after sign-out and renews access an hour later", async () => {
-  const { cookie } = await user("away");
-  const tokens = await connect(cookie);
-  await database.prisma.session.deleteMany({ where: { userId: "away" } });
-  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_700_000 });
-  try {
-    const expired = await call(tokens.access_token, "list_reviews", {});
-    expect(expired.response.status).toBe(401);
-    const renewed = await token({
-      grant_type: "refresh_token",
-      refresh_token: tokens.refresh_token,
-    });
-    expect(renewed.status).toBe(200);
-    const { access_token } = (await renewed.json()) as { access_token: string };
-    expect((await call(access_token, "list_reviews", {})).response.status).toBe(
-      200,
-    );
-  } finally {
-    vi.useRealTimers();
-  }
-});
+// Apps may request only the scopes the connector's 401 names, without offline_access.
+it.each([
+  "review:read review:propose offline_access",
+  "review:read review:propose",
+])(
+  "keeps an app that requested %s connected after sign-out and renews access an hour later",
+  async (scope) => {
+    const { cookie } = await user("away");
+    const tokens = await connect(cookie, { scope });
+    await database.prisma.session.deleteMany({ where: { userId: "away" } });
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_700_000 });
+    try {
+      const expired = await call(tokens.access_token, "list_reviews", {});
+      expect(expired.response.status).toBe(401);
+      const renewed = await token({
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+      });
+      expect(renewed.status).toBe(200);
+      const { access_token } = (await renewed.json()) as {
+        access_token: string;
+      };
+      expect(
+        (await call(access_token, "list_reviews", {})).response.status,
+      ).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("refuses oversized and too frequent requests before running a tool", async () => {
   const { cookie } = await user("busy");
