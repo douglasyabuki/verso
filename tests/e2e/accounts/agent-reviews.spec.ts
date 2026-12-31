@@ -299,10 +299,29 @@ test("sends a review to a connected app, stages its answer after a reload, and s
   expect(saved.rows[0].document).toContain(rewrites[1]);
   expect(saved.rows[0].document).not.toContain(rewrites[0]);
 
-  await page.goto("/app/settings/account");
+  // Settings hands over to the review dialog and leaves the focus in it.
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  const reviews = page.getByRole("region", { name: "Sent reviews" });
+  await page.getByRole("button", { name: "AI", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "AI settings" }).click();
+  await expect(page).toHaveURL(/\/app\/settings\/ai$/);
+  await reviews.getByRole("button", { name: "Review suggestions" }).click();
+  await expect(dialog).toContainText(rewrites[1]);
+  await expect(settings).toBeHidden();
+  await expect(page).not.toHaveURL(/settings/);
+  await expect
+    .poll(() =>
+      dialog.evaluate((node) =>
+        node.contains(node.ownerDocument.activeElement),
+      ),
+    )
+    .toBe(true);
+
+  await page.goto("/app/settings/ai");
   const apps = page.getByRole("region", { name: "Connected AI apps" });
   await expect(apps).toContainText("Identified by agent.example");
-  await expect(apps).toContainText("1 suggestion, changes saved");
+  await expect(reviews).toContainText("Changes saved");
+  await expect(reviews).toContainText("1 suggestion · kept until");
   await expect(marked).toHaveCount(0);
   await apps.getByRole("button", { name: "Disconnect Example Agent" }).click();
   await page
@@ -312,12 +331,12 @@ test("sends a review to a connected app, stages its answer after a reload, and s
   await expect(apps.getByText("No AI apps are connected.")).toBeVisible();
   expect((await call(token, "list_reviews")).status).toBe(401);
   // Received suggestions stay until the customer removes them.
-  await apps.getByRole("button", { name: "Remove", exact: true }).click();
+  await reviews.getByRole("button", { name: "Remove", exact: true }).click();
   await page
     .getByRole("alertdialog", { name: "Remove these suggestions?" })
     .getByRole("button", { name: "Remove", exact: true })
     .click();
-  await expect(apps.getByRole("region", { name: "Sent reviews" })).toBeHidden();
+  await expect(reviews.getByText("No sent reviews.")).toBeVisible();
 });
 
 test("sends every page of a dense resume within the image limit", async ({

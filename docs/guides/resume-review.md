@@ -104,12 +104,20 @@ stating the field and seniority it inferred from the resume.
 This appears when your Verso host has turned it on. Connect ChatGPT, Claude, or
 another AI app once. Your plan with that app must allow custom connectors.
 
-1. Copy the Verso address shown in this step, or in Settings › Account ›
-   **Connected AI apps**.
-2. In the AI app’s settings, add a custom connector (also called an MCP server) with
-   that address.
-3. Sign in to Verso when asked, check the app’s name and host, and choose **Allow**.
+1. Start in this step, or in **Settings › AI**:
+   - **Claude:** choose **Add to Claude**. Claude opens its form with Verso’s name and
+     address filled in. Check them and confirm.
+   - **ChatGPT:** choose **Open ChatGPT**, which also copies the Verso address. Add a
+     custom MCP server there and paste the address.
+   - **Another AI app:** open **Add it manually** and copy the Verso address. In the
+     app’s settings, add a custom connector (also called an MCP server) with that
+     address.
+2. Sign in to Verso when asked, check the app’s name and host, and choose **Allow**.
    Allow only an app you just started connecting.
+
+If Claude’s form does not open or is empty, which can happen on an iPhone or iPad or
+when you first have to sign in to Claude, sign in and try again, or add the address
+yourself as for another AI app.
 
 Then send a review:
 
@@ -119,9 +127,10 @@ Then send a review:
    uploaded before you confirm.
 3. Copy the short message Verso shows and paste it into your AI. Add your target role
    or the job posting if you have one.
-4. When suggestions arrive, the **AI** button shows a dot. Open them from its menu, on
-   this or another device. You do not need the original JSON. The dot goes away once
-   you **Save** changes staged from them.
+4. When suggestions arrive, the **AI** button shows a dot. Open them from its menu
+   or from **Settings › AI › Sent reviews**, on this or another device. You do not
+   need the original JSON. The dot goes away once you **Save** changes staged from
+   them.
 
 The app sees color images of the saved pages. For resumes of up to four pages it also
 gets closer images of each half page, and with Layout up to three tested layouts,
@@ -134,7 +143,7 @@ Verso offers it and keeps the one you have open. If sending gets no answer, **Re
 checks the same request and never sends it twice.
 
 You can keep 20 sent reviews. Choose **Remove** beside one to delete it with its
-suggestions. Suggestions you saved changes from are marked **changes saved** and stay
+suggestions. Suggestions you saved changes from are marked **Changes saved** and stay
 in these lists, so you can still open them for another editor. If you reload the page
 between staging and saving, the dot stays until they expire or you remove them.
 A review is also deleted when its resume, or a section or entry in it, is
@@ -150,7 +159,7 @@ choose **Disconnect** in Verso for this, because it deletes unanswered reviews.
 
 #### Disconnect an app
 
-In Settings › Account › **Connected AI apps**, choose **Disconnect**. The app loses
+In **Settings › AI › Connected AI apps**, choose **Disconnect**. The app loses
 access at once and its unanswered reviews are deleted. Suggestions you received stay
 until they expire. Signing out of Verso does not disconnect apps. Verso cannot recall
 what an app already read, so check that app’s own settings for the copy it keeps.
@@ -188,8 +197,9 @@ another, Verso says so and asks you to confirm a new one. Without an answer from
 the server, nothing is copied. If creating a link gets no answer, **Retry** repeats
 the same request, and copies the prompt only while that link is active.
 
-Revoke a link under **Active review links** in the dialog or in Settings › Public
-PDFs. A link also ends when any section or entry in its JSON, or its resume, is
+Revoke a link under **Active review links** in the dialog or in
+**Settings › AI › Review links**. A link also ends when any section or entry in its
+JSON, or its resume, is
 permanently deleted, and when the workspace is replaced, rolled back or deleted.
 Undo does not bring it back. Copies an agent already fetched cannot be recalled.
 

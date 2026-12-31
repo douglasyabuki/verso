@@ -3,7 +3,6 @@
 import { LoaderCircle, LogIn, LogOut, UserRoundPlus } from "lucide-react";
 
 import { ConnectedAccounts } from "@/components/account/connected-accounts";
-import { ConnectedApps } from "@/components/account/connected-apps";
 import { DeleteAccount } from "@/components/account/delete-account";
 import { ProviderIcon } from "@/components/account/provider-icon";
 import { BrandLoading } from "@/components/brand/brand-loading";
@@ -21,7 +20,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import type { AccountActions } from "@/hooks/account/use-account-actions";
-import type { AgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import { authPagePath } from "@/lib/account/return-path";
 import type {
   AccountProviders,
@@ -59,7 +57,6 @@ export function AccountPanel({
   actions,
   unconfirmed,
   exportWorkspace,
-  agents,
   children,
 }: {
   session?: AccountSession;
@@ -67,8 +64,6 @@ export function AccountPanel({
   actions: AccountActions;
   unconfirmed: number;
   exportWorkspace: () => void;
-  /** Connected AI apps of the signed-in owner. */
-  agents?: AgentReviews | null;
   children?: React.ReactNode;
 }) {
   if (!session || session.kind === "unavailable")
@@ -173,9 +168,6 @@ export function AccountPanel({
               providers={session.providers}
               email={session.user.email}
             />
-          )}
-          {session.kind === "authenticated" && agents && (
-            <ConnectedApps agents={agents} />
           )}
           <div className="flex flex-wrap gap-2">
             <Button

@@ -15,6 +15,7 @@ import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { ResumeReadiness } from "@/components/career/resume-readiness";
 import PdfPreview from "@/components/output/lazy-pdf-preview";
 import { PdfPreviewPlaceholder } from "@/components/output/pdf-preview-placeholder";
+import { TechnicalDetails } from "@/components/shared/technical-details";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -390,14 +391,7 @@ export function LiveOutput({
                 <RefreshCw aria-hidden="true" data-icon="inline-start" />
                 Retry
               </Button>
-              {failure.log && (
-                <details>
-                  <summary>Technical details</summary>
-                  <pre className="max-h-40 overflow-auto text-xs whitespace-pre-wrap">
-                    {failure.log}
-                  </pre>
-                </details>
-              )}
+              {failure.log && <TechnicalDetails log={failure.log} />}
             </AlertDescription>
           </Alert>
         )}

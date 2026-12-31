@@ -1,6 +1,6 @@
 "use client";
 
-import { MessageSquareText, Sparkles } from "lucide-react";
+import { MessageSquareText, Settings, Sparkles } from "lucide-react";
 
 import { suggestionCount } from "@/components/career/agent-reviews";
 import { Button } from "@/components/ui/button";
@@ -21,20 +21,22 @@ import {
 import type { AgentReviewSummary } from "@/types-and-constants/agent-review";
 
 /** AI actions for the utility rail or the mobile sidebar footer.
- * @param props Placement, the action that opens the resume review, and suggestions waiting from connected apps.
+ * @param props Placement, the action that opens the resume review, suggestions waiting from connected apps, and the action that opens Settings › AI.
  * @returns The AI button, marked while suggestions wait, and its menu.
- * @example <AiMenu side="right" onReview={openAiReview} suggestions={ready} onSuggestions={open} />
+ * @example <AiMenu side="right" onReview={openAiReview} suggestions={ready} onSuggestions={open} onSettings={openAiSettings} />
  */
 export function AiMenu({
   side,
   onReview,
   suggestions,
   onSuggestions,
+  onSettings,
 }: {
   side: "right" | "top";
   onReview: () => void;
   suggestions: AgentReviewSummary[];
   onSuggestions: (review: AgentReviewSummary) => void;
+  onSettings: () => void;
 }) {
   const label = suggestions.length ? "AI, suggestions ready" : "AI";
   return (
@@ -94,6 +96,13 @@ export function AiMenu({
             </DropdownMenuGroup>
           </>
         )}
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem onClick={onSettings}>
+            <Settings aria-hidden="true" />
+            AI settings
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );

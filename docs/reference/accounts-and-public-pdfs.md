@@ -426,6 +426,10 @@ same import checks, staging, and explicit Saves.
   off, `/api/mcp` and `/.well-known/*` return 404. Owners can still list, open, and
   remove what is stored.
 - **Limits:** `AGENT_REVIEW_LIMITS` in `types-and-constants/agent-review.ts`.
+- **Settings › AI** (`components/account/ai-panel.tsx`) manages connected apps, sent
+  reviews, and [review links](#review-links), whose section reads the release store.
+  Opening suggestions there leaves Settings first, so unsaved drafts can keep the user
+  in place, then uses the same checks as the AI menu.
 
 ### Connection and authorization
 
@@ -433,6 +437,10 @@ same import checks, staging, and explicit Saves.
   themselves with an HTTPS client metadata document and PKCE. Dynamic registration
   stays off. Only the document's host is verified, so screens show it beside the name
   the app chose.
+- **Add to Claude** (`claudeConnectorLink`) only fills in Claude's own form with the
+  connector name and public endpoint. It carries no user data and grants nothing; the
+  user still confirms in Claude and approves access at `/connect`. ChatGPT has no known
+  equivalent, so its button copies the endpoint and opens `CHATGPT_PLUGINS_URL`.
 - A signed-in user approves `review:read` and `review:propose` at `/connect`.
   Sending needs both.
 - Access tokens last an hour and are renewed with a refresh token, which Better Auth
