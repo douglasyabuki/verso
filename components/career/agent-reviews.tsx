@@ -1,8 +1,16 @@
 "use client";
 
-import { ExternalLink, LoaderCircle } from "lucide-react";
+import { cn } from "cn";
+import {
+  Check,
+  Clock,
+  ExternalLink,
+  LoaderCircle,
+  MessageSquareText,
+} from "lucide-react";
 import { useState } from "react";
 
+import { AiAppIcon } from "@/components/account/ai-app-icon";
 import { CopyLinkButton } from "@/components/career/copy-link";
 import {
   AlertDialog,
@@ -14,6 +22,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Collapsible,
@@ -77,8 +86,9 @@ export function ConnectorSteps({ url }: { url: string }) {
           href={claudeConnectorLink(url)}
           target="_blank"
           rel="noreferrer"
-          className={buttonVariants({ variant: "outline", size: "sm" })}
+          className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
         >
+          <AiAppIcon app="claude" data-icon="inline-start" />
           Add to Claude
           <ExternalLink data-icon="inline-end" aria-hidden="true" />
         </a>
@@ -86,7 +96,7 @@ export function ConnectorSteps({ url }: { url: string }) {
           href={CHATGPT_PLUGINS_URL}
           target="_blank"
           rel="noreferrer"
-          className={buttonVariants({ variant: "outline", size: "sm" })}
+          className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
           // The link still opens, so a refused copy cannot block it.
           onClick={async () => {
             try {
@@ -98,6 +108,7 @@ export function ConnectorSteps({ url }: { url: string }) {
             }
           }}
         >
+          <AiAppIcon app="chatgpt" data-icon="inline-start" />
           Open ChatGPT
           <ExternalLink data-icon="inline-end" aria-hidden="true" />
         </a>
@@ -147,64 +158,113 @@ export function ConnectorSteps({ url }: { url: string }) {
   );
 }
 
-/** List reviews sent to connected apps, with their suggestions when ready.
- * @param props Mounted store, reviews to list, the opener, and whether opening is blocked.
- * @returns The list with removal confirmation, or nothing when there are none.
- * @example <AgentReviewList agents={agents} reviews={forThisResume} onOpen={openSuggestions} />
+/** Reviews sent to connected apps under a small heading, for use beside other content.
+ * @param props Mounted store, reviews to list, heading, and the opener.
+ * @returns The labelled list, or nothing when there are none.
+ * @example <AgentReviewList agents={agents} reviews={forThisResume} label="Sent reviews" onOpen={openSuggestions} />
  */
 export function AgentReviewList({
   agents,
   reviews,
   label,
-  showResume = false,
   onOpen,
 }: {
   agents: AgentReviews;
   reviews: AgentReviewSummary[];
   label: string;
-  /** Name each resume when the list covers several. */
+  /** Omitted where suggestions cannot be opened. */
+  onOpen?: (review: AgentReviewSummary) => void;
+}) {
+  if (!reviews.length) return null;
+  return (
+    <section aria-label={label} className="flex flex-col gap-2">
+      <h4 className="text-sm font-medium">{label}</h4>
+      <SentReviews agents={agents} reviews={reviews} onOpen={onOpen} />
+      {agents.state.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {agents.state.error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Say where one sent review stands. */
+function ReviewStatus({ proposal }: Pick<AgentReviewSummary, "proposal">) {
+  if (!proposal)
+    return (
+      <Badge variant="outline">
+        <Clock data-icon="inline-start" aria-hidden="true" />
+        Waiting
+      </Badge>
+    );
+  if (proposal.handled)
+    return (
+      <Badge variant="success">
+        <Check data-icon="inline-start" aria-hidden="true" />
+        Changes saved
+      </Badge>
+    );
+  return (
+    <Badge variant="secondary">
+      <MessageSquareText data-icon="inline-start" aria-hidden="true" />
+      {suggestionCount(proposal.edits)} ready
+    </Badge>
+  );
+}
+
+/** Rows of sent reviews with their status, opening, and confirmed removal. The caller shows store errors.
+ * @param props Mounted store, reviews to list, and the opener.
+ * @returns The list and its removal confirmation.
+ * @example <SentReviews agents={agents} reviews={connections.reviews} showResume onOpen={openSuggestions} />
+ */
+export function SentReviews({
+  agents,
+  reviews,
+  showResume = false,
+  onOpen,
+}: {
+  agents: AgentReviews;
+  reviews: AgentReviewSummary[];
+  /** Lead with the resume when the list covers several; otherwise with the app. */
   showResume?: boolean;
   /** Omitted where suggestions cannot be opened. */
   onOpen?: (review: AgentReviewSummary) => void;
 }) {
   const [removing, setRemoving] = useState<AgentReviewSummary | null>(null);
   const { store, state } = agents;
-  if (!reviews.length) return null;
   return (
-    <section aria-label={label} className="flex flex-col gap-2">
-      <h4 className="text-sm font-medium">{label}</h4>
-      <ul className="flex flex-col divide-y rounded-xl border px-3">
+    <>
+      <ul className="flex flex-col divide-y rounded-xl border bg-card px-4">
         {reviews.map((review) => {
           const { id, proposal, appName, revision, resumeName } = review;
           return (
-            <li
-              key={id}
-              className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
-            >
-              <span className="min-w-0 wrap-anywhere">
-                {showResume && `${resumeName || "Untitled resume"} · `}
-                {appName} · revision {revision} ·{" "}
-                {proposal ? (
-                  <>
-                    <strong className="font-medium">
-                      {suggestionCount(proposal.edits)}
-                    </strong>
-                    {proposal.handled && ", changes saved"}, kept until{" "}
-                    {reviewTime(proposal.keptUntil)}
-                  </>
-                ) : (
-                  <>waiting, open until {reviewTime(review.expiresAt)}</>
-                )}
-              </span>
-              <span className="flex gap-2">
+            <li key={id} className="flex flex-col gap-2 py-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 font-medium wrap-anywhere">
+                  {showResume ? resumeName || "Untitled resume" : appName}
+                </span>
+                <ReviewStatus proposal={proposal} />
+              </div>
+              <p className="text-xs wrap-anywhere text-muted-foreground">
+                {showResume && `${appName} · `}Revision {revision} ·{" "}
+                {proposal
+                  ? `${proposal.handled ? `${suggestionCount(proposal.edits)} · ` : ""}kept until ${reviewTime(proposal.keptUntil)}`
+                  : `open until ${reviewTime(review.expiresAt)}`}
+              </p>
+              <div className="flex flex-wrap gap-2">
                 {proposal && onOpen && (
-                  <Button size="xs" onClick={() => onOpen(review)}>
+                  <Button
+                    size="sm"
+                    variant={proposal.handled ? "outline" : "default"}
+                    onClick={() => onOpen(review)}
+                  >
                     Review suggestions
                   </Button>
                 )}
                 <Button
-                  size="xs"
-                  variant="outline"
+                  size="sm"
+                  variant="destructive"
                   disabled={state.busy !== null}
                   aria-busy={state.busy === id}
                   onClick={() => setRemoving(review)}
@@ -218,16 +278,11 @@ export function AgentReviewList({
                   )}
                   Remove
                 </Button>
-              </span>
+              </div>
             </li>
           );
         })}
       </ul>
-      {state.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {state.error}
-        </p>
-      )}
       <AlertDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
@@ -265,6 +320,6 @@ export function AgentReviewList({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </>
   );
 }

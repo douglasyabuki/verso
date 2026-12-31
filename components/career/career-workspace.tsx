@@ -27,6 +27,7 @@ import {
   readGuestPackage,
   SignOutConfirmation,
 } from "@/components/account/account-panel";
+import { AiPanel } from "@/components/account/ai-panel";
 import { ReleasesPanel } from "@/components/account/releases-panel";
 import { BrandLoading } from "@/components/brand/brand-loading";
 import { AiMenu } from "@/components/career/ai-menu";
@@ -1733,7 +1734,8 @@ export function CareerWorkspace({
     resolveDrafts: (action) =>
       resolveTargets(controller.navigationTargets(), action),
   });
-  const closeSettings = () => {
+  /** Return to the view behind Settings, then continue unless a draft keeps the user here. */
+  const leaveSettings = (after?: () => void) => {
     const background = route.current.background;
     resolveTargets(routeTargets(background), () => {
       const start = window.history.state?.versoSettingsStart;
@@ -1743,10 +1745,16 @@ export function CareerWorkspace({
         start < route.current.index
       ) {
         route.current.allowed = true;
+        // Going back is asynchronous; the workspace's own listener runs first.
+        if (after) window.addEventListener("popstate", after, { once: true });
         window.history.go(start - route.current.index);
-      } else navigate(background, undefined, undefined, true);
+      } else {
+        navigate(background, undefined, undefined, true);
+        after?.();
+      }
     });
   };
+  const closeSettings = () => leaveSettings();
   const openOutputIssue = (target: ResumeOutputTarget) => {
     if (target.destination === destination) {
       const [scope, resumeId] = target.destination.split("/");
@@ -4017,7 +4025,6 @@ export function CareerWorkspace({
             actions={accountActions}
             unconfirmed={unconfirmedAccountWork}
             exportWorkspace={() => exportWorkspace()}
-            agents={agents}
           >
             {account?.session.kind === "authenticated" && (
               <GuestImport
@@ -4027,6 +4034,15 @@ export function CareerWorkspace({
               />
             )}
           </AccountPanel>
+        ) : panel === "ai" ? (
+          <AiPanel
+            session={account?.session}
+            agents={agents}
+            releases={releases}
+            onSuggestions={(review) =>
+              leaveSettings(() => void openSuggestions(review))
+            }
+          />
         ) : panel === "releases" ? (
           <ReleasesPanel
             releases={releases}
@@ -4142,6 +4158,10 @@ export function CareerWorkspace({
                 onSuggestions={(review) => {
                   onChoose?.();
                   void openSuggestions(review);
+                }}
+                onSettings={() => {
+                  onChoose?.();
+                  navigate("settings/ai");
                 }}
               />
             )}

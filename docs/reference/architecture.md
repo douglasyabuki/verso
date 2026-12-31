@@ -206,7 +206,7 @@ Back/Forward or PDF reading position, and keeping the text caret or a PDF search
 match in view stay instant.
 
 Settings is a durable dialog over the mounted workspace, defaulting to Account,
-with Appearance, Data, Resume defaults, Content languages, and Public PDFs panels
+with Appearance, Data, Resume defaults, Content languages, AI, and Public PDFs panels
 at `settings/<panel>`. Old `languages`/`backups`/`settings/editing-preview` links
 remain usable; the retired preview panel opens Account. Preserve the underlying
 destination, history metadata, focus/scroll, and drafts. The account menu (Account),

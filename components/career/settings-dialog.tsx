@@ -6,6 +6,7 @@ import {
   Languages,
   Palette,
   Settings2,
+  Sparkles,
   UserRound,
   X,
 } from "lucide-react";
@@ -42,6 +43,7 @@ const icons = {
   data: Database,
   defaults: Settings2,
   languages: Languages,
+  ai: Sparkles,
   releases: Globe,
 } satisfies Record<SettingsPanel, unknown>;
 
@@ -53,6 +55,7 @@ const panelDescriptions: Partial<Record<SettingsPanel, string>> = {
     "Appearance copied into new blank resumes. Existing resumes and presets keep their own. Changes require Save.",
   languages:
     "Languages your career content is written in. Changes require Save.",
+  ai: "Apps that review your resumes. They read only what you send, and nothing changes until you save.",
   releases: "Unlisted public links to shared version PDFs and legacy releases.",
 };
 
@@ -130,8 +133,8 @@ export function SettingsDialog({
           </Button>
         </header>
         <DialogDescription className="sr-only">
-          Manage appearance, content languages, backups, new-resume defaults,
-          public PDFs, and your account.
+          Manage appearance, content languages, backups, new-resume defaults, AI
+          apps, public PDFs, and your account.
         </DialogDescription>
         <SidebarProvider
           keyboardShortcut={false}

@@ -210,7 +210,7 @@ test("hands off one review by files or by link, keeps the link's files after a n
   expect(saved.rows).toHaveLength(1);
   await expectFiles();
 
-  await page.goto("/app/settings/releases");
+  await page.goto("/app/settings/ai");
   const link = page.getByRole("listitem", { name: /^Review link for/ });
   await expect(link).toContainText("Revision 1 · PDF and JSON");
   await link.getByRole("button", { name: "Revoke" }).click();

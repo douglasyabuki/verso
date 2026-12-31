@@ -426,6 +426,10 @@ same import checks, staging, and explicit Saves.
   off, `/api/mcp` and `/.well-known/*` return 404. Owners can still list, open, and
   remove what is stored.
 - **Limits:** `AGENT_REVIEW_LIMITS` in `types-and-constants/agent-review.ts`.
+- **Settings › AI** (`components/account/ai-panel.tsx`) manages connected apps, sent
+  reviews, and [review links](#review-links), whose section reads the release store.
+  Opening suggestions there leaves Settings first, so unsaved drafts can keep the user
+  in place, then uses the same checks as the AI menu.
 
 ### Connection and authorization
 

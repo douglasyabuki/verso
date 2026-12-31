@@ -2,15 +2,18 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
-import { ConnectedApps } from "@/components/account/connected-apps";
+import { knownAiApp } from "@/components/account/ai-app-icon";
+import { AiPanel } from "@/components/account/ai-panel";
 import { AiMenu } from "@/components/career/ai-menu";
 import { useAgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
+import { useReleases } from "@/hooks/releases/use-releases";
 import type { AccountSession } from "@/stores/account/session";
 import { readySuggestions } from "@/stores/agent-reviews/agent-review-store";
 import type {
   AgentConnections,
   AgentReviewSummary,
 } from "@/types-and-constants/agent-review";
+import type { ReleaseList } from "@/types-and-constants/releases";
 
 afterEach(async () => {
   await cleanup();
@@ -48,10 +51,19 @@ const answered: AgentReviewSummary = {
   },
 };
 
-function harness(connections: AgentConnections) {
+const released: ReleaseList = {
+  links: [],
+  shares: [],
+  reviewLinks: [],
+  usage: { links: 0, bytes: 0, shares: 0 },
+};
+
+function harness(connections: AgentConnections, releaseList = released) {
   const server = { connections, deletes: [] as string[], refuse: false };
   const onArrival = vi.fn();
   const onSuggestions = vi.fn();
+  const onOpen = vi.fn();
+  const onSettings = vi.fn();
   vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
     if (init?.method === "DELETE") {
       server.deletes.push(String(input));
@@ -62,10 +74,13 @@ function harness(connections: AgentConnections) {
         );
       server.connections = { ...server.connections, apps: [], reviews: [] };
     }
-    return Response.json(server.connections);
+    return Response.json(
+      String(input).includes("/releases") ? releaseList : server.connections,
+    );
   });
   function Harness() {
     const agents = useAgentReviews({ session, onArrival })!;
+    const releases = useReleases({ session });
     return (
       <>
         <button onClick={() => void agents.store.load({ supersede: true })}>
@@ -76,8 +91,14 @@ function harness(connections: AgentConnections) {
           onReview={() => {}}
           suggestions={readySuggestions(agents.state.connections)}
           onSuggestions={onSuggestions}
+          onSettings={onSettings}
         />
-        <ConnectedApps agents={agents} />
+        <AiPanel
+          session={session}
+          agents={agents}
+          releases={releases}
+          onSuggestions={onOpen}
+        />
       </>
     );
   }
@@ -85,6 +106,8 @@ function harness(connections: AgentConnections) {
     server,
     onArrival,
     onSuggestions,
+    onOpen,
+    onSettings,
     screen: () => render(<Harness />),
   };
 }
@@ -113,7 +136,9 @@ it("marks the AI button when suggestions arrive and opens them from its menu", a
   await expect
     .element(page.getByRole("button", { name: "AI", exact: true }))
     .toBeVisible();
-  await expect.element(page.getByText(/waiting, open until/)).toBeVisible();
+  await expect
+    .element(page.getByText("Waiting", { exact: true }))
+    .toBeVisible();
   expect(onArrival).not.toHaveBeenCalled();
   server.connections = connected([answered]);
   await page.getByRole("button", { name: "Check" }).click();
@@ -131,7 +156,7 @@ it("stops marking suggestions once their changes are saved, but keeps them liste
   await screen();
   await expect
     .element(page.getByRole("region", { name: "Sent reviews" }))
-    .toHaveTextContent(/4 suggestions, changes saved, kept until/);
+    .toHaveTextContent(/Changes saved.*4 suggestions · kept until/);
   await expect
     .element(page.getByRole("button", { name: "AI", exact: true }))
     .toBeVisible();
@@ -201,16 +226,13 @@ it("names the suggestions it removes, so newer ones are kept and shown", async (
   ]);
   server.refuse = false;
   await remove();
-  await expect
-    .element(page.getByRole("region", { name: "Sent reviews" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByText("No sent reviews.")).toBeVisible();
 });
 
 it("opens Claude's form filled in, and copies the address for ChatGPT", async () => {
   const address = "https://verso.example/api/mcp";
   const { screen } = harness(connected([]));
   await screen();
-  await page.getByText("Connect an AI app", { exact: true }).click();
   const claude = page.getByRole("link", { name: "Add to Claude" });
   await expect.element(claude).toBeVisible();
   const link = new URL((claude.element() as HTMLAnchorElement).href);
@@ -258,9 +280,82 @@ it("opens Claude's form filled in, and copies the address for ChatGPT", async ()
   }
 });
 
-it("shows nothing when the connector is off and nothing is stored", async () => {
-  const { screen } = harness({ connectorUrl: null, apps: [], reviews: [] });
+it("recognizes apps by their verified host, not by a similar address", () => {
+  expect(knownAiApp("claude.ai")).toBe("claude");
+  expect(knownAiApp("auth.openai.com")).toBe("chatgpt");
+  expect(knownAiApp("claude.ai.example.com")).toBeUndefined();
+  expect(knownAiApp("notclaude.ai")).toBeUndefined();
+});
+
+it("opens received suggestions and the AI settings", async () => {
+  const { onOpen, onSettings, screen } = harness(connected([answered]));
   await screen();
+  await page
+    .getByRole("region", { name: "Sent reviews" })
+    .getByRole("button", { name: "Review suggestions" })
+    .click();
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(answered);
+  await page.getByRole("button", { name: "AI, suggestions ready" }).click();
+  await page.getByRole("menuitem", { name: "AI settings" }).click();
+  expect(onSettings).toHaveBeenCalledOnce();
+});
+
+it("keeps review links manageable when the connector is off", async () => {
+  const { server, screen } = harness(
+    { connectorUrl: null, apps: [], reviews: [] },
+    {
+      ...released,
+      reviewLinks: [
+        {
+          id: "link",
+          token: "t".repeat(43),
+          resumeId: "software_engineer",
+          resumeName: "Software Engineer",
+          revision: 42,
+          pdfBytes: null,
+          expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        } as ReleaseList["reviewLinks"][number],
+      ],
+    },
+  );
+  await screen();
+  await expect
+    .element(page.getByText(/not turned on for this deployment/))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("link", { name: "Add to Claude" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("region", { name: "Sent reviews" }))
+    .not.toBeInTheDocument();
+  await page
+    .getByRole("listitem", { name: "Review link for Software Engineer" })
+    .getByRole("button", { name: "Revoke" })
+    .click();
+  await page
+    .getByRole("alertdialog", {
+      name: "Revoke the review link for Software Engineer?",
+    })
+    .getByRole("button", { name: "Revoke link" })
+    .click();
+  await expect.poll(() => server.deletes).toHaveLength(1);
+});
+
+it("offers guests a way to sign in instead of connected apps", async () => {
+  await render(
+    <AiPanel
+      session={{ kind: "guest", providers: { github: true, google: false } }}
+      agents={null}
+      releases={null}
+      onSuggestions={() => {}}
+    />,
+  );
+  await expect
+    .element(page.getByRole("button", { name: "Sign in" }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Create an account" }))
+    .toBeVisible();
   await expect
     .element(page.getByRole("region", { name: "Connected AI apps" }))
     .not.toBeInTheDocument();

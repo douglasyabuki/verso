@@ -4,6 +4,7 @@ export const settingsPanels = [
   { id: "data", label: "Data" },
   { id: "defaults", label: "Resume defaults" },
   { id: "languages", label: "Content languages" },
+  { id: "ai", label: "AI" },
   { id: "releases", label: "Public PDFs" },
 ] as const;
 

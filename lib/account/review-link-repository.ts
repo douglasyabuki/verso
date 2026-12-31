@@ -112,7 +112,7 @@ export async function createReviewLink(
     )
       throw new AccountStoreError(
         "quota_exceeded",
-        `You can have at most ${REVIEW_LINK_LIMITS.links} active review links. Revoke one in Settings › Public PDFs to create another.`,
+        `You can have at most ${REVIEW_LINK_LIMITS.links} active review links. Revoke one in Settings › AI to create another.`,
       );
     const linkId = randomUUID();
     await tx.reviewLink.create({

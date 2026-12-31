@@ -28,6 +28,7 @@ describe("validated workspace and Settings destinations", () => {
     ["starter/empty", "unavailable"],
     ["new-entry/section/entry", "new-entry/section/entry"],
     ["settings/account", "settings/account"],
+    ["settings/ai", "settings/ai"],
     ["settings/billing", "unavailable"],
     ["resume-layout/private name", "unavailable"],
     ["entry/a/b", "unavailable"],
