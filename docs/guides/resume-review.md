@@ -104,12 +104,20 @@ stating the field and seniority it inferred from the resume.
 This appears when your Verso host has turned it on. Connect ChatGPT, Claude, or
 another AI app once. Your plan with that app must allow custom connectors.
 
-1. Copy the Verso address shown in this step, or in Settings › Account ›
-   **Connected AI apps**.
-2. In the AI app’s settings, add a custom connector (also called an MCP server) with
-   that address.
-3. Sign in to Verso when asked, check the app’s name and host, and choose **Allow**.
+1. Start in this step, or in Settings › Account › **Connected AI apps** ›
+   **Connect an AI app**:
+   - **Claude:** choose **Add to Claude**. Claude opens its form with Verso’s name and
+     address filled in. Check them and confirm.
+   - **ChatGPT:** choose **Open ChatGPT**, which also copies the Verso address. Add a
+     custom MCP server there and paste the address.
+   - **Another AI app:** open **Add it manually** and copy the Verso address. In the app’s settings, add a custom
+     connector (also called an MCP server) with that address.
+2. Sign in to Verso when asked, check the app’s name and host, and choose **Allow**.
    Allow only an app you just started connecting.
+
+If Claude’s form does not open or is empty, which can happen on an iPhone or iPad or
+when you first have to sign in to Claude, sign in and try again, or add the address
+yourself as for another AI app.
 
 Then send a review:
 

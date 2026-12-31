@@ -997,6 +997,7 @@ it("explains how to connect when no app is connected, and opens suggestions that
     },
   ];
   const { dialog } = await openReview(test);
+  await dialog.getByRole("button", { name: "Add it manually" }).click();
   await expect
     .element(dialog.getByText("https://verso.example/api/mcp"))
     .toBeVisible();

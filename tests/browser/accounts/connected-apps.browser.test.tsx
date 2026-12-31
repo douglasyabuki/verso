@@ -206,6 +206,58 @@ it("names the suggestions it removes, so newer ones are kept and shown", async (
     .not.toBeInTheDocument();
 });
 
+it("opens Claude's form filled in, and copies the address for ChatGPT", async () => {
+  const address = "https://verso.example/api/mcp";
+  const { screen } = harness(connected([]));
+  await screen();
+  await page.getByText("Connect an AI app", { exact: true }).click();
+  const claude = page.getByRole("link", { name: "Add to Claude" });
+  await expect.element(claude).toBeVisible();
+  const link = new URL((claude.element() as HTMLAnchorElement).href);
+  expect(link.origin + link.pathname).toBe(
+    "https://claude.ai/customize/connectors",
+  );
+  expect(Object.fromEntries(link.searchParams)).toEqual({
+    modal: "add-custom-connector",
+    connectorName: "Verso Resume",
+    connectorUrl: address,
+  });
+
+  const chatgpt = page.getByRole("link", { name: "Open ChatGPT" });
+  await expect
+    .element(chatgpt)
+    .toHaveAttribute("href", "https://chatgpt.com/plugins");
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  // Keep the test on this page; the component must not cancel the link itself.
+  const cancelled: boolean[] = [];
+  const stay = (event: MouseEvent) => {
+    cancelled.push(event.defaultPrevented);
+    event.preventDefault();
+  };
+  window.addEventListener("click", stay);
+  try {
+    await chatgpt.click();
+    await expect.element(page.getByText("Address copied.")).toBeVisible();
+    expect(write).toHaveBeenCalledExactlyOnceWith(address);
+
+    // A refused copy opens the manual steps, where the address can be selected.
+    const manual = page.getByRole("button", { name: "Add it manually" });
+    await expect.element(manual).toHaveAttribute("aria-expanded", "false");
+    write.mockRejectedValueOnce(new Error("Denied"));
+    await chatgpt.click();
+    await expect.element(manual).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(page.getByText(/Copy the address below/))
+      .toBeVisible();
+    await expect
+      .element(page.getByText(address, { exact: true }))
+      .toBeVisible();
+    expect(cancelled).toEqual([false, false]);
+  } finally {
+    window.removeEventListener("click", stay);
+  }
+});
+
 it("shows nothing when the connector is off and nothing is stored", async () => {
   const { screen } = harness({ connectorUrl: null, apps: [], reviews: [] });
   await screen();

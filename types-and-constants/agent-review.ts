@@ -3,6 +3,22 @@ import type { ReviewPageGoal } from "@/types-and-constants/resume-review";
 /** Path of the MCP endpoint; its absolute URL is the OAuth resource identifier. */
 export const REVIEW_CONNECTOR_PATH = "/api/mcp";
 
+/** Name suggested when a customer adds the connector to their AI. */
+export const REVIEW_CONNECTOR_NAME = "Verso Resume";
+
+/** Where ChatGPT users add a custom MCP server; it accepts no prefilled values. */
+export const CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
+
+/** Link to Claude's form for adding a custom connector, already filled in.
+ * Values are percent-encoded as Claude documents, so spaces never become "+".
+ * @param url Absolute connector address.
+ * @returns {string} Link that adds nothing until the user confirms in Claude.
+ * @example claudeConnectorLink("https://verso.example/api/mcp")
+ */
+export function claudeConnectorLink(url: string): string {
+  return `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=${encodeURIComponent(REVIEW_CONNECTOR_NAME)}&connectorUrl=${encodeURIComponent(url)}`;
+}
+
 /** Page where a signed-in user approves one agent. */
 export const REVIEW_CONSENT_PATH = "/connect";
 
