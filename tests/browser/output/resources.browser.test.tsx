@@ -453,46 +453,78 @@ it("closes a viewer whose first page is still loading without an unhandled rejec
   }
 });
 
-it("skips fitting a hidden viewer and fits it again when shown", async () => {
-  await page.viewport(1440, 900);
-  const errors = vi.spyOn(console, "error");
-  const url = URL.createObjectURL(
-    new Blob([previewPdf()], { type: "application/pdf" }),
-  );
-  const screen = await render(
-    frame(
-      <PdfPreview document={{ key: "hidden", url, fileName: "Hidden.pdf" }} />,
-    ),
-  );
-  try {
-    const zoom = screen.getByRole("textbox", { name: "PDF zoom" });
-    await expect.element(zoom).toBeEnabled();
-    // Hide a viewer that has finished its first render, like a closed preview.
-    await expect
-      .poll(() => document.querySelector(".pdfViewer .page[data-loaded]"))
-      .not.toBeNull();
-    const frames = () =>
-      new Promise((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(resolve)),
-      );
-    await frames();
-    const width = (zoom.element() as HTMLInputElement).value;
-    const host = screen.container.firstElementChild as HTMLElement;
-    host.style.display = "none";
-    await frames();
-    host.style.width = "600px";
-    host.style.display = "flex";
-    await frames();
-    expect(
-      errors.mock.calls.filter(([message]) =>
-        String(message).includes("offsetParent"),
-      ),
-    ).toEqual([]);
-    await expect
-      .poll(() => (zoom.element() as HTMLInputElement).value)
-      .not.toBe(width);
-  } finally {
-    await screen.unmount();
-    URL.revokeObjectURL(url);
-  }
-});
+it.each([
+  ["after its first render", false],
+  ["during its first render", true],
+])(
+  "skips fitting a viewer hidden %s and fits it when shown",
+  async (_case, early) => {
+    await page.viewport(1440, 900);
+    const errors = vi.spyOn(console, "error");
+    const url = URL.createObjectURL(
+      new Blob([previewPdf()], { type: "application/pdf" }),
+    );
+    // PDF.js marks a page as loaded when its rendering starts, not when it ends.
+    const started = Promise.withResolvers<void>();
+    const observer = new MutationObserver(() => {
+      const first = document.querySelector(".pdfViewer .page[data-loaded]");
+      if (!first) return;
+      observer.disconnect();
+      if (early)
+        first.closest<HTMLElement>("[data-host]")!.style.display = "none";
+      started.resolve();
+    });
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["data-loaded"],
+    });
+    const screen = await render(
+      <div data-host style={{ height: 700, display: "flex" }}>
+        <PdfPreview document={{ key: "hidden", url, fileName: "Hidden.pdf" }} />
+      </div>,
+    );
+    try {
+      await started.promise;
+      const host = screen.container.querySelector<HTMLElement>("[data-host]")!;
+      const opening = screen.getByText("Opening your PDF");
+      const zoom = screen.getByRole("textbox", {
+        name: "PDF zoom",
+        includeHidden: true,
+      });
+      const width = () => (zoom.element() as HTMLInputElement).value;
+      const frames = () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+      if (!early) {
+        await expect.element(opening).not.toBeInTheDocument();
+        await frames();
+        host.style.display = "none";
+      }
+      // The text layer follows the canvas, so rendering has finished while hidden.
+      await expect
+        .poll(() => document.querySelector(".pdfViewer .textLayer"))
+        .not.toBeNull();
+      await frames();
+      const before = width();
+      host.style.display = "flex";
+      await expect.element(opening).not.toBeInTheDocument();
+      expect(width()).toBe(before);
+      host.style.display = "none";
+      await frames();
+      host.style.width = "600px";
+      host.style.display = "flex";
+      await expect.poll(width).not.toBe(before);
+      expect(
+        errors.mock.calls.filter(([message]) =>
+          String(message).includes("offsetParent"),
+        ),
+      ).toEqual([]);
+    } finally {
+      observer.disconnect();
+      await screen.unmount();
+      URL.revokeObjectURL(url);
+    }
+  },
+);

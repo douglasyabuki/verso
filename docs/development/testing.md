@@ -107,6 +107,7 @@ separate from this override.
 **Individual regression tests and waits must stay at or below 120,000 ms
 (two minutes).** This is a ceiling. Shorter defaults apply unless overridden.
 The database project sets 30 seconds per test and 60 seconds per hook.
+The browser project sets 60 seconds per test because its files run in parallel.
 [ESLint](../../eslint.config.mjs) checks literal timeout patterns outside
 `tests/measurements/`. Investigate or split a slow test. Put production builds
 in Playwright's `webServer`, outside tests and hooks.
