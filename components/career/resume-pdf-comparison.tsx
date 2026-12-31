@@ -19,6 +19,7 @@ import {
 } from "@/components/career/pdf-comparison";
 import { ResumeReadiness } from "@/components/career/resume-readiness";
 import type { ComparisonPageNavigation } from "@/components/output/comparison-pdf-layer";
+import { TechnicalDetails } from "@/components/shared/technical-details";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -247,15 +248,9 @@ export function ResumePdfSide({
             <Alert variant="destructive">
               <AlertTitle>{label} PDF error</AlertTitle>
               <AlertDescription>
-                <details>
-                  <summary>Technical details</summary>
+                <TechnicalDetails log={failure.log}>
                   <p className="wrap-anywhere">{failure.message}</p>
-                  {failure.log && (
-                    <pre className="max-h-40 overflow-auto whitespace-pre-wrap">
-                      {failure.log}
-                    </pre>
-                  )}
-                </details>
+                </TechnicalDetails>
               </AlertDescription>
             </Alert>
           )}

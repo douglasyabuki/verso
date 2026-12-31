@@ -7,6 +7,7 @@ import { memo, type ReactNode, useEffect, useState } from "react";
 import { ResumeReadiness } from "@/components/career/resume-readiness";
 import PdfPreview from "@/components/output/lazy-pdf-preview";
 import { PdfPreviewPlaceholder } from "@/components/output/pdf-preview-placeholder";
+import { TechnicalDetails } from "@/components/shared/technical-details";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -184,12 +185,7 @@ export const CommittedOutputView = memo(function CommittedOutputView({
               {error?.timedOut &&
                 " The compiler was stopped and restarts on the next refresh."}
               {error?.log && (
-                <details className="mt-2">
-                  <summary className="cursor-pointer">Compiler log</summary>
-                  <pre className="mt-1 max-h-40 overflow-auto text-xs whitespace-pre-wrap">
-                    {error.log}
-                  </pre>
-                </details>
+                <TechnicalDetails label="Compiler log" log={error.log} />
               )}
             </AlertDescription>
           </Alert>
