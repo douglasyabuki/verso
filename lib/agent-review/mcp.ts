@@ -17,11 +17,18 @@ import {
 import {
   parseReviewProposal,
   type ProposalRow,
+  type ReviewProposal,
   reviewProposalRows,
 } from "@/lib/career/review-proposal";
-import { AGENT_REVIEW_LIMITS } from "@/types-and-constants/agent-review";
+import {
+  AGENT_REVIEW_LIMITS,
+  type ReviewImage,
+} from "@/types-and-constants/agent-review";
 import type { CareerDocument } from "@/types-and-constants/career";
-import type { ResumeReviewExport } from "@/types-and-constants/resume-review";
+import {
+  DESIGN_DIMENSIONS,
+  type ResumeReviewExport,
+} from "@/types-and-constants/resume-review";
 
 const reviewId = z
   .string()
@@ -55,6 +62,32 @@ function contents({ review, pageCount }: AgentReviewContent) {
   return { parsed, json, total: 1 + json.length + pageCount };
 }
 
+/** Name what one image shows, so a tested layout is never mistaken for the saved resume.
+ * @param images Stored descriptions, or null for reviews from before images were described.
+ * @param position Position of the image, starting at 1.
+ * @param count Number of stored images.
+ * @returns {string} Label for the part.
+ * @example imageLabel([{ kind: "top", page: 1 }], 1, 1) // "top half of resume page 1 of 1, closer"
+ */
+export function imageLabel(
+  images: readonly ReviewImage[] | null,
+  position: number,
+  count: number,
+): string {
+  const image = images?.[position - 1];
+  if (!image) return `resume page ${position} of ${count}, in grayscale`;
+  const same = images!.filter((item) =>
+    image.kind === "preview"
+      ? item.kind === "preview" && item.testId === image.testId
+      : item.kind === "page",
+  ).length;
+  if (image.kind === "preview")
+    return `layout test ${image.testId}, page ${image.page} of ${same}. A tested alternative, not the saved resume`;
+  return image.kind === "page"
+    ? `resume page ${image.page} of ${same}`
+    : `${image.kind} half of resume page ${image.page} of ${same}, closer`;
+}
+
 /** Explain why one edit cannot be staged without describing newer saved content.
  * The review is all the agent may know, so a difference from the workspace is
  * reported as a change and nothing more.
@@ -66,6 +99,48 @@ export function editIssue({ status, message }: ProposalRow): string {
   if (status === "stale" || status === "applied" || status === "local")
     return "The before value does not match the resume. Check that you quoted the review exactly. If you did, the user changed the resume after sending it, so leave the edit as it is.";
   return message ?? "Cannot be staged automatically.";
+}
+
+/** List what a Layout review still lacks, so the agent can send it again complete.
+ * It reads only the review and the proposal, never newer saved content.
+ * @param proposal Parsed proposal.
+ * @param rows Checked edits.
+ * @returns {string[]} One line per gap; empty when nothing is missing.
+ * @example layoutGaps(proposal, rows) // ["- The assessment is missing these dimensions: links."]
+ */
+function layoutGaps(
+  { edits, design }: ReviewProposal,
+  rows: readonly ProposalRow[],
+): string[] {
+  const missing = DESIGN_DIMENSIONS.filter(
+    ({ id }) => !design?.dimensions.some(({ dimension }) => dimension === id),
+  ).map(({ id }) => id);
+  const details = edits.flatMap((item, index) => {
+    if (!("edit" in item) || item.edit.area !== "Layout") return [];
+    const { edit } = item;
+    const absent = (
+      ["problem", "improvement", "effective", "overrides"] as const
+    ).filter((key) => !edit[key]);
+    const { status, tested } = rows[index];
+    return [
+      absent.length && `- Edit ${index + 1}: add ${absent.join(", ")}.`,
+      edit.testId &&
+        status === "eligible" &&
+        tested?.id !== edit.testId &&
+        `- Edit ${index + 1}: test ${edit.testId.slice(0, 40)} did not render this value. ${tested ? `Use ${tested.id}.` : "Leave testId out."}`,
+    ].filter((line) => typeof line === "string");
+  });
+  return [
+    ...(missing.length
+      ? [`- The assessment is missing these dimensions: ${missing.join(", ")}.`]
+      : []),
+    ...(design?.unreadable
+      ? [
+          `- ${design.unreadable} assessment, recommendation, or checklist items do not follow the format in part 1.`,
+        ]
+      : []),
+    ...details,
+  ];
 }
 
 /** Refusal of a whole proposal, with a reason for the agent. */
@@ -101,6 +176,9 @@ export function checkProposal(
     { original },
   );
   const rejected = rows.filter(({ status }) => status !== "eligible");
+  const gaps = original.review.areas?.includes("Layout")
+    ? layoutGaps(parsed, rows)
+    : [];
   return {
     edits: rows.length,
     report: [
@@ -108,6 +186,12 @@ export function checkProposal(
       ...rejected.map(
         (row) => `- Edit ${row.index + 1} (${row.status}): ${editIssue(row)}`,
       ),
+      ...(gaps.length
+        ? [
+            "The design review is incomplete. Send the complete proposal again with:",
+            ...gaps,
+          ]
+        : []),
     ].join("\n"),
   };
 }
@@ -160,7 +244,7 @@ export function createReviewServer(caller: AgentCaller): McpServer {
     {
       title: "Read a resume review",
       description:
-        "Use this to read one part of a review from list_reviews. Part 1 is the user's instructions, followed by the review JSON and then an image of each resume page. Request every part in order before suggesting edits.",
+        "Use this to read one part of a review from list_reviews. Part 1 is the user's instructions, followed by the review JSON and then images of the resume pages and any tested layouts. Request every part in order before suggesting edits.",
       inputSchema: z.object({
         reviewId,
         part: z
@@ -201,7 +285,13 @@ export function createReviewServer(caller: AgentCaller): McpServer {
       if (!image) return refuse(UNKNOWN_REVIEW);
       return {
         content: [
-          intro(`resume page ${page} of ${item.pageCount}, in grayscale`),
+          intro(
+            imageLabel(
+              item.images as ReviewImage[] | null,
+              page,
+              item.pageCount,
+            ),
+          ),
           {
             type: "image" as const,
             mimeType: "image/png",
@@ -231,6 +321,12 @@ export function createReviewServer(caller: AgentCaller): McpServer {
             selectionContextId: z.string(),
             edits: z.array(z.looseObject({})).max(200),
             questions: z.array(z.string()).optional(),
+            assessment: z
+              .looseObject({})
+              .optional()
+              .describe("Required when the review covers Layout."),
+            recommendations: z.array(z.looseObject({})).optional(),
+            checklist: z.array(z.string()).optional(),
           })
           .describe(
             "Complete proposal in the format given in part 1 of the review.",

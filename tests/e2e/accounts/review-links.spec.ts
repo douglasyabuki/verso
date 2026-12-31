@@ -300,7 +300,9 @@ test("shares a layout-only review by link without the resume's text or a role re
     timeout: 20_000,
   });
   const prompt = await copied(page);
-  expect(prompt).toContain("Use only these proposal operations: setLayout.");
+  expect(prompt).toContain(
+    "Use only these proposal operations: setLayout, addOverride, changeOverride, removeOverride, replaceArrangement.",
+  );
   expect(prompt).toMatch(/The saved PDF has \d+ pages?\./);
   expect(prompt).not.toMatch(/job posting|target role/i);
   const pageUrl = prompt.match(new RegExp(`${ORIGIN}/review/[\\w-]+`))![0];

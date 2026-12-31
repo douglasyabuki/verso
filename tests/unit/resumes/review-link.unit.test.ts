@@ -58,7 +58,7 @@ it("explains tested layout changes only when Layout is reviewed", () => {
   const { resume, review: identity } = review(true);
   const layout = reviewInstructions(resume, identity, options);
   expect(layout).toContain("If the JSON has layoutTests");
-  expect(layout).toContain("call the page count an estimate");
+  expect(layout).toContain("call their combined result an estimate");
   expect(layout).toContain("cannot see the result of an untested change");
   expect(layout).toContain('{ "block": "links" }');
   expect(

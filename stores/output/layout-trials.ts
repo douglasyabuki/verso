@@ -1,16 +1,22 @@
 import type { PDFWorker } from "pdfjs-dist";
 
-import { planLayoutTests } from "@/lib/career/layout-tests";
+import { planLayoutTests, previewTests } from "@/lib/career/layout-tests";
+import { prepareResumeReview } from "@/lib/career/resume-review";
+import { styleColors } from "@/lib/career/review-styles";
+import type { PreviewPdf } from "@/lib/output/page-images";
 import { pageMapWorker, readPageMap, splitSections } from "@/lib/output/page-map";
 import type { CareerController } from "@/stores/career/controller";
 import type { CareerHead } from "@/stores/career/persistence";
 import type { LivePreview } from "@/stores/output/live-preview";
+import { AGENT_REVIEW_LIMITS } from "@/types-and-constants/agent-review";
 import type { CareerResume } from "@/types-and-constants/career";
 import {
   LAYOUT_TEST_LIMITS,
   type LayoutTestResult,
+  type PageMap,
   type ReviewLayout,
   type ReviewLayoutTests,
+  type ReviewPageGoal,
   type ReviewSection,
 } from "@/types-and-constants/resume-review";
 
@@ -55,7 +61,7 @@ async function renderLayout(
     signal,
   );
   return () =>
-    readPageMap(bytes, printedSections(content), layout.marginBottom, worker);
+    readPageMap(bytes, printedSections(content), layout, worker);
 }
 
 /** Render and measure one layout of a saved resume, without saving or displaying it.
@@ -71,6 +77,60 @@ export async function measureLayout(
   layout: CareerResume["layout"],
 ) {
   return (await renderLayout(source, resume, layout))();
+}
+
+/** Compile the tested layouts worth showing, one at a time.
+ * @param source Preview, saved content, and cancellation.
+ * @param resume Reviewed resume.
+ * @param layout Exported layout of the review.
+ * @param results Finished tests of the same review.
+ * @param goal Page goal of the review.
+ * @returns {AsyncGenerator<PreviewPdf>} PDFs in order of preference; a layout that cannot be rendered is skipped.
+ * @example renderReviewImages(bytes, colors, limit, signal, () => previewLayouts(source, resume, base.layout, results, goal))
+ */
+export async function* previewLayouts(
+  source: TrialSource,
+  resume: CareerResume,
+  layout: ReviewLayout,
+  results: ReviewLayoutTests,
+  goal: ReviewPageGoal,
+): AsyncGenerator<PreviewPdf> {
+  const { preview, owner, head, content, signal } = source;
+  // Planning is deterministic, so an ID names the layout that was measured.
+  const planned = planLayoutTests(
+    head.document,
+    resume,
+    layout,
+    content,
+    splitSections(results.current),
+  );
+  for (const id of previewTests(results, goal, AGENT_REVIEW_LIMITS.previews)) {
+    const test = planned.find((item) => item.id === id);
+    if (!test) continue;
+    const tested = { ...resume, layout: test.layout };
+    const bytes = await preview
+      .requestTrial(owner, head, tested, signal)
+      .catch(() => null);
+    signal.throwIfAborted();
+    if (bytes)
+      yield {
+        testId: id,
+        pages: results.tests.find((item) => item.id === id)!.pages,
+        bytes,
+        colors: styleColors(
+          prepareResumeReview(
+            {
+              ...head.document,
+              resumes: head.document.resumes.map((item) =>
+                item.id === resume.id ? tested : item,
+              ),
+            },
+            resume.id,
+            head.revision,
+          )!.styles,
+        ),
+      };
+  }
 }
 
 /** Render the planned layout changes one at a time until they finish or time runs out.
@@ -100,7 +160,7 @@ export async function runLayoutTests(
       readPageMap(
         bytes,
         printedSections(source.content),
-        resume.layout.marginBottom,
+        resume.layout,
         worker,
       ).catch(() => null),
       stopped,
@@ -113,12 +173,14 @@ export async function runLayoutTests(
       source.content,
       splitSections(current),
     );
+    const lines = ({ sections }: PageMap) =>
+      sections.reduce((sum, { lines = 0 }) => sum + lines, 0);
     const results = new Map<number, LayoutTestResult>();
     const reads: Promise<void>[] = [];
     let done = 0;
     const settle = () => onProgress(++done, planned.length);
     onProgress(done, planned.length);
-    for (const [index, { changes, layout: tested }] of planned.entries()) {
+    for (const [index, { layout: tested, ...test }] of planned.entries()) {
       if (signal.aborted) break;
       // One layout that cannot be rendered does not stop the others.
       const measure = await Promise.race([
@@ -137,9 +199,16 @@ export async function runLayoutTests(
           .then((map) => {
             if (!signal.aborted)
               results.set(index, {
-                changes,
+                ...test,
                 pages: map.spaceLeftMm.length,
                 lastPageSpaceMm: map.spaceLeftMm.at(-1)!,
+                spaceLeftMm: map.spaceLeftMm,
+                // Without located sections there are no lines to compare.
+                lineChange:
+                  map.sections.length && current.sections.length
+                    ? lines(map) - lines(current)
+                    : 0,
+                linesOutsideMargins: map.linesOutsideMargins ?? 0,
                 splitSectionIds: splitSections(map),
               });
           })

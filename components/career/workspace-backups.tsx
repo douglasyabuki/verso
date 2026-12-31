@@ -47,16 +47,16 @@ function BackupOption({
 }
 
 /** Group the workspace backup download menu, the import action, and their feedback.
- * @param props Export actions, the versions-backup state, the import button, and section feedback.
- * @returns A Backups subsection: one row on wider screens, stacked on narrow ones.
- * @example <WorkspaceBackups exportWorkspace={a} exportBackup={b} importButton={button} feedback={status} />
+ * @param props Export actions, the versions-backup state, the import dropzone, and section feedback.
+ * @returns A Backups subsection: the download menu above a full-width import.
+ * @example <WorkspaceBackups exportWorkspace={a} exportBackup={b} importControl={dropzone} feedback={status} />
  */
 export function WorkspaceBackups({
   exportWorkspace,
   exportBackup,
   pending,
   unavailableReason,
-  importButton,
+  importControl,
   feedback,
 }: {
   exportWorkspace: () => void;
@@ -65,7 +65,7 @@ export function WorkspaceBackups({
   pending: boolean;
   /** Why private versions cannot be included; absent when they can. */
   unavailableReason?: string;
-  importButton: ReactNode;
+  importControl: ReactNode;
   feedback: ReactNode;
 }) {
   const id = useId();
@@ -81,7 +81,7 @@ export function WorkspaceBackups({
           review.
         </p>
       </div>
-      <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+      <div className="flex flex-col items-stretch sm:items-start">
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
@@ -113,13 +113,13 @@ export function WorkspaceBackups({
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        {importButton}
       </div>
       {unavailableReason && (
         <p id={reasonId} className="text-sm text-muted-foreground">
           {unavailableReason}
         </p>
       )}
+      {importControl}
       {feedback}
     </section>
   );

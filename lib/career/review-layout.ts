@@ -1,181 +1,120 @@
 import {
   arrangementChoices,
+  effectiveEntryRule,
+  type EntryLayoutsDraft,
+  ruleFieldStyles,
+  ruleLines,
+  scopeFieldColor,
+  scopeFieldWeight,
   sectionArrangement,
   sectionKeep,
-  sectionLines,
+  sectionLinks,
 } from "@/lib/career/entry-layout";
-import type { CareerResume } from "@/types-and-constants/career";
 import {
-  DATE_FORMAT_LABEL,
-  dateAppearanceDefaults,
-  PAGE_BREAK_LABELS,
-  PAGE_BREAKS_LABEL,
-} from "@/types-and-constants/layout";
+  globalLayoutValue,
+  reviewGlobalKeys,
+} from "@/lib/career/review-template";
 import {
-  layoutPaperSizes,
-  numericLayoutControls,
-  templateSettingLabels,
-} from "@/types-and-constants/output";
+  BUILTIN_FIELDS,
+  type CareerResume,
+} from "@/types-and-constants/career";
 import type {
   ReviewLayout,
-  ReviewLayoutControl,
   ReviewSection,
 } from "@/types-and-constants/resume-review";
 
-const pageGroup = "Page & margins";
-const textGroup = "Text";
-const entriesGroup = "Entries";
-const numericGroups = {
-  marginTop: pageGroup,
-  marginBottom: pageGroup,
-  marginLeft: pageGroup,
-  marginRight: pageGroup,
-  targetPages: pageGroup,
-  fontSize: textGroup,
-  lineHeight: textGroup,
-  sectionGap: "Section headings",
-  entryGap: entriesGroup,
-} as const;
-
-/** Describe one number control with the active Layout label and stepper constraints.
- * @param key A supported numeric setting in the review reference.
- * @returns {ReviewLayoutControl} Units, bounds, increment and applicable help.
- * @example numberControl("fontSize")
+/** List the color and weight overrides one section stores.
+ * @param layouts Resume-local entry layouts.
+ * @param section Reviewed section.
+ * @returns {ReviewLayout["fieldOverrides"]} Section overrides, then those of its included entries.
+ * @example fieldOverrides(layout.entryLayouts, section)
  */
-function numberControl(key: keyof typeof numericGroups): ReviewLayoutControl {
-  const control = numericLayoutControls.find((item) => item.key === key)!;
-  return {
-    key,
-    group: numericGroups[key],
-    label:
-      key === "targetPages" ? templateSettingLabels.targetPages : control.label,
-    min: control.min,
-    max: control.max,
-    increment: control.increment,
-    unit: control.unit,
-    ...("description" in control && { description: control.description }),
-    ...(key === "entryGap" && {
-      auto: {
-        value: "template-default",
-        label: "Auto",
-        description: "The template uses 0.7 times the body text size.",
-      },
-    }),
-  };
+function fieldOverrides(
+  layouts: EntryLayoutsDraft | undefined,
+  { sectionId, kind, entries }: ReviewSection,
+): ReviewLayout["fieldOverrides"] {
+  const keys = [
+    ...new Set(
+      BUILTIN_FIELDS[kind].map((key) =>
+        key === "start" || key === "end" ? "dateRange" : key,
+      ),
+    ),
+  ];
+  return [
+    { sectionId },
+    ...entries.map(({ entryId }) => ({ sectionId, entryId })),
+  ].flatMap((scope) =>
+    keys.flatMap((fieldKey) =>
+      (
+        [
+          ["fieldColor", scopeFieldColor(layouts, scope, fieldKey)],
+          ["fieldWeight", scopeFieldWeight(layouts, scope, fieldKey)],
+        ] as const
+      ).flatMap(([settingKey, value]) =>
+        value === undefined ? [] : [{ settingKey, ...scope, fieldKey, value }],
+      ),
+    ),
+  );
 }
 
-export const reviewLayoutReference: readonly ReviewLayoutControl[] = [
-  {
-    key: "paper",
-    group: pageGroup,
-    label: "Paper",
-    choices: {
-      a4: layoutPaperSizes.a4.label,
-      letter: layoutPaperSizes.letter.label,
-    },
-  },
-  numberControl("marginTop"),
-  numberControl("marginBottom"),
-  numberControl("marginLeft"),
-  numberControl("marginRight"),
-  numberControl("targetPages"),
-  {
-    key: "font",
-    group: textGroup,
-    label: templateSettingLabels.fontFamily,
-    choices: {
-      inter: "Inter",
-      "source-sans": "Source Sans 3",
-      "source-serif": "Source Serif 4",
-    },
-  },
-  numberControl("fontSize"),
-  numberControl("lineHeight"),
-  numberControl("sectionGap"),
-  numberControl("entryGap"),
-  {
-    key: "dateFormat",
-    group: entriesGroup,
-    label: DATE_FORMAT_LABEL,
-    choices: {
-      "year-first": "Year first",
-      "day-first": "Day first",
-      "month-first": "Month first",
-    },
-  },
-  {
-    key: "pageBreaks",
-    group: "Arrangement & page breaks",
-    label: PAGE_BREAKS_LABEL,
-    description:
-      "automatic breaks wherever the text reaches the bottom margin. entries moves an entry that would split to the next page, and the heading moves with the first entry. section moves the whole section to the next page if it fits on one. entries and section can leave blank space and add pages.",
-    scope: "section",
-    choices: PAGE_BREAK_LABELS,
-  },
-  {
-    key: "arrangements",
-    group: "Arrangement & page breaks",
-    label: "Arrangement",
-    description:
-      "Sets which entry fields share a line. A named choice such as compact also sets text styles and suits a section that is not custom. In lines, each item is one printed line: start fields come first, and end fields sit on the opposite side of the same line. A block (details, evidence, or links) always takes its own full-width lines. Propose a named choice, or a complete new list of lines that uses each current field and block exactly once. Fields keep their styles. An empty field prints nothing, and a line with only empty fields takes no space. Entries in separateEntryIds keep their own arrangement.",
-    scope: "section",
-    choicesBySection: true,
-  },
-];
-
-/** Project current values for the focused review controls.
+/** Project every value a review can change.
  * @param layout Saved resume layout.
  * @param sections Reviewed sections in resume order.
- * @returns {ReviewLayout} Allowlisted settings, with page breaks and arrangements for reviewed sections.
+ * @returns {ReviewLayout} Resume-wide settings, then the settings of reviewed sections and their entries.
  * @example reviewLayout(resume.layout, review.content)
  */
 export function reviewLayout(
   layout: CareerResume["layout"],
   sections: readonly ReviewSection[],
 ): ReviewLayout {
-  const {
-    paper,
-    font,
-    marginTop,
-    marginBottom,
-    marginLeft,
-    marginRight,
-    targetPages,
-    fontSize,
-    lineHeight,
-    sectionGap,
-    entryGap,
-    dateFormat = dateAppearanceDefaults.dateFormat,
-  } = layout;
+  const layouts = layout.entryLayouts;
+  const separate = new Set(layouts?.entries.map(({ entryId }) => entryId));
   return {
-    paper,
-    font,
-    marginTop,
-    marginBottom,
-    marginLeft,
-    marginRight,
-    targetPages,
-    fontSize,
-    lineHeight,
-    sectionGap,
-    entryGap,
-    dateFormat,
+    ...(Object.fromEntries(
+      reviewGlobalKeys.map((key) => [key, globalLayoutValue(layout, key)]),
+    ) as Pick<ReviewLayout, (typeof reviewGlobalKeys)[number]>),
     pageBreaks: sections.map(({ sectionId, label }) => ({
       sectionId,
       label,
-      value: sectionKeep(layout.entryLayouts, sectionId) ?? "automatic",
+      value: sectionKeep(layouts, sectionId) ?? "automatic",
     })),
-    arrangements: sections.map(({ sectionId, kind, label, entries }) => ({
+    arrangements: sections.map(({ sectionId, kind, label, entries }) => {
+      const rule = effectiveEntryRule(layouts, sectionId);
+      return {
+        sectionId,
+        label,
+        value: sectionArrangement(layouts, sectionId, kind),
+        choices: arrangementChoices(kind),
+        lines: ruleLines(rule, kind),
+        fieldStyles: ruleFieldStyles(rule, kind),
+        separateEntryIds: entries.flatMap(({ entryId }) =>
+          separate.has(entryId) ? [entryId] : [],
+        ),
+      };
+    }),
+    entryArrangements: sections.flatMap(({ sectionId, kind, entries }) =>
+      entries.flatMap(({ entryId }) => {
+        if (!separate.has(entryId)) return [];
+        const rule = effectiveEntryRule(layouts, sectionId, entryId);
+        return [
+          {
+            sectionId,
+            entryId,
+            lines: ruleLines(rule, kind),
+            fieldStyles: ruleFieldStyles(rule, kind),
+          },
+        ];
+      }),
+    ),
+    fieldOverrides: sections.flatMap((section) =>
+      fieldOverrides(layouts, section),
+    ),
+    links: sections.map(({ sectionId }) => ({
       sectionId,
-      label,
-      value: sectionArrangement(layout.entryLayouts, sectionId, kind),
-      choices: arrangementChoices(kind),
-      lines: sectionLines(layout.entryLayouts, sectionId, kind),
-      separateEntryIds: entries.flatMap(({ entryId }) =>
-        layout.entryLayouts?.entries.some((item) => item.entryId === entryId)
-          ? [entryId]
-          : [],
-      ),
+      ...(sectionLinks(layouts, sectionId) as Omit<
+        ReviewLayout["links"][number],
+        "sectionId"
+      >),
     })),
   };
 }

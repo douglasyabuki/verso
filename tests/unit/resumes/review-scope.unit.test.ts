@@ -172,7 +172,8 @@ it.each(combinations.map((areas) => ({ areas })))(
     const operations = {
       Wording: "customize, useCareerWording",
       "Content & order": "include, exclude, move",
-      Layout: "setLayout",
+      Layout:
+        "setLayout, addOverride, changeOverride, removeOverride, replaceArrangement",
     };
     expect(files).toContain(
       `Use only these proposal operations: ${areas.map((area) => operations[area]).join(", ")}.`,

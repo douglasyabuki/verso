@@ -557,32 +557,36 @@ model ReviewLink {
 // it until `expiresAt`; the row is deleted after `keepUntil`. `records` lists the
 // sections and entries in the JSON, so permanently deleting one deletes the row.
 model AgentReview {
-  id             String            @id
-  userId         String
-  clientId       String
-  clientName     String
+  id              String            @id
+  userId          String
+  clientId        String
+  clientName      String
   // Review ID printed in the JSON, which the app and its proposal quote.
-  reviewId       String
-  operationId    String
-  workspaceId    String
-  generation     Int
-  resumeId       String
-  resumeName     String
-  revision       Int
-  records        String[]
-  review         String
-  instructions   String
-  pageCount      Int
-  createdAt      DateTime          @default(now())
-  expiresAt      DateTime
-  keepUntil      DateTime
-  proposal       String?
-  proposalSha256 String?
-  proposalNumber Int               @default(0)
-  proposalEdits  Int               @default(0)
-  proposalAt     DateTime?
-  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pages          AgentReviewPage[]
+  reviewId        String
+  operationId     String
+  workspaceId     String
+  generation      Int
+  resumeId        String
+  resumeName      String
+  revision        Int
+  records         String[]
+  review          String
+  instructions    String
+  // Stored images, and what each one shows. Reviews without descriptions have one grayscale image per page.
+  pageCount       Int
+  images          Json?
+  createdAt       DateTime          @default(now())
+  expiresAt       DateTime
+  keepUntil       DateTime
+  proposal        String?
+  proposalSha256  String?
+  proposalNumber  Int               @default(0)
+  proposalEdits   Int               @default(0)
+  proposalAt      DateTime?
+  // Latest proposal number the owner staged and saved changes from.
+  handledProposal Int               @default(0)
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pages           AgentReviewPage[]
 
   @@unique([userId, operationId])
   @@index([keepUntil])

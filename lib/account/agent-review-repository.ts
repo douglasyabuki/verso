@@ -32,6 +32,7 @@ import {
   type AgentReviewSummary,
   type AgentSuggestions,
   REVIEW_SCOPES,
+  type ReviewImage,
 } from "@/types-and-constants/agent-review";
 import type { CareerDocument } from "@/types-and-constants/career";
 
@@ -61,6 +62,7 @@ const summarySelect = {
   proposalNumber: true,
   proposalEdits: true,
   proposalAt: true,
+  handledProposal: true,
 } as const;
 
 /** Describe one stored review without its content.
@@ -76,6 +78,7 @@ function summarize({
   proposalNumber,
   proposalEdits,
   proposalAt,
+  handledProposal,
   ...row
 }: Prisma.AgentReviewGetPayload<{
   select: typeof summarySelect;
@@ -90,6 +93,7 @@ function summarize({
       edits: proposalEdits,
       receivedAt: proposalAt.toISOString(),
       keptUntil: keepUntil.toISOString(),
+      handled: handledProposal >= proposalNumber,
     },
   };
 }
@@ -179,6 +183,43 @@ function isPageImage(bytes: Uint8Array): boolean {
   );
 }
 
+/** Check that image descriptions match the files and name only pages and tests of this review.
+ * @param images Declared description of each image.
+ * @param count Number of uploaded images.
+ * @param tests Layout tests in the review.
+ * @returns {boolean} True when every saved page has one whole image and previews come last, each with all pages of a listed test.
+ * @example describesImages(request.pdf.images, files.pages.length, review.layoutTests?.tests ?? [])
+ */
+function describesImages(
+  images: readonly ReviewImage[],
+  count: number,
+  tests: readonly { id: string; pages: number }[],
+): boolean {
+  const previews = images.filter((image) => image.kind === "preview");
+  const saved = images.slice(0, images.length - previews.length);
+  const whole = saved.filter(({ kind }) => kind === "page");
+  const keys = images.map((image) => JSON.stringify(image));
+  const shown = new Set(previews.map(({ testId }) => testId));
+  return (
+    images.length === count &&
+    new Set(keys).size === keys.length &&
+    saved.every(({ kind }) => kind !== "preview") &&
+    whole.length > 0 &&
+    whole.every(({ page }, index) => page === index + 1) &&
+    saved.every(({ page }) => page <= whole.length) &&
+    shown.size <= AGENT_REVIEW_LIMITS.previews &&
+    [...shown].every((id) => {
+      const test = tests.find((item) => item.id === id);
+      return (
+        test?.pages === previews.filter(({ testId }) => testId === id).length &&
+        previews.every(
+          ({ testId, page }) => testId !== id || page <= test.pages,
+        )
+      );
+    })
+  );
+}
+
 /** Validate one upload without the saved workspace.
  * @param request Declared identity and digests.
  * @param files Uploaded bytes.
@@ -210,7 +251,17 @@ function checkUpload(request: AgentReviewRequest, files: AgentReviewFiles) {
     );
   if (!pages.every(isPageImage))
     throw new AccountStoreError("invalid", "A page image is not a PNG.");
-  return readReviewJson(request, files.review, request.pdf !== null);
+  const read = readReviewJson(request, files.review, request.pdf !== null);
+  const images = request.pdf?.images;
+  if (
+    images &&
+    !describesImages(images, pages.length, read.review.layoutTests?.tests ?? [])
+  )
+    throw new AccountStoreError(
+      "invalid",
+      "The page images do not match this review.",
+    );
+  return read;
 }
 
 /** Store one confirmed review for one connected app.
@@ -312,10 +363,14 @@ export async function sendAgentReview(
         review: text,
         instructions: reviewInstructions(review.resume, review.review, {
           goal: request.goal,
-          pages: request.pdf ? files.pages.length : null,
+          pages: request.pdf
+            ? (request.pdf.images?.filter(({ kind }) => kind === "page")
+                .length ?? files.pages.length)
+            : null,
           connector: true,
         }),
         pageCount: files.pages.length,
+        ...(request.pdf?.images && { images: request.pdf.images }),
         createdAt: now,
         expiresAt,
         keepUntil: expiresAt,
@@ -360,6 +415,31 @@ export async function readAgentSuggestions(
     );
   const { proposal, review, ...summary } = row;
   return { summary: summarize(summary), proposal, review };
+}
+
+/** Record that the owner saved changes from some suggestions, so they stop being announced.
+ * They stay stored and can still be opened. Newer suggestions are announced again.
+ * @param userId Session-derived owner.
+ * @param id Stored review.
+ * @param proposal Number of the suggestions the saved changes came from.
+ * @returns {Promise<AgentConnections>} Updated connections, also when the review had already ended.
+ * @example await markAgentReviewHandled(userId, id, 1)
+ */
+export async function markAgentReviewHandled(
+  userId: string,
+  id: string,
+  proposal: number,
+): Promise<AgentConnections> {
+  await getPrisma().agentReview.updateMany({
+    where: {
+      id,
+      userId,
+      proposalNumber: { gte: proposal },
+      handledProposal: { lt: proposal },
+    },
+    data: { handledProposal: proposal },
+  });
+  return readAgentConnections(getPrisma(), userId);
 }
 
 /** Delete one stored review with its suggestions.
@@ -476,6 +556,7 @@ const agentSelect = {
   review: true,
   instructions: true,
   pageCount: true,
+  images: true,
 } as const;
 
 /** One review as its app reads it. */
@@ -514,10 +595,10 @@ export async function readAgentReview(
   });
 }
 
-/** Read one page image of a review an app may read.
+/** Read one image of a review an app may read.
  * @param caller Verified user and app.
  * @param id Stored review.
- * @param number Page, starting at 1.
+ * @param number Position of the image, starting at 1.
  * @returns {Promise<Uint8Array | null>} PNG bytes, or null when the review ended meanwhile.
  * @example await readAgentPage(caller, review.id, 1)
  */

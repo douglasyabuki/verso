@@ -13,6 +13,19 @@ const opaqueId = z.string().min(1).max(200);
 const count = z.int().nonnegative();
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 
+const pageNumber = z.int().min(1).max(500);
+const imageSchema = z.union([
+  z.strictObject({
+    kind: z.enum(["page", "top", "bottom"]),
+    page: pageNumber,
+  }),
+  z.strictObject({
+    kind: z.literal("preview"),
+    page: pageNumber,
+    testId: z.string().max(40),
+  }),
+]);
+
 const requestSchema: z.ZodType<AgentReviewRequest> = z.strictObject({
   operationId: z.uuid(),
   appId: opaqueId,
@@ -31,11 +44,12 @@ const requestSchema: z.ZodType<AgentReviewRequest> = z.strictObject({
     .strictObject({
       fingerprint: z.string().regex(/^sha256:[a-f0-9]{64}$/),
       pages: z.array(digest).min(1).max(AGENT_REVIEW_LIMITS.pages),
+      images: z.array(imageSchema).max(AGENT_REVIEW_LIMITS.pages).optional(),
     })
     .nullable(),
 });
 
-/** Read one review to send: strict JSON `metadata`, a `review` file, and one `page` image per page in order.
+/** Read one review to send: strict JSON `metadata`, a `review` file, and `page` images in order.
  * @param request Authenticated upload.
  * @returns Parsed metadata and the original file bytes; throws typed errors for oversized or malformed input.
  * @example const { metadata, files } = await readAgentReviewUpload(request)
@@ -81,8 +95,8 @@ export function connectionId(value: string): string {
   return parsed.data;
 }
 
-/** Read which suggestions a removal refers to.
- * @param request Removal request with a `proposal` query parameter.
+/** Read which suggestions a change to a stored review refers to.
+ * @param request Request with a `proposal` query parameter.
  * @returns {number} Proposal number, or 0 when the owner saw none; throws `invalid` otherwise.
  * @example await removeAgentReview(userId, id, proposalNumber(request))
  */

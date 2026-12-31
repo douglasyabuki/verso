@@ -27,6 +27,22 @@ export function oversizedRecovery(
     .map((draft) => draft.draftId);
 }
 
+/** Tell importable recovery files from the other files one export can contain.
+ * @param file Chosen file; only its first bytes are read.
+ * @returns {Promise<"manifest" | "raw" | "drafts">} "manifest" for an inventory and "raw" for a chunk that needs reassembly; "drafts" for anything else, which import must still validate.
+ * @example await recoveryFileKind(file) // "drafts"
+ */
+export async function recoveryFileKind(
+  file: Pick<File, "slice">,
+): Promise<"manifest" | "raw" | "drafts"> {
+  // Exports write the format first, so large files need not be parsed here.
+  const start = await file.slice(0, 256).text();
+  const [, kind] =
+    /^\s*\{\s*"format"\s*:\s*"verso\.recovery\.(manifest|raw)"/.exec(start) ??
+    [];
+  return kind === "manifest" || kind === "raw" ? kind : "drafts";
+}
+
 /** Produce bounded independent recovery files and a versioned inventory without removing drafts.
  * @param drafts Captured unresolved draft versions; callers obtain explicit raw-chunk choice first.
  * @param sourceWorkspaceId Original workspace lineage.

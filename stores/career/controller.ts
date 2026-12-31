@@ -341,6 +341,7 @@ export class CareerController {
   private undo: Step[] = [];
   private redo: Step[] = [];
   private committedIds = new Set<string>();
+  private saveListeners = new Set<(draftId: string) => void>();
   private pristineDraftIds = new Set<string>();
   private pendingRecovery: Partial<Record<CareerDraftTarget, CareerDraft>> = {};
   private recoveryRead = 0;
@@ -505,6 +506,16 @@ export class CareerController {
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  };
+
+  /** Observe confirmed durable Saves; tab-only Saves are not reported.
+   * @param listener Receives the ID of each draft whose values were committed.
+   * @returns Cleanup function removing the listener.
+   * @example const stop = controller.onSaved((draftId) => staged.delete(draftId))
+   */
+  onSaved = (listener: (draftId: string) => void): (() => void) => {
+    this.saveListeners.add(listener);
+    return () => this.saveListeners.delete(listener);
   };
 
   /** Publish changed fields and current history bounds.
@@ -1880,6 +1891,7 @@ export class CareerController {
       if (rebased) await this.flushRecovery();
       if (!memory) {
         this.announce("saved");
+        for (const listener of this.saveListeners) listener(draft.draftId);
         // An acknowledged Save proves the session and returns the current head.
         this.accountSync?.resume();
         this.accountSync?.observe(Date.now());

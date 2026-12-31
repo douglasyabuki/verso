@@ -4,10 +4,7 @@ import {
   ArrowLeft,
   Columns2,
   Download,
-  FilePenLine,
   FileText,
-  FileUp,
-  type LucideIcon,
   Palette,
   Plus,
   Undo2,
@@ -105,6 +102,7 @@ import {
 } from "@/components/career/workspace-replacement-dialog";
 import { CareerSectionIcon } from "@/components/content/career-section-icon";
 import { CareerSectionIconPicker } from "@/components/content/career-section-icon-picker";
+import { FileCard } from "@/components/shared/file-card";
 import { ContentStatusBadge } from "@/components/shared/semantic-badges/content-status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge, BadgeDot } from "@/components/ui/badge";
@@ -143,6 +141,7 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
+import { FileDropzone } from "@/components/ui/file-dropzone";
 import { QuickActionsMenu } from "@/components/ui/quick-actions";
 import {
   Select,
@@ -209,7 +208,11 @@ import {
   reviewRecordDeletion,
 } from "@/lib/career/record-deletion";
 import { matchesDraftVersion, recoveryForScope } from "@/lib/career/recovery";
-import { oversizedRecovery, recoveryFiles } from "@/lib/career/recovery-export";
+import {
+  oversizedRecovery,
+  recoveryFileKind,
+  recoveryFiles,
+} from "@/lib/career/recovery-export";
 import { removedResumes } from "@/lib/career/resume-deletion";
 import { removedRecords } from "@/lib/career/resume-review";
 import {
@@ -230,6 +233,7 @@ import type {
   AccountSession,
   AccountSessionStore,
 } from "@/stores/account/session";
+import { readySuggestions } from "@/stores/agent-reviews/agent-review-store";
 import { openAccountBackend } from "@/stores/career/account-backend";
 import {
   CareerController,
@@ -252,6 +256,7 @@ import type {
 } from "@/types-and-constants/career";
 import {
   CAREER_TEMPLATE,
+  JSON_FILES,
   mib,
   RECOVERY_BYTES,
   SECTION_KINDS,
@@ -872,57 +877,31 @@ function createOwnerController(account?: {
 
 type DataActionSection = "workspace" | "drafts" | "sample";
 
+/** One draft file in the import list; `job` cancels only that file. */
+type DraftImport = {
+  id: string;
+  file: File;
+  job: AbortController;
+  status: "waiting" | "reading" | "saving" | "done" | "manifest" | "stopped";
+  error?: string;
+  /** Nothing was written, so the same file can be read again. */
+  retryable?: boolean;
+};
+
+const DRAFT_IMPORT_STATUS: Record<DraftImport["status"], string> = {
+  waiting: "Waiting",
+  reading: "Validating…",
+  saving: "Adding to draft recovery…",
+  done: "Added to draft recovery",
+  manifest: "Inventory only · no drafts to import",
+  stopped: "Not imported",
+};
+
 const PREVIOUS_WORKSPACE_EXPLANATION =
   "Verso kept a copy of the workspace you had before the replacement.";
 
 const PREVIOUS_WORKSPACE_UNAVAILABLE =
   "The previous workspace you reviewed is no longer available.";
-
-function RestoreFileButton({
-  id,
-  label,
-  icon: Icon,
-  variant = "outline",
-  className,
-  onSelect,
-}: {
-  id: string;
-  label: string;
-  icon: LucideIcon;
-  variant?: "outline" | "ghost";
-  className?: string;
-  onSelect: (file: File) => void;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-
-  return (
-    <>
-      <Button
-        id={id}
-        type="button"
-        size="sm"
-        variant={variant}
-        className={className}
-        onClick={() => input.current?.click()}
-      >
-        <Icon data-icon="inline-start" aria-hidden="true" />
-        {label}
-      </Button>
-      <input
-        id={`${id}-file`}
-        ref={input}
-        type="file"
-        accept="application/json,.json"
-        hidden
-        onChange={({ currentTarget }) => {
-          const file = currentTarget.files?.[0];
-          currentTarget.value = "";
-          if (file) onSelect(file);
-        }}
-      />
-    </>
-  );
-}
 
 export function CareerWorkspace({
   controller: supplied,
@@ -1138,9 +1117,11 @@ export function CareerWorkspace({
     section: DataActionSection;
     message: string;
   } | null>(null);
-  const [recoveryImportFilename, setRecoveryImportFilename] = useState<
-    string | null
-  >(null);
+  const [workspaceImport, setWorkspaceImport] = useState<{
+    file: File;
+    error?: string;
+  } | null>(null);
+  const [draftImports, setDraftImports] = useState<DraftImport[]>([]);
   const importJob = useRef<AbortController | null>(null);
   const replacementJob = useRef<AbortController | null>(null);
   useEffect(
@@ -1452,6 +1433,20 @@ export function CareerWorkspace({
       }),
   });
   const agentStore = agents?.store;
+  /** Received suggestions behind each staged, unsaved draft. */
+  const stagedSuggestions = useRef(
+    new Map<string, { id: string; number: number }[]>(),
+  );
+  useEffect(
+    () =>
+      controller.onSaved((draftId) => {
+        const staged = stagedSuggestions.current.get(draftId);
+        stagedSuggestions.current.delete(draftId);
+        for (const { id, number } of staged ?? [])
+          void agentStore?.markHandled(id, number).catch(() => {});
+      }),
+    [controller, agentStore],
+  );
   const accountMode = state.storageMode === "account";
   // Replacement, restore and reset move version shares between workspace slots.
   const shareGeneration = accountMode ? state.head?.generation : undefined;
@@ -2120,10 +2115,10 @@ export function CareerWorkspace({
 
   const importFile = async (
     source: File | ((signal: AbortSignal) => Promise<File>),
-    section: DataActionSection,
+    section: "workspace" | "sample",
   ) => {
-    const filename = typeof source === "function" ? undefined : source.name;
-    if (section === "drafts") setRecoveryImportFilename(null);
+    const chosen = typeof source === "function" ? null : source;
+    setWorkspaceImport(chosen && { file: chosen });
     const { index, destination } = route.current;
     importJob.current?.abort();
     replacementJob.current?.abort();
@@ -2141,48 +2136,114 @@ export function CareerWorkspace({
       const file =
         typeof source === "function" ? await source(job.signal) : source;
       if (!isCurrent()) return;
-      const recovery = section === "drafts";
       // The worker applies the 4-MiB ceiling to workspace-only files.
-      if (file.size > (recovery ? RECOVERY_BYTES : VERSION_BACKUP_BYTES))
+      if (file.size > VERSION_BACKUP_BYTES)
         throw new Error("Import exceeds its byte limit.");
-      const envelope = await importPortable(
-        file,
-        recovery ? "recovery" : "workspace",
-        job.signal,
-      );
+      const envelope = await importPortable(file, "workspace", job.signal);
       if (!isCurrent()) return;
       setLocalError("");
       setDataError(null);
-      if (envelope.format === "verso.recovery") {
-        await controller.importRecovery(envelope.drafts);
-        if (isCurrent() && filename) setRecoveryImportFilename(filename);
-      } else if (section !== "drafts") {
-        requestWorkspaceReview(
-          {
-            kind: "replace",
-            incoming: envelope.document,
-            versions: envelope.versions,
-            section,
-            filename,
-          },
-          job.signal,
-        );
-      }
-    } catch (error) {
-      if (isCurrent()) {
-        setDataError({
+      setWorkspaceImport(null);
+      if (envelope.format === "verso.recovery") return;
+      requestWorkspaceReview(
+        {
+          kind: "replace",
+          incoming: envelope.document,
+          versions: envelope.versions,
           section,
-          message:
-            section === "drafts" && filename
-              ? `Could not import “${filename}”. ${errorMessage(error)}`
-              : errorMessage(error),
-        });
-      }
+          filename: chosen?.name,
+        },
+        job.signal,
+      );
+    } catch (error) {
+      if (!isCurrent()) return;
+      const message = errorMessage(error);
+      if (chosen) setWorkspaceImport({ file: chosen, error: message });
+      else setDataError({ section, message });
     } finally {
       clearTimeout(progress);
       if (importJob.current === job) setImportPending(null);
     }
   };
+  const cancelWorkspaceImport = () => {
+    importJob.current?.abort();
+    setImportPending(null);
+    setWorkspaceImport(null);
+  };
+  /** Import draft files in order; one failure leaves the others to continue. */
+  const importDrafts = async (files: File[], retried?: string) => {
+    const { index, destination } = route.current;
+    importJob.current?.abort();
+    replacementJob.current?.abort();
+    const batch = new AbortController();
+    importJob.current = batch;
+    setImportPending(null);
+    setLocalError("");
+    setDataError(null);
+    const entries = files.map((file): DraftImport => ({
+      id: crypto.randomUUID(),
+      file,
+      job: new AbortController(),
+      status: "waiting",
+    }));
+    // A superseded batch still reports the write it cannot interrupt.
+    setDraftImports((previous) =>
+      retried
+        ? previous.flatMap((item) => (item.id === retried ? entries : [item]))
+        : [...previous.filter(({ status }) => status === "saving"), ...entries],
+    );
+    const update = (id: string, change: Partial<DraftImport>) =>
+      setDraftImports((previous) =>
+        previous.map((item) =>
+          item.id === id ? { ...item, ...change } : item,
+        ),
+      );
+    for (const { id, file, job } of entries) {
+      const signal = AbortSignal.any([batch.signal, job.signal]);
+      const isCurrent = () =>
+        !signal.aborted &&
+        route.current.index === index &&
+        route.current.destination === destination;
+      let writing = false;
+      try {
+        if (!isCurrent()) {
+          update(id, { status: "stopped" });
+          continue;
+        }
+        update(id, { status: "reading" });
+        const kind = await recoveryFileKind(file);
+        if (kind === "manifest") {
+          update(id, { status: "manifest" });
+          continue;
+        }
+        if (kind === "raw")
+          throw new Error(
+            "This is a raw recovery chunk. Reassemble its chunks instead of importing it.",
+          );
+        const envelope = await importPortable(file, "recovery", signal);
+        if (!isCurrent()) {
+          update(id, { status: "stopped" });
+          continue;
+        }
+        if (envelope.format !== "verso.recovery") continue;
+        writing = true;
+        update(id, { status: "saving" });
+        await controller.importRecovery(envelope.drafts);
+        update(id, { status: "done" });
+      } catch (error) {
+        if (signal.aborted && !writing) update(id, { status: "stopped" });
+        else
+          update(id, {
+            status: "stopped",
+            error: errorMessage(error),
+            // Repeating a partial import would duplicate the drafts already added.
+            retryable: !writing,
+          });
+      }
+    }
+  };
+  const removeDraftImport = (id: string) =>
+    setDraftImports((previous) => previous.filter((item) => item.id !== id));
   const loadSample = async () => {
     setLoadingSample(true);
     setLocalError("");
@@ -3260,7 +3321,14 @@ export function CareerWorkspace({
             return;
           }
           updated =
-            unchanged && buildLayoutPatch(values, rows, head.document, resume);
+            unchanged &&
+            buildLayoutPatch(
+              values,
+              rows,
+              head.document,
+              resume,
+              confirmations,
+            );
         } else if (unchanged) {
           const result = reviewCareerImpact(
             head.document,
@@ -3341,6 +3409,14 @@ export function CareerWorkspace({
         return;
       }
       controller.change(updated);
+      const stagedDraft = controller.getSnapshot().draft;
+      if (flow.received && stagedDraft) {
+        const staged = stagedSuggestions.current;
+        staged.set(stagedDraft.draftId, [
+          ...(staged.get(stagedDraft.draftId) ?? []),
+          flow.received,
+        ]);
+      }
       onStaged();
       finish("", true);
       const { layout, change, target } = rows[0];
@@ -3351,7 +3427,15 @@ export function CareerWorkspace({
         fieldId:
           career?.id ??
           change?.id ??
-          (layout ? layoutKey(layout.key, layout.sectionId) : target!.row.id),
+          (layout
+            ? layout.sectionId === undefined
+              ? layout.key
+              : // Everything else about a section is edited with its arrangement.
+                layoutKey(
+                  layout.key === "pageBreaks" ? "pageBreaks" : "arrangements",
+                  layout.sectionId,
+                )
+            : target!.row.id),
         resumeId: resume.id,
         scope: editorScope,
         focusRow: true,
@@ -3445,6 +3529,32 @@ export function CareerWorkspace({
       Undo replacement
     </Button>
   );
+  const draftImportBusy = draftImports.some(({ status }) =>
+    ["waiting", "reading", "saving"].includes(status),
+  );
+  const workspaceImportCard = workspaceImport &&
+    (workspaceImport.error || importPending === "workspace") && (
+      <FileCard
+        file={workspaceImport.file}
+        inputId="workspace-import-file"
+        state={workspaceImport.error ? "error" : "processing"}
+        status={
+          workspaceImport.error
+            ? "Not imported"
+            : "Validating import… Your saved workspace is unchanged."
+        }
+        error={workspaceImport.error}
+        onCancel={workspaceImport.error ? undefined : cancelWorkspaceImport}
+        onRetry={
+          workspaceImport.error
+            ? () => void importFile(workspaceImport.file, "workspace")
+            : undefined
+        }
+        onDismiss={
+          workspaceImport.error ? () => setWorkspaceImport(null) : undefined
+        }
+      />
+    );
   const dataSectionFeedback = (section: DataActionSection) => {
     const error = [
       section === "workspace" ? state.error : "",
@@ -3456,11 +3566,13 @@ export function CareerWorkspace({
       .join("\n");
     return (
       <>
-        {importPending === section && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Validating import… Your saved workspace is unchanged.
-          </p>
-        )}
+        {section === "workspace" && workspaceImportCard
+          ? workspaceImportCard
+          : importPending === section && (
+              <p role="status" className="text-sm text-muted-foreground">
+                Validating import… Your saved workspace is unchanged.
+              </p>
+            )}
         {section === "workspace" && backupPending && (
           <p role="status" className="text-sm text-muted-foreground">
             Preparing backup with private versions…
@@ -3519,15 +3631,20 @@ export function CareerWorkspace({
                 ? undefined
                 : "Private versions can't be included because saving is unavailable."
           }
-          importButton={
-            <RestoreFileButton
-              id="workspace-import"
-              label="Import backup…"
-              icon={FileUp}
-              variant="ghost"
-              className="w-full justify-start sm:w-auto"
-              onSelect={(file) => void importFile(file, "workspace")}
-            />
+          importControl={
+            <Field>
+              <FieldLabel htmlFor="workspace-import-file">
+                Import backup
+              </FieldLabel>
+              <FileDropzone
+                id="workspace-import-file"
+                accept={JSON_FILES}
+                maxBytes={VERSION_BACKUP_BYTES}
+                invalid={Boolean(workspaceImport?.error)}
+                hint={`JSON · Up to ${mib(VERSION_BACKUP_BYTES)} with private versions, ${mib(WORKSPACE_BYTES)} workspace only`}
+                onSelect={([file]) => void importFile(file, "workspace")}
+              />
+            </Field>
           }
           feedback={dataSectionFeedback("workspace")}
         />
@@ -3589,13 +3706,75 @@ export function CareerWorkspace({
                   No unsaved drafts on this device
                 </p>
               )}
-              <div className="flex flex-wrap gap-2">
-                <RestoreFileButton
-                  id="recovery-import"
-                  label="Import unsaved drafts"
-                  icon={FilePenLine}
-                  onSelect={(file) => void importFile(file, "drafts")}
+              <Field>
+                <FieldLabel htmlFor="recovery-import-file">
+                  Import unsaved drafts
+                </FieldLabel>
+                <FileDropzone
+                  id="recovery-import-file"
+                  size="sm"
+                  multiple
+                  accept={JSON_FILES}
+                  maxBytes={RECOVERY_BYTES}
+                  invalid={draftImports.some(({ error }) => error)}
+                  hint={`JSON · Up to ${mib(RECOVERY_BYTES)} per file`}
+                  onSelect={(files) => void importDrafts(files)}
                 />
+              </Field>
+              {draftImports.length > 0 && (
+                <ul
+                  aria-label="Draft files"
+                  className="flex min-w-0 flex-col gap-2"
+                >
+                  {draftImports.map((item) => {
+                    const { id, file, job, status, error } = item;
+                    const pending =
+                      status === "waiting" || status === "reading";
+                    return (
+                      <li key={id}>
+                        <FileCard
+                          file={file}
+                          inputId="recovery-import-file"
+                          state={
+                            error
+                              ? "error"
+                              : status === "done"
+                                ? "done"
+                                : status === "reading" || status === "saving"
+                                  ? "processing"
+                                  : "idle"
+                          }
+                          status={
+                            error && !item.retryable
+                              ? "Import incomplete"
+                              : DRAFT_IMPORT_STATUS[status]
+                          }
+                          error={error}
+                          onCancel={
+                            pending
+                              ? () => {
+                                  job.abort();
+                                  removeDraftImport(id);
+                                }
+                              : undefined
+                          }
+                          onRetry={
+                            item.retryable && !draftImportBusy
+                              ? () => void importDrafts([file], id)
+                              : undefined
+                          }
+                          onDismiss={
+                            pending || status === "saving"
+                              ? undefined
+                              : () => removeDraftImport(id)
+                          }
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <div className="flex flex-wrap gap-2 empty:hidden">
                 {canExportDrafts && (
                   <Button size="sm" variant="outline" onClick={exportRecovery}>
                     <Download data-icon="inline-start" aria-hidden="true" />
@@ -3619,11 +3798,6 @@ export function CareerWorkspace({
                 )}
               </div>
               {dataSectionFeedback("drafts")}
-              {recoveryImportFilename && (
-                <p role="status" className="text-sm wrap-anywhere">
-                  Imported recovery file <bdi>{recoveryImportFilename}</bdi>.
-                </p>
-              )}
               {rawExport && canExportDrafts && (
                 <Button
                   size="sm"
@@ -3959,11 +4133,7 @@ export function CareerWorkspace({
               <AiMenu
                 side={side}
                 suggestions={
-                  (accountMode &&
-                    agents?.state.connections?.reviews.filter(
-                      ({ proposal }) => proposal,
-                    )) ||
-                  []
+                  accountMode ? readySuggestions(agents?.state.connections) : []
                 }
                 onReview={() => {
                   onChoose?.();

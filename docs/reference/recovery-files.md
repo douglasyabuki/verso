@@ -182,7 +182,7 @@ receipts, and cleanup intents, and adopts a
 fresh `createCareerDocument()` workspace. Open drafts need no separate Save or
 Discard. Deleting unsaved work this way is the only exception to the
 unresolved-draft and protected-receipt retention rules. Device preferences, other
-owners' data, and files already downloaded remain. Use **Import backup…**
+owners' data, and files already downloaded remain. Use **Import backup**
 in Settings › Data › Workspace › Backups to recover saved content from a file. Unsaved
 draft files can still be imported through **Draft recovery**.
 
@@ -332,7 +332,10 @@ Settings › Data › **Draft recovery**. Files are limited to 32 MiB, with each
 including its baseline and metadata. Larger collections are split into normal
 files. Versioned manifest pages list filenames and draft IDs/versions; a filename
 can appear on multiple manifest pages with disjoint draft lists. Manifests are
-inventories, not importable recovery files.
+inventories, not importable recovery files. **Import unsaved drafts** takes several
+files and imports them in order, skipping manifests and rejecting raw chunks by the
+leading `format` property. Every import assigns new draft IDs, so a file is offered
+for retry only when none of its drafts were written.
 
 An oversized draft remains in memory and requires an explicit **Export raw
 recovery chunks** choice. These `verso.recovery.raw` files preserve JSON-text
@@ -370,7 +373,7 @@ collection stored entirely as PDF bytes, whose base64 needs about 66.7 MiB, plus
 512 KiB of titles and notes and metadata;
 `tests/unit/resumes/backup-with-versions.unit.test.ts` and
 `tests/unit/resumes/version-details.unit.test.ts` round-trip collections at every
-limit. **Import backup…** accepts both formats. The
+limit. **Import backup** accepts both formats. The
 worker validates the envelope, the document, unique version IDs, each version's
 resume, the collection limits, titles and notes, sizes, PDF markers, canonical snapshots and both
 digests before the review opens. Any failure imports nothing. The review states

@@ -5,6 +5,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { entryArrangements } from "@/lib/career/entry-layout";
 import { layoutAppearance } from "@/lib/career/layout";
 import { createCareerDocument, createEntry } from "@/lib/career/model";
+import { prepareResumeReview } from "@/lib/career/resume-review";
 import { createResume } from "@/lib/career/resumes";
 import { reviewInstructions } from "@/lib/career/review-instructions";
 import {
@@ -114,6 +115,49 @@ async function downloadPdf(
 
 async function downloadSaved(page: Page, specimenPath?: string) {
   return (await downloadPdf(page, "Download saved PDF", specimenPath)).pdf;
+}
+
+const weightFaces: Record<string, RegExp> = {
+  "extra-light": /ExtraLight$/,
+  light: /-Light$/,
+  regular: /-Regular$/,
+  semibold: /Semi[Bb]old$/,
+  bold: /-Bold$/,
+  black: /-Black$/,
+};
+
+/** Check that the styles a review shares are the ones the PDF prints. */
+function expectSharedStyles(
+  document: CareerDocument,
+  resumeId: string,
+  pdf: Awaited<ReturnType<typeof downloadSaved>>,
+  texts: Record<string, string>,
+) {
+  const { elements } = prepareResumeReview(document, resumeId, 1)!.styles;
+  const [{ paintedText, runs, sizes }] = pdf.pages;
+  for (const [id, text] of Object.entries(texts)) {
+    const found = elements.filter(
+      (item) =>
+        item.id === id || `field/${item.sectionId}/${item.fieldKey}` === id,
+    );
+    // An entry's own style is listed after its section's.
+    const element = found.at(-1)!;
+    expect(element, id).toBeDefined();
+    const holds = (item: { text: string }) => item.text.includes(text);
+    // PDF.js converts the template's CMYK heading color to another red.
+    const color = String(element.color?.value);
+    expect(paintedText.find(holds)?.color, `${id} color`).toBe(
+      color === "#4D0000" ? "#5D1601" : color,
+    );
+    expect(runs.find(holds)?.face, `${id} weight`).toMatch(
+      weightFaces[element.weight!.value],
+    );
+    expect(sizes.find(holds)?.size, `${id} size`).toBeCloseTo(
+      // Layout sizes are TeX points, 72.27 to the inch.
+      Number(element.size!.value) * (72 / 72.27),
+      1,
+    );
+  }
 }
 
 function textColor(
@@ -1531,6 +1575,8 @@ test("paints the same Experience entry using Standard and custom styles, field c
   standard.name = "Standard colors";
   standard.layout.bodyColor = "#252525";
   standard.layout.secondaryColor = "#31546D";
+  standard.layout.entryTitleSize = 13;
+  standard.layout.nameSize = 22;
   standard.selection = [
     {
       sectionId: section.id,
@@ -1636,6 +1682,16 @@ test("paints the same Experience entry using Standard and custom styles, field c
   expect(textColor(original, "2021-04")).toEqual(["#252525"]);
   expect(textColor(original, "Porto")).toEqual(["#252525"]);
   expect(textColor(original, "Acme")).toEqual(["#31546D"]);
+  const field = (key: string) => `field/${section.id}/${key}`;
+  const shared = {
+    name: "Ana Silva",
+    headings: "EXPERIENCE",
+    [field("title")]: "Engineer",
+    [field("organization")]: "Acme",
+    [field("dateRange")]: "2021-04",
+  };
+  const withLocation = { ...shared, [field("location")]: "Porto" };
+  expectSharedStyles(document, standard.id, original, withLocation);
   await page.goto(`/app/resume-overview/${custom.id}`);
   const arranged = await downloadSaved(
     page,
@@ -1645,6 +1701,7 @@ test("paints the same Experience entry using Standard and custom styles, field c
   expect(textColor(arranged, "2021-04")).toEqual(["#252525"]);
   expect(textColor(arranged, "Engineer")).toEqual(["#31546D"]);
   expect(arranged.pages[0].text).toMatch(/Engineer[^\n]*2021-04/);
+  expectSharedStyles(document, custom.id, arranged, shared);
 
   await page.goto(`/app/resume-overview/${standardColored.id}`);
   const standardPainted = await downloadSaved(
@@ -1659,6 +1716,12 @@ test("paints the same Experience entry using Standard and custom styles, field c
   expect(textColor(standardPainted, "·")).toEqual(["#252525", "#252525"]);
   expect(textColor(standardPainted, "Acme")).toEqual(["#31546D"]);
   expect(standardPainted.pages[0].text).toBe(original.pages[0].text);
+  expectSharedStyles(
+    document,
+    standardColored.id,
+    standardPainted,
+    withLocation,
+  );
   expect(standardPainted.pages[0].runs).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -1681,6 +1744,7 @@ test("paints the same Experience entry using Standard and custom styles, field c
   expect(textColor(customPainted, "2021-04")).toEqual(["#701A32"]);
   expect(textColor(customPainted, "Engineer")).toEqual(["#31546D"]);
   expect(customPainted.pages[0].text).toBe(arranged.pages[0].text);
+  expectSharedStyles(document, customColored.id, customPainted, shared);
   expect(customPainted.pages[0].runs).toContainEqual(
     expect.objectContaining({
       text: expect.stringContaining("2021-04"),

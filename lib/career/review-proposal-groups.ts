@@ -2,8 +2,8 @@ import type { ProposalRow } from "@/lib/career/review-proposal";
 
 export type ProposalEditor = "wording" | "content" | "layout" | "career";
 
-/** One tab of the review: an editor, edits without a known editor, or the agent's questions. */
-export type ProposalTab = ProposalEditor | "other" | "questions";
+/** One tab of the review: an editor, edits without a known editor, the agent's design assessment, or its questions. */
+export type ProposalTab = ProposalEditor | "other" | "assessment" | "questions";
 
 const areas: Record<string, ProposalEditor> = {
   Wording: "wording",
@@ -33,12 +33,14 @@ export function proposalEditor({
 /** List the tabs a proposal needs, in editor order.
  * @param rows Classified suggestions.
  * @param questions Number of questions from the agent.
+ * @param assessed Number of assessed design dimensions, or null without a design review.
  * @returns Tabs that have content, with their size and how many suggestions can be staged.
- * @example proposalTabs(rows, 2) // [{ id: "wording", count: 4, ready: 3 }, { id: "questions", count: 2, ready: 0 }]
+ * @example proposalTabs(rows, 2, null) // [{ id: "wording", count: 4, ready: 3 }, { id: "questions", count: 2, ready: 0 }]
  */
 export function proposalTabs(
   rows: readonly ProposalRow[],
   questions: number,
+  assessed: number | null,
 ): { id: ProposalTab; count: number; ready: number }[] {
   const tabs = order.flatMap((id) => {
     const own = rows.filter((row) => proposalEditor(row) === id);
@@ -52,9 +54,10 @@ export function proposalTabs(
         ]
       : [];
   });
-  return questions
-    ? [...tabs, { id: "questions", count: questions, ready: 0 }]
-    : tabs;
+  if (assessed !== null)
+    tabs.push({ id: "assessment", count: assessed, ready: 0 });
+  if (questions) tabs.push({ id: "questions", count: questions, ready: 0 });
+  return tabs;
 }
 
 /** Split one tab's suggestions by what the customer can do with them.

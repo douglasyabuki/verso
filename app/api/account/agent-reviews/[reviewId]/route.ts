@@ -1,5 +1,6 @@
 import { proposalNumber } from "@/lib/account/agent-review-api";
 import {
+  markAgentReviewHandled,
   readAgentSuggestions,
   removeAgentReview,
 } from "@/lib/account/agent-review-repository";
@@ -16,6 +17,23 @@ export async function GET(
   const { reviewId } = await context.params;
   return accountRequest(request, async (userId) =>
     accountJson(await readAgentSuggestions(userId, routeId(reviewId))),
+  );
+}
+
+/** Record that changes from the suggestions named by `?proposal=` were saved. */
+export async function PATCH(
+  request: Request,
+  context: Context,
+): Promise<Response> {
+  const { reviewId } = await context.params;
+  return accountRequest(request, async (userId) =>
+    accountJson(
+      await markAgentReviewHandled(
+        userId,
+        routeId(reviewId),
+        proposalNumber(request),
+      ),
+    ),
   );
 }
 

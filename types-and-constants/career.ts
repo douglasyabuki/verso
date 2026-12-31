@@ -110,6 +110,8 @@ export const WORKSPACE_BYTES = 4 * 1024 * 1024;
 export const DRAFT_BYTES = 8 * 1024 * 1024;
 /** Recovery export/import file ceiling. */
 export const RECOVERY_BYTES = 32 * 1024 * 1024;
+/** File inputs for Verso's portable files, by extension or MIME type. */
+export const JSON_FILES = ".json,application/json";
 /** Total career entries across all sections. */
 export const CAREER_ENTRY_LIMIT = 2_000;
 

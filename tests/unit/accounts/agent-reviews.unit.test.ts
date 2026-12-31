@@ -6,35 +6,90 @@ import {
   AGENT_REVIEW_SYNC,
   shouldCheck,
 } from "@/hooks/agent-reviews/use-agent-reviews";
-import { encodeGrayPng } from "@/lib/output/gray-png";
+import { encodeIndexedPng } from "@/lib/output/indexed-png";
+import { fitImages } from "@/lib/output/page-images";
 import {
   AgentReviewStore,
   awaitsAnswer,
 } from "@/stores/agent-reviews/agent-review-store";
 import { AGENT_REVIEW_LIMITS } from "@/types-and-constants/agent-review";
 
-it.each([
-  { shades: 8, depth: 4, row: [0x0f, 0x69, 0xf0] },
-  { shades: 4, depth: 2, row: [0b00_11_01_10, 0b11_00_00_00] },
-] as const)(
-  "encodes $shades evenly spread grays with a matching header",
-  ({ shades, depth, row }) => {
-    // Black, white, two middle grays, and white fill an odd-width row.
-    const grays =
-      shades === 8 ? [0, 255, 0x77, 0x92, 255] : [0, 255, 85, 170, 255];
-    const pixels = Uint8Array.from(
-      grays.flatMap((gray) => [gray, gray, gray, 255]),
+it("keeps configured colors exact and blends the rest", () => {
+  // White, a configured red, its text edge, and an unconfigured blue.
+  const colors = ["#FFFFFF", "#4D0000", "#A57F7F", "#0000F0", "#4D0000"];
+  const pixels = Uint8Array.from(
+    colors.flatMap((hex) => [...Buffer.from(hex.slice(1), "hex"), 255]),
+  );
+  for (const [size, depth] of [
+    [16, 4],
+    [8, 4],
+    [4, 2],
+  ] as const) {
+    const png = Buffer.from(
+      encodeIndexedPng(pixels, 5, 1, ["#4D0000", "#123456"], size),
     );
-    const png = Buffer.from(encodeGrayPng(pixels, 5, 1, shades));
     expect(png.subarray(0, 8).toString("latin1")).toBe("\x89PNG\r\n\x1a\n");
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([5, 1]);
-    expect([...png.subarray(24, 26)]).toEqual([depth, 0]);
-    const size = png.readUInt32BE(33);
-    expect(png.subarray(37, 41).toString()).toBe("IDAT");
-    expect([...inflateSync(png.subarray(41, 41 + size))]).toEqual([0, ...row]);
+    expect([...png.subarray(24, 26)]).toEqual([depth, 3]);
+    const plte = png.readUInt32BE(33);
+    expect(png.subarray(37, 41).toString()).toBe("PLTE");
+    expect(plte / 3).toBeLessThanOrEqual(size);
+    const at = 41 + plte + 4;
+    expect(png.subarray(at + 4, at + 8).toString()).toBe("IDAT");
+    const row = inflateSync(
+      png.subarray(at + 8, at + 8 + png.readUInt32BE(at)),
+    );
+    const printed = colors.map((_, x) => {
+      const bit = x * depth;
+      const index =
+        (row[1 + (bit >> 3)] >> (8 - depth - (bit & 7))) & ((1 << depth) - 1);
+      const entry = 41 + index * 3;
+      return `#${png
+        .subarray(entry, entry + 3)
+        .toString("hex")
+        .toUpperCase()}`;
+    });
+    expect([printed[0], printed[1], printed[4]]).toEqual([
+      "#FFFFFF",
+      "#4D0000",
+      "#4D0000",
+    ]);
+    // The edge stays between the text and the paper.
+    expect(["#FFFFFF", "#4D0000"]).not.toContain(printed[2]);
     expect(png.subarray(-8).toString("hex")).toBe("49454e44ae426082");
-  },
-);
+  }
+});
+
+it("drops tested layouts first, then closer views, and never a saved page", () => {
+  const image = (kind: "page" | "top" | "bottom", page: number) => ({
+    kind,
+    page,
+    bytes: new Uint8Array(10),
+  });
+  const test = (testId: string, page: number) => ({
+    kind: "preview" as const,
+    testId,
+    page,
+    bytes: new Uint8Array(10),
+  });
+  const images = [
+    image("page", 1),
+    image("top", 1),
+    image("bottom", 1),
+    test("dates-1", 1),
+    test("spacing-1", 1),
+    test("spacing-1", 2),
+  ];
+  const kept = (limit: number) =>
+    fitImages(images, limit).map((item) =>
+      item.kind === "preview" ? item.testId : item.kind,
+    );
+  expect(kept(60)).toHaveLength(6);
+  expect(kept(59)).toEqual(["page", "top", "bottom", "dates-1"]);
+  expect(kept(39)).toEqual(["page", "top", "bottom"]);
+  expect(kept(29)).toEqual(["page"]);
+  expect(kept(5)).toEqual(["page"]);
+});
 
 it("keeps one page image below the agents' per-image text limit", () => {
   expect(Math.ceil(AGENT_REVIEW_LIMITS.pageBytes / 3) * 4).toBeLessThan(
@@ -137,7 +192,13 @@ it("refuses a package above the limit before sending it", async () => {
       review: "{}",
       pdf: {
         fingerprint: "f",
-        pages: [new Uint8Array(AGENT_REVIEW_LIMITS.packageBytes)],
+        images: [
+          {
+            kind: "page",
+            page: 1,
+            bytes: new Uint8Array(AGENT_REVIEW_LIMITS.packageBytes),
+          },
+        ],
       },
     })),
   ).rejects.toMatchObject({ code: "payload_too_large" });

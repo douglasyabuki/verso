@@ -7,10 +7,12 @@ import {
   resumeSelectedIds,
   resumeWordingGroups,
 } from "@/lib/career/resumes";
+import { reviewLayout } from "@/lib/career/review-layout";
+import { reviewStyles, styleContent } from "@/lib/career/review-styles";
 import {
-  reviewLayout,
   reviewLayoutReference,
-} from "@/lib/career/review-layout";
+  reviewTemplate,
+} from "@/lib/career/review-template";
 import { CAREER_TERMS, sectionFieldLabel } from "@/lib/career/terminology";
 import type { RichText } from "@/lib/career/wording";
 import type {
@@ -39,6 +41,8 @@ import type {
   ReviewLink,
   ReviewSection,
   ReviewSelection,
+  ReviewStyles,
+  ReviewTemplate,
   ReviewWording,
 } from "@/types-and-constants/resume-review";
 
@@ -49,6 +53,8 @@ type ReviewBase = Pick<
   "profile" | "summary" | "content"
 > & {
   layout: ReviewLayout;
+  template: ReviewTemplate;
+  styles: ReviewStyles;
   /** All selection evidence; exports filter it to the disclosed records. */
   selection: ReviewSelection;
   resume: Omit<ResumeReviewExport["resume"], "revision">;
@@ -474,6 +480,11 @@ export function prepareResumeReview(
     choices,
     issues: output.issues,
     layout: reviewLayout(resume.layout, content),
+    template: reviewTemplate(resume),
+    styles: reviewStyles(
+      resume.layout,
+      styleContent(document, resume, headings),
+    ),
   };
 }
 
@@ -647,6 +658,8 @@ export function exportResumeReview(
     additionalCareerDetails: additional,
     ...(areas.includes("Layout") && {
       layout: base.layout,
+      template: base.template,
+      styles: base.styles,
       layoutReference: reviewLayoutReference,
       ...(base.layoutTests && { layoutTests: base.layoutTests }),
     }),

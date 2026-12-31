@@ -604,7 +604,9 @@ function SendToAgent({
           notice={send.notice}
           recipient={recipient}
           visual={{
-            files: "Grayscale images of the saved pages and review JSON",
+            files: view.json.layoutTests?.tests.length
+              ? `Images of the saved pages, up to ${AGENT_REVIEW_LIMITS.previews} tested layouts, and review JSON`
+              : "Images of the saved pages and review JSON",
             contacts: "Shown on the pages",
           }}
           action={

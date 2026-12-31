@@ -12,17 +12,8 @@ import {
   LayoutWeightSelect,
 } from "@/components/career/layout/layout-controls";
 import {
-  ARRANGEMENT_GROUP,
-  automaticKeys,
-  choices,
-  dependentFields,
-  extraLabels,
-  friendly,
   groupKeys,
   layoutGroups,
-  type LayoutRow,
-  optionalDefaults,
-  switches,
 } from "@/components/career/layout/layout-groups";
 import { LayoutColorPicker } from "@/components/career/layout-color-picker";
 import { LinkIcon } from "@/components/content/link-icon";
@@ -85,7 +76,18 @@ import type {
   CareerDocument,
   CareerResume,
 } from "@/types-and-constants/career";
-import { appLayoutDefaults } from "@/types-and-constants/layout";
+import {
+  appLayoutDefaults,
+  ARRANGEMENT_GROUP,
+  automaticLayoutKeys,
+  dependentLayoutFields,
+  layoutChoices,
+  layoutExtraLabels,
+  type LayoutRow,
+  layoutSwitches,
+  layoutValueLabels,
+  optionalLayoutDefaults,
+} from "@/types-and-constants/layout";
 import {
   fontWeightDetails,
   fontWeights,
@@ -142,7 +144,7 @@ function optionName(option: string) {
   const weight = fontWeights.find((value) => value === option);
   return weight
     ? fontWeightDetails[weight].label
-    : (friendly[option] ?? option[0].toUpperCase() + option.slice(1));
+    : (layoutValueLabels[option] ?? option[0].toUpperCase() + option.slice(1));
 }
 
 /** Render draft appearance grouped by resume part, with group and setting resets; only the caller can commit or compile it.
@@ -215,7 +217,7 @@ export function LayoutFields({
   const comparedData = canonicalPdfColors(data);
   const comparedBaseline = canonicalPdfColors(baseline);
   const comparisonValue = (layout: Record<string, unknown>, key: string) =>
-    layout[key] === undefined ? optionalDefaults[key] : layout[key];
+    layout[key] === undefined ? optionalLayoutDefaults[key] : layout[key];
   const changed = (key: string) =>
     JSON.stringify(comparisonValue(comparedData, key)) !==
     JSON.stringify(comparisonValue(comparedBaseline, key));
@@ -225,7 +227,7 @@ export function LayoutFields({
     for (const key of ["contactAlignment", "contactColor", "contactItemGap"]) {
       if (
         Object.hasOwn(updates, key) &&
-        (next[key] === optionalDefaults[key] || next[key] === undefined)
+        (next[key] === optionalLayoutDefaults[key] || next[key] === undefined)
       )
         delete next[key];
     }
@@ -314,7 +316,8 @@ export function LayoutFields({
         : String(value ?? "");
   /** Readable default for reset names and tooltips. */
   const describe = (key: string, value: unknown, unit?: string) => {
-    if (switches[key]) return value === switches[key].on ? "On" : "Off";
+    if (layoutSwitches[key])
+      return value === layoutSwitches[key].on ? "On" : "Off";
     if (value === "template-default") {
       const rule = templateDimensionDisplay(key);
       const resolved = templateDimensionValue(key, data.fontSize);
@@ -326,7 +329,8 @@ export function LayoutFields({
           ? `${rule} (${amount})`
           : rule;
     }
-    if (choices[key] && typeof value === "string") return optionName(value);
+    if (layoutChoices[key] && typeof value === "string")
+      return optionName(value);
     if (Array.isArray(value)) return value.length ? value.join(", ") : "None";
     return `${String(value ?? "")}${unit && typeof value === "number" ? ` ${unit}` : ""}`;
   };
@@ -400,8 +404,8 @@ export function LayoutFields({
       (control) => control.key === key,
     );
     const fullLabel =
-      switches[key]?.label ??
-      extraLabels[key] ??
+      layoutSwitches[key]?.label ??
+      layoutExtraLabels[key] ??
       templateSettingLabels[key as keyof typeof templateSettingLabels] ??
       key;
     const fieldId = `${id}-${key}`;
@@ -427,10 +431,10 @@ export function LayoutFields({
     const value = comparisonValue(baseline, key);
     const isChanged = changed(key);
     const reset = () => change(key, structuredClone(value));
-    const automaticRule = automaticKeys.has(key)
+    const automaticRule = automaticLayoutKeys.has(key)
       ? templateDimensionDisplay(key)
       : undefined;
-    const automaticValue = automaticKeys.has(key)
+    const automaticValue = automaticLayoutKeys.has(key)
       ? templateDimensionValue(key, data.fontSize)
       : undefined;
     // The input shows the number Auto produces now; the hint keeps its rule.
@@ -495,7 +499,7 @@ export function LayoutFields({
       : undefined;
 
     let body: ReactNode;
-    if (switches[key]) {
+    if (layoutSwitches[key]) {
       body = (
         <Field data-invalid={!!error} orientation="horizontal">
           <FieldContent>
@@ -508,11 +512,14 @@ export function LayoutFields({
           </FieldContent>
           <Switch
             id={fieldId}
-            checked={current === switches[key].on}
+            checked={current === layoutSwitches[key].on}
             aria-invalid={!!error}
             aria-describedby={describedBy}
             onCheckedChange={(checked) =>
-              change(key, checked ? switches[key].on : switches[key].off)
+              change(
+                key,
+                checked ? layoutSwitches[key].on : layoutSwitches[key].off,
+              )
             }
           />
         </Field>
@@ -536,7 +543,7 @@ export function LayoutFields({
         </Field>
       );
     } else {
-      const options = choices[key];
+      const options = layoutChoices[key];
       let control: ReactNode;
       if (options === fontWeights)
         control = (
@@ -702,7 +709,7 @@ export function LayoutFields({
       );
     }
     const field = renderField(row);
-    const dependents = dependentFields[row];
+    const dependents = dependentLayoutFields[row];
     if (!dependents) return field;
     const nested = dependents.map(renderField).filter(Boolean);
     // Keep the parent control mounted while its dependent fields appear or disappear.

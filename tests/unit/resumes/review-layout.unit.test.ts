@@ -3,10 +3,21 @@ import { expect, it } from "vitest";
 import { setSectionKeep } from "@/lib/career/entry-layout";
 import { resumeLayoutSchema } from "@/lib/career/model";
 import { prepareResumeReview } from "@/lib/career/resume-review";
-import { reviewLayoutReference } from "@/lib/career/review-layout";
+import { reviewLayoutReference } from "@/lib/career/review-template";
 import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
 
-it("describes exactly the controls exercised in the handoff and agrees with saved layout validation", () => {
+const scoped: string[] = [
+  "pageBreaks",
+  "arrangements",
+  "fieldStyle",
+  "fieldColor",
+  "fieldWeight",
+  "linkIcons",
+  "linkArrangement",
+  "linkGap",
+];
+
+it("describes exactly every setting a review can change and agrees with saved layout validation", () => {
   const { resume, document } = resumeReviewWorkspace();
   resume.layout.entryLayouts = setSectionKeep(
     undefined,
@@ -14,29 +25,35 @@ it("describes exactly the controls exercised in the handoff and agrees with save
     "entries",
   );
   const { layout } = prepareResumeReview(document, resume.id, 1)!;
-  expect(reviewLayoutReference.map(({ key, label }) => [key, label])).toEqual([
-    ["paper", "Paper"],
-    ["marginTop", "Top margin"],
-    ["marginBottom", "Bottom margin"],
-    ["marginLeft", "Left margin"],
-    ["marginRight", "Right margin"],
-    ["targetPages", "Page warning threshold"],
-    ["font", "Font family"],
-    ["fontSize", "Text size"],
-    ["lineHeight", "Line height"],
-    ["sectionGap", "Section spacing"],
-    ["entryGap", "Entry spacing"],
-    ["dateFormat", "Date format"],
-    ["pageBreaks", "Page breaks"],
-    ["arrangements", "Arrangement"],
-  ]);
+  const keys = reviewLayoutReference.map(({ key }) => key);
+  expect(new Set(keys).size).toBe(keys.length);
+  // Every stored setting is offered, except the ones a review cannot change.
+  expect(new Set(keys)).toEqual(
+    new Set([
+      ...Object.keys(resumeLayoutSchema.shape).filter(
+        (key) =>
+          ![
+            "defaults",
+            "entryLayouts",
+            "phoneWhatsApp",
+            "contactRowSizes",
+          ].includes(key),
+      ),
+      ...scoped,
+    ]),
+  );
+  // A label that repeats its key means the editor has no name for it.
+  expect(
+    reviewLayoutReference.filter(({ key, label }) => key === label),
+  ).toEqual([]);
   expect(layout.pageBreaks.map(({ value }) => value)).toEqual([
     "entries",
     "automatic",
     "automatic",
   ]);
   for (const control of reviewLayoutReference) {
-    if ("choices" in control && control.key !== "pageBreaks") {
+    if (scoped.includes(control.key)) continue;
+    if ("choices" in control) {
       for (const value of Object.keys(control.choices))
         expect(
           resumeLayoutSchema.safeParse({

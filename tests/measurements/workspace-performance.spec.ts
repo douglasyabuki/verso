@@ -334,8 +334,9 @@ for (const cpuRate of [1, 4])
             );
             const transfer = new DataTransfer();
             transfer.items.add(file);
-            const input =
-              document.querySelector<HTMLInputElement>("#workspace-import")!;
+            const input = document.querySelector<HTMLInputElement>(
+              "#workspace-import-file",
+            )!;
             const tasks: number[] = [];
             const observer = new PerformanceObserver((list) =>
               tasks.push(...list.getEntries().map((e) => e.duration)),

@@ -15,6 +15,7 @@ import {
   reviewLineSchema,
 } from "@/lib/career/content-review";
 import {
+  LAYOUT_OPERATIONS,
   type LayoutChange,
   layoutProposalRows,
 } from "@/lib/career/layout-proposal";
@@ -43,6 +44,11 @@ import {
   type CareerResume,
   CURRENT_ROLE_WORDING,
 } from "@/types-and-constants/career";
+import {
+  DESIGN_DIMENSIONS,
+  DESIGN_FINDINGS,
+  DESIGN_VERDICTS,
+} from "@/types-and-constants/resume-review";
 
 export const REVIEW_PROPOSAL_BYTES = 4 * 1024 * 1024;
 const EDIT_LIMIT = 200;
@@ -54,7 +60,7 @@ const operations = [
   "include",
   "exclude",
   "move",
-  "setLayout",
+  ...LAYOUT_OPERATIONS,
 ] as const;
 const areas = [
   "Wording",
@@ -74,12 +80,34 @@ const envelope = z
     selectionContextId: careerIdSchema.optional(),
     edits: z.array(z.unknown()).max(EDIT_LIMIT),
     questions: z.array(careerTextSchema).optional(),
+    // Read separately, so a mistake in them never blocks the edits.
+    assessment: z.unknown().optional(),
+    recommendations: z.unknown().optional(),
+    checklist: z.unknown().optional(),
   })
   .refine(
     ({ schemaVersion, language, selectionContextId }) =>
       schemaVersion === 1 ||
       (language !== undefined && selectionContextId !== undefined),
   );
+const dimension = z.enum(DESIGN_DIMENSIONS.map(({ id }) => id));
+const findingSchema = z.object({
+  type: z.enum(DESIGN_FINDINGS),
+  text: careerTextSchema,
+});
+const dimensionSchema = z.object({
+  dimension,
+  verdict: z.enum(DESIGN_VERDICTS),
+  /** What the pages show, and what should stay. */
+  observation: careerTextSchema.min(1),
+});
+const recommendationSchema = z.object({
+  dimension: dimension.optional().catch(undefined),
+  location: careerTextSchema.optional(),
+  problem: careerTextSchema.optional(),
+  suggestion: careerTextSchema.min(1),
+  reason: careerTextSchema.optional(),
+});
 const scalar = z.union([careerTextSchema, z.number(), z.boolean(), z.null()]);
 const manualValue = z.union([
   richTextSchema,
@@ -100,6 +128,8 @@ const editSchema = z.strictObject({
     entryId: careerIdSchema.optional(),
     fieldId: wordingOverrideKeySchema.optional(),
     settingKey: careerIdSchema.optional(),
+    /** Entry field of a field setting. */
+    fieldKey: careerIdSchema.optional(),
     unit: careerTextSchema.optional(),
     property: careerIdSchema.optional(),
   }),
@@ -107,6 +137,13 @@ const editSchema = z.strictObject({
   after: manualValue,
   beforeSource: sourceSchema.optional(),
   reason: careerTextSchema,
+  /** What a Layout edit fixes and what it leaves alone, in the agent’s words. */
+  problem: careerTextSchema.optional(),
+  improvement: careerTextSchema.optional(),
+  effective: careerTextSchema.optional(),
+  overrides: careerTextSchema.optional(),
+  /** Layout test that rendered exactly this change. */
+  testId: careerIdSchema.optional(),
   manual: z.boolean().optional(),
 });
 
@@ -120,8 +157,54 @@ type Target = {
   entryId?: string;
 };
 
-export type ReviewProposal = Omit<z.infer<typeof envelope>, "edits"> & {
+type DesignFinding = z.infer<typeof findingSchema>;
+/** The agent's design review, which informs the user and changes nothing. */
+export type DesignReview = {
+  summary?: string;
+  /** Assessed dimensions, at most one of each. */
+  dimensions: (z.infer<typeof dimensionSchema> & {
+    findings: DesignFinding[];
+  })[];
+  /** Ideas Verso has no control for. */
+  recommendations: z.infer<typeof recommendationSchema>[];
+  /** What to check in the final PDF. */
+  checklist: string[];
+  /** Parts left out because they were incomplete or unknown. */
+  unreadable: number;
+};
+
+export type ReviewProposal = Omit<
+  z.infer<typeof envelope>,
+  "edits" | "assessment" | "recommendations" | "checklist"
+> & {
   edits: ({ edit: ProposalEdit } | { error: string; location?: string })[];
+  /** Missing when the agent sent no assessment, recommendations, or checklist. */
+  design?: DesignReview;
+};
+
+/** What one Layout change does, computed by Verso. */
+export type LayoutConsequences = {
+  /** Where it applies, such as "Whole resume". */
+  scope: string;
+  changes: {
+    property: "size" | "weight" | "color" | "align";
+    before: string | number;
+    after: string | number;
+    elements: string[];
+  }[];
+  /** Elements that would follow the setting but keep a style of their own. */
+  keeps: string[];
+  /** The custom style it changes, removes, or replaces. */
+  replaces?: string;
+};
+
+/** Change to a custom style, exactly as shown when the user accepts it. */
+export type LayoutConfirmation = { layout: LayoutConsequences };
+
+type WordingConfirmation = {
+  saved: Wording;
+  proposed: Wording;
+  inherited?: RichText;
 };
 
 export type ProposalRow = {
@@ -157,13 +240,74 @@ export type ProposalRow = {
     draft?: string;
     proposed: string;
   };
-  confirmation?: { saved: Wording; proposed: Wording; inherited?: RichText };
+  /** What an eligible Layout change does. */
+  consequences?: LayoutConsequences;
+  /** Layout test that rendered this change, with how many others it made. */
+  tested?: { id: string; pages: number; others: number };
+  /** Replaces something the user customized, so it needs its own approval. */
+  confirmation?: WordingConfirmation | LayoutConfirmation;
 };
 
 export type ProposalConfirmations = Record<
   number,
   NonNullable<ProposalRow["confirmation"]>
 >;
+
+/** Read the parts of a proposal that only inform, keeping every usable one.
+ * @param value Parsed envelope with unchecked parts.
+ * @returns {DesignReview | undefined} Readable parts with a count of the others, or undefined when the proposal has none.
+ * @example readDesign({ checklist: ["Check the dates."] })?.checklist
+ */
+function readDesign({
+  assessment,
+  recommendations,
+  checklist,
+}: Pick<
+  z.infer<typeof envelope>,
+  "assessment" | "recommendations" | "checklist"
+>): DesignReview | undefined {
+  if ([assessment, recommendations, checklist].every((part) => part == null))
+    return undefined;
+  let unreadable = 0;
+  const list = <T>(value: unknown, schema: z.ZodType<T>): T[] => {
+    if (value == null) return [];
+    if (!Array.isArray(value)) {
+      unreadable++;
+      return [];
+    }
+    if (value.length > EDIT_LIMIT) unreadable += value.length - EDIT_LIMIT;
+    return value.slice(0, EDIT_LIMIT).flatMap((item) => {
+      const parsed = schema.safeParse(item);
+      if (!parsed.success) unreadable++;
+      return parsed.success ? [parsed.data] : [];
+    });
+  };
+  const parts = z
+    .object({
+      summary: careerTextSchema.optional().catch(undefined),
+      dimensions: z.unknown().optional(),
+    })
+    .safeParse(assessment ?? {});
+  if (!parts.success) unreadable++;
+  const seen = new Set<string>();
+  return {
+    ...(parts.data?.summary && { summary: parts.data.summary }),
+    dimensions: list(
+      parts.data?.dimensions,
+      dimensionSchema.extend({ findings: z.unknown().optional() }),
+    ).flatMap(({ findings, ...item }) => {
+      if (seen.has(item.dimension)) {
+        unreadable++;
+        return [];
+      }
+      seen.add(item.dimension);
+      return [{ ...item, findings: list(findings, findingSchema) }];
+    }),
+    recommendations: list(recommendations, recommendationSchema),
+    checklist: list(checklist, careerTextSchema.min(1)),
+    unreadable,
+  };
+}
 
 /** Read one local proposal after enforcing its byte limit.
  * @param file File chosen by the user.
@@ -239,8 +383,11 @@ export function parseReviewProposal(
     return "Choose a standalone Verso review proposal with a valid identity, language, and edits.";
   if (result.data.resumeId !== resumeId)
     return "This proposal is for a different resume.";
+  const { assessment, recommendations, checklist, ...identity } = result.data;
+  const design = readDesign({ assessment, recommendations, checklist });
   return {
-    ...result.data,
+    ...identity,
+    ...(design && { design }),
     edits: result.data.edits.map((raw) => {
       const parsed = editSchema.safeParse(raw);
       if (parsed.success) return { edit: parsed.data };
@@ -305,12 +452,15 @@ export function reviewProposalRows(
   const focused = isFocusedProposal(proposal);
   const covers = (area: string) =>
     !focused || original?.review.areas?.some((item) => item === area);
-  const editsFor = (area: (typeof areas)[number], operation?: string) =>
+  const editsFor = (
+    area: (typeof areas)[number],
+    accepted?: readonly string[],
+  ) =>
     proposal.edits.flatMap((item, index) =>
       "edit" in item &&
       item.edit.area === area &&
       covers(area) &&
-      (!operation || item.edit.operation === operation)
+      (!accepted || accepted.includes(item.edit.operation))
         ? [{ index, edit: item.edit }]
         : [],
     );
@@ -325,14 +475,14 @@ export function reviewProposalRows(
         content?.baseline,
       ),
       ...layoutProposalRows(
-        editsFor("Layout", "setLayout"),
+        editsFor("Layout", LAYOUT_OPERATIONS),
         original,
         document,
         resume,
         open?.scope === `resume-layout/${resume.id}` ? open : undefined,
       ),
       ...careerProposalRows(
-        editsFor("Career details", "replace"),
+        editsFor("Career details", ["replace"]),
         original,
         document,
         resume.language,

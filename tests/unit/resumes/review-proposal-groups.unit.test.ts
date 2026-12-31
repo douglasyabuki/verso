@@ -35,13 +35,14 @@ it("lists only the tabs a proposal needs, with unreadable and unknown edits toge
     row(3, "malformed"),
     row(4, "manual", "toString"),
   ];
-  expect(proposalTabs(rows, 2)).toEqual([
+  expect(proposalTabs(rows, 2, 13)).toEqual([
     { id: "wording", count: 2, ready: 1 },
     { id: "career", count: 1, ready: 0 },
     { id: "other", count: 2, ready: 0 },
+    { id: "assessment", count: 13, ready: 0 },
     { id: "questions", count: 2, ready: 0 },
   ]);
-  expect(proposalTabs([], 0)).toEqual([]);
+  expect(proposalTabs([], 0, null)).toEqual([]);
 });
 
 it("keeps a selected suggestion with the ready ones after it becomes stale", () => {
