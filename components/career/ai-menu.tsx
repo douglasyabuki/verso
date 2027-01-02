@@ -1,6 +1,11 @@
 "use client";
 
-import { MessageSquareText, Settings, Sparkles } from "lucide-react";
+import {
+  ContactRound,
+  MessageSquareText,
+  Settings,
+  Sparkles,
+} from "lucide-react";
 
 import { suggestionCount } from "@/components/career/agent-reviews";
 import { Button } from "@/components/ui/button";
@@ -21,24 +26,30 @@ import {
 import type { AgentReviewSummary } from "@/types-and-constants/agent-review";
 
 /** AI actions for the utility rail or the mobile sidebar footer.
- * @param props Placement, the action that opens the resume review, suggestions waiting from connected apps, and the action that opens Settings › AI.
+ * @param props Placement, the actions that open the resume review, Career details, and Settings › AI, with the suggestions still waiting.
  * @returns The AI button, marked while suggestions wait, and its menu.
- * @example <AiMenu side="right" onReview={openAiReview} suggestions={ready} onSuggestions={open} onSettings={openAiSettings} />
+ * @example <AiMenu side="right" onReview={openAiReview} onCareer={openCareerAi} careerSuggestions={0} suggestions={ready} onSuggestions={open} onSettings={openAiSettings} />
  */
 export function AiMenu({
   side,
   onReview,
+  onCareer,
+  careerSuggestions,
   suggestions,
   onSuggestions,
   onSettings,
 }: {
   side: "right" | "top";
   onReview: () => void;
+  onCareer: () => void;
+  /** Career details suggestions left to review. */
+  careerSuggestions: number;
   suggestions: AgentReviewSummary[];
   onSuggestions: (review: AgentReviewSummary) => void;
   onSettings: () => void;
 }) {
-  const label = suggestions.length ? "AI, suggestions ready" : "AI";
+  const waiting = suggestions.length > 0 || careerSuggestions > 0;
+  const label = waiting ? "AI, suggestions ready" : "AI";
   return (
     <DropdownMenu>
       <Tooltip>
@@ -57,7 +68,7 @@ export function AiMenu({
           }
         >
           <Sparkles aria-hidden="true" />
-          {suggestions.length > 0 && (
+          {waiting && (
             <span
               aria-hidden="true"
               className="absolute top-1 right-1 size-2 rounded-full bg-primary"
@@ -71,6 +82,17 @@ export function AiMenu({
           <DropdownMenuItem onClick={onReview}>
             <Sparkles aria-hidden="true" />
             Review with your AI
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onCareer}>
+            <ContactRound aria-hidden="true" />
+            <span className="min-w-0">
+              Manage Career details with your AI
+              {careerSuggestions > 0 && (
+                <span className="block text-xs text-muted-foreground">
+                  {suggestionCount(careerSuggestions)} left to review
+                </span>
+              )}
+            </span>
           </DropdownMenuItem>
         </DropdownMenuGroup>
         {suggestions.length > 0 && (

@@ -53,6 +53,7 @@ import type { RichText } from "@/lib/career/wording";
 import {
   AGENT_REVIEW_LIMITS,
   type AgentReviewSummary,
+  allows,
 } from "@/types-and-constants/agent-review";
 import type { ResumeOutputTarget } from "@/types-and-constants/career";
 import {
@@ -523,7 +524,7 @@ function SendToAgent({
       </section>
     ) : null;
   const { connectorUrl, reviews } = connections;
-  const apps = connections.apps.filter(({ scopes }) => scopes.length === 2);
+  const apps = connections.apps.filter((item) => allows(item, "review"));
   const stored = reviews.filter(
     ({ resumeId }) => resumeId === view.json.resume.id,
   );

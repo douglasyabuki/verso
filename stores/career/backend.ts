@@ -11,6 +11,7 @@ import type {
 } from "@/lib/career/resume-deletion";
 import type { VersionSnapshot } from "@/lib/career/versions";
 import type { CareerHead, SaveRequest } from "@/stores/career/persistence";
+import type { CareerProposalWork } from "@/stores/career/proposal-progress";
 import type { AccountOperationStatus } from "@/types-and-constants/account";
 import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
 import type {
@@ -121,6 +122,12 @@ export interface CareerBackend {
   readonly channelName: string;
   load(initial?: CareerDocument): Promise<CareerHead>;
   drafts(): Promise<CareerDraft[]>;
+  /** Review progress of Career proposals, kept in this browser for guests and accounts. */
+  proposalWork(
+    identity: Pick<WorkspaceIdentity, "workspaceId" | "generation">,
+  ): Promise<CareerProposalWork[]>;
+  saveProposalWork(work: CareerProposalWork): Promise<void>;
+  removeProposalWork(id: string): Promise<void>;
   uncertainDrafts(): Promise<CareerDraft[]>;
   /** Store recovery; `workspaceId` is the workspace the writer observed and fences stale tabs. */
   writeDraft(draft: CareerDraft, workspaceId: string): Promise<void>;

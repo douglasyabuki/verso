@@ -11,6 +11,11 @@ import {
   type AgentReviewResponse,
   type AgentReviewSummary,
   type AgentSuggestions,
+  type CareerProposalSummary,
+  type CareerShareRequest,
+  type CareerShareResponse,
+  type CareerShareSummary,
+  type CareerSuggestions,
   type ReviewImage,
 } from "@/types-and-constants/agent-review";
 
@@ -76,6 +81,28 @@ export function readySuggestions(
   );
 }
 
+/** Whether Career details suggestions are likely to arrive or be corrected soon.
+ * @param connections Loaded list.
+ * @param now Reference time in milliseconds.
+ * @returns {boolean} True while an open share has no answer, or an answer is recent.
+ * @example awaitsCareerAnswer(connections)
+ */
+export function awaitsCareerAnswer(
+  { careerShares, careerProposals }: AgentConnections,
+  now = Date.now(),
+): boolean {
+  return (
+    careerShares.some(
+      ({ handoffId, expiresAt }) =>
+        Date.parse(expiresAt) > now &&
+        !careerProposals.some((item) => item.handoffId === handoffId),
+    ) ||
+    careerProposals.some(
+      ({ receivedAt }) => Date.parse(receivedAt) > now - CORRECTION_MS,
+    )
+  );
+}
+
 /** Client store for one owner's connected AI apps and the reviews sent to them.
  * Each send is prepared once with a stable operation ID that retries reuse, so an
  * interrupted request never sends a review twice. Prepared requests live in memory.
@@ -93,6 +120,7 @@ export class AgentReviewStore {
   private abort = new AbortController();
   private pendingLoad: Promise<AgentConnections> | null = null;
   private prepared = new Map<string, FormData>();
+  private preparedShares = new Map<string, CareerShareRequest>();
 
   constructor(
     private readonly identity: { sessionId: string },
@@ -113,7 +141,7 @@ export class AgentReviewStore {
 
   private request<T>(
     path: string,
-    init: { method?: string; body?: BodyInit } = {},
+    init: { method?: string; body?: BodyInit; json?: unknown } = {},
   ) {
     return ownerRequest<T>(path, {
       ...init,
@@ -212,6 +240,105 @@ export class AgentReviewStore {
         this.prepared.delete(key);
       throw error;
     }
+  }
+
+  /** Send chosen Career details to one app. A retry with the same key resends the
+   * same request until the server answers.
+   * @param key Identity of this exact selection, revision, and app.
+   * @param request Selection and saved identity without the operation ID.
+   * @returns {Promise<CareerShareResponse>} Created or replayed share; `sentId` is null when it has ended since.
+   * @example await store.sendCareer(key, request)
+   */
+  async sendCareer(
+    key: string,
+    request: Omit<CareerShareRequest, "operationId">,
+  ): Promise<CareerShareResponse> {
+    const json = this.preparedShares.get(key) ?? {
+      ...request,
+      operationId: (this.options.createId ?? (() => crypto.randomUUID()))(),
+    };
+    this.preparedShares.set(key, json);
+    try {
+      const result = await this.run(
+        "send",
+        () =>
+          this.request<CareerShareResponse>(AGENT_REVIEW_ROUTES.careerShares, {
+            method: "POST",
+            json,
+          }),
+        (response) => response.connections,
+      );
+      this.preparedShares.delete(key);
+      return result;
+    } catch (error) {
+      if (!(error instanceof OwnerRequestError && error.code === "offline"))
+        this.preparedShares.delete(key);
+      throw error;
+    }
+  }
+
+  /** Read received Career details suggestions.
+   * @param id Listed proposal.
+   * @returns {Promise<CareerSuggestions>} Exact proposal text.
+   * @example await store.careerSuggestions(proposal.id)
+   */
+  careerSuggestions(id: string): Promise<CareerSuggestions> {
+    return this.request<CareerSuggestions>(
+      AGENT_REVIEW_ROUTES.careerProposal(id),
+    );
+  }
+
+  /** Mark Career details suggestions as used after the user saved changes from them.
+   * @param id Received proposal.
+   * @param version Version the changes came from; a newer one stays announced.
+   * @returns {Promise<void>} Completion.
+   * @example await store.markCareerHandled(received.id, received.number)
+   */
+  async markCareerHandled(id: string, version: number): Promise<void> {
+    const connections = await this.request<AgentConnections>(
+      `${AGENT_REVIEW_ROUTES.careerProposal(id)}?proposal=${version}`,
+      { method: "PATCH" },
+    );
+    this.pendingLoad = null;
+    this.publish({ connections });
+  }
+
+  /** Delete received Career details suggestions from the account.
+   * @param proposal Proposal as listed; a newer version refuses it.
+   * @returns {Promise<AgentConnections>} Updated list.
+   * @example await store.removeCareerProposal(proposal)
+   */
+  removeCareerProposal({
+    id,
+    number,
+  }: Pick<CareerProposalSummary, "id" | "number">): Promise<AgentConnections> {
+    return this.run(
+      id,
+      () =>
+        this.request<AgentConnections>(
+          `${AGENT_REVIEW_ROUTES.careerProposal(id)}?proposal=${number}`,
+          { method: "DELETE" },
+        ),
+      (connections) => connections,
+    );
+  }
+
+  /** Stop an app from reading one share of Career details.
+   * @param share Share as listed.
+   * @returns {Promise<AgentConnections>} Updated list.
+   * @example await store.removeCareerShare(share)
+   */
+  removeCareerShare({
+    id,
+  }: Pick<CareerShareSummary, "id">): Promise<AgentConnections> {
+    return this.run(
+      id,
+      () =>
+        this.request<AgentConnections>(AGENT_REVIEW_ROUTES.careerShare(id), {
+          method: "DELETE",
+        }),
+      (connections) => connections,
+    );
   }
 
   private async upload({
@@ -323,6 +450,7 @@ export class AgentReviewStore {
     this.start();
     this.pendingLoad = null;
     this.prepared.clear();
+    this.preparedShares.clear();
     this.publish({ connections: null, busy: null, error: null });
     await this.load().catch(() => {});
   }

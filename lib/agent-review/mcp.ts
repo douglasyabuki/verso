@@ -9,7 +9,9 @@ import {
   readAgentReview,
   storeProposal,
 } from "@/lib/account/agent-review-repository";
+import { registerCareerTools } from "@/lib/agent-review/career-tools";
 import { reviewParts } from "@/lib/agent-review/parts";
+import { refuse, reply } from "@/lib/agent-review/reply";
 import {
   originalReviewMismatch,
   parseOriginalReview,
@@ -37,14 +39,7 @@ const reviewId = z
 
 /** Hosts may keep only the first 512 characters. */
 const INSTRUCTIONS =
-  "Verso holds resume reviews the user sent to you. To review a resume: call list_reviews, then fetch_review for every part of the chosen review in order. Part 1 has the user's review instructions; follow them. Read all JSON and page image parts before suggesting edits. Finish by sending one complete proposal with submit_proposal. The user reviews every suggestion in Verso.";
-
-const reply = (text: string) => ({
-  content: [{ type: "text" as const, text }],
-});
-
-/** Return a message the agent can act on instead of a protocol error. */
-const refuse = (text: string) => ({ isError: true, ...reply(text) });
+  "Verso manages resumes and the career details behind them. Resume review: list_reviews, then fetch_review for every part in order, then submit_proposal once. Career details: get_career_guide to add records, or list_career_shares and fetch_career_details to improve or translate what the user sent, then submit_career_proposal. Follow the instructions these tools return. The user reviews every suggestion in Verso; nothing is saved until they save it.";
 
 const UNREADABLE = "The user has not allowed this agent to read reviews.";
 const UNKNOWN_REVIEW =
@@ -196,7 +191,7 @@ export function checkProposal(
   };
 }
 
-/** Define the review operations for one authorized request.
+/** Define the resume review and Career details tools for one authorized request.
  * @param caller Verified user, agent, and permissions.
  * @returns {McpServer} Server for a single request.
  * @example createMcpHandler(() => createReviewServer(caller))
@@ -362,5 +357,6 @@ export function createReviewServer(caller: AgentCaller): McpServer {
       }
     },
   );
+  registerCareerTools(server, caller);
   return server;
 }

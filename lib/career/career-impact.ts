@@ -18,6 +18,7 @@ import { type RichText, sameWording } from "@/lib/career/wording";
 import type {
   CareerDocument,
   CareerResume,
+  CareerUpdatePart,
 } from "@/types-and-constants/career";
 import {
   CURRENT_ROLE_LABEL,
@@ -84,6 +85,19 @@ type State = {
   outputs: ResolvedResumeOutput[];
   records: ReturnType<typeof careerRecords>;
 };
+
+const savedStates = new WeakMap<CareerDocument, State>();
+
+/** Resolve the saved workspace once, because each new selection compares against it.
+ * @param document Latest saved workspace, which is never changed in place.
+ * @returns {State} The saved state.
+ * @example savedState(head.document)
+ */
+function savedState(document: CareerDocument): State {
+  let state = savedStates.get(document);
+  if (!state) savedStates.set(document, (state = resolveState(document)));
+  return state;
+}
 
 /** Resolve every resume in one in-memory workspace state.
  * @param document Saved, drafted, or merged workspace.
@@ -239,22 +253,28 @@ function resumeImpact(
 /** Compare the shared values and every resume's output between two states.
  * @param before Earlier state.
  * @param after Later state.
- * @param scope Career details Save scope that differs.
+ * @param scopes Career details Save scopes that differ.
  * @param language Exact language of the reviewed resume, used to label values.
  * @returns {CareerStateChange} Shared differences and only the affected resumes.
- * @example compareStates(saved, merged, "entry/northwind", "en-US")
+ * @example compareStates(saved, merged, ["entry/northwind"], "en-US")
  */
 function compareStates(
   before: State,
   after: State,
-  scope: string,
+  scopes: readonly string[],
   language: string,
 ): CareerStateChange {
-  const [baseline, values] = [before, after].map(({ document }) =>
-    readScope(document, scope),
+  const values = new Map(
+    scopes.map((scope) => [
+      scope,
+      {
+        before: readScope(before.document, scope),
+        after: readScope(after.document, scope),
+      },
+    ]),
   );
-  const records = [...after.records.values()].filter(
-    (record) => record.scope === scope,
+  const records = [...after.records.values()].filter((record) =>
+    values.has(record.scope),
   );
   const changedIn = new Map<string, Set<string>>();
   const changedFor = (language: string) => {
@@ -266,8 +286,18 @@ function compareStates(
           (["shared", "fact", "url"] as const).some(
             (property) =>
               !sameScope(
-                careerValue(baseline, record, property, language),
-                careerValue(values, record, property, language),
+                careerValue(
+                  values.get(record.scope)!.before,
+                  record,
+                  property,
+                  language,
+                ),
+                careerValue(
+                  values.get(record.scope)!.after,
+                  record,
+                  property,
+                  language,
+                ),
               ),
           ),
         )
@@ -277,13 +307,19 @@ function compareStates(
     return changed;
   };
   return {
-    details: draftChanges(
-      { scope, baseline, values },
-      {
-        language,
-        sectionKind: records[0]?.kind,
-        reference: (id) => after.records.get(id)?.path.join(" · "),
-      },
+    details: scopes.flatMap((scope) =>
+      draftChanges(
+        {
+          scope,
+          baseline: values.get(scope)!.before,
+          values: values.get(scope)!.after,
+        },
+        {
+          language,
+          sectionKind: records.find((record) => record.scope === scope)?.kind,
+          reference: (id) => after.records.get(id)?.path.join(" · "),
+        },
+      ),
     ),
     resumes: after.document.resumes.flatMap((resume, index) => {
       const impact = resumeImpact(
@@ -362,12 +398,48 @@ export function reviewCareerImpact(
       values,
       impact: {
         scope,
-        draft: drafted && compareStates(saved, drafted, scope, language),
-        proposal: compareStates(drafted ?? saved, merged, scope, language),
-        save: compareStates(saved, merged, scope, language),
+        draft: drafted && compareStates(saved, drafted, [scope], language),
+        proposal: compareStates(drafted ?? saved, merged, [scope], language),
+        save: compareStates(saved, merged, [scope], language),
       },
     };
   } catch (error) {
     return { error: mergeError(error, values, document) };
+  }
+}
+
+/** Describe what a Career update changes in every resume before it is saved.
+ * New records are not selected by existing resumes. A new profile link still
+ * prints on a resume that shows all contact details, and appears here.
+ * @param document Latest saved workspace.
+ * @param parts Records of the update.
+ * @returns {ResumeImpact[] | { error: string }} Only the affected resumes, or a message when the update cannot be saved.
+ * @example reviewUpdateImpact(head.document, plan.parts)
+ */
+export function reviewUpdateImpact(
+  document: CareerDocument,
+  parts: CareerUpdatePart[],
+): ResumeImpact[] | { error: string } {
+  try {
+    const next = applyScope(document, "career-update/impact", parts);
+    if (!document.resumes.length) return [];
+    return compareStates(
+      savedState(document),
+      resolveState(next),
+      // Records that did not exist cannot have resume overrides.
+      parts.flatMap(({ scope }) =>
+        /^(profile$|summary$|entry\/|section\/)/.test(scope) ? [scope] : [],
+      ),
+      document.languages[0].tag,
+    ).resumes;
+  } catch (error) {
+    return {
+      error:
+        error instanceof z.ZodError
+          ? error.issues[0].message
+          : error instanceof Error
+            ? error.message
+            : "These values cannot be saved.",
+    };
   }
 }

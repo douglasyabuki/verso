@@ -69,6 +69,7 @@ import type {
   WorkspaceResetMarker,
   WorkspaceResetOutcome,
 } from "@/stores/career/backend";
+import type { CareerProposalWork } from "@/stores/career/proposal-progress";
 import {
   type CareerDocument,
   type CareerDraft,
@@ -187,6 +188,7 @@ const STORES = [
   "drafts",
   "operations",
   "preferences",
+  "careerProposals",
 ] as const;
 
 /** Await a request inside its owning transaction.
@@ -244,7 +246,7 @@ export function deleteAccountStorage(
 export async function openCareerStorage(
   name = "verso-local",
 ): Promise<CareerStorage> {
-  const request = indexedDB.open(name, 3);
+  const request = indexedDB.open(name, 4);
   request.onupgradeneeded = (event) => {
     for (const store of STORES)
       if (!request.result.objectStoreNames.contains(store))
@@ -313,7 +315,7 @@ export class CareerStorage implements CareerBackend {
   async cacheAccountHead(head: CommittedHead): Promise<void> {
     if (this.headKey !== "account") return;
     await this.transaction(
-      ["heads", "drafts", "operations", "preferences"],
+      ["heads", "drafts", "operations", "preferences", "careerProposals"],
       "readwrite",
       async (tx) => {
         const store = tx.objectStore("heads");
@@ -351,7 +353,7 @@ export class CareerStorage implements CareerBackend {
 
   /** Remove recovery, prepared requests, and cleanup intents inside a head-install transaction.
    * Deletion markers stay so each attempt is resolved by its own receipt lookup.
-   * @param tx Transaction over drafts, operations, and preferences.
+   * @param tx Transaction over drafts, operations, preferences, and careerProposals.
    * @param workspaceId Remove only records naming this workspace; omitted removes every record bound to the replaced head.
    * @returns Completion of the queued deletes.
    * @example await this.removeWorkspaceRecords(tx, deletedId)
@@ -362,7 +364,9 @@ export class CareerStorage implements CareerBackend {
   ): Promise<void> {
     const drafts = tx.objectStore("drafts");
     const operations = tx.objectStore("operations");
+    const proposals = tx.objectStore("careerProposals");
     if (workspaceId === undefined) {
+      proposals.clear();
       drafts.clear();
       operations.clear();
       const preferences = tx.objectStore("preferences");
@@ -382,6 +386,10 @@ export class CareerStorage implements CareerBackend {
           preferences.delete(key);
       return;
     }
+    for (const work of await requestResult<CareerProposalWork[]>(
+      proposals.getAll(),
+    ))
+      if (work.workspaceId === workspaceId) proposals.delete(work.id);
     for (const draft of await requestResult<CareerDraft[]>(drafts.getAll()))
       if (draft.workspaceId === workspaceId) drafts.delete(draft.draftId);
     for (const operation of await requestResult<Operation[]>(
@@ -497,7 +505,7 @@ export class CareerStorage implements CareerBackend {
     head: CommittedHead,
   ): Promise<void> {
     await this.transaction(
-      ["heads", "drafts", "operations", "preferences"],
+      ["heads", "drafts", "operations", "preferences", "careerProposals"],
       "readwrite",
       async (tx) => {
         const heads = tx.objectStore("heads");
@@ -767,6 +775,56 @@ export class CareerStorage implements CareerBackend {
         );
       },
     );
+  }
+
+  /** Read Career proposal progress, dropping progress of a replaced workspace.
+   * @param identity Workspace and generation now open.
+   * @returns {Promise<CareerProposalWork[]>} Progress that still applies; other tabs may have stored it.
+   * @example await storage.proposalWork(head)
+   */
+  async proposalWork(
+    identity: Pick<WorkspaceIdentity, "workspaceId" | "generation">,
+  ): Promise<CareerProposalWork[]> {
+    return this.transaction(["careerProposals"], "readwrite", async (tx) => {
+      const store = tx.objectStore("careerProposals");
+      const works = await requestResult<CareerProposalWork[]>(store.getAll());
+      return works.filter((work) => {
+        const current =
+          work.workspaceId === identity.workspaceId &&
+          work.generation === identity.generation;
+        // A tab that still shows an older generation must not drop newer work.
+        if (!current && work.generation <= identity.generation)
+          store.delete(work.id);
+        return current;
+      });
+    });
+  }
+
+  /** Store the review progress of one Career proposal.
+   * @param work Complete progress; it replaces the stored copy.
+   * @returns {Promise<void>} Durable completion; rejects after the workspace was deleted.
+   * @example await storage.saveProposalWork(work)
+   */
+  async saveProposalWork(work: CareerProposalWork): Promise<void> {
+    await this.transaction(
+      ["careerProposals", "heads"],
+      "readwrite",
+      async (tx) => {
+        await this.assertWorkspace(tx, work.workspaceId);
+        tx.objectStore("careerProposals").put(work, work.id);
+      },
+    );
+  }
+
+  /** Remove the review progress of one Career proposal.
+   * @param id Proposal ID.
+   * @returns {Promise<void>} Durable completion.
+   * @example await storage.removeProposalWork(id)
+   */
+  async removeProposalWork(id: string): Promise<void> {
+    await this.transaction(["careerProposals"], "readwrite", async (tx) => {
+      tx.objectStore("careerProposals").delete(id);
+    });
   }
 
   /** Read resolved versions in the same transaction as recovery discovery.

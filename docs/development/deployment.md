@@ -37,7 +37,7 @@ Presence checks alone cannot verify credentials or database readiness.
 
 ### Turn on connected AI apps
 
-Signed-in users can send reviews to an AI app they connect, such as ChatGPT or
+Signed-in users can send resume reviews and Career details to an AI app they connect, such as ChatGPT or
 Claude. This is off unless accounts are configured and both variables are set:
 
 | Variable           | Value                                            |
@@ -50,7 +50,10 @@ Claude. This is off unless accounts are configured and both variables are set:
    reconnect.
 2. Set both variables and redeploy. The migration
    `20261228000001_connector_reviews` ends connections approved during the
-   earlier trial.
+   earlier trial. Apply `20261231000001_career_shares` before deploying code that
+   offers Career details. It adds tables and lets apps request the new permissions.
+   Existing connections keep their access, and their users reconnect to add Career
+   details.
 3. On Vercel, the `cleanup` schedule in [vercel.json](../../vercel.json) runs
    daily and sends `CRON_SECRET`. After deploying to production, open
    **Observability › Schedules › cleanup**, select **Run Schedule**, and check
@@ -59,7 +62,8 @@ Claude. This is off unless accounts are configured and both variables are set:
    `Authorization: Bearer <CRON_SECRET>`. A response with `complete: false`
    means the next run continues.
 4. With a fictional resume, connect each AI app you support, send one review,
-   stage and save its suggestions, then disconnect it. Check that the app still
+   stage and save its suggestions. Reconnect it with **Career details** selected, send
+   some, and save its suggestions. Then disconnect it. Check that the app still
    works more than an hour after connecting and fails after disconnecting.
 
 To turn it off, remove `REVIEW_CONNECTOR` and redeploy. The connector then returns

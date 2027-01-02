@@ -13,6 +13,7 @@ import {
   type AgentReviewState,
   AgentReviewStore,
   awaitsAnswer,
+  awaitsCareerAnswer,
 } from "@/stores/agent-reviews/agent-review-store";
 import type { AgentReviewSummary } from "@/types-and-constants/agent-review";
 
@@ -122,14 +123,14 @@ export function useAgentReviews({
     store.load().catch(() => {});
     const check = (reason: "timer" | "focus") => {
       const now = Date.now();
+      const current = store.getSnapshot().connections;
       if (
         !shouldCheck({
           reason,
           visible: document.visibilityState === "visible",
           waiting: Boolean(
-            store
-              .getSnapshot()
-              .connections?.reviews.some((review) => awaitsAnswer(review, now)),
+            current?.reviews.some((review) => awaitsAnswer(review, now)) ||
+            (current && awaitsCareerAnswer(current, now)),
           ),
           sinceCheck: now - checked,
           sinceInput: now - input,

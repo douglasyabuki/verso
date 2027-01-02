@@ -34,6 +34,8 @@ model User {
   versionShares   VersionShare[]
   reviewLinks     ReviewLink[]
   agentReviews    AgentReview[]
+  careerShares    CareerShare[]
+  careerProposals CareerProposal[]
   agentUsage      AgentUsage[]
 
   oauthClients       OauthClient[]
@@ -604,6 +606,59 @@ model AgentReviewPage {
 
   @@id([agentReviewId, number])
   @@map("agent_review_page")
+}
+
+// Career details the owner chose to send to one connected app. Only that app
+// reads the content, until it expires or the owner removes it.
+model CareerShare {
+  id          String   @id
+  userId      String
+  clientId    String
+  clientName  String
+  // Identity that the app's proposals quote.
+  handoffId   String
+  workspaceId String
+  generation  Int
+  revision    Int
+  records     String[]
+  goals       String[]
+  contact     Boolean
+  entries     Int
+  content     String
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clientId, handoffId])
+  @@index([expiresAt])
+  @@map("career_share")
+}
+
+// Suggestions for Career details from one connected app, kept until they expire
+// or the owner removes them. They never change the workspace.
+model CareerProposal {
+  id              String   @id
+  userId          String
+  clientId        String
+  clientName      String
+  handoffId       String
+  proposalId      String
+  workspaceId     String
+  generation      Int
+  content         String
+  sha256          String
+  // Counts corrected versions of this proposal.
+  number          Int      @default(1)
+  changes         Int
+  receivedAt      DateTime
+  keepUntil       DateTime
+  // Latest version from which the owner saved changes.
+  handledProposal Int      @default(0)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clientId, handoffId, proposalId])
+  @@index([keepUntil])
+  @@map("career_proposal")
 }
 
 // Connector requests of one app for one user in the current minute and day.

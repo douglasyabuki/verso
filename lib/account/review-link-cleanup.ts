@@ -9,8 +9,9 @@ import type { CareerDocument } from "@/types-and-constants/career";
 /** Expired packages removed at once, so cleanup never dominates the request running it. */
 const PURGE_BATCH = 100;
 
-/** End every review link and sent review containing something one commit permanently removes.
- * Suggestions quote the review, so they are deleted with it.
+/** End every review link, sent review, and Career details share containing something one commit permanently removes.
+ * Suggestions quote the review, so they are deleted with it. Career details
+ * suggestions stay; the ones for a deleted record become unavailable in Verso.
  * Runs in the committing transaction. Undo restores records, never links or reviews.
  * @param tx Transaction holding the owner lock.
  * @param userId Verified owner.
@@ -34,6 +35,25 @@ export async function endReviewLinks(
   };
   await tx.reviewLink.deleteMany({ where });
   await tx.agentReview.deleteMany({ where });
+  if (records.length)
+    await tx.careerShare.deleteMany({
+      where: { userId, records: { hasSome: records } },
+    });
+}
+
+/** Delete everything one owner exchanged with connected apps.
+ * @param tx Transaction holding the owner lock.
+ * @param userId Verified owner.
+ * @returns {Promise<void>} Completion; connections themselves stay.
+ * @example await deleteExchanges(tx, userId)
+ */
+export async function deleteExchanges(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  await tx.agentReview.deleteMany({ where: { userId } });
+  await tx.careerShare.deleteMany({ where: { userId } });
+  await tx.careerProposal.deleteMany({ where: { userId } });
 }
 
 /** Delete one batch of expired packages across all accounts.
@@ -88,10 +108,40 @@ export async function purgeAgentReviews(
   return reviews + pages;
 }
 
+/** Delete one batch of expired Career details shares and suggestions.
+ * @param tx Current transaction.
+ * @param now Reference time.
+ * @returns {Promise<number>} Number of rows deleted.
+ * @example await purgeCareerExchanges(tx, new Date())
+ */
+export async function purgeCareerExchanges(
+  tx: Prisma.TransactionClient,
+  now: Date,
+): Promise<number> {
+  const at = now.toISOString();
+  const shares = await tx.$executeRaw`
+    DELETE FROM "career_share" WHERE "id" IN (
+      SELECT "id" FROM "career_share"
+      WHERE "expiresAt" <= ${at}::timestamptz AT TIME ZONE 'UTC'
+      ORDER BY "expiresAt"
+      LIMIT ${PURGE_BATCH}
+      FOR UPDATE SKIP LOCKED
+    )`;
+  const proposals = await tx.$executeRaw`
+    DELETE FROM "career_proposal" WHERE "id" IN (
+      SELECT "id" FROM "career_proposal"
+      WHERE "keepUntil" <= ${at}::timestamptz AT TIME ZONE 'UTC'
+      ORDER BY "keepUntil"
+      LIMIT ${PURGE_BATCH}
+      FOR UPDATE SKIP LOCKED
+    )`;
+  return shares + proposals;
+}
+
 /** Longest one scheduled cleanup keeps starting batches. */
 const PURGE_MS = 40_000;
 
-/** Delete everything expired in small batches: review links, connector reviews,
+/** Delete everything expired in small batches: review links, connector reviews, Career details exchanges,
  * connector tokens, and usage counts of apps that are no longer connected.
  * @param now Reference time.
  * @returns Rows deleted per kind, and whether the next run has to continue.
@@ -118,6 +168,9 @@ export async function purgeExpired(now: Date) {
   );
   const reviews = await drain(() =>
     prisma.$transaction((tx) => purgeAgentReviews(tx, now)),
+  );
+  const career = await drain(() =>
+    prisma.$transaction((tx) => purgeCareerExchanges(tx, now)),
   );
   const at = now.toISOString();
   const access = await drain(
@@ -155,6 +208,7 @@ export async function purgeExpired(now: Date) {
   return {
     links,
     reviews,
+    career,
     tokens: access + refresh + assertions,
     usage,
     complete,

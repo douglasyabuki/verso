@@ -9,8 +9,10 @@ import {
   readResumeRecords,
 } from "@/lib/account/resume-bundles";
 import {
+  deleteExchanges,
   endReviewLinks,
   purgeAgentReviews,
+  purgeCareerExchanges,
   purgeReviewLinks,
 } from "@/lib/account/review-link-cleanup";
 import {
@@ -317,6 +319,7 @@ export async function commitAccountSave(
       await expireDeletions(tx, userId, now);
       await purgeReviewLinks(tx, now);
       await purgeAgentReviews(tx, now);
+      await purgeCareerExchanges(tx, now);
     }
     return {
       workspaceId: next.workspaceId,
@@ -432,9 +435,9 @@ export async function replaceAccountWorkspace(
       await tx.resumeVersion.deleteMany({ where });
       await tx.versionReceipt.deleteMany({ where });
     }
-    // Review links and sent reviews belong to the outgoing workspace and never follow it.
+    // Review links and everything exchanged with AI apps belong to the outgoing workspace.
     await tx.reviewLink.deleteMany({ where: { userId } });
-    await tx.agentReview.deleteMany({ where: { userId } });
+    await deleteExchanges(tx, userId);
     // Deletion history ends with its generation. Releases stored without a
     // collection can still be attributed while their generation is active.
     await discardDeletions(tx, userId);
@@ -687,7 +690,7 @@ export async function resetAccountWorkspace(
     await tx.publicLink.deleteMany({ where: { userId } });
     await tx.publicRelease.deleteMany({ where: { userId } });
     await tx.reviewLink.deleteMany({ where: { userId } });
-    await tx.agentReview.deleteMany({ where: { userId } });
+    await deleteExchanges(tx, userId);
     await tx.accountPreviousWorkspace.deleteMany({ where: { userId } });
     await tx.accountOperation.deleteMany({ where: { userId } });
     await tx.accountWorkspace.update({

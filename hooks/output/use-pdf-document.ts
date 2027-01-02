@@ -100,6 +100,10 @@ export function usePdfDocument({
     };
     record(initialPosition);
     let restored = false;
+    let restoreWhenShown = false;
+    // A hidden viewer (display: none) has no layout: PDF.js cannot fit or
+    // scroll its pages and logs an error. Showing it resizes it again.
+    const hidden = () => !container.current?.getClientRects().length;
     const intendedPage = () =>
       Math.min(
         (initialPositionRef?.current ?? initialPosition).page,
@@ -107,6 +111,8 @@ export function usePdfDocument({
       );
     const restore = () => {
       if (!viewer || !container.current) return;
+      restoreWhenShown = hidden();
+      if (restoreWhenShown) return;
       const position = initialPositionRef?.current ?? initialPosition;
       const page = intendedPage();
       viewer.currentScaleValue = position.scale;
@@ -120,6 +126,10 @@ export function usePdfDocument({
         offset: page === position.page ? position.offset : 0,
       });
       setPage(page);
+    };
+    const settle = () => {
+      restored = true;
+      setRendered(true);
     };
     const prepareViewport = (restoreActive = false) => {
       if (!viewport || !viewer || !container.current) return false;
@@ -202,6 +212,10 @@ export function usePdfDocument({
               setViewportPaint((version) => version + 1);
             return;
           }
+          if (!restored && !event.error && hidden()) {
+            restoreWhenShown = true;
+            return;
+          }
           if (!restored && viewer.currentPageNumber !== intendedPage()) {
             restore();
             viewer.update();
@@ -225,8 +239,7 @@ export function usePdfDocument({
               return;
             }
             restore();
-            restored = true;
-            setRendered(true);
+            settle();
           }
         },
         { signal: abort.signal },
@@ -346,9 +359,18 @@ export function usePdfDocument({
         cancelAnimationFrame(frame);
         frame = requestAnimationFrame(() => {
           if (cancelled || !viewer) return;
-          // A hidden viewer (display: none) has no layout: PDF.js cannot fit or
-          // scroll its pages and logs an error. Showing it resizes it again.
-          if (!container.current?.getClientRects().length) return;
+          if (hidden()) return;
+          if (restoreWhenShown) {
+            restore();
+            viewer.update();
+            // A page that finished while hidden may not render again.
+            if (
+              viewer.getPageView(intendedPage() - 1)?.renderingState ===
+              controls.RenderingStates.FINISHED
+            )
+              settle();
+            return;
+          }
           const value = viewer.currentScaleValue;
           if (value === "page-fit" || value === "page-width")
             viewer.currentScaleValue = value;

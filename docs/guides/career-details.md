@@ -4,6 +4,9 @@ Use **Career details** for information you want to maintain in one place.
 For example, correct an employer's name here, then tailor the description of
 your work for a particular job in [that resume's Wording](resumes.md#tailor-the-wording).
 
+If you have an old resume or notes, your own AI can
+[turn them into Career details](career-details-ai.md) for you to review and save.
+
 ## Start with Profile and Summary
 
 1. Open **Profile** and enter your full name, contact information, and links.
@@ -101,4 +104,6 @@ the certifications. Re-adding a built-in section creates a new section.
 
 Undo can restore the records and settings when the review offers it.
 [AI review links](resume-review.md#use-a-review-link) containing a deleted
-record end permanently. Public version PDFs and legacy PDF links stay available.
+record end permanently, and so do
+[details you sent to a connected AI](career-details-ai.md#use-a-connected-ai) that
+contain it. Public version PDFs and legacy PDF links stay available.

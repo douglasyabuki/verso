@@ -1,4 +1,8 @@
-import { type CommittedHead, sameScopedValues } from "@/lib/career/commit";
+import {
+  type CommittedHead,
+  sameScopedValues,
+  scopeBaseline,
+} from "@/lib/career/commit";
 import { readScope } from "@/lib/career/model";
 import type { CareerDraft } from "@/types-and-constants/career";
 
@@ -43,7 +47,7 @@ export function draftConflict(
   head: CommittedHead,
   draft: CareerDraft,
 ): DraftConflict | null {
-  const saved = readScope(head.document, draft.scope);
+  const saved = readScope(head.document, draft.scope, draft.values);
   const replaced = head.generation !== draft.generation;
   const tag = recoveryWordingLanguage(head, draft.scope);
   const wordingLanguage =
@@ -53,7 +57,11 @@ export function draftConflict(
   if (
     !replaced &&
     !wordingLanguage &&
-    sameScopedValues(draft.scope, saved, draft.baseline)
+    sameScopedValues(
+      draft.scope,
+      saved,
+      scopeBaseline(draft.scope, draft.baseline, draft.values),
+    )
   )
     return null;
   return {

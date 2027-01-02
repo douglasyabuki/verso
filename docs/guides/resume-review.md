@@ -76,7 +76,8 @@ identify you in either file.
 
 Unused Career details are reference material. Your AI can recommend a shared
 correction or point out a missing fact, which appears under **Questions**, but
-the review does not change Career details.
+the review does not change Career details. To correct or translate them, use
+[Manage Career details with your AI](career-details-ai.md).
 
 Verso keeps your areas, goal, and sharing choices while you stage suggestions and
 return, and when you refresh or restart the same review. Closing the review,
@@ -112,8 +113,10 @@ another AI app once. Your plan with that app must allow custom connectors.
    - **Another AI app:** open **Add it manually** and copy the Verso address. In the
      app’s settings, add a custom connector (also called an MCP server) with that
      address.
-2. Sign in to Verso when asked, check the app’s name and host, and choose **Allow**.
-   Allow only an app you just started connecting.
+2. Sign in to Verso when asked, check the app’s name and host, and choose what it can
+   use. **Resume reviews** is selected. **Career details** is not, and you need it only
+   to [manage Career details](career-details-ai.md#use-a-connected-ai) with that app.
+   Then choose **Allow**. Allow only an app you just started connecting.
 
 If Claude’s form does not open or is empty, which can happen on an iPhone or iPad or
 when you first have to sign in to Claude, sign in and try again, or add the address
@@ -160,7 +163,7 @@ choose **Disconnect** in Verso for this, because it deletes unanswered reviews.
 #### Disconnect an app
 
 In **Settings › AI › Connected AI apps**, choose **Disconnect**. The app loses
-access at once and its unanswered reviews are deleted. Suggestions you received stay
+access at once. Its unanswered reviews and the Career details you sent to it are deleted. Suggestions you received stay
 until they expire. Signing out of Verso does not disconnect apps. Verso cannot recall
 what an app already read, so check that app’s own settings for the copy it keeps.
 

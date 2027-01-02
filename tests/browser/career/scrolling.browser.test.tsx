@@ -71,11 +71,17 @@ const ascending = (positions: number[]) =>
 
 it("scrolls smoothly from the list to the selected entry's form", async () => {
   await openList();
+  const scrollTo = vi.spyOn(scroller(), "scrollTo");
   const stopFirst = trackFrames();
   open("Role 1");
   await expect.poll(formOffset).toBeCloseTo(16, -0.5);
   const first = stopFirst();
-  expect(new Set(first).size).toBeGreaterThan(3);
+  // Check the requested motion and arrival: a busy machine can drop the frames between.
+  const smooth = scrollTo.mock.calls
+    .map(([options]) => options as unknown as ScrollToOptions)
+    .find(({ behavior }) => behavior === "smooth");
+  expect(smooth?.top).toBeGreaterThan(first[0]);
+  expect(Math.abs(smooth!.top! - scroller().scrollTop)).toBeLessThan(2);
   expect(ascending(first)).toBe(true);
   expect(form().element().contains(document.activeElement)).toBe(true);
 

@@ -33,6 +33,7 @@ import {
   saveFailureReason,
   type SaveRequest,
 } from "@/stores/career/persistence";
+import type { CareerProposalWork } from "@/stores/career/proposal-progress";
 import {
   ACCOUNT_ROUTES,
   ACCOUNT_SESSION_HEADER,
@@ -1084,6 +1085,20 @@ export class AccountCareerBackend implements CareerBackend {
 
   drafts(): Promise<CareerDraft[]> {
     return this.local.drafts();
+  }
+
+  proposalWork(
+    identity: Pick<WorkspaceIdentity, "workspaceId" | "generation">,
+  ): Promise<CareerProposalWork[]> {
+    return this.local.proposalWork(identity);
+  }
+
+  saveProposalWork(work: CareerProposalWork): Promise<void> {
+    return this.local.saveProposalWork(work);
+  }
+
+  removeProposalWork(id: string): Promise<void> {
+    return this.local.removeProposalWork(id);
   }
 
   uncertainDrafts(): Promise<CareerDraft[]> {

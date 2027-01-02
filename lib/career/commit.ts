@@ -1,5 +1,5 @@
 import { layoutScopeComparison } from "@/lib/career/layout";
-import { applyScope, readScope } from "@/lib/career/model";
+import { applyScope, careerUpdateParts, readScope } from "@/lib/career/model";
 import { comparableDetails } from "@/lib/career/pdf-filename";
 import type {
   CareerDocument,
@@ -53,6 +53,13 @@ export function archiveBarrier(
   values?: unknown,
 ): { kind: "section" | "entry"; id: string } | undefined {
   const [kind, id] = scope.split("/");
+  if (kind === "career-update") {
+    for (const part of careerUpdateParts(values) ?? []) {
+      const barrier = archiveBarrier(document, part.scope, part.values);
+      if (barrier) return barrier;
+    }
+    return undefined;
+  }
   let section: CareerSection | undefined;
   let entry: CareerEntry | undefined;
   if (kind === "entry" || kind === "language-evidence") {
@@ -77,6 +84,51 @@ export function archiveBarrier(
   }
   if (section?.archived) return { kind: "section", id: section.id };
   if (entry?.archived) return { kind: "entry", id: entry.id };
+}
+
+/** Pair a draft's recorded baseline with the records it still changes.
+ * A combined Career update can drop records after it was prepared.
+ * @param scope Exact editing scope.
+ * @param baseline Recorded baseline.
+ * @param values Current draft values.
+ * @returns {unknown} The baseline unchanged for ordinary scopes; for a combined update, only the baselines of its current records in their order, or undefined when one is missing.
+ * @example scopeBaseline(draft.scope, draft.baseline, draft.values)
+ */
+export function scopeBaseline(
+  scope: string,
+  baseline: unknown,
+  values: unknown,
+): unknown {
+  if (!scope.startsWith("career-update/")) return baseline;
+  const saved = new Map(
+    careerUpdateParts(baseline)?.map((part) => [part.scope, part]),
+  );
+  const parts = careerUpdateParts(values)?.map((part) => saved.get(part.scope));
+  return parts?.every((part) => part !== undefined) ? parts : undefined;
+}
+
+/** Detect an ordinary edit that would also change archive status.
+ * @param scope Entry or section editing scope.
+ * @param current Saved values.
+ * @param values Proposed values.
+ * @returns {boolean} True when both name an archive status and it differs.
+ * @example changesArchiveStatus("entry/role", saved, draft)
+ */
+function changesArchiveStatus(
+  scope: string,
+  current: unknown,
+  values: unknown,
+): boolean {
+  return (
+    /^(entry|section)\//.test(scope) &&
+    !!current &&
+    typeof current === "object" &&
+    "archived" in current &&
+    !!values &&
+    typeof values === "object" &&
+    "archived" in values &&
+    values.archived !== current.archived
+  );
 }
 
 /** Compare JSON scope values structurally, keeping array order and ignoring object key order.
@@ -181,7 +233,7 @@ export function commitScopeRequest<H extends CommittedHead>(
       reason: "replaced",
       message: "Workspace was replaced. Compare or restore this draft as new.",
     };
-  const current = readScope(head.document, request.scope);
+  const current = readScope(head.document, request.scope, request.values);
   const barrier = archiveBarrier(head.document, request.scope, request.values);
   if (barrier)
     return {
@@ -189,23 +241,25 @@ export function commitScopeRequest<H extends CommittedHead>(
       reason: "archived",
       message: `Restore ${barrier.kind} to edit. Your draft is retained.`,
     };
+  const parts = request.scope.startsWith("career-update/")
+    ? (careerUpdateParts(request.values) ?? [])
+    : [{ scope: request.scope, values: request.values }];
   if (
-    (request.scope.startsWith("entry/") ||
-      request.scope.startsWith("section/")) &&
-    current &&
-    typeof current === "object" &&
-    "archived" in current &&
-    request.values &&
-    typeof request.values === "object" &&
-    "archived" in request.values &&
-    request.values.archived !== current.archived
+    parts.some(({ scope, values }) =>
+      changesArchiveStatus(scope, readScope(head.document, scope), values),
+    )
   )
     return {
       ok: false,
       reason: "conflict",
       message: "Use the Archive or Restore action to change archive status.",
     };
-  if (!sameScopedValues(request.scope, current, request.baseline))
+  const baseline = scopeBaseline(
+    request.scope,
+    request.baseline,
+    request.values,
+  );
+  if (!sameScopedValues(request.scope, current, baseline))
     return {
       ok: false,
       reason: "conflict",

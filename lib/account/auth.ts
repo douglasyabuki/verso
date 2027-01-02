@@ -10,9 +10,9 @@ import { jwt } from "better-auth/plugins";
 import { getPrisma } from "@/lib/account/prisma";
 import {
   AGENT_ACCESS_SECONDS,
+  AGENT_SCOPES,
   REVIEW_CONNECTOR_PATH,
   REVIEW_CONSENT_PATH,
-  REVIEW_SCOPES,
 } from "@/types-and-constants/agent-review";
 
 type Provider = "github" | "google";
@@ -69,7 +69,9 @@ export function reviewConnectorUrl(): string {
   return new URL(REVIEW_CONNECTOR_PATH, process.env.BETTER_AUTH_URL).href;
 }
 
-/** Configure agent authorization for the review connector.
+/** Configure agent authorization for the connector.
+ * Stored resources and clients keep the scopes they were created with, so a new
+ * scope also needs a migration like `20261231000001_career_shares`.
  * Agents identify themselves with a hosted metadata document (CIMD). Anonymous
  * registration stays off, and signed-in users cannot create OAuth clients.
  * @returns Better Auth plugins, or none while the connector is disabled.
@@ -77,7 +79,7 @@ export function reviewConnectorUrl(): string {
  */
 function connectorPlugins(): BetterAuthOptions["plugins"] {
   if (!reviewConnectorEnabled()) return [];
-  const scopes = [...Object.keys(REVIEW_SCOPES), "offline_access"];
+  const scopes = [...Object.keys(AGENT_SCOPES), "offline_access"];
   return [
     jwt({ disableSettingJwtHeader: true }),
     mcp({

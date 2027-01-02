@@ -6,7 +6,7 @@ import {
 
 const opaqueId = "[A-Za-z0-9_-]{1,120}";
 const resourceRoute = new RegExp(
-  `^(list|entry|section|entries|selection|new-section|resume|resume-overview|resume-versions|resume-details|resume-content|resume-wording|resume-layout|preset|language-evidence)/${opaqueId}$|^new-entry/${opaqueId}/${opaqueId}$`,
+  `^(list|entry|section|entries|selection|new-section|resume|resume-overview|resume-versions|resume-details|resume-content|resume-wording|resume-layout|preset|language-evidence|career-update)/${opaqueId}$|^new-entry/${opaqueId}/${opaqueId}$`,
 );
 const comparisonRoute = new RegExp(`^resume-compare(?:/${opaqueId})?$`);
 const versionRoute = new RegExp(
@@ -130,7 +130,11 @@ export function destinationExists(
   )
     return true;
   const [kind, id] = destination.split("/");
-  if (["new-entry", "new-section", "language-evidence"].includes(kind))
+  if (
+    ["new-entry", "new-section", "language-evidence", "career-update"].includes(
+      kind,
+    )
+  )
     return false;
   if (kind === "preset") return document.presets.some((item) => item.id === id);
   if (

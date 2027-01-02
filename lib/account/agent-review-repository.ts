@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import type { AgentCaller } from "@/lib/account/agent-access";
 import { reviewConnectorEnabled, reviewConnectorUrl } from "@/lib/account/auth";
+import { readCareerExchanges } from "@/lib/account/career-exchange";
 import { getPrisma } from "@/lib/account/prisma";
 import { purgeAgentReviews } from "@/lib/account/review-link-cleanup";
 import {
@@ -31,6 +32,7 @@ import {
   type AgentReviewResponse,
   type AgentReviewSummary,
   type AgentSuggestions,
+  knownScopes,
   REVIEW_SCOPES,
   type ReviewImage,
 } from "@/types-and-constants/agent-review";
@@ -98,10 +100,10 @@ function summarize({
   };
 }
 
-/** Read the owner's connected apps and stored reviews.
+/** Read the owner's connected apps, stored reviews, and Career details exchanges.
  * @param db Transaction, or the client for a plain read.
  * @param userId Session-derived owner.
- * @returns {Promise<AgentConnections>} Apps and review summaries, never resume content.
+ * @returns {Promise<AgentConnections>} Apps and summaries, never resume or career content.
  * @example accountJson(await readAgentConnections(getPrisma(), userId))
  */
 export async function readAgentConnections(
@@ -139,6 +141,7 @@ export async function readAgentConnections(
     orderBy: { createdAt: "asc" },
     select: summarySelect,
   });
+  const career = await readCareerExchanges(db, userId);
   const used = new Map(
     usage.map(({ clientId, lastUsedAt }) => [clientId, lastUsedAt]),
   );
@@ -151,9 +154,7 @@ export async function readAgentConnections(
         id,
         name: client.name ?? "An AI app",
         host: new URL(clientId).host,
-        scopes: (
-          Object.keys(REVIEW_SCOPES) as (keyof typeof REVIEW_SCOPES)[]
-        ).filter((scope) => scopes.includes(scope)),
+        scopes: knownScopes(scopes),
         connectedAt: createdAt.toISOString(),
         // An earlier connection of the same app does not count as using this one.
         lastUsedAt: last && last >= createdAt ? last.toISOString() : null,
@@ -162,6 +163,7 @@ export async function readAgentConnections(
       };
     }),
     reviews: reviews.map(summarize),
+    ...career,
   };
 }
 
@@ -470,7 +472,7 @@ export async function removeAgentReview(
   }, TRANSACTION);
 }
 
-/** Disconnect one app. Its next request is refused, and it loses every review.
+/** Disconnect one app. Its next request is refused, and it loses every review and Career details share.
  * Suggestions it already sent stay until they expire or are removed.
  * @param userId Session-derived owner.
  * @param appId Connection shown to the owner.
@@ -497,6 +499,7 @@ export async function disconnectAgent(
         where: { ...where, proposalAt: null },
       });
       await tx.agentReviewPage.deleteMany({ where: { review: where } });
+      await tx.careerShare.deleteMany({ where });
       await tx.agentReview.updateMany({
         where: { ...where, expiresAt: { gt: now } },
         data: { expiresAt: now },

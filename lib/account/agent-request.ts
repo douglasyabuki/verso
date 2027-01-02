@@ -6,7 +6,7 @@ import { getAuth, reviewConnectorEnabled } from "@/lib/account/auth";
 import { getPrisma } from "@/lib/account/prisma";
 import {
   type AgentRequest,
-  REVIEW_SCOPES,
+  knownScopes,
 } from "@/types-and-constants/agent-review";
 
 /** Let every connected app renew its access instead of losing it after an hour.
@@ -54,7 +54,6 @@ export async function readAgentRequest(
   ]);
   if (!session || !client || client.disabled) return null;
   const redirect = new URL(params.get("redirect_uri") ?? "");
-  const requested = new Set(params.get("scope")?.split(" "));
   return {
     email: session.user.email,
     agent: {
@@ -62,9 +61,7 @@ export async function readAgentRequest(
       clientHost: new URL(clientId).host,
       redirectHost: redirect.host,
       local: ["localhost", "127.0.0.1", "[::1]"].includes(redirect.hostname),
-      scopes: (
-        Object.keys(REVIEW_SCOPES) as (keyof typeof REVIEW_SCOPES)[]
-      ).filter((scope) => requested.has(scope)),
+      scopes: knownScopes(params.get("scope")?.split(" ") ?? []),
     },
   };
 }

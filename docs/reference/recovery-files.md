@@ -82,6 +82,25 @@ than message matching for close warnings/session-only choices. A confirmed commi
 with failed receipt acknowledgment reports `cleanup-retry`, not failed Save.
 Other-tab notifications during a local Save are applied after it settles.
 
+### Career updates
+
+`career-update/<id>` saves several shared records at once. Its values are an ordered
+list of `{scope, values}` parts, and its baseline is the matching list. Parts can use
+only the languages, profile, Summary, section, and entry scopes, including
+new sections and entries. Repeated or nested scopes are rejected.
+
+- Commit checks the workspace, generation, archive barriers, and every part's baseline,
+  then applies all parts or none. `applyScope` validates the whole document once, after
+  the last part. Never expose or store an intermediate document.
+- It uses one revision, one operation ID, and one receipt, on the same guest and account
+  paths as other Saves. There is no separate account endpoint.
+- `historyStep` in `lib/career/career-update.ts` builds the inverse of each part. One
+  Undo archives additions, deactivates added languages, and restores edited values.
+- A conflict names the changed parts. `rebaseCareerUpdate` keeps the draft and adopts new
+  baselines only after the user compares them.
+- `fitsOneSave` measures the full request, whose fingerprint repeats its content, before
+  a draft is created. An update that is too large is refused, never split or truncated.
+
 ### Career record archive and deletion
 
 The Save decision checks the current record and owning section under the
