@@ -24,7 +24,7 @@ import {
   CAREER_SHARE_LIMITS,
 } from "@/types-and-constants/agent-review";
 
-const WHERE = "Verso › AI › Manage Career details with your AI";
+const WHERE = "Verso › AI › Manage Career details";
 const NOT_ALLOWED =
   "The user has not allowed this app to use Career details. Ask them to reconnect Verso in this app's settings and select Career details.";
 const NO_SHARES = `The user has not sent you any Career details, or they expired after ${AGENT_REVIEW_LIMITS.hours} hours. You can still add new records: call get_career_guide. To correct or translate existing ones, ask the user to open ${WHERE} and send them to you.`;

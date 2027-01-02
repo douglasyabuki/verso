@@ -31,7 +31,7 @@ export type AiStep<Id extends string> = {
 /** Present the numbered steps of working with an AI in a Settings-sized dialog.
  * @param props Dialog title, steps with the current one, its content, and the actions of its footer.
  * @returns A dialog that focuses the step heading and returns to the top on each step.
- * @example <AiStepDialog open title="Review with your AI" steps={steps} step="share" onStep={go} onClose={close}>…</AiStepDialog>
+ * @example <AiStepDialog open title="Review a resume with AI" steps={steps} step="share" onStep={go} onClose={close}>…</AiStepDialog>
  */
 export function AiStepDialog<Id extends string>({
   open,

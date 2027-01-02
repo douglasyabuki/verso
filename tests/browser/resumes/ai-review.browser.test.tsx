@@ -65,7 +65,7 @@ async function workspace({
 }
 
 const dialog = () =>
-  page.getByRole("dialog", { name: "Review with your AI", exact: true });
+  page.getByRole("dialog", { name: "Review a resume with AI", exact: true });
 const heading = (name: string) =>
   dialog().getByRole("heading", { name, level: 2 });
 const button = (name: string | RegExp) =>
@@ -83,7 +83,7 @@ const select = () =>
 
 async function openFromRail() {
   await page.getByRole("button", { name: "AI", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Review with your AI" }).click();
+  await page.getByRole("menuitem", { name: "Review a resume" }).click();
 }
 
 async function openMenu(item: string) {
@@ -188,7 +188,7 @@ it("imports from the resume menu without preparing a PDF and asks for the origin
 
 it("recognizes the JSON it handed over after closing, and stages without choosing it again", async () => {
   const { controller, downloads } = await workspace();
-  await openMenu("Review with your AI");
+  await openMenu("Review with AI");
   await button("Continue").click();
   await button("Download JSON only").click();
   const json = JSON.parse(
@@ -279,7 +279,7 @@ it("asks before another resume replaces the proposal and returns when the same o
 
 it("keeps import usable after a shared record is deleted", async () => {
   const { controller } = await workspace();
-  await openMenu("Review with your AI");
+  await openMenu("Review with AI");
   await button("Continue").click();
   await expect.element(button("Download JSON only")).toBeVisible();
   const head = controller.getSnapshot().head!;
@@ -308,7 +308,7 @@ it("keeps import usable after a shared record is deleted", async () => {
 
 it("asks for the original of a focused Wording proposal, then stages it", async () => {
   const { controller, downloads } = await workspace();
-  await openMenu("Review with your AI");
+  await openMenu("Review with AI");
   await dialog()
     .getByRole("checkbox", { name: "Content & order", exact: true })
     .click();
@@ -353,7 +353,7 @@ it("asks for the original of a focused Wording proposal, then stages it", async 
   await expect.element(content).not.toBeChecked();
   await button("Close").click();
   await expect.element(dialog()).not.toBeInTheDocument();
-  await openMenu("Review with your AI");
+  await openMenu("Review with AI");
   await expect.element(content).toBeChecked();
 });
 
@@ -377,7 +377,7 @@ it("checks the page count of selected Layout suggestions and clears it when the 
     .spyOn(LivePreview.prototype, "requestTrial")
     .mockResolvedValue(new Uint8Array([37]));
   const map = vi.mocked(readPageMap).mockRejectedValue(new Error("unreadable"));
-  await openMenu("Review with your AI");
+  await openMenu("Review with AI");
   await button("Continue").click();
   await button("Download JSON").click();
   const json = JSON.parse(

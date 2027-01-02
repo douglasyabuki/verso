@@ -90,7 +90,7 @@ function harness({ account = false } = {}) {
         {/* Both sharing steps at once; the workspace tests cover their order. */}
         <Dialog open={review.view.kind !== "closed"}>
           <DialogContent className="max-h-dvh overflow-y-auto">
-            <DialogTitle>Review with your AI</DialogTitle>
+            <DialogTitle>Review a resume with AI</DialogTitle>
             <button onClick={review.close}>Set aside</button>
             <button onClick={() => setFlow(flow + 1)}>New review</button>
             <ReviewSharePanel
@@ -153,7 +153,7 @@ it("includes profile information until it is cleared, previews and deselects sha
   await screen();
   await page.getByRole("button", { name: "Open review" }).click();
   const dialog = page.getByRole("dialog", {
-    name: "Review with your AI",
+    name: "Review a resume with AI",
     exact: true,
   });
   const profile = dialog.getByRole("checkbox", {
@@ -220,7 +220,7 @@ it("issues a new selection context only when the shared records or profile choic
   await screen();
   await page.getByRole("button", { name: "Open review" }).click();
   const dialog = page.getByRole("dialog", {
-    name: "Review with your AI",
+    name: "Review a resume with AI",
     exact: true,
   });
   const context = async () => {
@@ -257,7 +257,7 @@ it("aborts a preparing review on deletion and ignores a late result even after U
   await screen();
   await page.getByRole("button", { name: "Open review" }).click();
   const dialog = page.getByRole("dialog", {
-    name: "Review with your AI",
+    name: "Review a resume with AI",
     exact: true,
   });
   await expect.element(dialog.getByText("Preparing saved PDF…")).toBeVisible();
@@ -320,7 +320,10 @@ async function openLayoutReview(test: ReturnType<typeof harness>) {
   test.requests.mockResolvedValue(ready);
   await test.screen();
   await page.getByRole("button", { name: "Open review" }).click();
-  return page.getByRole("dialog", { name: "Review with your AI", exact: true });
+  return page.getByRole("dialog", {
+    name: "Review a resume with AI",
+    exact: true,
+  });
 }
 
 it("shows test progress, holds the files until it ends, and keeps results when Layout returns", async () => {
@@ -462,7 +465,7 @@ async function openAccountReview() {
   await test.screen();
   await page.getByRole("button", { name: "Open review" }).click();
   const dialog = page.getByRole("dialog", {
-    name: "Review with your AI",
+    name: "Review a resume with AI",
     exact: true,
   });
   const confirmation = page.getByRole("alertdialog", {
@@ -488,7 +491,7 @@ it("offers guests every file action and explains that a review link needs sign-i
   await screen();
   await page.getByRole("button", { name: "Open review" }).click();
   const dialog = page.getByRole("dialog", {
-    name: "Review with your AI",
+    name: "Review a resume with AI",
     exact: true,
   });
   for (const name of [
@@ -646,7 +649,7 @@ async function openReview(test: ReturnType<typeof harness>) {
   await test.screen();
   await page.getByRole("button", { name: "Open review" }).click();
   const dialog = page.getByRole("dialog", {
-    name: "Review with your AI",
+    name: "Review a resume with AI",
     exact: true,
   });
   const instructions = dialog.getByRole("button", {

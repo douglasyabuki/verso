@@ -183,7 +183,7 @@ describe("Quick actions", () => {
     await menu.click();
     await expect.element(page.getByRole("menu")).toBeVisible();
     expect(menuStructure()).toEqual([
-      "Manage with your AI",
+      "Manage with AI",
       "Edit properties",
       "Archive section",
       "---",
@@ -198,7 +198,7 @@ describe("Quick actions", () => {
     await expect.element(page.getByRole("menu")).toBeVisible();
     expect(menuStructure()).toEqual([
       "Edit entries",
-      "Manage with your AI",
+      "Manage with AI",
       "Archive section",
       "---",
       "Delete section",
@@ -230,8 +230,15 @@ describe("Quick actions", () => {
       );
       await render(<CareerWorkspace controller={controller} />);
 
+      // The page header acts on the section; an open entry keeps its actions in the list.
+      await expect
+        .element(page.getByRole("button", { name: "Section actions" }))
+        .toBeVisible();
+      expect(
+        page.getByRole("button", { name: "Entry actions" }).query(),
+      ).toBeNull();
       await page
-        .getByRole("button", { name: "Entry actions", exact: true })
+        .getByRole("button", { name: `Actions for ${entry.name}`, exact: true })
         .click();
       await expect.element(page.getByRole("menu")).toBeVisible();
       expect(menuStructure()).toEqual([
@@ -296,7 +303,7 @@ describe("Quick actions", () => {
       await expect
         .element(
           page.getByRole("menuitem", {
-            name: "Review with your AI",
+            name: "Review with AI",
             exact: true,
           }),
         )
@@ -320,10 +327,10 @@ describe("Quick actions", () => {
     await assertUnavailable();
     await main.getByRole("button", actions).click();
     await page
-      .getByRole("menuitem", { name: "Review with your AI", exact: true })
+      .getByRole("menuitem", { name: "Review with AI", exact: true })
       .click();
     const aiReview = page.getByRole("dialog", {
-      name: "Review with your AI",
+      name: "Review a resume with AI",
       exact: true,
     });
     await expect.element(aiReview).toBeVisible();

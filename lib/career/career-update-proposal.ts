@@ -268,7 +268,7 @@ export function readCareerProposal(source: string): CareerProposal | string {
     .looseObject({ format: z.string(), schemaVersion: z.unknown().optional() })
     .safeParse(value).data;
   if (head?.format === "verso.review-proposal")
-    return "These are suggestions for a resume. Add them in Review with your AI.";
+    return "These are suggestions for a resume. Add them in Review a resume with AI.";
   if (head?.format !== CAREER_PROPOSAL_FORMAT)
     return "This is not a Career details proposal.";
   if (head.schemaVersion !== 1)

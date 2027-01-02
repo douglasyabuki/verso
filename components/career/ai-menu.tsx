@@ -79,20 +79,20 @@ export function AiMenu({
       </Tooltip>
       <DropdownMenuContent side={side} align="start" className="max-w-72">
         <DropdownMenuGroup>
-          <DropdownMenuItem onClick={onReview}>
-            <Sparkles aria-hidden="true" />
-            Review with your AI
-          </DropdownMenuItem>
           <DropdownMenuItem onClick={onCareer}>
             <ContactRound aria-hidden="true" />
             <span className="min-w-0">
-              Manage Career details with your AI
+              Manage Career details
               {careerSuggestions > 0 && (
                 <span className="block text-xs text-muted-foreground">
                   {suggestionCount(careerSuggestions)} left to review
                 </span>
               )}
             </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onReview}>
+            <Sparkles aria-hidden="true" />
+            Review a resume
           </DropdownMenuItem>
         </DropdownMenuGroup>
         {suggestions.length > 0 && (

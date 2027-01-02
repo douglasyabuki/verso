@@ -76,7 +76,7 @@ or review link can access its files. Revocation cannot recall downloaded copies.
 - [Layout and PDFs](docs/guides/layout-and-pdfs.md) — style, preview, troubleshoot, and download.
 - [Versions and sharing](docs/guides/versions-and-sharing.md) — keep a private history and manage public links.
 - [Workspace and data](docs/guides/workspace-and-data.md) — manage accounts, recover drafts, back up, and restore.
-- [Career details with your AI](docs/guides/career-details-ai.md) — build, correct, or translate your record with an AI you use.
+- [Career details with AI](docs/guides/career-details-ai.md) — build, correct, or translate your record with an AI you use.
 - [Resume review](docs/guides/resume-review.md) — share a review with your AI and stage suggestions.
 
 ### Development

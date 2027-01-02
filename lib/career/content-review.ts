@@ -463,7 +463,7 @@ export function parseOriginalReview(json: string): OriginalReview | string {
   }
   const parsed = originalSchema.safeParse(value);
   if (!parsed.success)
-    return "Choose the original review JSON downloaded from Review with your AI. Older exports do not include the selection details needed for Content & order.";
+    return "Choose the original review JSON downloaded from Review a resume with AI. Older exports do not include the selection details needed for Content & order.";
   const { resume, review, selection } = parsed.data;
   const states = new Map(
     selection.states.map((state) => [stateKey(state.target), state]),

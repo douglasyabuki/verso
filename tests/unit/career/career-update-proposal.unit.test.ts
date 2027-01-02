@@ -179,7 +179,7 @@ describe("proposal file", () => {
       "not a Career details proposal",
     );
     expect(readCareerProposal('{"format":"verso.review-proposal"}')).toContain(
-      "Review with your AI",
+      "Review a resume with AI",
     );
     expect(readCareerProposal(proposal([], { schemaVersion: 2 }))).toContain(
       "unsupported",

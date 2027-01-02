@@ -73,7 +73,6 @@ import { LiveOutput } from "@/components/career/live-output";
 import {
   type CareerActions,
   careerDetailsQuickActions,
-  entryQuickActions,
   resumeCollectionActions,
   sectionQuickActions,
 } from "@/components/career/quick-actions";
@@ -2376,9 +2375,6 @@ export function CareerWorkspace({
     : (selectedSection ??
       entrySection ??
       documentValue.sections.find((section) => section.id === scopeId));
-  const openEntry = scope.startsWith("entry/")
-    ? entrySection?.entries.find((entry) => entry.id === scopeId)
-    : undefined;
   const formArchive = state.draft
     ? archiveBarrier(documentValue, state.draft.scope, state.draft.values)
     : undefined;
@@ -4547,26 +4543,6 @@ export function CareerWorkspace({
                       aria-label={
                         contextSection ? "Section actions" : "Overview actions"
                       }
-                    />
-                  }
-                />
-              )}
-              {openEntry && entrySection && (
-                <QuickActionsMenu
-                  actions={entryQuickActions(entrySection, openEntry, {
-                    duplicate: () =>
-                      duplicateCareerEntry(entrySection, openEntry),
-                    archive: () =>
-                      toggleRecordArchive({ kind: "entry", id: openEntry.id }),
-                    remove: () =>
-                      startRecordDelete({ kind: "entry", id: openEntry.id }),
-                    busy: state.saving,
-                  })}
-                  trigger={
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Entry actions"
                     />
                   }
                 />

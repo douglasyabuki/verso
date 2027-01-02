@@ -263,8 +263,8 @@ test("imports a review proposal into the fictional resume's Wording draft", asyn
   await capturePreviewPdfs(page);
   await seed(page, document, `resume-overview/${resume.id}`);
   await page.getByRole("button", { name: "AI", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Review with your AI" }).click();
-  const review = page.getByRole("dialog", { name: "Review with your AI" });
+  await page.getByRole("menuitem", { name: "Review a resume" }).click();
+  const review = page.getByRole("dialog", { name: "Review a resume with AI" });
   await review.getByRole("button", { name: /Software Engineer/ }).click();
   await review
     .getByRole("button", { name: /Additional Career details/ })

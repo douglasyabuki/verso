@@ -152,7 +152,7 @@ test("sends a review to a connected app, stages its answer after a reload, and s
   };
   await openFromMenu();
   const dialog = page.getByRole("dialog", {
-    name: "Review with your AI",
+    name: "Review a resume with AI",
     exact: true,
   });
   await expect(dialog).toContainText(rewrites[0]);

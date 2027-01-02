@@ -44,7 +44,7 @@ const INSTRUCTIONS =
 const UNREADABLE = "The user has not allowed this agent to read reviews.";
 const UNKNOWN_REVIEW =
   "No open review has this ID. It may have expired or been removed. Call list_reviews and use one of its review IDs.";
-const NO_REVIEWS = `No review is waiting. Ask the user to open Verso, choose AI > Review with your AI, and choose "Send to connected AI" with this app. A sent review stays open for ${AGENT_REVIEW_LIMITS.hours} hours.`;
+const NO_REVIEWS = `No review is waiting. Ask the user to open Verso, choose AI > Review a resume, and choose "Send to connected AI" with this app. A sent review stays open for ${AGENT_REVIEW_LIMITS.hours} hours.`;
 
 /** Split one stored review into its JSON parts and count every part.
  * @param item Stored review.

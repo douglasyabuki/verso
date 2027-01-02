@@ -1,15 +1,15 @@
-# Manage Career details with your AI
+# Manage Career details with AI
 
 Let an AI you already use build, correct, or translate your
 [Career details](career-details.md). It can turn an old resume or notes into
 records, interview you about what is missing, or add another language to what
 you have. You review every suggestion and **Save** the ones you want. This does
 not need an account or a resume. To tailor one resume to a job, use
-[Review with your AI](resume-review.md) instead.
+[Review a resume with AI](resume-review.md) instead.
 
-Choose **AI** › **Manage Career details with your AI** in the left rail. On
+Choose **AI** › **Manage Career details** in the left rail. On
 phones, the AI button is at the bottom of the sidebar. You can also choose
-**Manage with your AI** in the actions of **Career details** or of one section.
+**Manage with AI** in the actions of **Career details** or of one section.
 From a section, only that section is shared at first.
 
 The dialog has four steps:

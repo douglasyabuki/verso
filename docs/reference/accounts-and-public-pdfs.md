@@ -317,7 +317,7 @@ versionId}`) locks the owner, then replays a matching `version_receipt`
 
 ## Review links
 
-A review link gives an agent one package from **Review with your AI**: the exact
+A review link gives an agent one package from **Review a resume with AI**: the exact
 review JSON and, unless the review is JSON-only, its PDF. It is optional; the
 [file workflow](../guides/resume-review.md#share-files-yourself) needs no server storage.
 

@@ -89,7 +89,7 @@ async function workspace(
 }
 
 const dialog = () =>
-  page.getByRole("dialog", { name: "Review with your AI", exact: true });
+  page.getByRole("dialog", { name: "Review a resume with AI", exact: true });
 const step = (name: string) =>
   dialog()
     .getByRole("navigation", { name: "Review steps" })

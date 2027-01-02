@@ -20,7 +20,7 @@ import {
 
 setupCareerTests();
 
-const NAME = "Manage Career details with your AI";
+const NAME = "Manage Career details with AI";
 const common = { reason: "In the resume", source: "document" };
 const text = (value: string) => ({ wording: { "en-US": value } });
 const role = {
@@ -90,7 +90,9 @@ async function open(controller: CareerController) {
     dialog,
     async start() {
       await screen.getByRole("button", { name: /^AI/ }).first().click();
-      await screen.getByRole("menuitem", { name: NAME }).click();
+      await screen
+        .getByRole("menuitem", { name: "Manage Career details" })
+        .click();
     },
     async add(source: string) {
       await dialog.getByRole("button", { name: /Add suggestions/ }).click();
@@ -254,7 +256,9 @@ describe("Career details with an AI", () => {
     const { screen, dialog, add } = await open(controller);
     await screen.getByRole("textbox", { name: "Heading" }).fill("Overview");
     await screen.getByRole("button", { name: "AI", exact: true }).click();
-    await screen.getByRole("menuitem", { name: NAME }).click();
+    await screen
+      .getByRole("menuitem", { name: "Manage Career details" })
+      .click();
     await add(proposal([fullName]));
     await dialog.getByRole("checkbox", { name: /Select all ready/ }).click();
     await dialog.getByRole("button", { name: "Prepare update (1)" }).click();
@@ -410,7 +414,7 @@ describe("Entry points", () => {
       .element(screen.getByRole("button", { name: NAME }))
       .not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Overview actions" }).click();
-    await screen.getByRole("menuitem", { name: "Manage with your AI" }).click();
+    await screen.getByRole("menuitem", { name: "Manage with AI" }).click();
     await expect
       .element(dialog.getByRole("checkbox", { name: "Summary" }))
       .toBeChecked();
@@ -420,7 +424,7 @@ describe("Entry points", () => {
       .getByRole("main")
       .getByRole("button", { name: "Actions for Experience" })
       .click();
-    await screen.getByRole("menuitem", { name: "Manage with your AI" }).click();
+    await screen.getByRole("menuitem", { name: "Manage with AI" }).click();
     await expect
       .element(dialog.getByRole("checkbox", { name: /^Experience/ }))
       .toBeChecked();

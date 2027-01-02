@@ -203,7 +203,7 @@ I can ask for any combination of these in one conversation.
 ${
   handoff.details
     ? `${connector ? "The remaining parts of this share hold" : "I am also giving you"} my verso.career-details JSON. It holds only what I chose to share. If \`partial\` is true, other records exist. Values marked \`notShared\` with \`filled: true\` already exist, so do not ask for them or add them. Read ${connector ? "every part" : "all of it"} before you suggest changes, and tell me if any of it is missing.${connector ? " A long section continues in the next part with the same section ID." : ""}`
-    : `You cannot see my current Career details. Propose only new records, or profile and summary values with \`before: null\`. To change or translate something that already exists, ask me to share it from **Verso › AI › Manage Career details with your AI**.`
+    : `You cannot see my current Career details. Propose only new records, or profile and summary values with \`before: null\`. To change or translate something that already exists, ask me to share it from **Verso › AI › Manage Career details**.`
 }
 ${
   active

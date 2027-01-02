@@ -13,7 +13,7 @@ import { AGENT_SCOPES } from "@/types-and-constants/agent-review";
 
 setupAccountTests();
 
-const NAME = "Manage Career details with your AI";
+const NAME = "Manage Career details with AI";
 
 test("sends chosen Career details to a connected app and saves its suggestions only after review", async ({
   page,
@@ -36,7 +36,7 @@ test("sends chosen Career details to a connected app and saves its suggestions o
     .getByRole("main")
     .getByRole("button", { name: `Actions for ${section.name}` })
     .click();
-  await page.getByRole("menuitem", { name: "Manage with your AI" }).click();
+  await page.getByRole("menuitem", { name: "Manage with AI" }).click();
   const dialog = page.getByRole("dialog", { name: NAME });
   await dialog.getByRole("button", { name: "Continue" }).click();
   await dialog.getByRole("button", { name: "Send to Example Agent" }).click();

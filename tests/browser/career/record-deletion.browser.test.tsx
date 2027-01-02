@@ -46,7 +46,7 @@ it("keeps archived sections in saved order and closes an open entry with heading
   await nav.getByRole("button", { name: section.name, exact: true }).click();
   await main.getByRole("button", { name: entry.name, exact: true }).click();
   await main
-    .getByRole("button", { name: "Entry actions", exact: true })
+    .getByRole("button", { name: `Actions for ${entry.name}`, exact: true })
     .click();
   await page.getByRole("menuitem", { name: "Delete entry" }).click();
   const dialog = page.getByRole("alertdialog");

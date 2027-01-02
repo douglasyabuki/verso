@@ -97,7 +97,7 @@ export function resumeQuickActions(
     },
     {
       key: "review-with-ai",
-      label: "Review with your AI",
+      label: "Review with AI",
       icon: Sparkles,
       onSelect: () => actions.reviewWithAi(resume),
     },
@@ -283,7 +283,7 @@ export function sectionQuickActions(
       : [
           {
             key: "ai",
-            label: "Manage with your AI",
+            label: "Manage with AI",
             icon: Sparkles,
             onSelect: () => actions.manageWithAi(section.id),
           },
@@ -387,7 +387,7 @@ export function careerDetailsQuickActions(
     },
     {
       key: "ai",
-      label: "Manage with your AI",
+      label: "Manage with AI",
       icon: Sparkles,
       onSelect: () => actions.manageWithAi(),
     },

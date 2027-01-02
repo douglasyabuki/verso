@@ -487,7 +487,7 @@ export function AiReviewDialog({
   return (
     <AiStepDialog
       open={open}
-      title="Review with your AI"
+      title="Review a resume with AI"
       subtitle={
         picking
           ? "Get suggestions for a saved resume from an AI you already use."

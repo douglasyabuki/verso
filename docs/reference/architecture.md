@@ -841,7 +841,7 @@ navigation and recovery guards. A different result needs a new confirmation.
 
 ### Career details proposals
 
-**Manage Career details with your AI** works on shared records only and never on a
+**Manage Career details with AI** works on shared records only and never on a
 resume. Files, paste, and connected apps use one contract and one review.
 
 - **Contract:** `lib/career/career-update-proposal.ts` defines

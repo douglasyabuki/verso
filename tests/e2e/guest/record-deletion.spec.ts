@@ -50,7 +50,9 @@ test("invalidates a prepared review after cross-tab deletion and keeps it invali
     const remove = async (id: string) => {
       await writer.goto(`/app/entry/${id}`);
       await writer
-        .getByRole("button", { name: "Entry actions", exact: true })
+        .locator("[data-quick-actions-row]")
+        .filter({ has: writer.locator(`[data-career-row="${id}"]`) })
+        .getByRole("button", { name: /^Actions for/ })
         .click();
       await writer
         .getByRole("menuitem", { name: "Delete entry", exact: true })

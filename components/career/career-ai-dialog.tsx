@@ -43,7 +43,7 @@ import { errorMessage } from "@/lib/error-message";
 import type { CareerHead } from "@/stores/career/persistence";
 import { JSON_FILES, mib } from "@/types-and-constants/career";
 
-export const CAREER_AI_NAME = "Manage Career details with your AI";
+export const CAREER_AI_NAME = "Manage Career details with AI";
 /** Longest text offered for pasting; most AI apps cut off more. */
 const PASTE_LIMIT = 100_000;
 

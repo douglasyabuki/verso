@@ -58,7 +58,7 @@ test("exports acknowledged account review files offline and invalidates after re
     const otherDevice = await writer.newPage();
     await otherDevice.goto("/app/entry/northwind");
     await otherDevice
-      .getByRole("button", { name: "Entry actions", exact: true })
+      .getByRole("button", { name: "Actions for Northwind Labs", exact: true })
       .click();
     await otherDevice
       .getByRole("menuitem", { name: "Delete entry", exact: true })
@@ -97,7 +97,7 @@ test("exports acknowledged account review files offline and invalidates after re
       otherPage.getByText("Software Engineer", { exact: true }),
     ).toHaveCount(0);
     await expect(
-      otherPage.getByRole("dialog", { name: "Review with your AI" }),
+      otherPage.getByRole("dialog", { name: "Review a resume with AI" }),
     ).toHaveCount(0);
   } finally {
     await other.close();

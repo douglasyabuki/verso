@@ -1,7 +1,7 @@
 # Resume review handoff
 
-Choose **AI** › **Review with your AI** in the left rail and pick a resume, or
-choose **Review with your AI** in a resume's actions. On phones, the AI button is
+Choose **AI** › **Review a resume** in the left rail and pick a resume, or
+choose **Review with AI** in a resume's actions. On phones, the AI button is
 at the bottom of the sidebar. The dialog keeps the editor open and has four
 steps:
 
@@ -77,7 +77,7 @@ identify you in either file.
 Unused Career details are reference material. Your AI can recommend a shared
 correction or point out a missing fact, which appears under **Questions**, but
 the review does not change Career details. To correct or translate them, use
-[Manage Career details with your AI](career-details-ai.md).
+[Manage Career details with AI](career-details-ai.md).
 
 Verso keeps your areas, goal, and sharing choices while you stage suggestions and
 return, and when you refresh or restart the same review. Closing the review,

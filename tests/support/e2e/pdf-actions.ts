@@ -9,9 +9,12 @@ import type { ResumeReviewExport } from "@/types-and-constants/resume-review";
 export async function openAiReview(page: Page) {
   await page.locator("button[data-resume-actions]").click();
   await page
-    .getByRole("menuitem", { name: "Review with your AI", exact: true })
+    .getByRole("menuitem", { name: "Review with AI", exact: true })
     .click();
-  return page.getByRole("dialog", { name: "Review with your AI", exact: true });
+  return page.getByRole("dialog", {
+    name: "Review a resume with AI",
+    exact: true,
+  });
 }
 
 /** Move to a step of the open review. */
@@ -35,7 +38,10 @@ export async function openProposalImport(page: Page) {
   await page
     .getByRole("menuitem", { name: "Import review proposals", exact: true })
     .click();
-  return page.getByRole("dialog", { name: "Review with your AI", exact: true });
+  return page.getByRole("dialog", {
+    name: "Review a resume with AI",
+    exact: true,
+  });
 }
 
 /** Read an actual browser download from the review dialog. */

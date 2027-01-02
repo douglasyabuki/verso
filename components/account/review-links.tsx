@@ -35,7 +35,7 @@ export function ReviewLinks({ releases }: { releases: Releases }) {
   return (
     <SettingsSection
       title="Review links"
-      description={`Created from Review with your AI. Each link shares one saved review for ${REVIEW_LINK_LIMITS.hours} hours and never shows later changes.`}
+      description={`Created from Review a resume with AI. Each link shares one saved review for ${REVIEW_LINK_LIMITS.hours} hours and never shows later changes.`}
       action={
         links && (
           <p

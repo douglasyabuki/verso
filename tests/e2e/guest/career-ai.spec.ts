@@ -5,7 +5,7 @@ import {
   inspectLatestPreview,
 } from "@/tests/support/e2e/pdf-actions";
 
-const NAME = "Manage Career details with your AI";
+const NAME = "Manage Career details with AI";
 const source = { reason: "Listed in the resume", source: "document" };
 const text = (value: string) => ({ wording: { "en-US": value } });
 
@@ -23,7 +23,7 @@ test("a guest fills an empty workspace with an AI and prints the first resume, w
   });
   await page.goto("/app");
   await page.getByRole("button", { name: "AI", exact: true }).first().click();
-  await page.getByRole("menuitem", { name: NAME }).click();
+  await page.getByRole("menuitem", { name: "Manage Career details" }).click();
   const dialog = page.getByRole("dialog", { name: NAME });
   await dialog.getByRole("button", { name: "Copy instructions" }).click();
   const instructions = await page.evaluate(() =>
