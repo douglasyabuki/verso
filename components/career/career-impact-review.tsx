@@ -91,6 +91,31 @@ function ReadinessBadge({ ready }: { ready: ResumeImpact["ready"] }) {
   );
 }
 
+/** List what a shared edit changes in each resume.
+ * @param props Affected resumes only.
+ * @returns One item per resume with its PDF readiness and printed differences.
+ * @example <ResumeImpactList resumes={impact} />
+ */
+export function ResumeImpactList({ resumes }: { resumes: ResumeImpact[] }) {
+  return (
+    <ul className="flex flex-col gap-2">
+      {resumes.map(({ resumeId, name, language, ready, items }) => (
+        <li key={resumeId} className="flex flex-col gap-1">
+          <p className="flex flex-wrap items-center gap-2 font-medium">
+            {name || "Untitled resume"} · {language}
+            <ReadinessBadge ready={ready} />
+          </p>
+          <ul className="list-disc ps-5">
+            {items.map((item, index) => (
+              <ImpactLine key={index} item={item} />
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function StateChange({
   title,
   change,
@@ -120,23 +145,7 @@ function StateChange({
           {!change.resumes.length && (
             <p className="text-muted-foreground">No resume output changes.</p>
           )}
-          <ul className="flex flex-col gap-2">
-            {change.resumes.map(
-              ({ resumeId, name, language, ready, items }) => (
-                <li key={resumeId} className="flex flex-col gap-1">
-                  <p className="flex flex-wrap items-center gap-2 font-medium">
-                    {name || "Untitled resume"} · {language}
-                    <ReadinessBadge ready={ready} />
-                  </p>
-                  <ul className="list-disc ps-5">
-                    {items.map((item, index) => (
-                      <ImpactLine key={index} item={item} />
-                    ))}
-                  </ul>
-                </li>
-              ),
-            )}
-          </ul>
+          <ResumeImpactList resumes={change.resumes} />
         </>
       )}
     </section>

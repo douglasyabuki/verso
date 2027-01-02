@@ -22,10 +22,12 @@ import type {
   CareerEntry,
   CareerResume,
   CareerSection,
+  CareerUpdatePart,
 } from "@/types-and-constants/career";
 import {
   BUILTIN_FIELDS,
   CAREER_ENTRY_LIMIT,
+  CAREER_LIMITS,
   CAREER_TEMPLATE,
   CREDENTIAL_CAPTIONS,
   CURRENT_ROLE_WORDING,
@@ -54,7 +56,7 @@ const id = z
   .min(1)
   .max(120)
   .regex(/^[A-Za-z0-9_-]+$/);
-const text = z.string().max(20_000);
+const text = z.string().max(CAREER_LIMITS.wording);
 const language = z
   .string()
   .max(LANGUAGE_TAG_MAX)
@@ -83,7 +85,7 @@ const date = z
   );
 const url = z
   .string()
-  .max(4000)
+  .max(CAREER_LIMITS.url)
   .refine((value) => {
     if (!value) return true;
     try {
@@ -100,7 +102,7 @@ export const fieldSchema = z
     id,
     key: z.string().max(80),
     type: z.enum(FIELD_TYPES),
-    fact: z.string().max(4000),
+    fact: z.string().max(CAREER_LIMITS.fact),
     wording,
   })
   .superRefine((field, ctx) => {
@@ -131,7 +133,7 @@ export const fieldSchema = z
       });
   });
 /** Editor-only name shared across resumes and languages; never rendered. */
-const internalName = z.string().max(200).optional();
+const internalName = z.string().max(CAREER_LIMITS.detailName).optional();
 const achievementSchema = z.strictObject({
   id,
   archived: z.boolean(),
@@ -157,12 +159,12 @@ const evidenceSchema = z.strictObject({
 
 export const entrySchema = z.strictObject({
   id,
-  name: z.string().max(500),
+  name: z.string().max(CAREER_LIMITS.entryName),
   archived: z.boolean(),
   ongoing: z.literal(true).optional(),
-  fields: z.array(fieldSchema).max(30),
-  achievements: z.array(achievementSchema).max(100),
-  links: z.array(linkSchema).max(30),
+  fields: z.array(fieldSchema).max(CAREER_LIMITS.fieldsPerEntry),
+  achievements: z.array(achievementSchema).max(CAREER_LIMITS.detailsPerEntry),
+  links: z.array(linkSchema).max(CAREER_LIMITS.linksPerOwner),
   evidence: z.array(evidenceSchema).max(EVIDENCE_LIMIT).optional(),
 });
 
@@ -197,12 +199,12 @@ const sectionIdentitySchema = z
 
 export const sectionPropertiesSchema = sectionIdentitySchema.safeExtend({
   id,
-  name: z.string().max(500),
+  name: z.string().max(CAREER_LIMITS.entryName),
   heading: wording,
   archived: z.boolean(),
 });
 export const sectionSchema = sectionPropertiesSchema.safeExtend({
-  entries: z.array(entrySchema).max(300),
+  entries: z.array(entrySchema).max(CAREER_LIMITS.entriesPerSection),
 });
 export const layoutSchema = settingsSchema
   .omit({ pageSize: true, fontFamily: true })
@@ -324,14 +326,14 @@ export const careerDocumentSchema = z
     profile: z.strictObject({
       id,
       fields: z.array(fieldSchema).max(30),
-      links: z.array(linkSchema).max(30),
+      links: z.array(linkSchema).max(CAREER_LIMITS.linksPerOwner),
     }),
     summary: z.strictObject({
       id,
       heading: wording.optional(),
       wording: z.record(language, richTextSchema),
     }),
-    sections: z.array(sectionSchema).max(100),
+    sections: z.array(sectionSchema).max(CAREER_LIMITS.sections),
     resumes: z.array(resumeSchema).max(120),
     /** Retired Resume starters; earlier schema-2 backups may still carry an empty list. */
     starters: z.tuple([]).optional(),
@@ -842,7 +844,7 @@ export const draftSchema = z.strictObject({
     .string()
     .max(370)
     .regex(
-      /^(profile|summary|languages|defaults|sections|(entry|section|entries|selection|new-section|resume|resume-details|resume-content|resume-wording|resume-layout|preset|language-evidence)\/[A-Za-z0-9_-]{1,120}|new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120})$/,
+      /^(profile|summary|languages|defaults|sections|(entry|section|entries|selection|new-section|resume|resume-details|resume-content|resume-wording|resume-layout|preset|language-evidence|career-update)\/[A-Za-z0-9_-]{1,120}|new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120})$/,
       "Unsupported editing scope.",
     ),
   baseline: z.unknown(),
@@ -1196,10 +1198,15 @@ export function duplicateEntry(entry: CareerEntry): CareerEntry {
 /** Read one exact editing scope without coupling order to wording.
  * @param document Current committed document.
  * @param scope Supported exact scope path; whole-document Save is never supported.
+ * @param reference Draft values or baseline naming the records of a combined Career update; other scopes ignore it.
  * @returns {unknown} Scope values, null for a new identity, or undefined for a missing/unsupported target.
  * @example readScope(document, `entries/${section.id}`) // ordered IDs only
  */
-export function readScope(document: CareerDocument, scope: string): unknown {
+export function readScope(
+  document: CareerDocument,
+  scope: string,
+  reference?: unknown,
+): unknown {
   if (scope === "profile") return document.profile;
   if (scope === "summary") return document.summary;
   if (scope === "languages") return document.languages;
@@ -1215,7 +1222,7 @@ export function readScope(document: CareerDocument, scope: string): unknown {
           .find((entry) => entry.id === id)?.archived;
   }
   if (
-    !/^(entry|section|entries|selection|new-section|resume|resume-details|resume-content|resume-wording|resume-layout|preset|language-evidence)\/[A-Za-z0-9_-]{1,120}$|^new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120}$/.test(
+    !/^(entry|section|entries|selection|new-section|resume|resume-details|resume-content|resume-wording|resume-layout|preset|language-evidence|career-update)\/[A-Za-z0-9_-]{1,120}$|^new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120}$/.test(
       scope,
     )
   )
@@ -1225,6 +1232,7 @@ export function readScope(document: CareerDocument, scope: string): unknown {
     return document.presets.find((item) => item.id === target) ?? null;
   if (kind === "language-evidence")
     return readLanguageEvidence(document, target);
+  if (kind === "career-update") return readCareerUpdate(document, reference);
   if (kind.startsWith("resume")) {
     const resume = document.resumes.find((item) => item.id === target);
     if (kind === "resume") return resume ?? null;
@@ -1328,6 +1336,31 @@ export function applyScope(
   scope: string,
   values: unknown,
 ): CareerDocument {
+  if (!scope.startsWith("career-update/"))
+    return validateDocument(changeScope(document, scope, values));
+  // Validate once at the end; the states between parts are never exposed.
+  return validateDocument(
+    careerUpdateSchema
+      .parse(values)
+      .reduce(
+        (next, part) => changeScope(next, part.scope, part.values),
+        document,
+      ),
+  );
+}
+
+/** Apply one editing scope without validating the resulting workspace.
+ * @param document Latest committed document, or the state after earlier parts of a combined update.
+ * @param scope Exact supported editing scope, never a combined update.
+ * @param values Proposed scope values.
+ * @returns {CareerDocument} New document for `validateDocument`; throws on malformed values, deletion, identity drift, or a missing target.
+ * @example validateDocument(changeScope(document, "summary", summaryDraft))
+ */
+function changeScope(
+  document: CareerDocument,
+  scope: string,
+  values: unknown,
+): CareerDocument {
   const baseline = readScope(document, scope);
   if (baseline === undefined)
     throw new Error(
@@ -1355,7 +1388,7 @@ export function applyScope(
         );
       }
     }
-    return validateDocument(next);
+    return next;
   }
   if (kind === "language-evidence")
     return applyLanguageEvidence(document, target, values);
@@ -1370,7 +1403,7 @@ export function applyScope(
       if (index < 0) records.push(item);
       else records[index] = item;
     }
-    return validateDocument({ ...document, presets: records });
+    return { ...document, presets: records };
   }
   if (kind === "resume-layout") {
     const resume = next.resumes.find((item) => item.id === target)!;
@@ -1495,7 +1528,71 @@ export function applyScope(
       section.entries.push(entry);
     }
   }
-  return validateDocument(next);
+  return next;
+}
+
+const careerUpdateSchema = z
+  .array(
+    z.strictObject({
+      scope: z
+        .string()
+        .regex(
+          /^(profile|summary|languages|(entry|section|new-section|archive-entry|archive-section)\/[A-Za-z0-9_-]{1,120}|new-entry\/[A-Za-z0-9_-]{1,120}\/[A-Za-z0-9_-]{1,120})$/,
+          "Unsupported Career update record.",
+        ),
+      values: z.unknown(),
+    }),
+  )
+  .min(1)
+  .max(CAREER_ENTRY_LIMIT + CAREER_LIMITS.sections + 3)
+  .refine(
+    (parts) => new Set(parts.map(({ scope }) => scope)).size === parts.length,
+    "A Career update can change each record once.",
+  );
+
+/** Read the records of a combined Career update from its draft values or baseline.
+ * @param value Untrusted scope values.
+ * @returns {CareerUpdatePart[] | undefined} Ordered records, or undefined when the value is not a valid combined update.
+ * @example careerUpdateParts(draft.values)?.map(({ scope }) => scope)
+ */
+export function careerUpdateParts(
+  value: unknown,
+): CareerUpdatePart[] | undefined {
+  return careerUpdateSchema.safeParse(value).data?.map((part) => ({
+    scope: part.scope,
+    values: part.values,
+  }));
+}
+
+/** Read the saved values of every record in a combined Career update.
+ * @param document Current committed document.
+ * @param reference Values or baseline naming the records.
+ * @returns {CareerUpdatePart[] | undefined} The same records in the same order with their saved values, null for records it creates; null without a reference; or undefined when a record is missing or the reference is invalid.
+ * @example readCareerUpdate(document, draft.baseline)
+ */
+function readCareerUpdate(
+  document: CareerDocument,
+  reference: unknown,
+): CareerUpdatePart[] | null | undefined {
+  // Without its records, an update is a new identity, as a new entry is.
+  if (reference === undefined) return null;
+  const parts = careerUpdateParts(reference);
+  if (!parts) return undefined;
+  const scopes = new Set(parts.map(({ scope }) => scope));
+  const saved: CareerUpdatePart[] = [];
+  for (const { scope } of parts) {
+    let values = readScope(document, scope);
+    // The section can be created by the same update.
+    if (
+      values === undefined &&
+      scope.startsWith("new-entry/") &&
+      scopes.has(`new-section/${scope.split("/")[1]}`)
+    )
+      values = null;
+    if (values === undefined) return undefined;
+    saved.push({ scope, values });
+  }
+  return saved;
 }
 
 export const languageEvidenceSchema = z.strictObject({
@@ -1542,7 +1639,7 @@ function readLanguageEvidence(
  * @param document Current committed workspace.
  * @param target Stable certification entry ID.
  * @param values Prepared creation, or null for undo (archives both records).
- * @returns {CareerDocument} Validated workspace; throws on stale or invalid targets.
+ * @returns {CareerDocument} Changed workspace before validation; throws on stale or invalid targets.
  * @example applyLanguageEvidence(document, request.entry.id, request)
  */
 function applyLanguageEvidence(
@@ -1573,7 +1670,7 @@ function applyLanguageEvidence(
     }));
   if (values === null) {
     if (!current) throw new Error("The created certification is missing.");
-    return validateDocument({ ...document, sections: update(true, current) });
+    return { ...document, sections: update(true, current) };
   }
   const input = languageEvidenceSchema.parse(values);
   if (input.entry.id !== target || input.entry.archived)
@@ -1590,7 +1687,7 @@ function applyLanguageEvidence(
       throw new Error(
         "The certification changed; reconcile before retrying history.",
       );
-    return validateDocument({ ...document, sections: update(false, current) });
+    return { ...document, sections: update(false, current) };
   }
   const destination = document.sections.find(
     (item) => item.id === input.sectionId,
@@ -1607,7 +1704,7 @@ function applyLanguageEvidence(
       section.entries.some((entry) => entry.id === input.languageEntryId),
   );
   if (!owner) throw new Error("Save the language before adding a test.");
-  return validateDocument({
+  return {
     ...document,
     sections: document.sections.map((section) => ({
       ...section,
@@ -1630,5 +1727,5 @@ function applyLanguageEvidence(
                 : entry,
             ),
     })),
-  });
+  };
 }

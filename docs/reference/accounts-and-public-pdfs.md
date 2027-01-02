@@ -441,8 +441,16 @@ same import checks, staging, and explicit Saves.
   connector name and public endpoint. It carries no user data and grants nothing; the
   user still confirms in Claude and approves access at `/connect`. ChatGPT has no known
   equivalent, so its button copies the endpoint and opens `CHATGPT_PLUGINS_URL`.
-- A signed-in user approves `review:read` and `review:propose` at `/connect`.
-  Sending needs both.
+- A signed-in user chooses permission groups at `/connect`: `review:read` and
+  `review:propose` for resume reviews, `career:read` and `career:propose` for Career
+  details. Sending needs both scopes of its group. Career details starts unselected, and
+  the page sends only the chosen scopes to the consent endpoint.
+- **Scope upgrades:** the 401 challenge names all four scopes, because apps request only
+  what it lists. An existing consent never gains a scope that way. The app must
+  authorize again and the user must select the group. Better Auth stores allowed scopes
+  in `oauth_resource` and `oauth_client` when each row is first created, so a new scope in
+  `lib/account/auth.ts` also needs a migration that extends those rows, as
+  `20261231000001_career_shares` does. Never change `oauth_consent` or tokens there.
 - Access tokens last an hour and are renewed with a refresh token, which Better Auth
   issues only for `offline_access`. `withRenewal` (`lib/account/agent-request.ts`)
   adds that scope to authorization requests that omit it, because MCP servers should
@@ -453,7 +461,7 @@ same import checks, staging, and explicit Saves.
 - `agentCaller` (`lib/account/agent-access.ts`) rechecks the stored consent on every
   request. The user can stay signed out of Verso while the app is connected.
 - **Disconnect** (`DELETE /api/account/agent-apps/<id>`) deletes the consent, tokens,
-  and that app's unanswered reviews, and ends reading of answered ones, in one
+  Career details shares, and that app's unanswered reviews, and ends reading of answered ones, in one
   transaction. The app's next request gets 401. Received suggestions stay until they
   expire.
 
@@ -514,19 +522,41 @@ labeled with its page, or with its test ID and a note that it is not the saved r
   Requests over 1 MiB are refused while they stream.
 - Never log review content, proposals, or tokens.
 
+### Career details shares
+
+An app reads only a copy the user sent, never the live workspace.
+
+- **Storage:** `career_share` holds the chosen app, workspace identity, revision,
+  record IDs, and the exact JSON. `career_proposal` holds the latest version of each
+  proposal, unique per user, app, `handoffId`, and `proposalId`. Limits are in
+  `CAREER_SHARE_LIMITS`: 2 MiB per share, 20 open shares, 20 stored proposals, and 10
+  versions of each. When proposals are full, the oldest one already saved from makes room.
+- **Sending:** `POST /api/account/career-shares` takes the user's choices and a hash, not
+  the details. `sendCareerShare` rebuilds the export from the saved workspace under the
+  owner lock and refuses a different revision or hash. The 30-day receipt makes a retry safe.
+- **Tools:** `lib/agent-review/career-tools.ts` serves `get_career_guide`,
+  `list_career_shares`, `fetch_career_details`, and `submit_career_proposal`. Each checks
+  its own scope and explains how to reconnect when it is missing.
+- **Checks:** `checkCareerProposal` uses only the share. Without a share it accepts
+  additions only. Unknown and unshared IDs give the same message. Never report
+  duplicates, newer saved values, or Save outcomes to the app, because they reveal records the
+  user did not send. The browser finds those during review.
+- **Receiving:** the browser copies suggestions into its own review progress and never
+  replaces a review in progress. A newer version is offered.
+
 ### Expiry and deletion
 
-| Event                                                       | Sent reviews and suggestions               |
-| ----------------------------------------------------------- | ------------------------------------------ |
-| 24 hours after sending                                      | The app can no longer read or answer       |
-| 7 days after suggestions arrive                             | Suggestions and their review are deleted   |
-| Resume, section, or entry in the review permanently deleted | The review and its suggestions are deleted |
-| Workspace replaced, rolled back, or deleted                 | All are deleted. Connections stay          |
-| Account deleted                                             | Reviews, suggestions, and connections go   |
+| Event                                                       | Sent reviews and suggestions               | Career details shares and suggestions                          |
+| ----------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------- |
+| 24 hours after sending                                      | The app can no longer read or answer       | The share is unreadable. Suggestions stay                      |
+| 7 days after suggestions arrive                             | Suggestions and their review are deleted   | Suggestions are deleted                                        |
+| Resume, section, or entry in the review permanently deleted | The review and its suggestions are deleted | Shares with the section or entry are deleted. Suggestions stay |
+| Workspace replaced, rolled back, or deleted                 | All are deleted. Connections stay          | All are deleted                                                |
+| Account deleted                                             | Reviews, suggestions, and connections go   | All are deleted                                                |
 
 Reads check both times, so cleanup only frees storage. `purgeExpired` in
-`lib/account/review-link-cleanup.ts` removes expired reviews, page images, review
-links, OAuth tokens, and usage counts in batches of 100. The daily
+`lib/account/review-link-cleanup.ts` removes expired reviews, page images, Career
+details shares and suggestions, review links, OAuth tokens, and usage counts in batches of 100. The daily
 `GET /api/cron/cleanup` runs it and returns 404 without `CRON_SECRET`. The first Save
 of the day also removes one batch of reviews and links.
 

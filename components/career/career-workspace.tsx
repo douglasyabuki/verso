@@ -30,6 +30,7 @@ import {
 import { AiPanel } from "@/components/account/ai-panel";
 import { ReleasesPanel } from "@/components/account/releases-panel";
 import { BrandLoading } from "@/components/brand/brand-loading";
+import { suggestionCount } from "@/components/career/agent-reviews";
 import { AiMenu } from "@/components/career/ai-menu";
 import {
   AiReviewDialog,
@@ -39,6 +40,11 @@ import {
   type ProposalStatus,
 } from "@/components/career/ai-review-dialog";
 import { BlockedWorkspace } from "@/components/career/blocked-workspace";
+import { CareerSendPanel } from "@/components/career/career-agents";
+import {
+  CareerAiDialog,
+  type CareerAiFlow,
+} from "@/components/career/career-ai-dialog";
 import {
   careerEntryLabel,
   CareerEntryList,
@@ -52,6 +58,7 @@ import {
   CareerTextField as TextField,
 } from "@/components/career/career-fields";
 import { CareerOverview } from "@/components/career/career-overview";
+import { CareerUpdateEditor } from "@/components/career/career-update-editor";
 import { CareerWorkspaceShell } from "@/components/career/career-workspace-shell";
 import { ConflictPanel } from "@/components/career/conflict-panel";
 import { ContentLanguagePicker } from "@/components/career/content-language-picker";
@@ -160,8 +167,15 @@ import { useLivePreview } from "@/hooks/output/use-live-preview";
 import type { PdfViewPosition } from "@/hooks/output/use-pdf-document";
 import { useResumeReview } from "@/hooks/output/use-resume-review";
 import { useReleases } from "@/hooks/releases/use-releases";
+import { useCareerProposals } from "@/hooks/review/use-career-proposal";
 import type { ProposalSelection } from "@/hooks/review/use-proposal-import";
+import { useReceivedCareer } from "@/hooks/review/use-received-career";
 import { reviewCareerImpact } from "@/lib/career/career-impact";
+import {
+  defaultShareSelection,
+  isCareerEmpty,
+  sectionShareSelection,
+} from "@/lib/career/career-share";
 import { archiveBarrier, sameScope } from "@/lib/career/commit";
 import { draftConflict } from "@/lib/career/conflict";
 import { buildContentPatch } from "@/lib/career/content-proposal";
@@ -1448,7 +1462,38 @@ export function CareerWorkspace({
       }),
     [controller, agentStore],
   );
+  const careerProposals = useCareerProposals(controller, state);
+  const [careerAi, setCareerAi] = useState<CareerAiFlow | null>(null);
+  const [careerAiNotice, setCareerAiNotice] = useState("");
+  const [updateError, setUpdateError] = useState("");
   const accountMode = state.storageMode === "account";
+  const receivedCareer = useReceivedCareer({
+    agents: accountMode ? agents : null,
+    proposals: careerProposals,
+    head: state.head,
+    reviewing: careerAi?.open === true && careerAi.step === "review",
+    onArrival: ({ appName, changes }, id) => {
+      const notice = toast.add({
+        type: "success",
+        title: `${appName} sent suggestions`,
+        description: `${suggestionCount(changes)} for your Career details.`,
+        timeout: 15_000,
+        actionProps: {
+          children: "Review",
+          onClick: () => {
+            toast.close(notice);
+            openCareerAi("review", id);
+          },
+        },
+      });
+    },
+    onError: (description) =>
+      toast.add({
+        type: "error",
+        title: "Suggestions could not be updated",
+        description,
+      }),
+  });
   // Replacement, restore and reset move version shares between workspace slots.
   const shareGeneration = accountMode ? state.head?.generation : undefined;
   const seenShareGeneration = useRef(shareGeneration);
@@ -2309,7 +2354,7 @@ export function CareerWorkspace({
   const libraryKind = libraryDestinationKind(destination);
   const libraryDestination = libraryKind !== null;
   const careerDetailsChild =
-    /^(?:(?:profile|summary|sections)$|(?:list|entry|entries|section|new-section|new-entry|language-evidence)\/)/.test(
+    /^(?:(?:profile|summary|sections)$|(?:list|entry|entries|section|new-section|new-entry|language-evidence|career-update)\/)/.test(
       destination,
     );
   const scopeId = comparing ? "" : scope.split("/")[1];
@@ -2368,21 +2413,23 @@ export function CareerWorkspace({
                 ? "Compare versions"
                 : activeResume
                   ? activeResume.name || "Untitled resume"
-                  : scope === "profile"
-                    ? "Profile"
-                    : scope === "summary"
-                      ? "Summary"
-                      : scope === "languages"
-                        ? "Content languages"
-                        : scope === "backups"
-                          ? "Backups & settings"
-                          : scope === "sections"
-                            ? "Section order"
-                            : scope.startsWith("selection/")
-                              ? "Resume content & order"
-                              : contextSection
-                                ? contextSection.name || contextSection.kind
-                                : "Career details · Overview";
+                  : scope.startsWith("career-update/")
+                    ? "Career details"
+                    : scope === "profile"
+                      ? "Profile"
+                      : scope === "summary"
+                        ? "Summary"
+                        : scope === "languages"
+                          ? "Content languages"
+                          : scope === "backups"
+                            ? "Backups & settings"
+                            : scope === "sections"
+                              ? "Section order"
+                              : scope.startsWith("selection/")
+                                ? "Resume content & order"
+                                : contextSection
+                                  ? contextSection.name || contextSection.kind
+                                  : "Career details · Overview";
   const iconKind =
     scope === "profile"
       ? "profile"
@@ -2399,28 +2446,30 @@ export function CareerWorkspace({
   const formIcon = propertiesDraft?.success
     ? propertiesDraft.data.icon
     : contextSection?.icon;
-  const formTitle = scope.startsWith("resume-layout/")
-    ? "Resume layout"
-    : scope.startsWith("preset/")
-      ? "Layout preset"
-      : scope.startsWith("language-evidence/")
-        ? "New test or certificate"
-        : scope.startsWith("resume-content/")
-          ? "Resume content & order"
-          : scope.startsWith("resume-wording/")
-            ? "Resume wording"
-            : scope === "profile"
-              ? "Your profile"
-              : scope === "summary"
-                ? "Summary"
-                : scope.startsWith("entry/")
-                  ? "Entry details"
-                  : scope.startsWith("entries/") || scope === "sections"
-                    ? "Order"
-                    : scope.startsWith("section/") ||
-                        scope.startsWith("new-section/")
-                      ? "Section details"
-                      : title;
+  const formTitle = scope.startsWith("career-update/")
+    ? "Career update"
+    : scope.startsWith("resume-layout/")
+      ? "Resume layout"
+      : scope.startsWith("preset/")
+        ? "Layout preset"
+        : scope.startsWith("language-evidence/")
+          ? "New test or certificate"
+          : scope.startsWith("resume-content/")
+            ? "Resume content & order"
+            : scope.startsWith("resume-wording/")
+              ? "Resume wording"
+              : scope === "profile"
+                ? "Your profile"
+                : scope === "summary"
+                  ? "Summary"
+                  : scope.startsWith("entry/")
+                    ? "Entry details"
+                    : scope.startsWith("entries/") || scope === "sections"
+                      ? "Order"
+                      : scope.startsWith("section/") ||
+                          scope.startsWith("new-section/")
+                        ? "Section details"
+                        : title;
 
   /** Resolve the language draft, then open one transaction that creates a
    * certification and attaches it. A language that was never saved stops here. */
@@ -2834,6 +2883,8 @@ export function CareerWorkspace({
       };
       navigate(`preset/${preset.id}`, preset);
     },
+    manageWithAi: (sectionId) =>
+      sectionId ? openCareerAi("share", undefined, sectionId) : openCareerAi(),
   };
   const addResume = () =>
     resolveTargets(controller.navigationTargets(), () => {
@@ -2880,6 +2931,7 @@ export function CareerWorkspace({
       (
         {
           "language-evidence": "a new test or certificate",
+          "career-update": "a Career update from your AI",
           profile: "Profile",
           summary: "Summary",
           languages: "Content languages",
@@ -3207,6 +3259,103 @@ export function CareerWorkspace({
     if (flow && !flow.ended && (pending || unread))
       showAiFlow({ ...flow, open: true, picking: false, leaving: next });
     else leaveAiFlow(next);
+  };
+  /** Open the Career details handoff where the user left it, or for one section only. */
+  const openCareerAi = (
+    step?: CareerAiFlow["step"],
+    proposalId?: string,
+    sectionId?: string,
+  ) => {
+    const { head } = controller.getSnapshot();
+    if (!head) return;
+    const used = careerProposals.reviews.some(
+      ({ proposal }) => proposal.handoffId === careerAi?.handoffId,
+    );
+    const empty = isCareerEmpty(head.document);
+    // Choices made for an older revision could leave out new records.
+    const kept = careerAi?.revision === head.revision ? careerAi : null;
+    setCareerAiNotice("");
+    setCareerAi({
+      open: true,
+      step:
+        step ??
+        (careerProposals.remaining ? "review" : empty ? "give" : "share"),
+      handoffId:
+        careerAi && !used ? careerAi.handoffId : `h-${crypto.randomUUID()}`,
+      sharing: sectionId ? true : (kept?.sharing ?? !empty),
+      selection: sectionId
+        ? sectionShareSelection(head.document, sectionId)
+        : (kept?.selection ?? {
+            ...defaultShareSelection(head.document),
+            ...(empty && { goals: ["add"] }),
+          }),
+      revision: head.revision,
+      proposalId: proposalId ?? careerAi?.proposalId,
+    });
+  };
+  /** Leave the review for an editor; suggestions and choices stay. */
+  const leaveCareerAi = (destination: string) => {
+    setCareerAi((flow) => flow && { ...flow, open: false });
+    navigate(destination);
+  };
+  /** Turn the selected suggestions into one unsaved Career update. */
+  const prepareCareerUpdate = (id: string) => {
+    const show = (open: boolean, notice = "") => {
+      setCareerAiNotice(notice);
+      setCareerAi((flow) => flow && { ...flow, open });
+    };
+    const targets = controller.navigationTargets();
+    // The question about the open form replaces the review until it is answered.
+    show(!targets.some((target) => controller.isDirty(target)));
+    resolveTargets(
+      targets,
+      () =>
+        void careerProposals.prepare(id).then((result) => {
+          if ("error" in result) show(true, result.error);
+          else {
+            setUpdateError("");
+            leaveCareerAi(result.scope);
+          }
+        }),
+      false,
+      () => show(true),
+    );
+  };
+  /** Return to the review after the update was canceled. */
+  const leaveCareerUpdate = () => {
+    navigate("overview");
+    if (careerProposals.reviews.length) openCareerAi("review");
+  };
+  const removeFromCareerUpdate = (part: string) => {
+    const result = careerProposals.removeFromUpdate(part);
+    setUpdateError(typeof result === "object" ? result.error : "");
+    if (result === "empty")
+      void controller.cancel("form").then((outcome) => {
+        if (outcome.kind === "discarded") leaveCareerUpdate();
+      });
+  };
+  const announceCareerUpdate = () => {
+    const left = careerProposals.reviews.reduce(
+      (sum, { counts }) => sum + counts.remaining,
+      0,
+    );
+    const id = toast.add({
+      type: "success",
+      title: "Career details updated",
+      description: left
+        ? `${left} ${left === 1 ? "suggestion" : "suggestions"} left to review.`
+        : undefined,
+      ...(left && {
+        timeout: 15_000,
+        actionProps: {
+          children: "Continue reviewing",
+          onClick: () => {
+            toast.close(id);
+            openCareerAi("review");
+          },
+        },
+      }),
+    });
   };
   const stageProposal = ({
     editor,
@@ -4042,6 +4191,14 @@ export function CareerWorkspace({
             onSuggestions={(review) =>
               leaveSettings(() => void openSuggestions(review))
             }
+            onCareerSuggestions={(proposal) =>
+              leaveSettings(
+                () =>
+                  void receivedCareer.open(proposal).then((id) => {
+                    if (id) openCareerAi("review", id);
+                  }),
+              )
+            }
           />
         ) : panel === "releases" ? (
           <ReleasesPanel
@@ -4093,6 +4250,48 @@ export function CareerWorkspace({
         baseline={proposalOverrides.safeParse(proposalDraft?.baseline).data}
         openDraft={state.draft}
         revision={state.head!.revision}
+      />
+      <CareerAiDialog
+        key={`${state.head!.workspaceId}/${state.head!.generation}`}
+        flow={careerAi}
+        onFlow={(change) =>
+          setCareerAi((flow) => flow && { ...flow, ...change })
+        }
+        head={state.head!}
+        language={contentLanguage}
+        proposals={careerProposals}
+        notice={careerAiNotice}
+        onPrepare={prepareCareerUpdate}
+        onOpenUpdate={(id) => {
+          const scope = careerProposals.updateScope(id);
+          if (scope) leaveCareerAi(scope);
+        }}
+        onOpen={leaveCareerAi}
+        received={receivedCareer}
+        connected={
+          accountMode && agents && careerAi
+            ? (details) => (
+                <CareerSendPanel
+                  agents={agents}
+                  head={state.head!}
+                  handoffId={careerAi.handoffId}
+                  selection={careerAi.selection}
+                  details={details}
+                  onChanged={() => void controller.refresh()}
+                />
+              )
+            : undefined
+        }
+        onDownload={(content, filename) =>
+          download(
+            new Blob([content], {
+              type: filename.endsWith(".md")
+                ? "text/markdown;charset=utf-8"
+                : "application/json;charset=utf-8",
+            }),
+            filename,
+          )
+        }
       />
 
       <ResumeManager
@@ -4154,6 +4353,11 @@ export function CareerWorkspace({
                 onReview={() => {
                   onChoose?.();
                   openAiFlow(null, "share");
+                }}
+                careerSuggestions={careerProposals.remaining}
+                onCareer={() => {
+                  onChoose?.();
+                  openCareerAi();
                 }}
                 onSuggestions={(review) => {
                   onChoose?.();
@@ -4334,7 +4538,7 @@ export function CareerWorkspace({
                           documentValue,
                           careerActions,
                           navigate,
-                        ).filter((action) => action.key === "order")
+                        ).filter(({ key }) => key === "order" || key === "ai")
                   }
                   trigger={
                     <Button
@@ -4877,9 +5081,11 @@ export function CareerWorkspace({
                             ? `Editing this resume only · ${activeResume.language}`
                             : libraryDestination
                               ? "Reusable configuration only. Existing resumes keep independent copies."
-                              : scope === "profile"
-                                ? "Shared contact details"
-                                : "Shared text and facts. Individual resumes can use customized wording."}
+                              : scope.startsWith("career-update/")
+                                ? "Suggestions you selected. Nothing is saved until you Save."
+                                : scope === "profile"
+                                  ? "Shared contact details"
+                                  : "Shared text and facts. Individual resumes can use customized wording."}
                         </CardDescription>
                       </div>
                       {activeResume && scope.startsWith("resume-layout/") && (
@@ -4993,6 +5199,27 @@ export function CareerWorkspace({
                                   : null
                               }
                             />
+                          ) : scope.startsWith("career-update/") ? (
+                            <CareerUpdateEditor
+                              key={state.draft.draftId}
+                              draft={state.draft}
+                              document={documentValue}
+                              language={contentLanguage}
+                              disabled={state.saving || Boolean(formArchive)}
+                              error={updateError}
+                              onChange={(parts) => controller.change(parts)}
+                              onRemove={removeFromCareerUpdate}
+                              editor={({ part, document, onChange }) => (
+                                <DraftEditor
+                                  disabled={state.saving}
+                                  scope={part.scope}
+                                  values={part.values}
+                                  document={document}
+                                  language={contentLanguage}
+                                  onChange={onChange}
+                                />
+                              )}
+                            />
                           ) : (
                             <DraftEditor
                               preview={preview.coordinator}
@@ -5026,6 +5253,13 @@ export function CareerWorkspace({
                             <ConflictPanel
                               conflict={formConflict}
                               disabled={state.saving}
+                              comparison={
+                                scope.startsWith("career-update/") ? (
+                                  <p>
+                                    The records that changed are marked above.
+                                  </p>
+                                ) : undefined
+                              }
                               onKeepDraft={() => controller.reconcile()}
                               onUseSaved={() =>
                                 void controller.cancel("form", staysOpen)
@@ -5146,6 +5380,8 @@ export function CareerWorkspace({
                               .then((outcome) => {
                                 if (outcome.kind !== "discarded") return;
                                 if (staysOpen) focusFormHeading();
+                                else if (scope.startsWith("career-update/"))
+                                  leaveCareerUpdate();
                                 else
                                   navigate(
                                     typeof evidenceReturn === "string"
@@ -5178,6 +5414,8 @@ export function CareerWorkspace({
                               .then((saved) => {
                                 if (!saved) return;
                                 setPresetNotice(null);
+                                if (scope.startsWith("career-update/"))
+                                  announceCareerUpdate();
                                 if (staysOpen) focusFormHeading();
                                 else
                                   navigate(

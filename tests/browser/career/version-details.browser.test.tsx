@@ -140,10 +140,10 @@ it("upgrades an earlier database and names its versions by date until they are r
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-  // Rebuild the same records in the previous database version, without the new store.
-  const current = await open(3);
+  // Rebuild the same records in database version 2, without the stores added since.
+  const current = await open(4);
   const names = [...current.objectStoreNames].filter(
-    (name) => name !== "versionDetails",
+    (name) => !["versionDetails", "careerProposals"].includes(name),
   );
   const records = await Promise.all(
     names.map(async (name) => {

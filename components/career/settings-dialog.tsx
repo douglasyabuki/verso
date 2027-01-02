@@ -55,7 +55,7 @@ const panelDescriptions: Partial<Record<SettingsPanel, string>> = {
     "Appearance copied into new blank resumes. Existing resumes and presets keep their own. Changes require Save.",
   languages:
     "Languages your career content is written in. Changes require Save.",
-  ai: "Apps that review your resumes. They read only what you send, and nothing changes until you save.",
+  ai: "Apps that help with your resumes and Career details. They read only what you send, and nothing changes until you save.",
   releases: "Unlisted public links to shared version PDFs and legacy releases.",
 };
 

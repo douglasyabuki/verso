@@ -128,7 +128,8 @@ Under **Settings › Data › Workspace › Backups**, choose **Download backup*
 | **Workspace + private versions** | The same workspace plus all active private versions, their PDFs, titles, and notes | 72 MiB     |
 
 Neither includes the previous workspace, public URLs, device preferences,
-or unsaved drafts. A PDF download is separate. Treat backup and recovery
+unsaved drafts, or [AI suggestions you have not saved](career-details-ai.md#review).
+A PDF download is separate. Treat backup and recovery
 files as private. Keep copies somewhere safe before clearing site data.
 The workspace itself is limited to 4 MiB. File metadata can push a workspace-only
 export over its separate limit. See [capacity](../reference/architecture.md#capacity-and-measurement)
@@ -145,7 +146,8 @@ versions imports every version in the file. Imported copies are unshared.
 after reviewing the one previous copy that will be kept and any older copy
 that will be lost. The outgoing workspace keeps its versions and live version
 shares. Discarding an older copy ends those shares. Replacement and rollback
-both revoke all [AI review links](resume-review.md#use-a-review-link).
+both revoke all [AI review links](resume-review.md#use-a-review-link) and delete
+suggestions and [Career details sent to connected AI apps](career-details-ai.md#use-a-connected-ai).
 Draft recovery remains separate and workspace Undo history starts over.
 
 After replacement, Settings closes. **Undo** on the **Workspace replaced**
@@ -188,8 +190,8 @@ already downloaded remain with their recipients.
   content, both version collections, the previous workspace, open and stored
   drafts, recovery, and history. Guests clear only this site's guest workspace
   in this browser. Account owners stay signed in, but version shares, review
-  links, and legacy URLs including pinned PDFs stop working. Reviews sent to
-  connected AI apps are deleted, while the apps stay connected. Other devices
+  links, and legacy URLs including pinned PDFs stop working. Reviews and Career
+  details sent to connected AI apps are deleted with their suggestions, while the apps stay connected. Other devices
   stop saving to the old workspace and clear its local recovery when they
   next reconcile. Offline devices retain it until then. Import a backup to
   recover saved content. If confirmation is interrupted, use **Check status**
@@ -197,5 +199,5 @@ already downloaded remain with their recipients.
 - **Settings › Account** lets you delete the account after resolving
   unconfirmed work. Sign in again if requested, review the list, and hold
   **Hold to delete** for two seconds. This also removes account workspaces,
-  private versions, public and review links, connected AI apps with their
-  reviews, connected sign-in methods, and sessions. The separate guest workspace remains.
+  private versions, public and review links, connected AI apps with what
+  you sent and received, connected sign-in methods, and sessions. The separate guest workspace remains.

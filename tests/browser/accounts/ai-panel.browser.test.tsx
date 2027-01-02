@@ -87,6 +87,8 @@ function harness(connections: AgentConnections, releaseList = released) {
           Check
         </button>
         <AiMenu
+          onCareer={vi.fn()}
+          careerSuggestions={0}
           side="right"
           onReview={() => {}}
           suggestions={readySuggestions(agents.state.connections)}
@@ -98,6 +100,7 @@ function harness(connections: AgentConnections, releaseList = released) {
           agents={agents}
           releases={releases}
           onSuggestions={onOpen}
+          onCareerSuggestions={vi.fn()}
         />
       </>
     );
@@ -126,6 +129,8 @@ const connected = (reviews: AgentReviewSummary[]): AgentConnections => ({
     },
   ],
   reviews,
+  careerShares: [],
+  careerProposals: [],
 });
 
 it("marks the AI button when suggestions arrive and opens them from its menu", async () => {
@@ -302,7 +307,13 @@ it("opens received suggestions and the AI settings", async () => {
 
 it("keeps review links manageable when the connector is off", async () => {
   const { server, screen } = harness(
-    { connectorUrl: null, apps: [], reviews: [] },
+    {
+      connectorUrl: null,
+      apps: [],
+      reviews: [],
+      careerShares: [],
+      careerProposals: [],
+    },
     {
       ...released,
       reviewLinks: [
@@ -348,6 +359,7 @@ it("offers guests a way to sign in instead of connected apps", async () => {
       agents={null}
       releases={null}
       onSuggestions={() => {}}
+      onCareerSuggestions={() => {}}
     />,
   );
   await expect

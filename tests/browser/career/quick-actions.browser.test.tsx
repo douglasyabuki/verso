@@ -183,6 +183,7 @@ describe("Quick actions", () => {
     await menu.click();
     await expect.element(page.getByRole("menu")).toBeVisible();
     expect(menuStructure()).toEqual([
+      "Manage with your AI",
       "Edit properties",
       "Archive section",
       "---",
@@ -197,6 +198,7 @@ describe("Quick actions", () => {
     await expect.element(page.getByRole("menu")).toBeVisible();
     expect(menuStructure()).toEqual([
       "Edit entries",
+      "Manage with your AI",
       "Archive section",
       "---",
       "Delete section",

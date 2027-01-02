@@ -41,6 +41,8 @@ export type CareerActions = {
   toggleSectionArchived: (sectionId: string) => void;
   deleteSection: (sectionId: string) => void;
   createLibraryItem: () => void;
+  /** Open the Career details handoff, sharing only this section when one is given. */
+  manageWithAi: (sectionId?: string) => void;
   /** A Save is running; commands are unavailable until it settles. */
   busy: boolean;
 };
@@ -276,6 +278,16 @@ export function sectionQuickActions(
           ),
         ]
       : []),
+    ...(section.archived
+      ? []
+      : [
+          {
+            key: "ai",
+            label: "Manage with your AI",
+            icon: Sparkles,
+            onSelect: () => actions.manageWithAi(section.id),
+          },
+        ]),
     {
       key: "properties",
       label: section.archived ? "View properties" : "Edit properties",
@@ -351,7 +363,7 @@ export function entryQuickActions(
   ];
 }
 
-/** Career details collection header (right-click). */
+/** Career details collection header (right-click) and overview menu. */
 export function careerDetailsQuickActions(
   document: CareerDocument,
   actions: CareerActions,
@@ -372,6 +384,12 @@ export function careerDetailsQuickActions(
       label: "Edit section order",
       icon: ListOrdered,
       onSelect: () => open("sections"),
+    },
+    {
+      key: "ai",
+      label: "Manage with your AI",
+      icon: Sparkles,
+      onSelect: () => actions.manageWithAi(),
     },
   ];
 }

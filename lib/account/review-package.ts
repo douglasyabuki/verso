@@ -162,7 +162,10 @@ export async function packageReplayed(
 export async function recordPackage(
   tx: Prisma.TransactionClient,
   userId: string,
-  { operationId, collectionId }: PackageIdentity,
+  {
+    operationId,
+    collectionId,
+  }: Pick<PackageIdentity, "operationId" | "collectionId">,
   hash: string,
   now: Date,
 ): Promise<void> {

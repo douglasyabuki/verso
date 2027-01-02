@@ -1,3 +1,5 @@
+import type { CareerDetailsExport } from "@/lib/career/career-share";
+
 /** Most characters of review JSON in one tool result, below every tested agent's limit. */
 export const REVIEW_PART_CHARACTERS = 30_000;
 
@@ -70,4 +72,34 @@ export function reviewParts(
   }
   flush();
   return parts;
+}
+
+/** Split shared Career details so that every part is complete JSON.
+ * A long section continues in the next part under the same section ID.
+ * @param details Shared details.
+ * @param limit Maximum characters per part.
+ * @returns {string[]} Serialized objects in order. Only one entry over the limit is split as plain text.
+ * @example careerDetailsParts(details).length
+ */
+export function careerDetailsParts(
+  details: CareerDetailsExport,
+  limit = REVIEW_PART_CHARACTERS,
+): string[] {
+  const room = limit / 2;
+  const sections = details.sections.flatMap((section) => {
+    const { entries, ...properties } = section;
+    const groups: (typeof entries)[] = [[]];
+    let size = JSON.stringify(properties).length;
+    for (const entry of entries) {
+      const length = JSON.stringify(entry).length;
+      if (groups.at(-1)!.length && size + length > room) {
+        groups.push([]);
+        size = 0;
+      }
+      groups.at(-1)!.push(entry);
+      size += length;
+    }
+    return groups.map((group) => ({ ...properties, entries: group }));
+  });
+  return reviewParts({ ...details, sections }, limit);
 }

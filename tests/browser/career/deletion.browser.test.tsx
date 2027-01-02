@@ -184,6 +184,10 @@ it("ignores short presses, cancels without changes, then deletes only the guest 
   expect(await rawStores("verso-local")).toEqual(before);
 
   await section.getByRole("button", { name: "Delete workspace data" }).click();
+  // Keys pressed before the dialog takes focus would move through Settings.
+  await expect
+    .poll(() => dialog.query()?.contains(document.activeElement))
+    .toBe(true);
   await userEvent.keyboard("{Tab}{Tab}");
   await expect.element(confirm).toHaveFocus();
   await userEvent.keyboard("{Space>}");

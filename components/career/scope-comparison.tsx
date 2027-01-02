@@ -1,14 +1,23 @@
 import { careerEntryLabel } from "@/components/career/career-entry-list";
 import { Badge } from "@/components/ui/badge";
 import { FieldDescription } from "@/components/ui/field";
+import {
+  projectCareerUpdate,
+  savedPartScope,
+} from "@/lib/career/career-update";
 import { draftChanges } from "@/lib/career/draft-changes";
+import { careerUpdateParts } from "@/lib/career/model";
 import { pdfFilenameText } from "@/lib/career/pdf-filename";
 import {
   detailRowLabel,
   linkRowLabel,
   sectionFieldLabel,
 } from "@/lib/career/terminology";
-import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
+import type {
+  CareerDocument,
+  CareerDraft,
+  CareerUpdatePart,
+} from "@/types-and-constants/career";
 import { CURRENT_ROLE_LABEL } from "@/types-and-constants/career";
 import {
   CONTACT_ALIGNMENT_LABEL,
@@ -182,16 +191,76 @@ export function ScopeComparison({
   );
 }
 
-/** Show only edits made since the reviewed draft started. */
-export function DraftChanges({
-  draft,
-  document,
-  language,
-}: {
-  draft: CareerDraft;
+/** Name one record of a Career update.
+ * @param document Workspace that includes the update's new records.
+ * @param scope Scope of the record.
+ * @param language Current content language.
+ * @returns Section and entry names as the editors show them.
+ * @example updatePartName(projected, "entry/role", "en-US") // "Experience · Northwind"
+ */
+export function updatePartName(
+  document: CareerDocument,
+  scope: CareerUpdatePart["scope"],
+  language: string,
+): string {
+  const [kind, id] = savedPartScope(scope).split("/");
+  if (kind === "profile") return "Profile";
+  if (kind === "summary") return "Summary";
+  if (kind === "languages") return "Content languages";
+  for (const section of document.sections) {
+    const name = section.name || section.heading[language] || section.kind;
+    if (kind === "section" && section.id === id) return name;
+    const entry = section.entries.find((entry) => entry.id === id);
+    if (kind === "entry" && entry)
+      return `${name} · ${careerEntryLabel(entry, language)}`;
+  }
+  return "Unavailable record";
+}
+
+type DraftChangesProps = {
+  draft: Pick<CareerDraft, "scope" | "baseline" | "values">;
   document: CareerDocument;
   language: string;
-}) {
+};
+
+/** Show only edits made since the reviewed draft started.
+ * @param props Draft with its starting values, and the saved workspace.
+ * @returns One table, or one per record for a Career update.
+ * @example <DraftChanges draft={draft} document={document} language="en-US" />
+ */
+export function DraftChanges({ draft, document, language }: DraftChangesProps) {
+  if (!draft.scope.startsWith("career-update/"))
+    return (
+      <ScopeChanges draft={draft} document={document} language={language} />
+    );
+  const parts = careerUpdateParts(draft.values) ?? [];
+  const baseline = careerUpdateParts(draft.baseline);
+  const projected = projectCareerUpdate(document, parts);
+  return (
+    <div className="flex flex-col gap-4">
+      {parts.map(({ scope, values }) => (
+        <div key={scope} className="flex flex-col gap-1">
+          <h4 className="text-sm font-medium wrap-anywhere">
+            {updatePartName(projected, scope, language)}
+          </h4>
+          <ScopeChanges
+            draft={{
+              scope,
+              values,
+              baseline:
+                baseline?.find((part) => part.scope === scope)?.values ?? null,
+            }}
+            document={projected}
+            language={language}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Tabulate the edits of one record. */
+function ScopeChanges({ draft, document, language }: DraftChangesProps) {
   const [scope, id] = draft.scope.split("/");
   const sectionId =
     scope === "language-evidence"

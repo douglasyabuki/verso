@@ -13,8 +13,8 @@ import { AccountStoreError } from "@/lib/account/workspace-repository";
 import { createReviewServer } from "@/lib/agent-review/mcp";
 import {
   AGENT_REVIEW_LIMITS,
+  AGENT_SCOPES,
   REVIEW_CONNECTOR_PATH,
-  REVIEW_SCOPES,
 } from "@/types-and-constants/agent-review";
 
 /** Refuse a request before any tool runs.
@@ -76,7 +76,9 @@ export async function POST(request: Request): Promise<Response> {
     },
     {
       resource: reviewConnectorUrl(),
-      challengeScopes: Object.keys(REVIEW_SCOPES),
+      // Apps request only the scopes named here. The user still chooses each
+      // group on the consent page, where Career details starts unselected.
+      challengeScopes: Object.keys(AGENT_SCOPES),
     },
   )(request);
   response.headers.set("Cache-Control", "no-store");

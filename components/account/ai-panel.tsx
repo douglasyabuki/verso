@@ -21,6 +21,10 @@ import {
   reviewTime,
   SentReviews,
 } from "@/components/career/agent-reviews";
+import {
+  CareerExchanges,
+  CareerPermissionHint,
+} from "@/components/career/career-agents";
 import { SettingsSection } from "@/components/career/settings-section";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -41,26 +45,30 @@ import type { Releases } from "@/hooks/releases/use-releases";
 import type { AccountSession } from "@/stores/account/session";
 import {
   AGENT_REVIEW_LIMITS,
+  AGENT_SCOPES,
   type AgentApp,
   type AgentReviewSummary,
-  REVIEW_SCOPES,
+  allows,
+  type CareerProposalSummary,
 } from "@/types-and-constants/agent-review";
 
-/** Settings › AI: connected apps, the reviews sent to them, and review links.
- * @param props Session, the owner's connector and release stores (null for guests), and the opener for received suggestions.
+/** Settings › AI: connected apps, what was exchanged with them, and review links.
+ * @param props Session, the owner's connector and release stores (null for guests), and the openers for received suggestions.
  * @returns Panel content, or what to do first when nobody is signed in.
- * @example <AiPanel session={session} agents={agents} releases={releases} onSuggestions={open} />
+ * @example <AiPanel session={session} agents={agents} releases={releases} onSuggestions={open} onCareerSuggestions={openCareer} />
  */
 export function AiPanel({
   session,
   agents,
   releases,
   onSuggestions,
+  onCareerSuggestions,
 }: {
   session?: AccountSession;
   agents: AgentReviews | null;
   releases: Releases | null;
   onSuggestions: (review: AgentReviewSummary) => void;
+  onCareerSuggestions: (proposal: CareerProposalSummary) => void;
 }) {
   if (!session || session.kind === "unavailable")
     return (
@@ -79,11 +87,12 @@ export function AiPanel({
       <>
         <p>
           Sign in to connect an AI app such as ChatGPT or Claude. You can then
-          send it a resume review and get its suggestions back in Verso.
+          send it a resume review or Career details, and get its suggestions
+          back in Verso.
         </p>
         <p className="text-muted-foreground">
-          Without an account, you can still use Review with your AI from the AI
-          menu and share the files yourself.
+          Without an account, you can still use everything in the AI menu and
+          share the files yourself.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => openAuthPage("sign-in")}>
@@ -100,7 +109,11 @@ export function AiPanel({
   return (
     <>
       {agents && (
-        <ConnectedApps agents={agents} onSuggestions={onSuggestions} />
+        <ConnectedApps
+          agents={agents}
+          onSuggestions={onSuggestions}
+          onCareerSuggestions={onCareerSuggestions}
+        />
       )}
       {agents && releases && <Separator />}
       {releases && <ReviewLinks releases={releases} />}
@@ -108,15 +121,17 @@ export function AiPanel({
   );
 }
 
-/** Connected apps, how to add one, and the reviews sent to them.
+/** Connected apps, how to add one, and what was exchanged with them.
  * With the connector off, only what is already stored stays manageable.
  */
 function ConnectedApps({
   agents,
   onSuggestions,
+  onCareerSuggestions,
 }: {
   agents: AgentReviews;
   onSuggestions: (review: AgentReviewSummary) => void;
+  onCareerSuggestions: (proposal: CareerProposalSummary) => void;
 }) {
   const [leaving, setLeaving] = useState<AgentApp | null>(null);
   const { store, state } = agents;
@@ -131,7 +146,7 @@ function ConnectedApps({
       )}
       <SettingsSection
         title="Connected AI apps"
-        description="They cannot open the rest of your workspace or change it. Signing out of Verso does not disconnect them."
+        description="They see only what you send to them, and cannot change your workspace. Signing out of Verso does not disconnect them."
       >
         {!connections ? (
           error ? (
@@ -195,9 +210,14 @@ function ConnectedApps({
                     </p>
                     <ul aria-label="Permissions" className="list-disc ps-4">
                       {app.scopes.map((scope) => (
-                        <li key={scope}>{REVIEW_SCOPES[scope]}</li>
+                        <li key={scope}>{AGENT_SCOPES[scope]}</li>
                       ))}
                     </ul>
+                    {!allows(app, "career") && (
+                      <div className="text-foreground">
+                        <CareerPermissionHint name={app.name} />
+                      </div>
+                    )}
                   </div>
                 </div>
                 <Button
@@ -270,6 +290,20 @@ function ConnectedApps({
             </SettingsSection>
           </>
         )}
+      {connections &&
+        (connections.connectorUrl ||
+          connections.careerShares.length > 0 ||
+          connections.careerProposals.length > 0) && (
+          <>
+            <Separator />
+            <SettingsSection
+              title="Career details"
+              description={`An app can read what you send for ${AGENT_REVIEW_LIMITS.hours} hours. Its suggestions are kept for ${AGENT_REVIEW_LIMITS.suggestionDays} days.`}
+            >
+              <CareerExchanges agents={agents} onOpen={onCareerSuggestions} />
+            </SettingsSection>
+          </>
+        )}
       <AlertDialog
         open={leaving !== null}
         onOpenChange={(open) => !open && setLeaving(null)}
@@ -278,9 +312,10 @@ function ConnectedApps({
           <AlertDialogHeader>
             <AlertDialogTitle>Disconnect {leaving?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              It stops reading and answering reviews at once, and reviews still
-              waiting for it are deleted. Suggestions it already sent stay until
-              they expire. Verso cannot recall what it already read.
+              It stops reading and sending at once. Reviews still waiting for it
+              and Career details you sent to it are deleted. Suggestions it
+              already sent stay until they expire. Verso cannot recall what it
+              already read.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

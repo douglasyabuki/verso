@@ -1,17 +1,17 @@
 "use client";
 
-import { ArrowLeft, FileText, Plus, Search, X } from "lucide-react";
+import { FileText, Plus, Search } from "lucide-react";
 import {
   type ReactNode,
   type RefObject,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
 import { AgentReviewList } from "@/components/career/agent-reviews";
+import { type AiStep, AiStepDialog } from "@/components/career/ai-step-dialog";
 import { contentLanguageName } from "@/components/career/career-fields";
 import {
   ProposalReviewPanel,
@@ -35,25 +35,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-} from "@/components/ui/sidebar";
-import { SidebarSelection } from "@/components/ui/sidebar-selection";
 import type { AgentReviews } from "@/hooks/agent-reviews/use-agent-reviews";
 import type { useResumeReview } from "@/hooks/output/use-resume-review";
 import type { Releases } from "@/hooks/releases/use-releases";
@@ -119,11 +102,7 @@ export type ProposalStatus = {
   unread: boolean;
 };
 
-const steps: readonly {
-  id: AiReviewStep;
-  label: string;
-  description: string;
-}[] = [
+const steps: readonly AiStep<AiReviewStep>[] = [
   {
     id: "share",
     label: "Set up the review",
@@ -296,7 +275,6 @@ export function AiReviewDialog({
   openDraft: CareerDraft | null;
   revision: number;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const open = flow?.open ?? false;
@@ -348,12 +326,6 @@ export function AiReviewDialog({
   useEffect(() => {
     statusRef.current = { loaded, pending, unread };
   }, [statusRef, loaded, pending, unread]);
-  const view = picking ? "picker" : step;
-  useLayoutEffect(() => {
-    if (!open) return;
-    if (scroll.current) scroll.current.scrollTop = 0;
-    heading.current?.focus({ preventScroll: true });
-  }, [open, view]);
 
   /** Ask first when the customer would lose suggestions or pasted text. */
   const leave = (next: AiReviewLeave) => {
@@ -373,7 +345,6 @@ export function AiReviewDialog({
           step: "share",
         });
   const available = Boolean(resume);
-  const index = steps.findIndex(({ id }) => id === step);
   const go = (next: AiReviewStep) => onFlow({ step: next });
 
   const answered =
@@ -514,140 +485,46 @@ export function AiReviewDialog({
   }
 
   return (
-    <Dialog
+    <AiStepDialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) close();
-      }}
-      onOpenChangeComplete={(next) => {
-        if (!next) onClosed();
-      }}
-    >
-      <DialogContent
-        className="flex h-[min(760px,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 data-[size=default]:max-w-5xl data-[size=default]:sm:max-w-5xl"
-        initialFocus={heading}
-      >
-        <header className="flex shrink-0 items-center gap-3 border-b px-5 py-3">
-          <div className="min-w-0 flex-1">
-            <DialogTitle>Review with your AI</DialogTitle>
-            <DialogDescription className="text-xs" render={<div />}>
-              <span className="block truncate">
-                {picking
-                  ? "Get suggestions for a saved resume from an AI you already use."
-                  : resume
-                    ? `${resume.name || "Untitled resume"} · ${contentLanguageName(resume.language)}`
-                    : "Resume unavailable"}
-              </span>
-            </DialogDescription>
-          </div>
-          {!picking && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => onFlow({ picking: true })}
-            >
-              Change resume
-            </Button>
-          )}
+      title="Review with your AI"
+      subtitle={
+        picking
+          ? "Get suggestions for a saved resume from an AI you already use."
+          : resume
+            ? `${resume.name || "Untitled resume"} · ${contentLanguageName(resume.language)}`
+            : "Resume unavailable"
+      }
+      headerAction={
+        !picking && (
           <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close"
+            variant="outline"
+            size="sm"
             disabled={busy}
-            onClick={close}
+            onClick={() => onFlow({ picking: true })}
           >
-            <X aria-hidden="true" />
+            Change resume
           </Button>
-        </header>
-        <SidebarProvider
-          keyboardShortcut={false}
-          className="min-h-0 flex-1 flex-col overflow-hidden md:flex-row"
-          style={{ "--sidebar-width": "220px" } as React.CSSProperties}
-        >
-          {!picking && (
-            <Sidebar
-              collapsible="none"
-              className="h-auto w-full shrink-0 border-b md:h-full md:w-(--sidebar-width) md:border-e md:border-b-0"
-            >
-              <SidebarContent className="overflow-visible">
-                <SidebarGroup>
-                  <SidebarGroupContent>
-                    <nav aria-label="Review steps">
-                      <SidebarSelection>
-                        <SidebarMenu className="grid grid-cols-2 gap-1 md:flex md:flex-col">
-                          {steps.map(({ id, label }, position) => (
-                            <SidebarMenuItem key={id}>
-                              <SidebarMenuButton
-                                isActive={id === step}
-                                aria-current={id === step ? "step" : undefined}
-                                aria-controls="ai-review-panel"
-                                title={label}
-                                disabled={busy || (id === "review" && !loaded)}
-                                onClick={() => go(id)}
-                              >
-                                <span
-                                  aria-hidden="true"
-                                  className="text-muted-foreground tabular-nums"
-                                >
-                                  {position + 1}
-                                </span>
-                                <span>{label}</span>
-                              </SidebarMenuButton>
-                            </SidebarMenuItem>
-                          ))}
-                        </SidebarMenu>
-                      </SidebarSelection>
-                    </nav>
-                  </SidebarGroupContent>
-                </SidebarGroup>
-              </SidebarContent>
-            </Sidebar>
-          )}
-          <section
-            id="ai-review-panel"
-            aria-labelledby="ai-review-heading"
-            className="flex min-h-0 min-w-0 flex-1 flex-col"
-          >
-            <header className="shrink-0 px-5 py-4">
-              <h2
-                ref={heading}
-                tabIndex={-1}
-                id="ai-review-heading"
-                className="text-base font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {picking ? "Choose a resume" : steps[index].label}
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {picking
-                  ? "Your AI reviews one saved resume at a time."
-                  : steps[index].description}
-              </p>
-            </header>
-            <div
-              ref={scroll}
-              className="app-scrollbar relative flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pt-1 pb-5 text-sm"
-            >
-              {panel}
-            </div>
-            {!picking && (
-              <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-muted/50 px-5 py-3">
-                {index > 0 && (
-                  <Button
-                    variant="outline"
-                    className="me-auto"
-                    disabled={busy}
-                    onClick={() => go(steps[index - 1].id)}
-                  >
-                    <ArrowLeft aria-hidden="true" data-icon="inline-start" />
-                    Back
-                  </Button>
-                )}
-                {next}
-              </footer>
-            )}
-          </section>
-        </SidebarProvider>
+        )
+      }
+      steps={steps}
+      step={step}
+      unavailable={loaded ? undefined : "review"}
+      intro={
+        picking
+          ? {
+              label: "Choose a resume",
+              description: "Your AI reviews one saved resume at a time.",
+            }
+          : undefined
+      }
+      busy={busy}
+      scrollRef={scroll}
+      next={next}
+      onStep={go}
+      onClose={close}
+      onClosed={onClosed}
+      overlay={
         <AlertDialog
           open={Boolean(flow?.leaving)}
           onOpenChange={(next) => {
@@ -681,7 +558,9 @@ export function AiReviewDialog({
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-      </DialogContent>
-    </Dialog>
+      }
+    >
+      {panel}
+    </AiStepDialog>
   );
 }

@@ -27,6 +27,7 @@ confirmed review. Never reactivate legacy publishing. Use the
 ## Durable, owned data
 
 - Derive ownership/tenant context from the verified server session. Scope reads and writes to that context in the database query. Treat request resource IDs and claimed user IDs as untrusted. Validate mutation payloads server-side and return only required fields.
+- When adding OAuth provider scopes, check whether the installed library stores allowed scopes per resource or client. Extend those rows in a migration, leave consents and tokens unchanged, and require the user to approve the new scopes.
 - Choose normalized entities, relational constraints, snapshots, and transaction boundaries from the new product's access patterns. The source's workspace snapshot and offline journals are product decisions, not a persistence template.
 - Use atomic operations/transactions when partial success would violate the contract. Specify concurrency and retry behavior for operations where duplicate or lost writes matter. Avoid a global read-then-write pattern that can overwrite another user's or device's edits.
 - Reuse an appropriately scoped database client/pool compatible with development reloads and deployment limits. For Prisma setup, load the neighboring `prisma-orm-setup` skill before copying version-specific generator/adapter examples. Keep generated code out of manual edits.

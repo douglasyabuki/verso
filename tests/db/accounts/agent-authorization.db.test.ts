@@ -278,7 +278,12 @@ it("publishes discovery for metadata-document clients only", async () => {
   expect(resource).toMatchObject({
     resource: `${ORIGIN}/api/mcp`,
     authorization_servers: [`${ORIGIN}/api/auth`],
-    scopes_supported: ["review:read", "review:propose"],
+    scopes_supported: [
+      "review:read",
+      "review:propose",
+      "career:read",
+      "career:propose",
+    ],
   });
   const server = await (
     await discover(
@@ -545,7 +550,15 @@ it("answers both 2025 and current protocol versions without a session", async ()
     );
     expect(
       listed.result.tools.map((tool: { name: string }) => tool.name),
-    ).toEqual(["list_reviews", "fetch_review", "submit_proposal"]);
+    ).toEqual([
+      "list_reviews",
+      "fetch_review",
+      "submit_proposal",
+      "get_career_guide",
+      "list_career_shares",
+      "fetch_career_details",
+      "submit_career_proposal",
+    ]);
   }
   const current = "2026-07-28";
   const { response, result } = await send(
@@ -561,7 +574,7 @@ it("answers both 2025 and current protocol versions without a session", async ()
     { "mcp-protocol-version": current, "mcp-method": "tools/list" },
   );
   expect(response.status).toBe(200);
-  expect(result.tools).toHaveLength(3);
+  expect(result.tools).toHaveLength(7);
 });
 
 it("serves nothing and adds no auth plugins while the connector is off", async () => {
@@ -793,4 +806,51 @@ it("removes agent access with the account", async () => {
   await database.prisma.user.delete({ where: { id: "leaving" } });
   expect(await database.prisma.oauthConsent.count()).toBe(0);
   expect(await database.prisma.oauthRefreshToken.count()).toBe(0);
+});
+
+it("adds Career details only when the user selects it, also for an app that is already connected", async () => {
+  const { cookie } = await user("upgrading");
+  const requested =
+    "review:read review:propose career:read career:propose offline_access";
+  const approve = async (scope: string) => {
+    const { url } = await authorize(cookie, {
+      scope: requested,
+      prompt: "consent",
+    });
+    expect(url?.pathname).toBe("/connect");
+    const consent = await post(
+      "oauth2/consent",
+      { accept: true, scope, oauth_query: url!.search.slice(1) },
+      cookie,
+    );
+    const code = new URL(
+      ((await consent.json()) as { url: string }).url,
+    ).searchParams.get("code")!;
+    const response = await token({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: "http://localhost:49152/callback",
+    });
+    return ((await response.json()) as { access_token: string }).access_token;
+  };
+  const career = async (bearer: string) =>
+    (await call(bearer, "list_career_shares", {})).result?.isError ?? false;
+  const first = await connect(cookie);
+  expect(await career(first.access_token)).toBe(true);
+  // The app asks for more, and the user keeps the default choice.
+  expect(
+    await career(await approve("review:read review:propose offline_access")),
+  ).toBe(true);
+  const upgraded = await approve(requested);
+  expect(await career(upgraded)).toBe(false);
+  // The earlier token gains nothing from the new approval.
+  expect(await career(first.access_token)).toBe(true);
+  // Withdrawing the permission applies to tokens that still carry it.
+  await approve("review:read review:propose offline_access");
+  expect(await career(upgraded)).toBe(true);
+  const challenge = await call(null, "list_reviews", {});
+  expect(challenge.response.headers.get("www-authenticate")).toContain(
+    "career:read",
+  );
 });

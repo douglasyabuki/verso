@@ -87,8 +87,9 @@ If bundled Next.js guides are missing, use official docs for this release.
 - Share only a reviewed stored version PDF. Keep legacy links frozen and
   automatic publishing disabled. AI review links pin one confirmed saved
   review and expire. Reviews sent to a connected AI app are readable only by
-  that user's chosen app until they expire or the app is disconnected, and its
-  suggestions never apply themselves. Preserve quotas, immutable artifacts,
+  that user's chosen app until they expire or the app is disconnected. The same
+  holds for Career details shares, which need their own permission and never give
+  live workspace access. AI suggestions never apply themselves. Preserve quotas, immutable artifacts,
   and uncached revocation. Keep Save, recovery, PDF, backup, and sharing status distinct.
 
 ## Validation

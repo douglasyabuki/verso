@@ -1,102 +1,25 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-import { accountsTestEnv } from "@/playwright.accounts.config";
 import largeWorkspace from "@/tests/fixtures/large-review-workspace.json";
 import { resumeReviewWorkspace } from "@/tests/fixtures/resume-review";
 import {
   database,
   setupAccountTests,
-  signIn,
   status,
 } from "@/tests/support/e2e/accounts";
+import { call, type Content, start } from "@/tests/support/e2e/agents";
 import { openAiReview, openReviewStep } from "@/tests/support/e2e/pdf-actions";
 import type { ResumeReviewExport } from "@/types-and-constants/resume-review";
 
 setupAccountTests();
 
-const ORIGIN = accountsTestEnv.BETTER_AUTH_URL;
-/** Not HTTPS, so Verso uses the seeded client instead of fetching its document. */
-const CLIENT = "http://agent.example/client.json";
-const REDIRECT = "http://127.0.0.1:49152/callback";
 const original = "Automated deployment checks with GitHub Actions.";
 const rewrites = [
   "Used GitHub Actions to automate deployment checks.",
   "Automated every deployment check with GitHub Actions.",
 ];
-
-/** Approve the fictional app on the real consent page and exchange its code. */
-async function connect(page: Page) {
-  await database.query(
-    `INSERT INTO oauth_client (id, "clientId", name, "redirectUris", "tokenEndpointAuthMethod",
-       "applicationType", "grantTypes", "responseTypes", scopes, "requirePKCE", "createdAt", "updatedAt")
-     VALUES ($1, $2, 'Example Agent', $3, 'none', 'native', $4, '{code}', $5, true, now(), now())
-     ON CONFLICT DO NOTHING`,
-    [
-      randomUUID(),
-      CLIENT,
-      [REDIRECT],
-      ["authorization_code", "refresh_token"],
-      ["review:read", "review:propose", "offline_access"],
-    ],
-  );
-  // Discovery links real apps to the connector; this one needs the link seeded.
-  await fetch(`${ORIGIN}/.well-known/oauth-authorization-server/api/auth`);
-  await database.query(
-    `INSERT INTO oauth_client_resource (id, "clientId", "resourceId", "createdAt")
-     SELECT $1, $2, identifier, now() FROM oauth_resource WHERE identifier = $3`,
-    [randomUUID(), CLIENT, `${ORIGIN}/api/mcp`],
-  );
-  const verifier = randomBytes(32).toString("base64url");
-  const returned = page.waitForRequest((request) =>
-    request.url().startsWith(REDIRECT),
-  );
-  await page.route(`${REDIRECT}**`, (route) =>
-    route.fulfill({ body: "Connected" }),
-  );
-  await page.goto(
-    `/api/auth/oauth2/authorize?${new URLSearchParams({
-      response_type: "code",
-      client_id: CLIENT,
-      redirect_uri: REDIRECT,
-      scope: "review:read review:propose offline_access",
-      state: "state",
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      code_challenge_method: "S256",
-      resource: `${ORIGIN}/api/mcp`,
-    })}`,
-  );
-  await expect(page.getByText("agent.example", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Allow", exact: true }).click();
-  const code = new URL((await returned).url()).searchParams.get("code")!;
-  const response = await fetch(`${ORIGIN}/api/auth/oauth2/token`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      client_id: CLIENT,
-      code,
-      code_verifier: verifier,
-      redirect_uri: REDIRECT,
-      resource: `${ORIGIN}/api/mcp`,
-    }),
-  });
-  expect(response.status).toBe(200);
-  return ((await response.json()) as { access_token: string }).access_token;
-}
-
-/** Sign in with one saved workspace and a connected app. */
-async function start(page: Page, document: unknown) {
-  const { userId } = await signIn(page.context());
-  await database.query(
-    `INSERT INTO account_workspace ("userId", "workspaceId", revision, generation, document, "updatedAt")
-     VALUES ($1, $2, 1, 0, $3, now())`,
-    [userId, randomUUID(), JSON.stringify(document)],
-  );
-  return { userId, token: await connect(page) };
-}
 
 /** Check the images an app received and keep them for visual inspection. */
 async function savePages(name: string, images: string[]) {
@@ -109,31 +32,6 @@ async function savePages(name: string, images: string[]) {
     expect(png.readUInt32BE(16)).toBeGreaterThanOrEqual(700);
     await writeFile(`test-results/page-images/${name}-${index + 1}.png`, png);
   }
-}
-
-type Content = { type: string; text?: string; data?: string };
-
-/** Call one connector tool as the app would. */
-async function call(token: string, name: string, args: object = {}) {
-  const response = await fetch(`${ORIGIN}/api/mcp`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name, arguments: args },
-    }),
-  });
-  const text = await response.text();
-  const json = text.startsWith("{") ? text : text.match(/^data: (\{.*)$/m)?.[1];
-  const result = (json ? JSON.parse(json) : {}).result as
-    { isError?: boolean; content: Content[] } | undefined;
-  return { status: response.status, result, content: result?.content ?? [] };
 }
 
 /** Read every part of the only waiting review. */

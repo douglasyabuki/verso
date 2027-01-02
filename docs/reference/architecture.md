@@ -839,6 +839,40 @@ edits, using the output resolver and scope validation that Save uses. The
 confirmation holds the displayed impact, and staging computes it again after
 navigation and recovery guards. A different result needs a new confirmation.
 
+### Career details proposals
+
+**Manage Career details with your AI** works on shared records only and never on a
+resume. Files, paste, and connected apps use one contract and one review.
+
+- **Contract:** `lib/career/career-update-proposal.ts` defines
+  `verso.career-proposal` version 1 in zod. The schema given to AI apps is generated
+  from it. There is no operation for deleting, archiving, reordering, or merging, and
+  none for resumes. `lib/career/career-guide.ts` builds the instructions from the
+  model's field lists and `CAREER_LIMITS`, so a new field or section kind reaches the
+  AI without a second list.
+- **Export:** `exportCareerDetails` (`lib/career/career-share.ts`) copies named
+  properties only. Withheld contact fields are marked as filled in, without a value.
+- **Identity:** IDs of new records derive from the workspace ID, `handoffId`, and the
+  proposal's own key. Importing twice therefore finds the first record instead of
+  creating another.
+- **Row status:** `careerProposalRows` compares each change with the committed
+  document, open drafts, and possible duplicates. It never writes. Accepting an
+  outdated value pins the exact value shown, and a later change makes the row outdated
+  again.
+- **Progress:** `stores/career/proposal-progress.ts` keeps proposal text, choices, and
+  outcomes in the IndexedDB store `careerProposals`, bound to workspace ID and
+  generation. It is not committed content, a draft, or recovery, and is not exported.
+  Rows are also checked against committed content on load, so a lost Save
+  acknowledgment cannot offer the same addition again.
+- **Staging:** `planCareerUpdate` turns selected rows into one
+  [composite Save](recovery-files.md#career-updates). `reviewUpdateImpact` in
+  `lib/career/career-impact.ts` resolves every resume before and after it. A new
+  profile link can reach resumes without a saved `profileSelection`, so impact must
+  keep reporting it.
+
+See [connected Career details](accounts-and-public-pdfs.md#career-details-shares) for
+the server side.
+
 ## Capacity and measurement
 
 Canonical model limits include 120 resumes, 100 sections, 2,000 total entries,

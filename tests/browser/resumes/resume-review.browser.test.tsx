@@ -821,6 +821,8 @@ function agentServer(names = ["ChatGPT", "Claude"]) {
       needsReconnect: false,
     })),
     reviews: [],
+    careerShares: [],
+    careerProposals: [],
   };
   const server = {
     connections,

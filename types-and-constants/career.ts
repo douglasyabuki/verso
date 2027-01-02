@@ -20,6 +20,8 @@ export type CareerAchievement = CareerEntry["achievements"][number];
 export type CareerEvidence = NonNullable<CareerEntry["evidence"]>[number];
 export type CareerSection = z.infer<typeof sectionSchema>;
 export type CareerDraft = z.infer<typeof draftSchema>;
+/** One record of a combined Career update: an existing editing scope and its values. */
+export type CareerUpdatePart = { scope: string; values: unknown };
 export type CareerResume = CareerDocument["resumes"][number];
 
 /** The one supported template and workspace content format. */
@@ -114,6 +116,19 @@ export const RECOVERY_BYTES = 32 * 1024 * 1024;
 export const JSON_FILES = ".json,application/json";
 /** Total career entries across all sections. */
 export const CAREER_ENTRY_LIMIT = 2_000;
+/** Capacity of career records and values, shared by validation and AI instructions. */
+export const CAREER_LIMITS = {
+  sections: 100,
+  entriesPerSection: 300,
+  fieldsPerEntry: 30,
+  detailsPerEntry: 100,
+  linksPerOwner: 30,
+  entryName: 500,
+  detailName: 200,
+  fact: 4_000,
+  url: 4_000,
+  wording: 20_000,
+} as const;
 
 /** Format a byte ceiling for messages, e.g. "4 MiB".
  * @param bytes Whole-MiB byte ceiling.

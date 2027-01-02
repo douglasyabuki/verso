@@ -440,6 +440,10 @@ function CareerSidebar({
       setOpenMobile(false);
       careerActions.createLibraryItem();
     },
+    manageWithAi: (sectionId?: string) => {
+      setOpenMobile(false);
+      careerActions.manageWithAi(sectionId);
+    },
   };
   return (
     <Sidebar

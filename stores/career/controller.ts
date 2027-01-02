@@ -1,3 +1,4 @@
+import { historyStep, rebaseCareerUpdate } from "@/lib/career/career-update";
 import {
   applyCommitted,
   archiveBarrier,
@@ -78,8 +79,13 @@ import {
   saveFailureReason,
   type SaveRequest,
 } from "@/stores/career/persistence";
+import type { CareerProposalWork } from "@/stores/career/proposal-progress";
 import type { LivePreview } from "@/stores/output/live-preview";
-import type { CareerDocument, CareerDraft } from "@/types-and-constants/career";
+import type {
+  CareerDocument,
+  CareerDraft,
+  CareerUpdatePart,
+} from "@/types-and-constants/career";
 import {
   describeSaveStatus,
   type SaveFailureReason,
@@ -517,6 +523,35 @@ export class CareerController {
     this.saveListeners.add(listener);
     return () => this.saveListeners.delete(listener);
   };
+
+  /** Read stored Career proposal progress for the open workspace.
+   * @returns {Promise<CareerProposalWork[]>} Stored progress; rejects when browser storage is unavailable.
+   * @example await controller.proposalWork()
+   */
+  async proposalWork(): Promise<CareerProposalWork[]> {
+    const { head } = this.state;
+    if (!this.storage || !head) throw new Error("Storage unavailable.");
+    return this.storage.proposalWork(head);
+  }
+
+  /** Store Career proposal progress without touching drafts or saved content.
+   * @param work Complete progress of one proposal.
+   * @returns {Promise<void>} Durable completion; rejects when it stays only in this tab.
+   * @example await controller.saveProposalWork(work)
+   */
+  async saveProposalWork(work: CareerProposalWork): Promise<void> {
+    if (!this.storage) throw new Error("Storage unavailable.");
+    await this.storage.saveProposalWork(work);
+  }
+
+  /** Remove stored Career proposal progress.
+   * @param id Proposal ID.
+   * @returns {Promise<void>} Durable completion.
+   * @example await controller.removeProposalWork(id)
+   */
+  async removeProposalWork(id: string): Promise<void> {
+    await this.storage?.removeProposalWork(id);
+  }
 
   /** Publish changed fields and current history bounds.
    * @param patch State changes.
@@ -1439,6 +1474,46 @@ export class CareerController {
     });
   }
 
+  /** Open the reviewed AI suggestions as one unsaved Career update.
+   * @param parts Records and their proposed values, in dependency order.
+   * @returns {string | null} The draft's scope, or null when another draft is open, a record is missing, or the values cannot be saved.
+   * @example const scope = controller.openCareerUpdate(update.parts)
+   */
+  openCareerUpdate(parts: CareerUpdatePart[]): string | null {
+    const { head, draft, saving } = this.state;
+    if (!head || saving || (draft && this.isDirty())) return null;
+    const scope = `career-update/${crypto.randomUUID()}`;
+    const baseline = structuredClone(readScope(head.document, scope, parts));
+    if (baseline === undefined) {
+      this.publish({
+        error: "A record changed. Review the suggestions again.",
+      });
+      return null;
+    }
+    try {
+      applyScope(head.document, scope, parts);
+    } catch (error) {
+      this.publish({ error: errorMessage(error) });
+      return null;
+    }
+    if (draft) this.pristineDraftIds.delete(draft.draftId);
+    this.publish({
+      draft: {
+        draftId: crypto.randomUUID(),
+        draftVersion: 1,
+        workspaceId: head.workspaceId,
+        scope,
+        baseline,
+        baselineRevision: head.revision,
+        generation: head.generation,
+        values: baseline,
+      },
+      error: "",
+    });
+    this.change(parts);
+    return scope;
+  }
+
   /** Create an untouched draft of one scope without publishing it.
    * @param head Committed workspace that supplies the baseline.
    * @param scope Existing scope path.
@@ -1782,62 +1857,12 @@ export class CareerController {
         }
       }
       if (!this.committedIds.has(operationId)) {
-        let scope = draft.scope;
-        let before = structuredClone(draft.baseline);
-        if (scope.startsWith("resume-layout/"))
-          before = { ...(before as object), defaults: layoutDefaults(before) };
-        let after = structuredClone(
-          draft.scope.startsWith("language-evidence/") ||
-            draft.scope.startsWith("resume-layout/")
-            ? readScope(next.document, draft.scope)
-            : draft.values,
+        const { scope, before, after } = historyStep(
+          draft.scope,
+          draft.baseline,
+          draft.values,
+          next.document,
         );
-        if (scope.startsWith("new-entry/")) {
-          scope = `archive-entry/${scope.split("/")[2]}`;
-          before = true;
-          after = (after as { archived: boolean }).archived;
-        } else if (scope.startsWith("new-section/")) {
-          scope = `archive-section/${scope.split("/")[1]}`;
-          before = true;
-          after = (after as { archived: boolean }).archived;
-        } else if (
-          scope === "languages" &&
-          Array.isArray(before) &&
-          Array.isArray(after)
-        )
-          before = [
-            ...before,
-            ...after
-              .filter(
-                (item) =>
-                  !(before as { tag: string }[]).some(
-                    (old) => old.tag === item.tag,
-                  ),
-              )
-              .map((item) => ({ ...item, active: false })),
-          ];
-        else if (
-          (scope === "profile" || scope.startsWith("entry/")) &&
-          before &&
-          after &&
-          typeof before === "object" &&
-          typeof after === "object"
-        ) {
-          for (const key of ["links", "achievements", "evidence"] as const) {
-            const newItems = (after as Record<string, unknown>)[key];
-            // Evidence is optional; an absent baseline list means no attachments.
-            const oldItems =
-              (before as Record<string, unknown>)[key] ??
-              (key === "evidence" && Array.isArray(newItems) ? [] : undefined);
-            if (Array.isArray(oldItems) && Array.isArray(newItems))
-              (before as Record<string, unknown>)[key] = [
-                ...oldItems,
-                ...newItems
-                  .filter((item) => !oldItems.some((old) => old.id === item.id))
-                  .map((item) => ({ ...item, archived: true })),
-              ];
-          }
-        }
         this.addStep({
           scope,
           before,
@@ -2946,7 +2971,7 @@ export class CareerController {
         !retry &&
         !sameScopedValues(
           step.scope,
-          readScope(head.document, step.scope),
+          readScope(head.document, step.scope, baseline),
           baseline,
         )
       )
@@ -3127,7 +3152,8 @@ export class CareerController {
     const draft = this.draftFor(target);
     const head = this.state.head;
     if (!draft || !head) return false;
-    const baseline = readScope(head.document, draft.scope);
+    const rebased = rebaseCareerUpdate(head.document, draft);
+    const baseline = readScope(head.document, draft.scope, rebased.values);
     if (
       baseline === undefined ||
       (baseline &&
@@ -3146,6 +3172,7 @@ export class CareerController {
     }
     const changed = {
       ...draft,
+      values: rebased.values,
       workspaceId: head.workspaceId,
       baseline: structuredClone(baseline),
       baselineRevision: head.revision,
